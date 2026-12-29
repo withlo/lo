@@ -6,14 +6,15 @@
 import { lineRefText } from '@lo/review';
 import { useEffect, useMemo } from 'react';
 
-import { catchUpRevisions, revisionLabel, useRevisions } from '../../revisions/window/shared.ts';
+import { catchUpRevisions } from '../../revisions/window/shared.ts';
 import { useTabState } from '../../tab/window/shared.ts';
 import { orderByName, useOrderMode } from '../../tree/window/shared.ts';
 import type { ThreadCommentRow, ThreadRow } from '../contract.ts';
 import { excerptOf, useExcerpts } from './excerpts.ts';
 import { byFile } from './list.ts';
-import { refOf, type RevisionLabel } from './marks.ts';
-import { catchUp, listed } from './threads.ts';
+import { lastMade } from './last.ts';
+import type { RefOf } from './marks.ts';
+import { catchUp, listed, useRefsIn } from './threads.ts';
 
 /** A thread a review left a comment in, as its line in the timeline says it. */
 export interface ReviewLine {
@@ -65,7 +66,8 @@ export interface ReviewThreads {
 interface LineOptions {
   /** The files a review's threads are in, by path, in the order they go. */
   readonly order: (paths: readonly string[]) => readonly string[];
-  readonly label: RevisionLabel;
+  /** What each thread is on, as its line says it. */
+  readonly on: RefOf;
   /** A comment's opening as one line of plain text, from its Markdown. */
   readonly excerpt: (markdown: string) => string;
 }
@@ -98,7 +100,7 @@ function answersTo(row: ThreadRow, comment: ThreadCommentRow): readonly ThreadCo
  */
 export function reviewLines(
   rows: readonly ThreadRow[],
-  { order, label, excerpt }: LineOptions,
+  { order, on, excerpt }: LineOptions,
 ): Map<string, ReviewLine[]> {
   /** What each review said first in each of its threads. */
   const said = new Map<string, Map<ThreadRow, ThreadCommentRow>>();
@@ -115,7 +117,7 @@ export function reviewLines(
       thread: row.id,
       comment: comment.id,
       path: row.path,
-      where: lineRefText(refOf(row, label), true),
+      where: lineRefText(on(row), true),
       words: excerpt(comment.body),
       url: comment.url,
       own: row.comments.filter((each) => each.review === review).length,
@@ -129,7 +131,7 @@ export function reviewLines(
   };
   const lines = new Map<string, ReviewLine[]>();
   for (const [review, own] of said) {
-    const files = byFile([...own.keys()], order);
+    const files = byFile([...own.keys()], order, on);
     lines.set(
       review,
       files.flatMap((file) => file.rows.map((row) => lineOf(review, row, own.get(row)!))),
@@ -154,6 +156,9 @@ const NONE: Omit<ReviewThreads, 'status'> = {
   replies: new Map(),
 };
 
+/** What each view's timeline last listed: it asks each time it comes on screen. */
+const listedLast = lastMade<ReviewThreads>();
+
 /**
  * The threads view `view`'s reviews left comments in, again as they change. They're those the
  * threads panel would list, once their openings are read, so a line comes with its words.
@@ -161,7 +166,7 @@ const NONE: Omit<ReviewThreads, 'status'> = {
 export function useReviewThreads(view: string): ReviewThreads {
   const threads = useTabState(listed, view);
   const mode = useOrderMode();
-  const revisions = useRevisions(view);
+  const on = useRefsIn(view);
   useEffect(() => {
     // Main said nothing of them yet, as for a view just opened on its timeline.
     if (listed.get(view) === undefined) catchUp(view);
@@ -173,7 +178,8 @@ export function useReviewThreads(view: string): ReviewThreads {
     [threads],
   );
   const read = useExcerpts(bodies);
-  return useMemo<ReviewThreads>(() => {
+  // `read` says when the openings are to be read again.
+  return listedLast(view, [threads, mode, on, read], () => {
     if (threads === undefined || threads.status === 'loading')
       return { status: 'reading', ...NONE };
     if (threads.status === 'failed') return { status: 'failed', ...NONE };
@@ -181,12 +187,11 @@ export function useReviewThreads(view: string): ReviewThreads {
       status: threads.missing > 0 ? 'partly' : 'ready',
       lines: reviewLines(threads.threads, {
         order: (paths) => orderByName(paths, mode),
-        label: (head) => revisionLabel(revisions, head),
+        on,
         excerpt: excerptOf,
       }),
       replies: repliesIn(threads.threads),
       amends: threads.amends,
     };
-    // `read` says when the openings are to be read again.
-  }, [threads, mode, revisions, read]);
+  });
 }

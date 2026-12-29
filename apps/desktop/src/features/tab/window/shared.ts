@@ -298,11 +298,20 @@ export function bringBeside(id: string): void {
 /** The middle views on screen in each pull request's tab, as it last drew them, left to right. */
 const onScreen = makeTabState<readonly string[]>(() => []);
 
+/** The same, from the moment each tab starts to draw them. */
+const drawing = makeTabState<readonly string[]>(() => []);
+
 /** What hears of the middle views a tab draws. */
 const viewers = new Set<(tab: string, ids: readonly string[]) => void>();
 
+/** Notes that tab `tab` is drawing middle views `ids`, before anything in them or beside them is. */
+export function drawsViews(tab: string, ids: readonly string[]): void {
+  if (drawing.get(tab).join('\n') !== ids.join('\n')) drawing.set(tab, ids);
+}
+
 /** Says the middle views tab `tab` draws on screen now, left to right, as it draws them. */
 export function setViewsShown(tab: string, ids: readonly string[]): void {
+  drawsViews(tab, ids);
   if (onScreen.get(tab).join('\n') === ids.join('\n')) return;
   onScreen.set(tab, ids);
   for (const listener of viewers) listener(tab, ids);
@@ -323,6 +332,14 @@ export function onViewsShown(listener: (tab: string, ids: readonly string[]) => 
  */
 export function viewsShown(tab: string): readonly string[] {
   return onScreen.get(tab);
+}
+
+/**
+ * The same, but for what's drawn as they change: those on screen once that is, not those it takes the
+ * place of. {@link onViewsShown} says when it changes for what's drawn already.
+ */
+export function viewsDrawn(tab: string): readonly string[] {
+  return drawing.get(tab);
 }
 
 /**

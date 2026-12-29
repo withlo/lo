@@ -4,13 +4,13 @@
 // on another commit's lines, as on a newer push than an out-of-date overview's, shows on no block.
 // Unresolved threads start open and resolved ones collapsed, as in the diff.
 
-import { place, Screen, Thread } from '@lo/review';
+import { place, Screen } from '@lo/review';
 import type { ThreadView } from '@lo/ui/code';
 
 import type { DrawnBlock } from '../../overview/window/shared.ts';
 import type { ThreadRow } from '../contract.ts';
-import { markOf, type RevisionLabel } from './marks.ts';
-import { namesOf, threadOf, versionOf } from './placing.ts';
+import { refOn, type RevisionLabel } from './marks.ts';
+import { drawnAt, threadOf } from './placing.ts';
 
 /** What a block's lines show: its commit's whole diff, or a layer's, its base side its own. */
 export function blockScreen(block: Pick<DrawnBlock, 'commit' | 'from'>): Screen {
@@ -33,17 +33,12 @@ export function threadsOnBlock(
   const placed: ThreadView[] = [];
   for (const row of rows) {
     if (row.path !== block.path || row.subject !== 'LINE') continue;
-    const thread = threadOf(row);
-    const placement = place(thread, screen);
+    const placement = place(threadOf(row), screen);
     if (placement.kind !== 'lines') continue;
-    const { end } = placement.lines;
-    placed.push({
-      ...namesOf(row),
-      at: { file: block.file, side: end.side === 'RIGHT' ? 'new' : 'old', line: end.number },
-      open: Thread.startsOpen(thread),
-      version: versionOf(JSON.stringify(row)),
-      mark: markOf(row, placement.lines, label),
-    });
+    const { lines } = placement;
+    const side = lines.end.side === 'RIGHT' ? 'new' : 'old';
+    const at = { file: block.file, side, line: lines.end.number } as const;
+    placed.push(drawnAt(row, at, lines, refOn(row, lines, screen, label)));
   }
   return placed;
 }

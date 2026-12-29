@@ -5,7 +5,7 @@
 // Unresolved threads start open and resolved ones collapsed. What each file's threads on screen
 // hold is counted for its header and its row in the tree.
 
-import { place, Screen, Thread, type ThreadComment } from '@lo/review';
+import { type LineRef, type Lines, place, Screen, Thread, type ThreadComment } from '@lo/review';
 import type { ThreadView } from '@lo/ui/code';
 
 import type {
@@ -16,11 +16,16 @@ import type {
 } from '../../diff/window/shared.ts';
 import type { FileThreads } from '../../tree/window/shared.ts';
 import type { Compared, ThreadRow } from '../contract.ts';
-import { markOf, type RevisionLabel } from './marks.ts';
+import { markOf, refOn, type RevisionLabel } from './marks.ts';
 import { drawnBefore } from './outbox.ts';
 
-/** A view's threads placed in its diff, with what each file's hold, by its name and by its key. */
+/**
+ * A view's threads placed in its diff, with what each is on there and what each file's hold, by its
+ * name and by its key.
+ */
 export interface Placed extends DiffThreads {
+  /** What each thread is on, by its ID, its lines as the diff numbers them. */
+  readonly refs: ReadonlyMap<string, LineRef>;
   /** What each file's threads hold, by the tree's key for the file. */
   readonly byKey: ReadonlyMap<string, FileThreads>;
 }
@@ -80,7 +85,7 @@ export function screenOf(drawn: DrawnDiff, compared: Compared | null): Screen {
  * What a code view tells thread `row` by: its ID, and the one it was drawn under until GitHub gave
  * it its own, so it stays the thread it was as GitHub's takes the place of the one sent.
  */
-export function namesOf(row: ThreadRow): Pick<ThreadView, 'id' | 'was'> {
+function namesOf(row: ThreadRow): Pick<ThreadView, 'id' | 'was'> {
   const was = drawnBefore(row);
   return was === undefined || was === row.id ? { id: row.id } : { id: row.id, was };
 }
@@ -93,6 +98,27 @@ export function versionOf(text: string): number {
     hash = Math.imul(hash, 0x01000193);
   }
   return hash >>> 0;
+}
+
+/**
+ * Thread `row` as a code view draws it at `at`: on `lines` as placed, or on its file where they're
+ * `null`, which its mark and its card say as `ref`, open while it's unresolved.
+ */
+export function drawnAt(
+  row: ThreadRow,
+  at: ThreadView['at'],
+  lines: Lines | null,
+  ref: LineRef,
+): ThreadView {
+  const mark = markOf(row, lines, ref);
+  return {
+    ...namesOf(row),
+    at,
+    open: Thread.startsOpen(threadOf(row)),
+    // Its card says its lines too, which another diff may number otherwise.
+    version: versionOf(JSON.stringify([row, mark.words])),
+    mark,
+  };
 }
 
 /** No revision named: a thread's lines are named without one. */
@@ -118,6 +144,7 @@ export function placeThreads(
     if (file.old !== null && !left.has(file.old)) left.set(file.old, file);
   }
   const threads: ThreadView[] = [];
+  const refs = new Map<string, LineRef>();
   const counts = new Map<string, ThreadCounts>();
   const byKey = new Map<string, FileThreads>();
   const count = (file: ThreadedFile, thread: Thread) => {
@@ -136,16 +163,16 @@ export function placeThreads(
       (file, index, all): file is ThreadedFile => file !== undefined && all.indexOf(file) === index,
     );
     for (const file of files) {
-      const placement = place(thread, file.since ? sinceScreen : screen);
-      if (placement.kind === 'file') {
-        threads.push({
-          ...namesOf(row),
-          at: { file: file.id },
-          open: Thread.startsOpen(thread),
-          version: versionOf(JSON.stringify(row)),
-          mark: markOf(row, null, label),
-        });
+      const shows = file.since ? sinceScreen : screen;
+      const placement = place(thread, shows);
+      const draw = (at: ThreadView['at'], lines: Lines | null) => {
+        const ref = refOn(row, lines, shows, label);
+        refs.set(row.id, ref);
+        threads.push(drawnAt(row, at, lines, ref));
         count(file, thread);
+      };
+      if (placement.kind === 'file') {
+        draw({ file: file.id }, null);
         break;
       }
       if (placement.kind !== 'lines') break;
@@ -157,16 +184,10 @@ export function placeThreads(
           ? file.path === thread.path
           : file.old === thread.path || file.path === thread.path;
       if (!shown) continue;
-      threads.push({
-        ...namesOf(row),
-        at: { file: file.id, side: end.side === 'RIGHT' ? 'new' : 'old', line: end.number },
-        open: Thread.startsOpen(thread),
-        version: versionOf(JSON.stringify(row)),
-        mark: markOf(row, placement.lines, label),
-      });
-      count(file, thread);
+      const side = end.side === 'RIGHT' ? 'new' : 'old';
+      draw({ file: file.id, side, line: end.number }, placement.lines);
       break;
     }
   }
-  return { threads, counts, byKey };
+  return { threads, refs, counts, byKey };
 }

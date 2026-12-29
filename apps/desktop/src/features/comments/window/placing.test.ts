@@ -1,4 +1,4 @@
-import { Screen } from '@lo/review';
+import { lineRefText, Screen } from '@lo/review';
 import { expect, test } from 'vitest';
 
 import type { DrawnDiff, ThreadedFile } from '../../diff/window/shared.ts';
@@ -252,6 +252,74 @@ test('an outdated thread’s mark names the revision it was written on', () => {
     from: { side: 'new', line: 7 },
     words: { lines: 'lines 7–9 · r1', line: 'line 9 · r1' },
   });
+});
+
+/** What `rows` are on in a diff at `at`, as its marks say it, and what names them elsewhere. */
+function saidIn(rows: ThreadRow[], at: string, from?: string): Record<string, string> {
+  const comparison = from === undefined ? null : `${from}..${at}`;
+  const { threads, refs } = placeThreads(
+    rows,
+    drawn([file()], { at, comparison }),
+    comparison === null || from === undefined ? null : { key: comparison, from, replayed: false },
+    (head) => (head === HEAD ? 'r4' : head === OLDER ? 'r3' : undefined),
+  );
+  const said = threads.map(({ id, mark }) => [id, mark?.words.lines ?? '']);
+  // What names a thread away from its lines says the same.
+  expect([...refs].map(([id, ref]) => [id, lineRefText(ref, true)])).toEqual(said);
+  return Object.fromEntries(said);
+}
+
+test('a thread’s lines are said as the diff on screen numbers them, not where a newer push has them', () => {
+  // Written on r3, and moved down by r4, which waits to be loaded.
+  const moved = { writtenOn: OLDER, currentOn: HEAD };
+  const rows = [
+    row({ ...moved, id: 'one', line: 4, originalLine: 2 }),
+    row({ ...moved, id: 'many', line: 9, startLine: 7, originalLine: 5, originalStartLine: 3 }),
+    row({ ...moved, id: 'removed', side: 'LEFT', line: 31, originalLine: 30 }),
+    row({
+      ...moved,
+      id: 'both',
+      startSide: 'LEFT',
+      line: 14,
+      startLine: 13,
+      originalLine: 12,
+      originalStartLine: 11,
+    }),
+  ];
+  expect(saidIn(rows, OLDER)).toEqual({
+    one: 'line 2',
+    many: 'lines 3–5',
+    removed: 'line 30, removed',
+    both: 'line 11, removed, to line 12',
+  });
+  expect(saidIn(rows, HEAD)).toEqual({
+    one: 'line 4',
+    many: 'lines 7–9',
+    removed: 'line 31, removed',
+    both: 'line 13, removed, to line 14',
+  });
+});
+
+test('between two revisions, a thread on the older one’s lines says that revision’s, and one on the newer’s its own', () => {
+  const older = 'a'.repeat(40);
+  const rows = [
+    // Written on r3, and on none of r2's or r4's lines that GitHub says.
+    row({ id: 'was', writtenOn: OLDER, currentOn: older, line: 40, originalLine: 2 }),
+    row({ id: 'now', writtenOn: OLDER, line: 4, originalLine: 2 }),
+    // Its first line is on the base, which no column shows.
+    row({ id: 'both', startSide: 'LEFT', startLine: 3, originalStartLine: 3 }),
+  ];
+  expect(saidIn(rows, HEAD, OLDER)).toEqual({ was: 'line 2 · r3', now: 'line 4', both: 'line 5' });
+});
+
+test('a thread is drawn again once another diff numbers its lines otherwise', () => {
+  const thread = row({ writtenOn: OLDER, startLine: 2, line: 5, originalLine: 5 });
+  const at = (head: string) => placeThreads([thread], drawn([file()], { at: head }), null).threads;
+  const [[was], [now]] = [at(OLDER), at(HEAD)];
+  // Under one line, though on others.
+  expect([was?.at, was?.mark?.words.lines]).toEqual([now?.at, 'line 5']);
+  expect(now?.mark?.words.lines).toBe('lines 2–5');
+  expect(now?.version).not.toBe(was?.version);
 });
 
 test('a thread’s version changes with what it shows', () => {
