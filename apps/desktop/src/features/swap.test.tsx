@@ -1015,6 +1015,26 @@ test('another comparison takes nothing on, so what’s in hand holds it back, un
   expect(view.left().files.get(fileAt(1))).toMatchObject({ closed: false });
 });
 
+test('a large file the reader loaded is loaded in the push too, and stays open once they’re elsewhere', async () => {
+  const large = { ...versions('src/a.ts'), start: 'large', large: 'Large' } as const;
+  const files = [large, versions('src/b.ts')];
+  const { host } = await opened(files);
+  const isOpen = (lines: readonly string[]) => {
+    const { shownAs, view } = drawnFor(TAB.id)!;
+    expect(shownAs!(fileAt(0))?.lines.new).toEqual(lines);
+    expect(view.left().files.get(fileAt(0))).toMatchObject({ closed: false });
+  };
+  act(() =>
+    drawnFor(TAB.id)!.view.fold({ kind: 'header', file: fileAt(0), side: 'new' }, 'toggle'),
+  );
+  await comesTrue(() => isOpen(AT_R4));
+  goTo(20);
+  act(() => mainAt(R5, files));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5, line: 23 });
+  isOpen(AT_R5);
+});
+
 test('files closed stay so in a push that has the reader’s own file no more', async () => {
   const files = ['src/a.ts', 'src/b.ts', 'src/c.ts'].map((path) => versions(path));
   const { host } = await opened(files);

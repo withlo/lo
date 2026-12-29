@@ -113,6 +113,10 @@ describe('the files as the view gets them', () => {
     const large = diffFileOf(entry('d0', 'big.txt', 'large'), undefined);
     expect(large.skip).toBe('large');
     expect(large).not.toHaveProperty('lines');
+    // One the reader loaded in the diff before is on its way, as any that shows its lines is.
+    const again = diffFileOf(entry('d0', 'big.txt', 'large'), undefined, undefined, true);
+    expect(again).toMatchObject({ coming: true });
+    expect(again).not.toHaveProperty('skip');
     // One that shows its lines is on its way until they're in, closed where it starts closed.
     const coming = diffFileOf(entry('d0', 'a.ts'), undefined);
     expect(coming).toMatchObject({ coming: true });

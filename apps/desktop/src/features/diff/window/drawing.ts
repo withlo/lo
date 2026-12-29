@@ -387,11 +387,14 @@ export function draw(options: DrawOptions): Drawing {
     return header;
   };
   /**
-   * Files the reader marked viewed, or cleared, here: how they show is theirs to say now, so a
-   * mark that changes again, as when GitHub didn't take it, doesn't open or close them.
+   * Files the reader marked viewed, or cleared, here, and large ones they loaded: how they show is
+   * theirs to say now, so a mark that changes again, as when GitHub didn't take it, or a new list of
+   * the files doesn't open or close them.
    */
-  const own = new Set<string>();
-  const files = entries.map((entry) => diffFileOf(entry, loader.shown(entry.id), markOf(entry)));
+  const own = new Set(entries.flatMap(({ id }) => (loader.loaded(id) ? [id] : [])));
+  const files = entries.map((entry) =>
+    diffFileOf(entry, loader.shown(entry.id), markOf(entry), loader.awaits(entry.id)),
+  );
   const order = files.map(({ id }) => id);
   const drawn = new Map<string, Drawn>(
     files.map(({ id, skip, collapsed }) => [
@@ -685,7 +688,10 @@ export function draw(options: DrawOptions): Drawing {
           continue;
         }
       }
-      if (out) drawn.set(id, 'shown');
+      if (out) {
+        drawn.set(id, 'shown');
+        own.add(id);
+      }
       taken.push(id);
       lines += size;
     }

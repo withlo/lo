@@ -984,6 +984,25 @@ describe('a tab’s diff in the window', () => {
     expect(loader.failure('d1')).toEqual({ reason: undefined, details: 'gone' });
   });
 
+  it('loads the large files the reader loaded in the next push too, and no others', async () => {
+    const files = [versions('a.ts'), versions('big.txt', 'large'), versions('huge.txt', 'large')];
+    const { done, list, asked } = work();
+    list(files);
+    const loader = new Loader(done);
+    loader.setWhitespace(true);
+    loader.take(state(files));
+    await settle(loader);
+    loader.load('d1');
+    await settle(loader);
+    asked.texts.length = 0;
+    loader.take(state(files, 'local', NEXT));
+    expect(loader.awaits('d1')).toBe(true);
+    expect(loader.awaits('d2')).toBe(false);
+    await settle(loader);
+    expect(asked.texts.flat().toSorted()).toEqual([0, 1]);
+    expect(loader.shown('d1')).toBeDefined();
+  });
+
   it('loads a large file asked for, though a new list of the same files comes first', async () => {
     const files = [versions('a.ts'), versions('big.txt', 'large')];
     const { done, list } = work();

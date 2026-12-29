@@ -4131,8 +4131,8 @@ class View implements DiffView {
 
   left(): Left {
     const files: [string, { closed: boolean; opened: Opened }][] = [];
-    for (const [file, { skipped }] of this.#files.entries()) {
-      if (skipped || !(this.#loaded.has(file) || this.#coming.has(file))) continue;
+    for (const file of this.#files.keys()) {
+      if (!(this.#loaded.has(file) || this.#coming.has(file))) continue;
       const opened = { lines: this.#open[file]!, whole: this.#whole.has(file) };
       files.push([this.#ids[file]!, { closed: this.#closed.has(file), opened }]);
     }

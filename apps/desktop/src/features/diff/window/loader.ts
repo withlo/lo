@@ -273,6 +273,8 @@ export class Loader {
   /** Whether the view has said whether to show whitespace, which loading waits for. */
   #whitespaceKnown = false;
   #sink: Sink | undefined;
+  /** The files kept out that the reader loaded, by id: they load in every diff after it too. */
+  readonly #asked = new Set<string>();
   /** Which files the reader comes to, as the view is next drawn: see {@link comesTo}. */
   #comesTo: ComesTo = () => [];
   readonly #listeners = new Set<() => void>();
@@ -450,6 +452,11 @@ export class Loader {
     });
   }
 
+  /** Whether the reader loaded file `id`, which was kept out as a large one is. */
+  loaded(id: string): boolean {
+    return this.#asked.has(id);
+  }
+
   /** Loads a file kept out, as `za` asks: its texts, then its diff, given to the view. */
   load(id: string): void {
     const run = this.#run;
@@ -459,6 +466,7 @@ export class Loader {
       return;
     }
     this.#failed.delete(id);
+    this.#asked.add(id);
     // A new list of the same files, which stops this run, loads it still.
     run.shown.add(id);
     void this.#batch(run, [entry], LOADED_BUDGET, true)
@@ -548,6 +556,9 @@ export class Loader {
         const was = this.#shown.get(id);
         if (was && !sameSides(was.versions, versions)) this.#shown.delete(id);
       }
+    }
+    for (const { id, versions } of entries) {
+      if (versions.start === 'large' && this.loaded(id)) shown.add(id);
     }
     const run = runOf(listed, entries, listing, shown);
     this.#run = run;
@@ -665,7 +676,8 @@ export class Loader {
   async #some(run: Run, batch: readonly Entry[], highlight: boolean): Promise<void> {
     if (batch.length === 0) return;
     try {
-      await this.#batch(run, batch, BUDGET, highlight);
+      const asked = batch.some(({ id }) => this.loaded(id));
+      await this.#batch(run, batch, asked ? LOADED_BUDGET : BUDGET, highlight);
     } catch (error) {
       await this.#oneByOne(run, batch, error);
     }
@@ -694,7 +706,7 @@ export class Loader {
         continue;
       }
       try {
-        await this.#batch(run, [entry], BUDGET, true);
+        await this.#batch(run, [entry], this.loaded(entry.id) ? LOADED_BUDGET : BUDGET, true);
       } catch (alone) {
         if (!run.stopped) this.#fail(run, entry, failureOf(alone));
       }
