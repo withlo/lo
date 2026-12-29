@@ -43,6 +43,7 @@ import {
   threw,
   type ThreadKeyTarget,
   whyNotOn,
+  wantedOnPull,
 } from './acts.ts';
 import { acting, underWay } from './asked.ts';
 import { sentId } from './outbox.ts';
@@ -214,6 +215,10 @@ vi.mock('../../tab/window/shared.ts', async (original) => ({
       : { kind: 'pull', id: said.screen, owner: 'rozed-dev', repo: said.repo, number: 94 },
   namedIn: () => ({ owner: 'rozed-dev', repo: 'e2e', number: 94 }),
   showTabOf: () => Promise.resolve(),
+  showInstead(id: string) {
+    said.shown.push(`${id} timeline`);
+    return true;
+  },
   tabHolding: (id: string) => (id === 'v0' ? { kind: 'pull' } : undefined),
   onActiveTab(listener: () => void) {
     said.fronts.add(listener);
@@ -1139,14 +1144,19 @@ describe('what main’s acts said of a change before its answer, coming after it
     await going;
     expect(underWay(acting.get(VIEW).get('IC_1'))).toBe(false);
     drawn();
-    // The timeline isn't on screen, with the comment's note, and there's no thread to show.
+    // The timeline isn't on screen, with the comment's note.
     expect(said.toasts).toMatchObject([
       {
         title: 'Couldn’t delete the comment',
         body: 'GitHub refused it.',
-        more: { action: undefined },
+        more: { action: { label: 'Show comment' } },
       },
     ]);
+    said.inputs = 3;
+    said.toasts[0]!.more?.action?.onClick();
+    await Promise.resolve();
+    expect(said.shown).toEqual([`${VIEW} timeline`]);
+    expect(wantedOnPull.get(VIEW)).toEqual({ comment: 'IC_1', inputs: 3 });
     said.toasts = [];
     going = deleteOnPull();
     main.answer(REFUSED);

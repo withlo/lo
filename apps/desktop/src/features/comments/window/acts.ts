@@ -43,6 +43,7 @@ import {
   activeTab,
   namedIn,
   onActiveTab,
+  showInstead,
   showTabOf,
   tabHolding,
   tabState,
@@ -57,6 +58,7 @@ import {
   type DraftPlaceRow,
   refusedAtOnce,
   type ReviewView,
+  SHOW_COMMENT,
   type ThreadRow,
   type UnsaidAct,
 } from '../contract.ts';
@@ -583,6 +585,31 @@ function showing(view: string, thread: string): ToastAction {
   return { label: SHOW_THREAD, onClick: () => showActed(view, thread) };
 }
 
+/**
+ * The comment on each view's pull request itself that a toast's button asked for, with what the reader
+ * had done by then: its card, once it's drawn, takes the keyboard if they've done nothing since.
+ */
+export const wantedOnPull = tabState<
+  { readonly comment: string; readonly inputs: number } | undefined
+>(() => undefined);
+
+/** {@link showing}, for comment `comment` on the pull request itself, in its timeline. */
+function showingOnPull(view: string, comment: string): ToastAction {
+  return {
+    label: SHOW_COMMENT,
+    onClick() {
+      const inputs = inputsSoFar();
+      showTabOf(view).then(
+        () => {
+          showInstead(view);
+          wantedOnPull.set(view, { comment, inputs });
+        },
+        (error: unknown) => console.error("Lo couldn't show the tab:", error),
+      );
+    },
+  };
+}
+
 /** What one toast says of changes alike, while it shows. */
 interface Away {
   /** What they're alike in: {@link alikeIn}. */
@@ -698,8 +725,8 @@ function sayBack(view: string, act: Act, anew = false): void {
     else {
       const of = { id: view, named: namedIn(view) };
       if (!anew && saidAway(alikeIn(of, act), act)) return;
-      const action = act.thread === null ? undefined : (first: string) => showing(view, first);
-      toastAway({ of, rows: [act], action, over: isOver });
+      const show = act.thread === null ? showingOnPull : showing;
+      toastAway({ of, rows: [act], action: (first) => show(view, first), over: isOver });
     }
   };
   if (act.change === 'delete') setTimeout(say, DRAWN_AGAIN);

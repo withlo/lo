@@ -27,6 +27,7 @@ import feature from './index.ts';
 import {
   focusedRows,
   places,
+  ringedRows,
   shownThreads,
   takeReviewThreads,
   takeRevisions,
@@ -52,6 +53,8 @@ const inThread = vi.hoisted(() => ({
 const going = vi.hoisted(() => ({
   sent: undefined as readonly Comments.OnPull[] | undefined,
 }));
+/** Shows the reader's comment, as its note does where a toast asked for it. */
+const noted = vi.hoisted(() => ({ show: () => {} }));
 vi.mock('../../comments/window/shared.ts', async (original) => {
   const real = await original<typeof Comments>();
   return {
@@ -61,6 +64,10 @@ vi.mock('../../comments/window/shared.ts', async (original) => {
     readyPosts: () => Promise.resolve(),
     goToThread: toThread,
     ...inThread,
+    PullCommentNote({ show: asked }: Comments.PullNoteProps) {
+      noted.show = asked;
+      return null;
+    },
     useSentOnPull(view: string) {
       const sent = real.useSentOnPull(view);
       return going.sent ?? sent;
@@ -492,6 +499,38 @@ test('going back to the row the keyboard is on leaves the timeline where it was,
   expect(await back('IC_2')).toEqual(['IC_2', 400]);
   act(() => focusedRows.set(VIEW, 'IC_3'));
   expect(await back('IC_2')).toEqual(['IC_2', 100]);
+});
+
+test('a comment a toast shows has the keyboard, on screen, and stays there as the post the reader was in is drawn', async () => {
+  layOut();
+  const rows = read('IC_1', 'IC_2');
+  const mine = readMine('Mine.').timeline!.items;
+  // In the third paragraph of a post, which is drawn after its row.
+  const inside = [{ picture: false, nth: 2, of: 3, share: 0, down: 0 }];
+  places.set(VIEW, { key: 'IC_1', offset: -20, inside });
+  const host = await drawTimeline();
+  act(() =>
+    takeTimeline({
+      ...rows,
+      timeline: { ...rows.timeline!, items: [...rows.timeline!.items, ...mine] },
+    }),
+  );
+  await settle();
+  const pane = host.querySelector<HTMLElement>('[data-lo-scope="timeline"]')!;
+  pane.style.overflowY = 'auto';
+  Object.defineProperty(pane, 'clientHeight', { value: 100 });
+  Object.defineProperty(pane, 'scrollHeight', { value: 500 });
+  pane.scrollTop = 0;
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  act(() => noted.show());
+  await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  expect([focusedRows.get(VIEW), ringedRows.get(VIEW)]).toEqual(['IC_9', true]);
+  expect(document.activeElement).toBe(host.querySelector('[role="listbox"]'));
+  const { scrollTop } = pane;
+  expect(scrollTop).toBeGreaterThan(0);
+  host.querySelector('[data-key="IC_1"] [data-lo-post]')!.innerHTML = '<p>1</p><p>2</p><p>3</p>';
+  await settle();
+  expect(pane.scrollTop).toBe(scrollTop);
 });
 
 test('what splits its pushes, coming once it’s drawn, moves nothing the reader looks at', async () => {
