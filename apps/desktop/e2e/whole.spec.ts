@@ -2,8 +2,8 @@
 // rozed-dev/e2e#80, and shows a file whole in the middle of the tab, in place of the diff: from the
 // diff with `gf`, at the cursor's line and in the version on its side; a file the pull request
 // leaves alone, from the tree; and any file from the file finder's `⌥⏎`. `⌃o` goes back to where it
-// was opened from, and `` ` `` steps between the diff and it. Nothing it draws breaks the window's
-// content security policy.
+// was opened from, and `` ` `` steps between the diff and it. A push changes it in place, unless that
+// waits for what the reader selected. Nothing it draws breaks the window's content security policy.
 
 import { writeFileSync } from 'node:fs';
 
@@ -19,6 +19,7 @@ import {
   drawnWindow,
   expect,
   KEYCHAIN,
+  sizeWindow,
   startLo,
   test as base,
 } from './app.ts';
@@ -239,6 +240,48 @@ test('gf opens the file at the cursor whole, at its line and in its side’s ver
   await expect(whole(page)).toContainText('Before changes');
   await expect(code(page)).toContainText("input.split('\\n')");
   expect(refused).toEqual([]);
+});
+
+test('a push that changes what’s selected in the file waits, its bar, however narrow, saying for what and leading back to it, and then changes the file in place', async ({
+  app,
+  page,
+}) => {
+  const id = await drawn(page);
+  const compare = (to: string) =>
+    page.evaluate((input) => window.lo.invoke('revisions.compare', input), { id, from: null, to });
+  // The first push whole, so the second comes as a newer push does.
+  expect(await compare(APP_PULL.firstHead)).toMatchObject({ ok: true });
+  await expect(page.getByRole('note', { name: 'Comparison' })).toHaveText(/^base → r1/);
+  await expect(page.locator('[data-lo-diff][data-lo-held]')).toHaveCount(0);
+  // On the line of src/parser.ts the first push changed first, which the second changes again.
+  await page.locator('.lo-diffview .cm-editor').nth(1).locator('.cm-content').focus();
+  await press(page, 'g', 'g', ']', 'f', ']', 'f', ']', 'f', ']', 'f', ']', 'f', ']', 'c');
+  await expect.poll(() => diffCursor(page)).toMatchObject({ path: 'src/parser.ts', line: 7 });
+  await press(page, 'g', 'f');
+  await expect(code(page).locator('.cm-content')).toBeFocused();
+  await expect(whole(page)).toContainText(APP_PULL.firstHead.slice(0, 7));
+  await press(page, 'Shift+ArrowDown', 'Shift+ArrowDown');
+  const picked = () => page.evaluate(() => getSelection()?.toString() ?? '');
+  const before = await picked();
+  expect(before).not.toBe('');
+  // The narrowest it goes, the tree open beside the file.
+  await sizeWindow(app, 720, 700);
+
+  expect(await compare(APP_PULL.head)).toMatchObject({ ok: true });
+  const says = whole(page).getByRole('status');
+  await expect(says).toHaveText('r2 waits for your selection');
+  expect(await says.evaluate((each) => each.scrollWidth - each.clientWidth)).toBe(0);
+  await expect(whole(page).getByText('parser.ts', { exact: true })).toBeVisible();
+  await tree(page).focus();
+  await says.getByRole('button', { name: 'your selection' }).click();
+  await expect(code(page).locator('.cm-content')).toBeFocused();
+  expect(await picked()).toBe(before);
+
+  // Nothing selected, the push comes, the file never gone meanwhile.
+  await press(page, 'Escape');
+  await expect(whole(page)).toContainText(APP_PULL.head.slice(0, 7));
+  await expect(says).toHaveCount(0);
+  await expect(code(page).locator('.cm-content')).toBeFocused();
 });
 
 test('after a restart, offline, its tab is back on it, and on the diff beside it, each at the line it was on', async ({

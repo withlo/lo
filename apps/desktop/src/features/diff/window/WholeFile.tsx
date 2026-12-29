@@ -8,17 +8,16 @@
 // reader is: the bar says it's at work, or what that waits for (`waits.ts`).
 
 import {
-  Button,
   bytes,
   EmptyState,
+  HintButton,
+  HintRow,
   Icon,
-  Key,
   Loading,
   Problem,
   Spinner,
   Tag,
   Tooltip,
-  useControl,
   useSlow,
   type ProblemAction,
 } from '@lo/ui';
@@ -154,12 +153,6 @@ function focusIsFree(own: HTMLElement | null): boolean {
 function keyOf(id: string): string[] | undefined {
   const [first] = registry().keysOf(id);
   return first && keyLabels(first, registry().system);
-}
-
-/** A key cap for `id`'s first key, if it has one. */
-function KeyFor({ id, className }: { id: string; className?: string }) {
-  const keys = keyOf(id);
-  return keys ? <Key keys={keys} decorative className={className} /> : null;
 }
 
 /**
@@ -533,6 +526,13 @@ function tagOf(change: FileVersions | undefined, version: Version): string {
 }
 
 /**
+ * What the bar gives up after its key chips, where it's too narrow: its tag, then its folders, cut
+ * short and then whole, then its last two buttons, last first, then the commit, and only then is the
+ * file's name cut, or what a push waits for.
+ */
+const GIVES = ['tags', 'folders', 'drop1', 'drop2', 'drop3', 'drop4', 'cut'];
+
+/**
  * The bar over the file: the way back, the file's path, its commit, what it is to the pull request,
  * and at its `end`, that it's being read at a newer push, or what that waits for.
  */
@@ -552,43 +552,48 @@ function Bar({
   const header = headerOf(open);
   const text = shownPath(path.text);
   const slash = text.lastIndexOf('/');
-  // Back's control: dimmed while there's nowhere to go.
-  const back = useControl('keys.back');
   return (
-    <div className="flex h-file-header-h flex-none items-center gap-8 border-b border-border-subtle bg-diff-file-header-bg px-8 whitespace-nowrap text-fg-muted text-small">
-      <Button
-        size="sm"
-        disabled={back?.off !== undefined}
-        hint={back?.off ?? null}
-        onClick={() => registry().run('keys.back', NO_TARGET)}
-      >
+    <HintRow
+      className="h-file-header-h flex-none items-center gap-8 border-b border-border-subtle bg-diff-file-header-bg px-8 text-fg-muted text-small"
+      more={GIVES}
+    >
+      <HintButton command="keys.back" variant="secondary">
         <Icon name="chevron-left" size={12} />
         Back
-        <KeyFor id="keys.back" />
-      </Button>
+      </HintButton>
       <Tooltip label={text} cut>
-        <span className="lo-path lo-selectable">
-          {text.slice(0, slash + 1)}
-          <b>{text.slice(slash + 1)}</b>
+        <span data-fit className="lo-path lo-selectable flex min-w-cut">
+          {slash >= 0 && (
+            <span data-cuts="folders" data-gives="drop1" data-heard className="min-w-cut truncate">
+              {text.slice(0, slash + 1)}
+            </span>
+          )}
+          <b data-cuts className="min-w-cut truncate">
+            {text.slice(slash + 1)}
+          </b>
         </span>
       </Tooltip>
       {commit && (
-        <span className="lo-num flex-none">
+        <span data-gives="drop4" data-heard className="lo-num flex-none">
           at <span className="text-fg code-small">{short(commit)}</span>
         </span>
       )}
-      <Tag>{tagOf(change, open.version)}</Tag>
+      <span data-gives="tags" data-heard className="flex flex-none">
+        <Tag>{tagOf(change, open.version)}</Tag>
+      </span>
       <span className="min-w-8 flex-1" />
       {end}
-      <Button variant="ghost" size="sm" onClick={() => registry().run('diff.copyPath', header)}>
-        Copy path
-        <KeyFor id="diff.copyPath" />
-      </Button>
-      <Button variant="ghost" size="sm" onClick={() => registry().run('diff.openOnGithub', header)}>
-        Open on GitHub
-        <KeyFor id="diff.openOnGithub" />
-      </Button>
-    </div>
+      <span data-gives="drop3" className="flex flex-none">
+        <HintButton command="diff.copyPath" target={header}>
+          Copy path
+        </HintButton>
+      </span>
+      <span data-gives="drop2" className="flex flex-none">
+        <HintButton command="diff.openOnGithub" target={header}>
+          Open on GitHub
+        </HintButton>
+      </span>
+    </HintRow>
   );
 }
 
