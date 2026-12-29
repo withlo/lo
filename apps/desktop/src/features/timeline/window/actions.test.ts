@@ -1,10 +1,27 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
+import { installBridge } from '../../../window/test/bridge.ts';
+import type * as Diff from '../../diff/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
-import { isExpanded, keptRow, linkOf, revealHidden, stillHidden, toggleRow } from './actions.ts';
+import {
+  enterRow,
+  isExpanded,
+  keptRow,
+  linkOf,
+  revealHidden,
+  stillHidden,
+  toggleRow,
+  whyNotEnter,
+} from './actions.ts';
 import type { ForcePush, Row } from './rows.ts';
 import { expandedRows, focusedRows } from './store.ts';
+
+const shown = vi.hoisted(() => [] as string[]);
+vi.mock('../../diff/window/shared.ts', async (original) => ({
+  ...(await original<typeof Diff>()),
+  showDiff: (tab: string) => shown.push(tab),
+}));
 
 const TAB: PullTab = { kind: 'pull', id: 't1', owner: 'rozed-dev', repo: 'e2e', number: 23 };
 
@@ -72,6 +89,30 @@ const TWICE: Extract<Row, { kind: 'forcePush' }> = {
   commits: [],
   ...forced('b'),
 };
+
+describe('⏎ on a force-push', () => {
+  const timeline = { tab: TAB, rows: [TWICE], list: () => null };
+
+  it('compares the revisions before and after it in the diff, as its "Compare" does', () => {
+    const bridge = installBridge({ 'revisions.compare': () => undefined });
+    const compare = {
+      from: { number: 2, head: 'a'.repeat(40) },
+      to: { number: 3, head: 'b'.repeat(40) },
+    };
+    const row: Row = { ...TWICE, compare };
+    expect(whyNotEnter(row, timeline)).toBeUndefined();
+    enterRow(row, timeline);
+    expect(shown).toEqual([TAB.id]);
+    const { from, to } = compare;
+    expect(bridge.calls).toEqual([
+      ['revisions.compare', { id: TAB.id, from: from.head, to: to.head }],
+    ]);
+  });
+
+  it('says there’s nothing to show where the revisions can’t be compared', () => {
+    expect(whyNotEnter(TWICE, timeline)).toBe('No comments from this event');
+  });
+});
 
 describe('toggleRow', () => {
   it('keeps what the reader expanded as an older one joins it, and collapses it by either', () => {

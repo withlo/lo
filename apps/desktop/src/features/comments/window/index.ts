@@ -145,6 +145,7 @@ import {
   inPanel,
   lastStop,
   stoppedOn,
+  movePage,
   moveRow,
   onThread,
   pullOnScreen,
@@ -186,6 +187,7 @@ import {
   sameCounts,
   shownAt,
   takeReview,
+  threadOn,
   whenReviewComes,
   whenThreadsCome,
 } from './threads.ts';
@@ -462,6 +464,10 @@ export default {
     },
     nextThread: { run: () => moveRow(1), enabled: rowsListed },
     previousThread: { run: () => moveRow(-1), enabled: rowsListed },
+    top: { run: () => movePage('top'), enabled: rowsListed },
+    bottom: { run: () => movePage('bottom'), enabled: rowsListed },
+    pageDown: { run: () => movePage('pageDown'), enabled: rowsListed },
+    pageUp: { run: () => movePage('pageUp'), enabled: rowsListed },
     // In the menu of a thread's row, not of its card, which is in the code already.
     showThread: { run: showTarget, enabled: onThread, listed: ({ row }) => row === true },
     filterThreads: { run: stepFilter, enabled: inPanel },
@@ -611,6 +617,7 @@ export default {
       pathOf: (view, thread) =>
         held.get(view).threads?.threads.find((row) => row.id === thread)?.path,
       has: (view, thread) => shownAt(view, thread) !== undefined,
+      on: threadOn,
       sought: fileSought,
       written: filesWritten,
       keeps: keepsDiff,

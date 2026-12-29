@@ -333,6 +333,8 @@ export interface BesideHost {
   readonly nonce: string;
   /** The view's overview notes, which open in the popover too, where it has them. */
   readonly notes?: NotesHost | undefined;
+  /** What a key on line `at`, or on a header, acts on, where the popover's keys take those too. */
+  spot?(at: At): LineTarget | HeaderTarget;
   /**
    * The view's popover, made as it's first needed, for `pop` to place and fill: one of its own, or
    * its handle on one it shares with the views in its scroll.
@@ -874,6 +876,7 @@ export class Beside {
         const note = inside?.closest<HTMLElement>('[data-note-key]')?.dataset.noteKey;
         return host.notes?.target(at, note);
       },
+      on: (at) => host.spot?.(at),
       holds: (at) => this.#box?.at.key === at.key && !this.#box.sent,
       release: (at) => {
         if (this.#box?.at.key === at.key) this.#releaseBox();
@@ -1151,8 +1154,11 @@ export class Beside {
     // One holding a comment box being written stays: only the box closing closes it.
     const holds = open !== undefined && this.#box?.at.key === open.key && !this.#box.sent;
     if (open && this.#pop?.pinned && !this.#onPopLines(open, pane, line)) {
-      if (!holds || (this.#box?.box.taken === true && this.#host.cursorCovered()))
+      if (!holds || (this.#box?.box.taken === true && this.#host.cursorCovered())) {
+        // The reader goes with the cursor, as by `e` in the popover, not back to the line it left.
+        if (this.#pop.hasFocus()) this.#host.viewOf(pane).focus();
         this.#pop.close();
+      }
     }
     const key = at.line === 0 ? 'new:0' : `${at.side}:${at.line}`;
     const ending = this.#host.threadsIn(at.file)?.get(key);

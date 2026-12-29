@@ -339,7 +339,8 @@ describe('following the diff', () => {
     onTestFinished(stop);
     expect(showable(TAB.id, 'src/format.ts')).toBe(true);
     act(() => show(TAB.id, 'src/format.ts'));
-    expect(diff).toHaveBeenCalledWith(TAB.id, 'src/format.ts', { text: 'src/format.ts' });
+    const path = { text: 'src/format.ts' };
+    expect(diff).toHaveBeenCalledWith(TAB.id, 'src/format.ts', path, false);
     expect(focus.get(TAB.id)).toBe('src/format.ts');
   });
 
@@ -401,6 +402,25 @@ describe('the tree’s keys', () => {
     tree.scrollTop = ROW_HEIGHT * 5;
     press('tree.down');
     expect(focus.get(TAB.id)).not.toBe('assets');
+  });
+
+  it('go to the code of the file the keyboard is on, as `→` there does, and say why they can’t', () => {
+    const { container } = render();
+    screen.tab = TAB;
+    const whole = vi.fn<(tab: string, file: string, path: unknown, enters: boolean) => void>();
+    const stop = onShowFile('whole', whole);
+    onTestFinished(() => {
+      screen.tab = undefined;
+      stop();
+    });
+    const tree = container.querySelector<HTMLElement>('[role="tree"]')!;
+    const right = (file: string) => {
+      act(() => focus.set(TAB.id, file));
+      return registry().run('tree.enter', scopeTarget(findScope(tree)), undefined, true);
+    };
+    act(() => expect(right('README.md')).toBe(true));
+    expect(whole.mock.calls).toEqual([[TAB.id, 'README.md', { text: 'README.md' }, true]]);
+    expect(right('src/format.ts')).toBe('The diff isn’t open');
   });
 
   it('move down and up past the ends’ edges, open and close folders, and go to a row’s folder', () => {

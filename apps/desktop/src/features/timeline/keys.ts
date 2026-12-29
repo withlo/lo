@@ -46,6 +46,37 @@ export default defineCommands(
       repeat: true,
       control: 'a click on the event',
     },
+    top: {
+      label: 'Go to top',
+      group: 'Go',
+      keys: ['g g', 'home'],
+      when: timeline,
+      control: 'a click on the event',
+    },
+    bottom: {
+      label: 'Go to bottom',
+      group: 'Go',
+      keys: ['G', 'end'],
+      when: timeline,
+      control: 'a click on the event',
+    },
+    /** A page on, the keyboard going to a row in it. */
+    pageDown: {
+      label: 'Page down',
+      group: 'Go',
+      keys: ['pagedown'],
+      when: timeline,
+      repeat: true,
+      control: 'a click on the event',
+    },
+    pageUp: {
+      label: 'Page up',
+      group: 'Go',
+      keys: ['pageup'],
+      when: timeline,
+      repeat: true,
+      control: 'a click on the event',
+    },
     /**
      * The first event that came and hasn't been on screen, shown if it's held, which the button at
      * the events' end says and goes to.
@@ -119,9 +150,9 @@ export default defineCommands(
     },
     /**
      * Shows a thread under a review in the diff, as a click on it does, or a review's first. On the
-     * line that stands for the rest of a review's threads, `⏎` shows them, and on comments that
-     * couldn't be read, it reads them again. On a link or button in the row, it's the link's or
-     * button's own.
+     * line that stands for the rest of a review's threads, `⏎` shows them, on comments that couldn't
+     * be read, it reads them again, and on a force-push, it compares, as its "Compare" does. On a
+     * link or button in the row, it's the link's or button's own.
      */
     showInDiff: {
       label: 'Show in diff',

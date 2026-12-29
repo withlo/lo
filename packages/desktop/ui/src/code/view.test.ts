@@ -4933,6 +4933,12 @@ function popped() {
   return { render, drawn };
 }
 
+/** What a key acts on where focus is, in a popover rather than the code. */
+function focusedOn() {
+  const { source } = findScope(document.activeElement);
+  return source && !isKeySource(source) ? source.target() : undefined;
+}
+
 /** The threads' popover's layer, beside lines. */
 function layer(): HTMLElement {
   return parent!.querySelector<HTMLElement>('.lo-threadpop')!;
@@ -5146,6 +5152,28 @@ describe('threads beside lines', () => {
     await new Promise((resolve) => requestAnimationFrame(resolve));
     expect(shown.pinned()).toEqual(['two']);
     expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 21));
+  });
+
+  test('a key in its popover is on its line or its header too, and focus goes with the cursor to the code', () => {
+    const shown = open(events(), { threads: 'beside' });
+    shown.setThreads(
+      [ranged('one', at('a', 'new', 8), undefined), onFile('two', 'b')],
+      plain().render,
+      { popover: popped().render },
+    );
+    shown.pinThread('one', true);
+    expect(focusedOn()).toMatchObject({
+      kind: 'thread',
+      thread: 'one',
+      comment: 'one.1',
+      on: { kind: 'line', at: at('a', 'new', 8) },
+    });
+    shown.jump('file', 1);
+    expect(shown.pinned()).toEqual([]);
+    expect(document.activeElement?.closest('.cm-content')).not.toBeNull();
+    expect(shown.keyState().target).toMatchObject({ kind: 'header', file: 'b' });
+    shown.pinThread('two', true);
+    expect(focusedOn()).toMatchObject({ thread: 'two', on: { kind: 'header', file: 'b' } });
   });
 
   test('switching to between lines draws its threads under their lines, and back takes them away', () => {

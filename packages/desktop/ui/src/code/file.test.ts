@@ -116,6 +116,15 @@ function cursorAt(shown: FileView) {
   return shown.keyState().target;
 }
 
+test('a key on a line its caller has a thread on acts on that thread too', () => {
+  const threadAt = vi.fn((line: number) => (line === 4 ? 't1' : undefined));
+  const shown = open({ ...events(), threadAt });
+  shown.reveal(onLine(4));
+  expect(cursorAt(shown)).toMatchObject({ kind: 'line', at: at(4), thread: 't1' });
+  shown.reveal(onLine(5));
+  expect(cursorAt(shown)).not.toHaveProperty('thread');
+});
+
 /** Each scroll asked of `element`, which jsdom, laying nothing out, never scrolls. */
 function scrolled(element: HTMLElement): number[] {
   const sets: number[] = [];

@@ -2,20 +2,28 @@
 // The threads panel when its threads couldn't be read: why, and a way to read them again, which
 // waits as the first read did, focus staying in the list, and says it waits so the panel holds it
 // as it holds the first, and says so again if it couldn't even be asked for. And what a key in its
-// list acts on, once the row it's for is scrolled out of sight.
+// list acts on, once the row it's for is scrolled out of sight; and the keys to its ends.
 
 import { findScope, scopeTarget } from '@lo/ui/commands';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { beforeAll, expect, onTestFinished, test } from 'vitest';
+import { beforeAll, expect, onTestFinished, test, vi } from 'vitest';
 
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
 import { scrollPast } from '../../../window/test/scrolled.ts';
+import type * as TabShared from '../../tab/window/shared.ts';
 import type { ThreadRow, ThreadsView } from '../contract.ts';
-import { focusedRows } from './panel.ts';
+import { focusedRows, movePage } from './panel.ts';
 import { held, listed } from './threads.ts';
 import { Failed, ThreadsPanel } from './ThreadsPanel.tsx';
+
+/** The tab on screen, for the keys that act on it. */
+const screen = vi.hoisted(() => ({ tab: undefined as unknown }));
+vi.mock('../../tab/window/shared.ts', async (original) => ({
+  ...(await original<typeof TabShared>()),
+  activeTab: () => screen.tab,
+}));
 
 beforeAll(() => {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
@@ -120,4 +128,13 @@ test('a key on a thread scrolled out of sight is told what brings its row back',
   if (target.kind === 'thread') target.away?.thread?.();
   expect(pane.scrollTop).toBe(100);
   expect(on()).toEqual({ kind: 'thread', thread: 'T2', row: true });
+  // To an end, the keyboard goes with the panel.
+  screen.tab = tab;
+  onTestFinished(() => {
+    screen.tab = undefined;
+  });
+  act(() => movePage('top'));
+  expect([on(), pane.scrollTop]).toEqual([{ kind: 'thread', thread: 'T1', row: true }, 0]);
+  act(() => movePage('bottom'));
+  expect([on(), pane.scrollTop]).toEqual([{ kind: 'thread', thread: 'T2', row: true }, 500]);
 });

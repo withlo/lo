@@ -10,6 +10,7 @@ import {
   type BringBack,
   type Command,
   type Declarations,
+  type HeaderTarget,
   type LineTarget,
   type Target,
 } from '@lo/ui/commands';
@@ -40,8 +41,12 @@ function outOfSight(command: Command): string {
     did = `brings ${what}`;
     return true;
   };
-  const cursor: LineTarget = line(4);
-  if (command.targets?.includes('draft')) cursor.draft = true;
+  const { targets } = command;
+  const onHeader = targets?.includes('header') === true && !targets.includes('line');
+  const cursor: LineTarget | HeaderTarget = onHeader
+    ? { kind: 'header', file: 'file 4', side: 'new' }
+    : line(4);
+  if (cursor.kind === 'line' && targets?.includes('draft')) cursor.draft = true;
   else cursor.thread = 't';
   cursor.away = {
     file: line(90),
@@ -95,6 +100,7 @@ test('each key in code acts on what’s in sight, or brings it there', () => {
       'diff.closeRun',
       'diff.copyLines',
       'diff.copyLink',
+      'diff.enterFile',
       'diff.openAll',
       'diff.openOnGithub',
       'diff.openRun',

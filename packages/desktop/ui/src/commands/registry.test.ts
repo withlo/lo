@@ -28,14 +28,22 @@ function setup(
   const asked: string[] = [];
   /** The keys that were no sequence, and where. */
   const none: string[] = [];
+  /** The characters typed in code that nothing there takes, and where. */
+  const unused: string[] = [];
   const registry = new Registry({
     system: options.system ?? 'mac',
     commands: options.commands ?? testCommands(ran),
     ...(options.here ? { here: options.here } : {}),
     onError: (error, command) => errors.push([error, command?.id ?? 'view']),
     onRefused: (reason, id) => refused.push([reason, id]),
-    onNoSequence: (strokes, where) =>
-      none.push(`${keyLabels(strokes, 'mac').join('')} in ${where}`),
+    onNoSequence: (strokes, where, _within, onThread) =>
+      none.push(
+        `${keyLabels(strokes, 'mac').join('')} in ${where}${onThread ? ', on a thread' : ''}`,
+      ),
+    onNoKey: (stroke, where, _within, onThread) =>
+      unused.push(
+        `${keyLabels([stroke], 'mac').join('')} in ${where}${onThread ? ', on a thread' : ''}`,
+      ),
     onAsked: ({ id }) => asked.push(id),
     onBroughtBack: ({ id }) => asked.push(`${id} brought back`),
   });
@@ -50,7 +58,7 @@ function setup(
     const read = strokes.map((text) => systemStrokes(parseKeys(text), registry.system)[0]!);
     return registry.handle({ strokes: read, repeat: false, composing: false }, where).kind;
   };
-  return { registry, ran, errors, refused, none, asked, press, pressRead };
+  return { registry, ran, errors, refused, none, unused, asked, press, pressRead };
 }
 
 describe('a target out of sight', () => {
@@ -385,6 +393,34 @@ describe('keys', () => {
     expect(press(['e'], scope('tree', broken))).toEqual(['stop']);
     expect(ran).toEqual([]);
     expect(errors.map(([, id]) => id)).toEqual(['diff.markViewed']);
+  });
+
+  test('a character no one takes in a code view with no Vim is told of, but not one held or typed', () => {
+    const { unused, none, press } = setup();
+    const view = new FakeView();
+    view.target = { ...place(4), thread: 't1' };
+    // With Vim it's Vim's to take or leave.
+    expect(press(['r', 'j'], scope('file', view))).toEqual(['pass', 'pass']);
+    expect(unused).toEqual([]);
+    view.plain = true;
+    // `j` is the view's own.
+    expect(press(['r', 'j', 'down', 'cmd+r'], scope('file', view))).toEqual([
+      'pass',
+      'pass',
+      'pass',
+      'pass',
+    ]);
+    expect(unused).toEqual(['r in file, on a thread']);
+    press(['r'], scope('file', view), true);
+    view.mode = 'insert';
+    press(['r'], scope('box', view, 'editable'));
+    view.mode = 'normal';
+    press(['r'], scope('timeline'));
+    expect(unused).toHaveLength(1);
+    view.target = place(5);
+    press(['r', ']', 'x'], scope('file', view));
+    expect(unused.slice(1)).toEqual(['r in file']);
+    expect(none).toEqual(['] x in file']);
   });
 
   test('in a code view with no Vim, a motion’s key runs it, from a header as from a line', () => {

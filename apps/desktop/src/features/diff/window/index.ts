@@ -94,10 +94,10 @@ function drawnNow(): true | string {
 }
 
 /**
- * Whether `]t` and `[t` go to the diff's next thread: not from a code block's threads' popover,
- * whose block has only its own.
+ * Whether `]t`, `]f` and their like go on in the diff: not from a code block's threads' popover, whose
+ * block has only its own.
  */
-function threadStops(target: Target): true | string {
+function jumpsNow(target: Target): true | string {
   const tab = activeTab();
   if (target.kind === 'thread' && tab?.kind === 'pull' && blockWithFocus(tab.id)) {
     return 'Go to the diff first';
@@ -192,7 +192,7 @@ function noteNow(target: LineTarget | NoteTarget): true | string {
 
 /** Whether `] o` and `[ o` have a note to go to, or why not. */
 function noteStops(target: Target): true | string {
-  const stops = threadStops(target);
+  const stops = jumpsNow(target);
   const drawn = onScreen();
   if (stops !== true || typeof drawn === 'string') return stops;
   return drawn.view.hasNotes() || 'No overview notes in this diff';
@@ -331,12 +331,12 @@ const copyCode = inCode<LineTarget>(
 export default {
   commands: handlers(keys, {
     show: showingMiddle(DIFF_VIEW),
-    nextChange: { run: withDiff(changeJump(1)), enabled: drawnNow },
-    previousChange: { run: withDiff(changeJump(-1)), enabled: drawnNow },
-    nextFile: { run: withDiff(({ view }) => view.jump('file', 1)), enabled: drawnNow },
-    previousFile: { run: withDiff(({ view }) => view.jump('file', -1)), enabled: drawnNow },
-    nextThread: { run: withDiff(({ view }) => view.jump('thread', 1)), enabled: threadStops },
-    previousThread: { run: withDiff(({ view }) => view.jump('thread', -1)), enabled: threadStops },
+    nextChange: { run: withDiff(changeJump(1)), enabled: jumpsNow },
+    previousChange: { run: withDiff(changeJump(-1)), enabled: jumpsNow },
+    nextFile: { run: withDiff(({ view }) => view.jump('file', 1)), enabled: jumpsNow },
+    previousFile: { run: withDiff(({ view }) => view.jump('file', -1)), enabled: jumpsNow },
+    nextThread: { run: withDiff(({ view }) => view.jump('thread', 1)), enabled: jumpsNow },
+    previousThread: { run: withDiff(({ view }) => view.jump('thread', -1)), enabled: jumpsNow },
     nextNote: { run: withDiff(({ view }) => view.jump('note', 1)), enabled: noteStops },
     previousNote: { run: withDiff(({ view }) => view.jump('note', -1)), enabled: noteStops },
     otherEnd: {
@@ -390,6 +390,15 @@ export default {
         const now = drawn.view.foldOf(target.kind === 'header' ? target.file : target.at.file);
         return now === undefined ? undefined : foldNames[now];
       },
+    },
+    enterFile: {
+      run: withDiff((drawn, target: HeaderTarget) => {
+        // `⏎` just after `c` was refused takes the toast's offer of a comment on the file.
+        const tab = activeTab();
+        if (tab?.kind === 'pull' && takeFileOffer(tab)) return;
+        fold('toggle')(drawn, target);
+      }),
+      enabled: drawnNow,
     },
     toggleThread: {
       run: withDiff(({ view }, target) => void view.openThread(target.thread, 'toggle')),

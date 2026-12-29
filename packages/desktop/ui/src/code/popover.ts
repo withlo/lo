@@ -18,7 +18,9 @@
 // its draft.
 
 import {
+  type HeaderTarget,
   KEY_EVENT,
+  type LineTarget,
   SCOPE_ATTRIBUTE,
   setScopeSource,
   TAB_ATTRIBUTE,
@@ -245,6 +247,11 @@ export interface PopHost<At extends PopAt> {
    * the overview note focus is in, or its first.
    */
   target?(at: At, inside: Element | undefined): Target | undefined;
+  /**
+   * The line it's open at, or the header, for a key on a line or its file: none where it's over code
+   * whose lines take none of those, as an overview's.
+   */
+  on?(at: At): LineTarget | HeaderTarget | undefined;
   /**
    * Whether what it shows at `at` holds a comment box being written: only the box closing closes
    * it then, so a press outside leaves it be.
@@ -889,7 +896,7 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
   /**
    * What a key in it acts on: the thread focus is in, or its first, and the comment the ring is
    * on, or what its view says it shows instead, as an overview note. The pane scrolls with focus
-   * still in it, so the thread says whether it's out of sight.
+   * still in it, so the thread says whether it's out of sight, and the line it's at with it.
    */
   #target(): Target {
     const active = document.activeElement;
@@ -905,7 +912,12 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
     const comment = inside?.closest<HTMLElement>('[data-comment]')?.dataset.comment;
     const target: ThreadTarget = { kind: 'thread', thread };
     if (comment !== undefined) target.comment = comment;
-    if (this.open && !this.shows(thread)) target.away = { thread: () => this.bring(thread) };
+    const on = this.#at && this.#host.on?.(this.#at);
+    if (on) target.on = on;
+    if (this.open && !this.shows(thread)) {
+      const back = (): boolean => this.bring(thread);
+      target.away = on ? { thread: back, line: back } : { thread: back };
+    }
     return target;
   }
 }

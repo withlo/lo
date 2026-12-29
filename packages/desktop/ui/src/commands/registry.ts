@@ -15,7 +15,14 @@ import {
   type Focus,
   type Pending,
 } from './match.ts';
-import { keyLabels, vimKey, vimKeys, type Stroke, type System } from './notation.ts';
+import {
+  isCharacterKey,
+  keyLabels,
+  vimKey,
+  vimKeys,
+  type Stroke,
+  type System,
+} from './notation.ts';
 import {
   isKeySource,
   scopesOver,
@@ -56,12 +63,23 @@ export interface RegistryOptions {
   readonly onRefused?: (reason: string, id: string) => void;
   /**
    * `strokes`, keys pressed one after another in `scope`, inside the scopes `within`, are no sequence
-   * there, so nothing ran.
+   * there, so nothing ran. `onThread` says that the line they were pressed on has a review thread.
    */
   readonly onNoSequence?: (
     strokes: readonly Stroke[],
     scope: string,
     within: readonly string[],
+    onThread: boolean,
+  ) => void;
+  /**
+   * `stroke`, a character typed alone in a code view with no Vim, is no key there, neither a
+   * command's nor the view's own: the rest as {@link onNoSequence} has it.
+   */
+  readonly onNoKey?: (
+    stroke: Stroke,
+    scope: string,
+    within: readonly string[],
+    onThread: boolean,
   ) => void;
   /** `run` was asked for a command, before anything comes of it. */
   readonly onAsked?: (command: Command) => void;
@@ -116,6 +134,7 @@ export class Registry {
   private readonly onError: (error: unknown, command: Command | undefined) => void;
   private readonly onRefused: ((reason: string, id: string) => void) | undefined;
   private readonly onNoSequence: RegistryOptions['onNoSequence'];
+  private readonly onNoKey: RegistryOptions['onNoKey'];
   private readonly onAsked: ((command: Command) => void) | undefined;
   private readonly onBroughtBack: ((command: Command) => void) | undefined;
   private readonly listeners = new Set<() => void>();
@@ -153,6 +172,7 @@ export class Registry {
       });
     this.onRefused = options.onRefused;
     this.onNoSequence = options.onNoSequence;
+    this.onNoKey = options.onNoKey;
     this.onAsked = options.onAsked;
     this.onBroughtBack = options.onBroughtBack;
     this.bindings = this.rebuild();
@@ -480,16 +500,31 @@ export class Registry {
       }
       case 'arrow':
         return outcome;
-      case 'none':
-        this.onNoSequence?.(outcome.strokes, place.scope.name, scopesOver(place.scope));
+      case 'none': {
+        const { name } = place.scope;
+        this.onNoSequence?.(outcome.strokes, name, scopesOver(place.scope), onThread(seen));
         return STOP;
+      }
       case 'pass':
+        if (broken) return STOP;
+        this.unused(press, seen, place.scope);
+        return PASS;
       case 'replay':
         return broken ? STOP : PASS;
       default:
         outcome satisfies never;
         return PASS;
     }
+  }
+
+  /** Tells of the key `press`, passed on where `focus` is, if it's a character no one there takes. */
+  private unused(press: KeyPress, focus: Focus, scope: FoundScope): void {
+    const { view } = focus;
+    const [stroke] = press.strokes;
+    if (stroke === undefined || press.repeat || press.composing || !isCharacterKey(stroke)) return;
+    if (focus.text || view?.plain !== true || view.mode === 'insert') return;
+    if (this.bindings.isViews([stroke], focus)) return;
+    this.onNoKey?.(stroke, scope.name, scopesOver(scope), onThread(focus));
   }
 
   /**
@@ -692,6 +727,11 @@ export class Registry {
     this.errors = [...this.keymap.errors, ...applied.errors].toSorted((a, b) => a.line - b.line);
     return new Bindings(this.system, this.live);
   }
+}
+
+/** Whether the key pressed where `focus` is was on a line with a review thread. */
+function onThread({ on }: Focus): boolean {
+  return on?.('thread') ?? false;
 }
 
 /**
