@@ -1303,30 +1303,31 @@ trust.
   where its time will be once GitHub takes more than a moment. Its box closes at once, and focus
   goes back to its line, so the next key acts on the code. Beside lines the popover shows its thread
   until you leave the line. Nothing can be done to a comment until GitHub has it. A box you're
-  writing in stays where it is as comments come and go above it. If a comment isn't sent, it goes,
-  and its box opens again with its text and why. Focus comes back to the box only if you've done
-  nothing since, and if the box is out of sight, a toast says so and shows it. One sent before Lo
-  has read the PR waits for that. One write to a PR goes at a time, so a second comment waits for
-  the first's answer, and joins the review that says is pending. When GitHub's answer is lost, the
-  comment is settled by the first read that shows it. If none has after a while, Lo reads your
-  comments to find out whether it posted, after a restart too, and until it knows, the comment can't
-  be sent again. Lo never sends it again by itself. The same goes for a lost answer to an edit, a
-  resolve or a delete: Lo reads the comment or the thread again after a while to see whether it
-  went. If three looks can't tell, it says so and offers to check again. Meanwhile an edit or a
-  resolve says "Checking…". A comment you deleted stays gone until the first look finds it still
-  there: then it's back in its place, and says "Checking…" too. When someone pushes as a comment on
-  lines goes into your pending review, GitHub puts it on the new push, so Lo deletes it again and
-  keeps your text. If the delete's answer is lost, the text stays until Lo reads that the comment is
-  still there. A comment on lines is sent only where they're the lines it was written on. When you
-  load a newer push, or the base branch changes under the same commits, Lo looks at the file on each
-  side the comment is on, and where that differs or Lo can't tell, it sends nothing, keeps the text
-  and says why. Its "Show latest" starts the diff from the new base, where a draft on the old side
-  is on its lines, and one whose lines are gone says so and offers the file. The window says which
-  diff each of those lines was chosen in, so a draft first saved after the diff came to start
-  elsewhere is on its lines too. A comment that GitHub puts on a later revision than the one it was
-  written on, as it does with one on a whole file that joins your pending review, is labeled with
-  that revision: "On r5". One on a removed line, sent as the base branch changed, is labeled "May be
-  on another line", unless it's the same line in the new base.
+  writing in stays where it is as comments and code come and go above it, and keeps focus until you
+  take it elsewhere: scrolled out of sight, it's back on screen at the next letter. If a comment
+  isn't sent, it goes, and its box opens again with its text and why. Focus comes back to the box
+  only if you've done nothing since, and if the box is out of sight, a toast says so and shows it.
+  One sent before Lo has read the PR waits for that. One write to a PR goes at a time, so a second
+  comment waits for the first's answer, and joins the review that says is pending. When GitHub's
+  answer is lost, the comment is settled by the first read that shows it. If none has after a while,
+  Lo reads your comments to find out whether it posted, after a restart too, and until it knows, the
+  comment can't be sent again. Lo never sends it again by itself. The same goes for a lost answer to
+  an edit, a resolve or a delete: Lo reads the comment or the thread again after a while to see
+  whether it went. If three looks can't tell, it says so and offers to check again. Meanwhile an
+  edit or a resolve says "Checking…". A comment you deleted stays gone until the first look finds it
+  still there: then it's back in its place, and says "Checking…" too. When someone pushes as a
+  comment on lines goes into your pending review, GitHub puts it on the new push, so Lo deletes it
+  again and keeps your text. If the delete's answer is lost, the text stays until Lo reads that the
+  comment is still there. A comment on lines is sent only where they're the lines it was written on.
+  When you load a newer push, or the base branch changes under the same commits, Lo looks at the
+  file on each side the comment is on, and where that differs or Lo can't tell, it sends nothing,
+  keeps the text and says why. Its "Show latest" starts the diff from the new base, where a draft on
+  the old side is on its lines, and one whose lines are gone says so and offers the file. The window
+  says which diff each of those lines was chosen in, so a draft first saved after the diff came to
+  start elsewhere is on its lines too. A comment that GitHub puts on a later revision than the one
+  it was written on, as it does with one on a whole file that joins your pending review, is labeled
+  with that revision: "On r5". One on a removed line, sent as the base branch changed, is labeled
+  "May be on another line", unless it's the same line in the new base.
 - **Suggestions.** `s` opens the comment box with the selected lines in a `suggestion` block, ready
   to edit. It works on the new side only, because GitHub can only apply suggestions there. Applying
   them happens on GitHub. A thread shows a suggested change as the diff shows a change: the lines it

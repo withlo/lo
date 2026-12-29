@@ -200,6 +200,8 @@ const rooms: string[] = [];
 let shown: DiffView | undefined;
 let whole: FileView | undefined;
 let excerpt: ExcerptView | undefined;
+/** How often the box in the scene of a large diff was sent. */
+let sends = 0;
 /** The file the view had the tree follow last, in the scene with a deleted file. */
 let followed: string | undefined;
 
@@ -489,6 +491,90 @@ const harness = {
       submit: ignore,
       close: ignore,
     });
+  },
+  /**
+   * Draws a large diff in `layout`, its files' lines on their way, `f0` to `f11`, 400 lines each, but
+   * for `src/b.ts` in the middle of them: threads shown `mode`, a thread on its line 2, whose card
+   * takes focus and holds a video that plays, and a comment box on its line 3, with focus in `words`.
+   */
+  async openMany(layout: DiffLayout, mode: ThreadsMode): Promise<void> {
+    shown?.destroy();
+    const b = linesOf('b', 60);
+    const coming = Array.from({ length: 12 }, (_, index) => `f${index}`);
+    const files = [...coming.slice(0, 6), 'b', ...coming.slice(6)].map((id) => ({
+      id,
+      path: `src/${id}.ts`,
+      change: 'added' as const,
+      header: { additions: id === 'b' ? 60 : 400, deletions: 0 },
+      ...(id === 'b' ? { lines: { old: [], new: b } } : { coming: true }),
+    }));
+    shown = createDiffView(
+      root(),
+      { files, layout, vimKeys: [], nonce: 'harness', threads: mode },
+      { cursor: ignore, mode: ignore, file: ignore, jumped: ignore, load: ignore, menu: ignore },
+    );
+    const at = { file: 'b', side: 'new' as const, line: 2 };
+    shown.setThreads([{ id: 't1', at, open: true, version: 1 }], render, { popover, now: true });
+    shown.setDiff('b', diffText(undefined, textOf(b)));
+    // What's under the cursor's line is drawn wherever the screen is.
+    shown.reveal({ kind: 'line', at: { file: 'b', side: 'new', line: 1 } });
+    if (mode === 'between') {
+      await window.waits.frames('the thread to be drawn', 2);
+      const card = cards.get('t1')!;
+      card.tabIndex = -1;
+      const video = document.createElement('video');
+      video.muted = true;
+      video.srcObject = new MediaStream();
+      video.height = 40;
+      card.append(video);
+      // Plays from the call, though this one never has a picture to show.
+      void video.play().catch(ignore);
+    }
+    sends = 0;
+    shown.compose({ file: 'b', side: 'new', line: 3 }, 'words', {
+      change: ignore,
+      submit: () => (sends += 1),
+      close: ignore,
+    });
+  },
+  /** The 400 lines of file `id` of that scene come, as the app has them come. */
+  comes(id: string): void {
+    const text = linesOf(id, 400);
+    const diff = diffText(undefined, textOf(text));
+    view().keepStill(() => view().setLines([{ id, lines: { old: [], new: text }, diff }]));
+  },
+  /**
+   * What the box between lines holds, its text and what's selected in it, where it and the scene's line
+   * 3 are on screen, how often it was sent, what has focus, and whether the thread's video plays.
+   */
+  written() {
+    const text = document.querySelector<HTMLElement>('.lo-diffcomposer .cm-content')!;
+    const { activeElement } = document;
+    const box = text.closest('.lo-diffcomposer')!;
+    const line = [...document.querySelectorAll('.cm-line')].find(
+      (each) => each.textContent === 'b 3' && each.getClientRects().length > 0,
+    );
+    return {
+      text: text.textContent,
+      selected: getSelection()?.toString(),
+      sends,
+      top: box.closest('.lo-away') ? undefined : box.getBoundingClientRect().top,
+      line: line?.getBoundingClientRect().top,
+      focus:
+        activeElement === text
+          ? 'text'
+          : activeElement === cards.get('t1')
+            ? 'card'
+            : (activeElement?.closest('[data-lo-scope]')?.getAttribute('data-lo-scope') ??
+              undefined),
+      plays: cards.get('t1')?.querySelector('video')?.paused === false,
+    };
+  },
+  /** Gives the thread's card of that scene focus, its video playing. */
+  toCard(): void {
+    const card = cards.get('t1')!;
+    card.focus({ preventScroll: true });
+    void card.querySelector('video')!.play().catch(ignore);
   },
   /**
    * Draws the diff anew in `layout`, threads shown `mode`, as the next one is drawn in place of the
@@ -840,11 +926,11 @@ const harness = {
     file().scrollTo(was);
   },
   /**
-   * Draws new lines 20 to 39 of the file's diff in a block, 300 px down a page that scrolls, with
+   * Draws new lines 20 to `to` of the file's diff in a block, 300 px down a page that scrolls, with
    * thread `t` on line 22, `mode` lines, focus in the code and the cursor on that line; beside
    * lines, its popover pinned. The `+` comments, as where lines are picked.
    */
-  openExcerpt(mode: ThreadsMode): void {
+  openExcerpt(mode: ThreadsMode, to = 39): void {
     hearComments();
     setLines(0);
     // As the overview's scroll is, so the popover's layer in it moves with what it scrolls.
@@ -860,7 +946,7 @@ const harness = {
         path: 'src/a.ts',
         lines: { old, new: changed },
         diff: diffText(textOf(old), textOf(changed)),
-        range: { side: 'new', from: 20, to: 39 },
+        range: { side: 'new', from: 20, to },
         vimKeys: [],
         nonce: 'harness',
         threads: mode,
@@ -874,6 +960,11 @@ const harness = {
     excerpt.reveal({ kind: 'line', at });
     excerpt.focus();
     if (mode === 'beside') excerpt.pinThread('t');
+  },
+  /** Opens a comment box on line `line` of that block, with focus in `words`. */
+  excerptBox(line: number): void {
+    const on = { change: ignore, submit: ignore, close: ignore };
+    excerpt!.compose({ file: 'a', side: 'new', line }, 'words', on);
   },
   /** Puts the whole file's line `line` at the top of the screen, or `below` pixels below it. */
   fileScrollTo(line: number, below = 0): void {

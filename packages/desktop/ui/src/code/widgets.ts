@@ -931,6 +931,12 @@ export class ThreadWidget extends WidgetType {
     );
   }
 
+  /** The thread, the box or the peek in it that `element` is in, which goes into the block drawn next. */
+  holding(element: Element): HTMLElement | undefined {
+    const held = [...this.threads, ...this.boxes, ...(this.peek ? [this.peek] : [])];
+    return held.find(({ dom }) => dom.contains(element))?.dom;
+  }
+
   toDOM(): HTMLElement {
     // The space around the card is padding, not margin: the editor measures a block by its box,
     // which leaves margins out.

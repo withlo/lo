@@ -397,6 +397,26 @@ describe('the local copy’s files swapped in place', () => {
     ]);
   });
 
+  it('wait while an input method has a word half written in a box, however many it writes', async () => {
+    keeps = true;
+    const loader = await drawnGithub(work, FIVE);
+    await frames();
+    told.length = 0;
+    const box = document.createElement('div');
+    document.body.lastElementChild!.append(box);
+    const says = (type: string) => box.dispatchEvent(new Event(type, { bubbles: true }));
+    says('compositionstart');
+    loader.take(state('shown', 'local', FIVE));
+    await frames();
+    // The next word starts in the keystroke that ends the first.
+    says('compositionend');
+    says('compositionstart');
+    await frames();
+    expect(told).toEqual([]);
+    says('compositionend');
+    await waitFor(() => told.some((each) => each.startsWith('lines ')));
+  });
+
   it('take a frame’s share of their own past what one takes in lines', async () => {
     highlighting = false;
     const long = Array.from({ length: 6_000 }, (_, index) => `line ${index}`).join('\n');

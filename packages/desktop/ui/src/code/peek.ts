@@ -404,6 +404,11 @@ export class PeekWidget extends WidgetType {
     return other.block === this.block;
   }
 
+  /** The peek, if `element` is in it, which goes into the block drawn next. */
+  holding(element: Element): HTMLElement | undefined {
+    return this.block.dom.contains(element) ? this.block.dom : undefined;
+  }
+
   toDOM(): HTMLElement {
     // The room around it is padding, which the editor measures, not margin.
     const holder = element('div', 'lo-filepeek');
