@@ -261,6 +261,7 @@ export class Loader {
   readonly #work: LoaderWork;
   readonly ids: FileIds;
   #state: DiffState | undefined;
+  #files: readonly FileVersions[] | undefined;
   #run: Run | undefined;
   #ready: Ready | undefined;
   #before: Before | undefined;
@@ -348,6 +349,11 @@ export class Loader {
     this.#before = undefined;
   }
 
+  /** The files main listed last: the last push's still, until it has listed those of the next. */
+  files(): readonly FileVersions[] | undefined {
+    return this.#files;
+  }
+
   /** What there is to draw now. The same object until something changes. */
   snapshot(): Snapshot {
     return this.#snapshot;
@@ -427,6 +433,7 @@ export class Loader {
     const listed = listedIn(state);
     if (!listed || !this.#run || !followsOn(this.#run, listed)) this.#reset();
     this.#state = state;
+    this.#files = state.files ?? this.#files;
     this.#startIfDue();
     // With none of the next's files listed yet, nothing of it waits for these.
     if (this.#before && !this.#run) this.#before.copy.#goOn();

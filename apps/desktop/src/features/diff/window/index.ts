@@ -133,8 +133,9 @@ function wholeOnScreen(): WholeOn | undefined {
   if (tab?.kind !== 'pull' || !wholeDrawn(tab.id)) return undefined;
   const open = opened.get(tab.id);
   if (!open) return undefined;
-  const state = loaderOf(tab.id).snapshot().state;
-  const change = changedIn(state?.files, open.key);
+  const loader = loaderOf(tab.id);
+  const { state } = loader.snapshot();
+  const change = changedIn(loader.files(), open.key);
   const path = pathIn(change, open.version, () => open.path);
   return {
     tab,

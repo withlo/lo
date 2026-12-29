@@ -49,7 +49,7 @@ import { spotOf } from './drawing.ts';
 import { shownPath, tooLargeReason } from './files.ts';
 import { usePage } from './page.ts';
 import { placesFor } from './places.ts';
-import { filesOn, loaderOf, useSnapshot } from './tabs.ts';
+import { loaderOf, useSnapshot } from './tabs.ts';
 import { threader } from './threads.ts';
 import { LASTING, useWholeWait } from './waits.ts';
 import { useSaysWait, WaitNote } from './WaitNote.tsx';
@@ -181,9 +181,7 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
   // Main reads the base's version of a file once it knows where the diff starts, or that it can't.
   const startKnown = state?.start != null || state?.comparison != null || state?.problem != null;
   const readable = copyReady && (open?.version !== 'old' || startKnown);
-  // Until main has listed what a push changes, as the diff on screen says.
-  const files = state?.files ?? filesOn(tab.id).snapshot().state?.files;
-  const change = open && changedIn(files, open.key);
+  const change = open && changedIn(loader.files(), open.key);
   const path = open && pathIn(change, open.version, () => open.path);
   const hints = useTabState(hintsShown, tab.id, (each) => each.file);
   // What's read of the file stays, whatever the head, until it's read at this one.

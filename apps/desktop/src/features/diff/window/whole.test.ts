@@ -188,24 +188,47 @@ describe('a file read whole', () => {
     });
   });
 
-  it('is the same lines at a push that leaves it alone, whose colors still come', async () => {
-    const { made, answers, colors, compared } = work();
+  it('is the same lines at a push that leaves it alone, whose colors still come, before it takes their place or after', async () => {
     const file = { key: 'a.ts', version: 'new' as const, path: { text: 'a.ts' } };
-    readWhole('t5', file, HEAD, null, false, made);
+    for (const [tab, isLate] of [
+      ['t5', true],
+      ['t8', false],
+    ] as const) {
+      const { made, answers, colors, compared } = work();
+      readWhole(tab, file, HEAD, null, false, made);
+      answers.at(-1)?.({ kind: 'text', text: 'one\n' });
+      await settle();
+      const { content } = reads.get(tab)!;
+      readWhole(tab, file, PUSH, null, false, made);
+      answers.at(-1)?.({ kind: 'text', text: 'one\n' });
+      await settle();
+      expect(nextReads.get(tab)).toMatchObject({ at: PUSH });
+      expect(nextReads.get(tab)?.content).toBe(content);
+      expect(compared).toEqual([]);
+      if (isLate) takeNext(tab);
+      const tokens = Uint32Array.of(0, 3, 1);
+      colors.at(-1)?.(tokens);
+      await settle();
+      if (!isLate) takeNext(tab);
+      expect(reads.get(tab)).toMatchObject({ at: PUSH, content: { lines: ['one'], tokens } });
+    }
+  });
+
+  it('drops what an older push brings, though it was being compared', async () => {
+    const { made, answers, colors } = work();
+    const file = { key: 'a.ts', version: 'new' as const, path: { text: 'a.ts' } };
+    readWhole('t9', file, HEAD, null, false, made);
     answers.at(-1)?.({ kind: 'text', text: 'one\n' });
     await settle();
-    const { content } = reads.get('t5')!;
-    readWhole('t5', file, PUSH, null, false, made);
-    answers.at(-1)?.({ kind: 'text', text: 'one\n' });
+    readWhole('t9', file, PUSH, null, false, made);
+    answers.at(-1)?.({ kind: 'text', text: 'one\ntwo\n' });
     await settle();
-    expect(nextReads.get('t5')).toMatchObject({ at: PUSH });
-    expect(nextReads.get('t5')?.content).toBe(content);
-    expect(compared).toEqual([]);
-    takeNext('t5');
-    const tokens = Uint32Array.of(0, 3, 1);
-    colors.at(-1)?.(tokens);
+    const older = colors.at(-1);
+    const newest = 'c'.repeat(40);
+    readWhole('t9', file, newest, null, false, made);
+    older?.(undefined);
     await settle();
-    expect(reads.get('t5')).toMatchObject({ at: PUSH, content: { lines: ['one'], tokens } });
+    expect(nextReads.get('t9')).toMatchObject({ at: newest, content: { kind: 'reading' } });
   });
 
   it('doesn’t stay for another file, nor in place of a read that failed, nor a large one asked for', async () => {
