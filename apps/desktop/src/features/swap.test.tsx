@@ -970,7 +970,7 @@ test('what’s selected and opened in files that still show GitHub’s diff, tho
   act(() => mainAt(R4, FILES));
   await settled();
   expect([0, 1].map((at) => shownAs!(fileAt(at))?.from)).toEqual(['github', 'github']);
-  act(() => runControl('diff.openRun', { kind: 'line', at: lineOn(23, 1) }));
+  act(() => void runControl('diff.openRun', { kind: 'line', at: lineOn(23, 1) }));
   const left = view.left().files.get(fileAt(1))!;
   expect(left.opened.lines).toEqual([
     { first: 1, last: 16 },

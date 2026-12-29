@@ -623,9 +623,9 @@ export function draw(options: DrawOptions): Drawing {
   };
 
   const linesOf = (id: string): Shown | undefined => {
-    const [on, latest] = [shownAs.get(id), loader.shown(id)];
-    const isWhole = on && latest?.gaps.length === 0 && sameSides(on.versions, latest.versions);
-    return isWhole ? latest : on;
+    const [on, now] = [shownAs.get(id), loader.shown(id)];
+    const isWhole = on && now?.gaps.length === 0 && sameSides(on.versions, now.versions);
+    return isWhole ? now : on;
   };
 
   /** Whether a pass of `settleOne` is waiting its turn. */

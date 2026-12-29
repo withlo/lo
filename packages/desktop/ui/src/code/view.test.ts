@@ -1370,6 +1370,13 @@ function copiedFrom(label: string, does: 'copy' | 'cut' = 'copy'): string | unde
   return copied;
 }
 
+/** What's selected in the newer side of `shown`, how Vim has it, and what `⌘C` takes of it. */
+function pickedIn(shown: DiffView) {
+  shown.focus();
+  const { vim, across } = shown.selected()!;
+  return { state: shown.keyState(), vim, across, copied: copiedFrom('After') };
+}
+
 /** The page's selection as the browser moves it, from `from` to `to` in `node`'s text. */
 function pageSelects(node: Node, from: number, to: number): Selection {
   const selection = document.getSelection()!;
@@ -1835,20 +1842,15 @@ describe('copying what’s selected', () => {
     ['a triple click on one', 'line 19', 'line 20'],
     ['a drag up from the start of one', 'line 20', '9\nline 20'],
   ])('is the same whole lines again in another view, after %s and `V`', (_, from, to) => {
-    const picked = (shown: DiffView) => {
-      shown.focus();
-      const { vim, across } = shown.selected()!;
-      return { state: shown.keyState(), vim, across, copied: copiedFrom('After') };
-    };
     const shown = open();
     select('After', from, to);
     vimIn('After').keys('V');
-    const [was, selected] = [picked(shown), shown.selected()!];
+    const [was, selected] = [pickedIn(shown), shown.selected()!];
     expect(was.copied).toBe('line 19\nline 20');
     closeView(shown);
     const next = open();
     expect(next.select(selected)).toBe(true);
-    expect(picked(next)).toEqual(was);
+    expect(pickedIn(next)).toEqual(was);
   });
 
   test('is selected again in another view only in its own column, with no other lines among it', () => {
