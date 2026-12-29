@@ -4563,7 +4563,7 @@ class View implements DiffView {
     const { head } = selection.main;
     const lines = selectedLines(view);
     const headLine = doc.line(lines.head);
-    const at = this.#placeAt(pane, headLine.number);
+    const at = this.#asSeen(this.#placeAt(pane, headLine.number));
     const column = Math.max(0, Math.min(head - headLine.from, headLine.length));
     const target = this.#lineTarget(at, column);
     if (vimMode(view) !== 'visual') {
@@ -4672,6 +4672,14 @@ class View implements DiffView {
       }
     }
     return spans;
+  }
+
+  /**
+   * Where the reader sees the cursor that's at `at`: on the header, in a file that shows none of its
+   * lines.
+   */
+  #asSeen(at: At): At {
+    return this.#noteOf(at.file) === undefined ? at : { ...at, line: 0 };
   }
 
   /** What a key or a click at `at` acts on: the line and its thread, or the header. */
@@ -7799,9 +7807,7 @@ class View implements DiffView {
 
   /** Where the cursor is as a stop of `]t`, on line `line` of `pane`, with the thread landed on there. */
   #cursorStop(pane: Pane, line: number): At & { thread?: string } {
-    const cursor = this.#placeAt(pane, line);
-    // In a file that shows none of its lines, the cursor is on its header, as the reader sees it.
-    const here = this.#noteOf(cursor.file) === undefined ? cursor : { ...cursor, line: 0 };
+    const here = this.#asSeen(this.#placeAt(pane, line));
     const landed = this.#landed;
     if (landed?.file !== here.file || landed.line !== here.line) return here;
     return here.line === 0 || landed.side === here.side ? { ...here, thread: landed.thread } : here;

@@ -2,7 +2,7 @@
 // A newer push loaded under the reader, with the diff, the tree, the revisions and the comments as
 // they are in the window: the diff on screen goes on taking everything until the next takes its
 // place, all at once, where the reader is by then, and a comment being written goes on in it, or
-// holds it back.
+// holds it back. And what the keys of all of them do in a file that closed around the cursor.
 
 import { diffText } from '@lo/diff';
 import { KEY_EVENT } from '@lo/ui/commands';
@@ -126,6 +126,8 @@ const answers: Record<string, (input: unknown) => unknown> = {
   'comments.unsaid': () => [],
   'revisions.list': () => undefined,
   'revisions.compare': () => undefined,
+  'revisions.markViewed': () => ({ kind: 'done' }),
+  'tab.copy': () => undefined,
   'tree.current': () => undefined,
   'comments.attachable': () => ({ kind: 'open', login: 'rozed-bot' }),
   'comments.commentable': () => ({
@@ -972,4 +974,34 @@ test.each([
   await settled();
   expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
   expect(keptAway.get(TAB.id)).toHaveLength(1);
+});
+
+test('in a file closed around the cursor, keys act on its header, not on the line out of sight', async () => {
+  const { host } = await opened();
+  goTo(20);
+  await commentOn(0, 20);
+  type('Later');
+  pressIn(document.activeElement, { key: 'Escape' });
+  await settled();
+  const press = async (...keys: string[]) => {
+    bridge.calls.length = 0;
+    for (const key of keys) pressIn(document.activeElement, { key });
+    await settled();
+    return bridge.calls.map(([name]) => name);
+  };
+  await press('z', 'a');
+  expect(drawnFor(TAB.id)!.view.keyState().target).toMatchObject({ kind: 'header' });
+  expect(await press('y', 'y')).not.toContain('tab.copy');
+  // Its draft stays closed: a click on its mark in the header opens it.
+  await press('Enter');
+  expect(boxes(host)).toEqual([]);
+  await press('c');
+  expect(host.querySelector('[data-lo-scope="box"]')?.textContent).toContain('File');
+  await press('Escape');
+  // Open again, they act on the line it was on all along.
+  await press('z', 'a');
+  expect(onScreen(host).line).toBe(20);
+  expect(await press('y', 'y')).toContain('tab.copy');
+  await press('z', 'a');
+  expect(await press('e')).toContain('revisions.markViewed');
 });

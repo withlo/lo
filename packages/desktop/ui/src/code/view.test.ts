@@ -5629,13 +5629,15 @@ describe('writing beside lines', () => {
       const line = { at: at('a', 'new', 6), words: 'line 6', open: opens('line') };
       shown.setDrafts([reply]);
       expect(fileDraft()).toBeUndefined();
+      shown.reveal(onLine('a', 'new', 6));
       shown.setCollapsed('a', true);
       expect(fileDraft()).toBe('Draft · line 8');
       shown.setDrafts([reply, line]);
       expect(fileDraft()).toBe('2 drafts');
-      // `⏎` on the header is the file's: a click on the mark is what opens the draft.
-      shown.reveal(onHeader('a', 'new'));
+      // A key there is on the header, though the file closed around the cursor, on the first one's
+      // line. `⏎` is the file's: a click on the mark is what opens the draft.
       const { target } = shown.keyState();
+      expect(target).toMatchObject({ kind: 'header', file: 'a', draft: true });
       expect(isOn(target, 'draft')).toBe(false);
       parent!.querySelector<HTMLElement>('.lo-diffhead__bubble')!.click();
       expect(asked).toEqual([

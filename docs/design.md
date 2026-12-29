@@ -722,7 +722,9 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   aren't loaded". `yy` does the same. With nothing selected, `⌘C` copies the cursor's line, or on a
   file's header its path.
 - **On a file's header.** The cursor there is a dot at the header's left end, and a ring around the
-  header too once a key has moved it there.
+  header too once a key has moved it there. It's on the header too in a file closed around it, so a
+  key there acts on the file, not on a line you can't see, and it's back on its line once the file
+  opens again.
 - **Jumps.** A jump lands where what it goes to can be read. A file's header goes to the top of the
   screen. A change, a thread, a match or a definition goes a quarter of the way down, unless all of
   it is on screen already, with a few lines under it: then nothing scrolls. Where there's no further
