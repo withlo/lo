@@ -129,7 +129,7 @@ import {
   type ReadingPlace,
   seenIn,
 } from './place.ts';
-import { withThreads } from './reviews.ts';
+import { reviewOf, withThreads } from './reviews.ts';
 import {
   commitPage,
   GHOST,
@@ -1296,7 +1296,14 @@ const RowOf = memo(function RowOf({
     }
     case 'thread':
       return (
-        <TimelineThread {...attributes} thread={wordsOf(row.line)} last={last} rail={rail} menu />
+        <TimelineThread
+          {...attributes}
+          thread={wordsOf(row.line)}
+          review={reviewOf(row.key)}
+          last={last}
+          rail={rail}
+          menu
+        />
       );
     case 'moreThreads':
       return (
