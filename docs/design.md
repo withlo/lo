@@ -698,9 +698,10 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   waits for your comment", or, if they're slow, "r5 waits for this file’s lines", with "Show r5",
   which `⌘R` does too. "Show r5" anywhere else shows it as well, and so does going to a thread or a
   place that only the next one has: the comment is kept as a draft. A press, a drag, an input
-  method's word half written, and a dialog, a menu or a popover that's open hold it too, always,
-  unless "Show r5" is pressed in that dialog: it comes as they end, and the note says "r5 is ready"
-  meanwhile. What a key held down or the wheel moves holds it for a second at most.
+  method's word half written, a shortcut half typed, and a dialog, a menu or a popover that's open
+  hold it too, always, unless "Show r5" is pressed in that dialog: it comes as they end, and the
+  note says "r5 is ready" meanwhile. What a key held down or the wheel moves holds it for a second
+  at most.
 - **Going to what's on its way.** A jump to the next change, thread or note stops at the header of a
   file still on its way, so it passes nothing you haven't seen. The same key there waits, and goes
   on to the file's first, or its last going back, once the file is in. A jump to a line or a thread
