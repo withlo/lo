@@ -999,7 +999,8 @@ export interface DiffView extends KeySource {
   endWords(): void;
   /**
    * Closes the popover, as `Esc` does: focus in it goes to its line. A comment box open in it
-   * closes first, keeping its draft. Says whether one was open.
+   * closes first, keeping its draft. With words of it selected, those end, and it stays. Says
+   * whether one was open.
    */
   closePopover(): boolean;
   /**
@@ -1710,7 +1711,7 @@ export interface ExcerptView extends KeySource {
   pinned(): readonly string[];
   /** Whether its popover is pinned. */
   popoverPinned(): boolean;
-  /** Closes its popover, as `Esc` does: focus in it goes to its line. Says whether one was open. */
+  /** Closes its popover, as `Esc` does, and as {@link DiffView.closePopover} does the diff's. */
   closePopover(): boolean;
   /** Whether focus is in it: its code, a comment box under its lines, or its popover. */
   hasFocus(): boolean;

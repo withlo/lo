@@ -1096,6 +1096,30 @@ test('files closed stay so in a push that has the file the cursor’s in no more
   expect(order.map((id) => view.left().files.get(id)?.closed)).toEqual([false, true]);
 });
 
+test.each([
+  ['the next file left', { file: 1, next: ['src/a.ts', 'src/c.ts', 'src/d.ts'] }, 'src/c.ts'],
+  ['the last left, with none after it', { file: 3, next: ['src/a.ts', 'src/b.ts'] }, 'src/b.ts'],
+  ['it by its new path', { file: 1, next: ['src/a.ts', 'src/c.ts', 'src/z.ts'] }, 'src/z.ts'],
+] as const)(
+  'where the push has the file on screen no more, what’s at the top is %s',
+  async (_, { file, next }, to) => {
+    const paths = ['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts'];
+    const { host } = await opened(paths.map((path) => versions(path)));
+    goTo(20, file);
+    const reading = { at: { kind: 'line', at: lineOn(20, file) }, offset: 0 } as const;
+    vi.spyOn(drawnFor(TAB.id)!.view, 'viewport').mockReturnValue(reading);
+    const renamed = { ...versions('src/z.ts'), previous: { text: 'src/b.ts' } };
+    const files = next.map((path) => (path === renamed.path.text ? renamed : versions(path)));
+    act(() => mainAt(R5, files));
+    await settled();
+    expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+    const { view, loader } = drawnFor(TAB.id)!;
+    const { target } = view.keyState();
+    expect(target).toMatchObject({ kind: 'header' });
+    expect(loader.ids.keyOf(target.kind === 'header' ? target.file : '')).toBe(to);
+  },
+);
+
 test.each(['beside', 'between'])(
   'lines selected are in the push, and the cursor, with a comment open on others, threads %s the lines',
   async (how) => {
@@ -1134,12 +1158,12 @@ const presses = () =>
   });
 
 test.each([
-  ['beside', 'nothing is', escapes],
-  ['between', 'nothing is', escapes],
-  ['beside', 'a press elsewhere closes its popover', presses],
+  ['beside', '`Esc` ends that, its popover still open', escapes, ['T1']],
+  ['between', '`Esc` ends that', escapes, []],
+  ['beside', 'a press elsewhere closes its popover', presses, []],
 ])(
   'words selected in a thread %s the lines hold a push back, though it has the thread, until %s',
-  async (how, _, ends) => {
+  async (how, _, ends, pinned) => {
     settingsAre({ 'comments.threads': how });
     onTestFinished(() => settingsAre({}));
     const { host } = await opened(FILES, [thread('T1', 20, R4)]);
@@ -1158,6 +1182,7 @@ test.each([
     await settled();
     expect(document.getSelection()!.toString()).toBe('');
     expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+    expect(drawnFor(TAB.id)!.view.pinned()).toEqual(pinned);
   },
 );
 
