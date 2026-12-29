@@ -35,6 +35,7 @@ import type {
   Dequeued,
   GithubStack,
   Jumped,
+  MergeChecks,
   MergeRefusal,
   MergeRequest,
   QueueEntry,
@@ -106,7 +107,6 @@ import {
   retargetIn,
   runConversionStepIn,
   unstackIn,
-  type MergeSendOptions,
 } from './merge-writes.ts';
 import {
   addConversationCommentOn,
@@ -2641,7 +2641,7 @@ export class Poller {
   mergeAsync(
     pull: PullRef,
     request: MergeRequest,
-    options?: MergeSendOptions,
+    options?: MergeChecks,
   ): Promise<Submitted | MergeRefusal> {
     return mergeAsyncOn(this, pull, request, options);
   }
@@ -2681,7 +2681,7 @@ export class Poller {
     pull: PullRef,
     pullRequestId: string,
     request: AutoMergeRequest,
-    options?: MergeSendOptions,
+    options?: MergeChecks,
   ): Promise<AutoMergeState | MergeRefusal> {
     return enableAutoMergeOn(this, pull, pullRequestId, request, options);
   }
@@ -2690,7 +2690,7 @@ export class Poller {
   disableAutoMerge(
     pull: PullRef,
     pullRequestId: string,
-    options?: MergeSendOptions,
+    options?: MergeChecks,
   ): Promise<AutoMergeState | MergeRefusal> {
     return disableAutoMergeOn(this, pull, pullRequestId, options);
   }

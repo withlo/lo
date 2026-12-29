@@ -1074,6 +1074,8 @@ export function MergePanel({
       at={panel.at}
       scope="merge"
       state="ask"
+      // What was pressed is stopped by leaving until the last of it has left, which main says.
+      leaves={sent?.job.stoppable ? 'Cancel' : undefined}
       action={
         lit
           ? {
