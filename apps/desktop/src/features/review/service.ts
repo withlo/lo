@@ -6,6 +6,7 @@
 import type { Cached, MergeFacts, PullRef } from '@lo/github';
 
 import { defineService } from '../../main/services.ts';
+import type { YourVerdict } from '../merge/contract.ts';
 import type { ReviewEventRow, ShownComments } from './contract.ts';
 
 /** How an approval was pressed, for {@link Submissions.approve}. */
@@ -53,15 +54,18 @@ export interface Submissions {
    */
   uploading(id: string): string | undefined;
   /**
-   * Calls `heard` as that, what's {@link Submissions.given}, {@link Submissions.onItsWay} or
-   * {@link Submissions.unsure} changes for `login` on `pull`, until the returned function is called.
+   * Calls `heard` as that, the {@link Submissions.verdict}, what's {@link Submissions.onItsWay} or
+   * whether it's {@link Submissions.unsure} changes for `login` on `pull`, until the returned function is
+   * called.
    */
   onChange(heard: (pull: PullRef, login: string) => void): () => void;
   /**
-   * Whether GitHub took an approval of `pull`'s head from `login` that `read`, what its merge needs as
-   * Lo last read it, may be from before of: it doesn't show it, nor any review of yours since. One it
-   * took before Lo last quit counts from its start.
+   * The verdict of `login`'s on `pull`'s head that GitHub took and that `read`, what its merge needs as
+   * Lo last read it, may be from before of, if there's one: it doesn't show it, nor any verdict of yours
+   * since. A comment since takes none back. One it took before Lo last quit counts from its start.
    */
+  verdict(login: string, pull: PullRef, read: Cached<MergeFacts>): YourVerdict['event'] | undefined;
+  /** Whether that {@link Submissions.verdict} is an approval. */
   given(login: string, pull: PullRef, read: Cached<MergeFacts>): boolean;
   /** The verdict of the review `login` pressed for `pull` that isn't in yet: none goes beside it. */
   onItsWay(login: string, pull: PullRef): ReviewEventRow | undefined;

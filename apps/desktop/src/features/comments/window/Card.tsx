@@ -6,7 +6,6 @@
 // through `Post`. One the reader sent is drawn the same from the press, and as GitHub's own comes
 // nothing of it changes but its time's place.
 
-import { lineRefText, onLines } from '@lo/review';
 import {
   ago,
   Button,
@@ -43,7 +42,6 @@ import { type Act, acting, isBack, underWay } from './asked.ts';
 import { drafted, editing, replacedIn, replying } from './boxes.ts';
 import { useExcerpt } from './excerpts.ts';
 import { landed } from './landed.ts';
-import { refOf } from './marks.ts';
 import { type Going, isAhead, isGoing, outbox, savingOf, sentId, threadNamed } from './outbox.ts';
 import { Post, type PostPull } from './Post.tsx';
 import { posting, waitsSince } from './posting.ts';
@@ -77,8 +75,13 @@ export interface CardProps {
   /** Opens or collapses it, as its own buttons ask. */
   readonly onToggle: () => void;
   /**
-   * Drawn in a popover over the code, beside lines, not under its line: its head says its lines,
-   * and `focused` is the popover pinned, its Close and key chips shown.
+   * What its head says it's on, "Lines 39–41", as the code it's drawn in numbers them: nothing for
+   * one under the one line it's on.
+   */
+  readonly lines?: string | undefined;
+  /**
+   * Drawn in a popover over the code, beside lines, not under its line: `focused` is the popover
+   * pinned, its Close and key chips shown.
    */
   readonly popover?: boolean;
   /** In a popover, its Close: the popover's, on its first thread. */
@@ -97,6 +100,7 @@ export function Card({
   open,
   focused = false,
   onToggle,
+  lines,
   popover = false,
   onClose,
   box,
@@ -147,13 +151,11 @@ export function Card({
   const note = actNote(asked, row, isClosed);
   // In a popover, a note under the card stands inside its edges.
   const under = popover ? 'mx-12 mb-8 mt-8' : 'mt-8 max-w-read-measure';
-  // What it's on: a popover's head says it, and a card's where it's on more than one line.
-  const ref = refOf(row, (head) => revisionLabel(revisions, head));
   return (
     <>
       <ThreadCard
         row={row}
-        lines={popover || onLines(ref) ? lineRefText(ref) : undefined}
+        lines={lines}
         popover={popover ? { onClose } : undefined}
         resolving={resolvingAs(asked)}
         open={open}

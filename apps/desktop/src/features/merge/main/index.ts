@@ -176,7 +176,7 @@ export default defineFeature(contract, {
         const clone = service.clone(id);
         return clone === undefined ? undefined : holdsIn(await clone, tip, head);
       },
-      given: (login, pull, read) => reviewing.given(login, pull, read),
+      verdict: (login, pull, read) => reviewing.verdict(login, pull, read),
       placing: places,
       offers: (view, poller, facts, place) =>
         merging?.offers(view, poller, facts, place) ?? NO_OFFERS,

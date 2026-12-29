@@ -13,6 +13,7 @@ import type * as MergeShared from '../../merge/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
 import feature from './index.ts';
+import { SAYS_COMMENTED } from './model.ts';
 import { ReviewButtons } from './Status.tsx';
 import { sents } from './store.ts';
 
@@ -91,6 +92,41 @@ test('until Lo knows whether you approved, there’s only the room of "Approve�
   act(() => sents.set('v0', { event: 'APPROVE', on: HEAD, pending: undefined, stage: 'going' }));
   expect([approve()?.textContent, isShown()]).toEqual(['You approved aaaaaaa', true]);
   merge.read = { yours: null, readAt: 0 };
+});
+
+/** `ms` go by, with fake timers. */
+function passes(ms: number): void {
+  act(() => {
+    vi.advanceTimersByTime(ms);
+  });
+}
+
+test.each([
+  ['your approval', { event: 'APPROVE', on: HEAD }, 'You approved aaaaaaa'],
+  ['your request', { event: 'REQUEST_CHANGES', on: HEAD }, 'You requested changes on aaaaaaa'],
+  ['"Approve…"', null, 'Approve…'],
+  ['"Approve…" on a newer revision', { event: 'APPROVE', on: 'b'.repeat(40) }, 'Approve…'],
+] as const)('a comment says so for a moment, and then there’s %s again', (_, yours, stands) => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+    merge.read = { yours: null, readAt: 0 };
+  });
+  merge.read = { yours, readAt: Date.now() };
+  const { approve } = drawn();
+  expect(approve()?.textContent).toContain(stands);
+  const comment = { event: 'COMMENT', on: HEAD, pending: undefined } as const;
+  for (const away of [60_000, 5_000]) {
+    // The header has been there for a while.
+    passes(away);
+    act(() => sents.set('v0', { ...comment, stage: 'going' }));
+    expect(approve()?.textContent).toBe('You commented on aaaaaaa');
+    act(() => sents.set('v0', { ...comment, stage: 'done', at: Date.now() }));
+    passes(SAYS_COMMENTED - 1);
+    expect(approve()?.textContent).toBe('You commented on aaaaaaa');
+    passes(1);
+    expect(approve()?.textContent).toContain(stands);
+  }
 });
 
 test('a review that didn’t go says why without its dialog', () => {
