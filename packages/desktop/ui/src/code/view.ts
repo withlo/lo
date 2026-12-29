@@ -230,7 +230,7 @@ import {
 } from './rows.ts';
 import { heldByScreenKey } from './screen.ts';
 import { searchesWait, type Waiting } from './search.ts';
-import { lineInSight, lineOn } from './sight.ts';
+import { cursorBox, lineInSight, lineOn } from './sight.ts';
 import { commentIn, named, newNames, rangeNamed, type ThreadHost, Threads } from './threads.ts';
 import {
   type BoxHost,
@@ -4212,10 +4212,13 @@ class View implements DiffView {
     /** Whether document line `line` shows as code, so what's selected of it can be cut. */
     const shows = (line: number): boolean =>
       this.#placeAt(pane, line).line > 0 && !this.#foldOver(pane, line);
+    const visual = vimMode(this.#viewOf(pane)) === 'visual';
     for (const { from, to, empty } of selection.ranges) {
       const taken = linesTaken(doc, { from, to });
-      // The cursor alone: its line, which the editor copies, unless that isn't loaded.
-      if (empty && !this.#leftOut(pane, taken.first)) continue;
+      // The cursor alone: its line, which the editor copies, unless that isn't loaded. So it is in
+      // Vim's visual mode on a blank line, with nothing to select, but in a fold, which is whole.
+      const alone = empty && !(visual && this.#foldOver(pane, taken.first));
+      if (alone && !this.#leftOut(pane, taken.first)) continue;
       const first = doc.line(taken.first);
       const end = doc.line(taken.last);
       // Up to a header isn't onto it.
@@ -4435,6 +4438,10 @@ class View implements DiffView {
       away: this.#away(target),
       plain: !vimOn(),
     };
+  }
+
+  atCursor(): DOMRect | undefined {
+    return cursorBox(this.#viewOf(this.#activePane()));
   }
 
   passKeys(keys: readonly string[]): void {

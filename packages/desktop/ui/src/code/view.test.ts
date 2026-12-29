@@ -1254,15 +1254,18 @@ function select(label: string, from: string, to: string): void {
   editor.dispatch({ selection: { anchor: text.indexOf(from), head: text.indexOf(to) } });
 }
 
-/** What `⌘C` in the editor labelled `label` puts on a clipboard that stands in for the system's. */
-function copiedFrom(label: string): string | undefined {
+/**
+ * What `⌘C` in the editor labelled `label`, or `⌘X` with `cut`, puts on a clipboard that stands in
+ * for the system's.
+ */
+function copiedFrom(label: string, does: 'copy' | 'cut' = 'copy'): string | undefined {
   const { content } = vimIn(label);
   let copied: string | undefined;
   const clipboardData = {
     clearData: () => void (copied = undefined),
     setData: (_: string, text: string) => void (copied = text),
   };
-  const event = new Event('copy', { bubbles: true, cancelable: true });
+  const event = new Event(does, { bubbles: true, cancelable: true });
   content.dispatchEvent(Object.assign(event, { clipboardData }));
   expect(event.defaultPrevented).toBe(true);
   return copied;
@@ -1281,8 +1284,11 @@ function pressCard(id: string, offset: number): Promise<Node> {
   return pressWords(`[data-thread-id="${id}"]`, offset);
 }
 
-/** Presses the mouse at `offset` in the text of what `selector` finds first, and gives its text. */
-async function pressWords(selector: string, offset: number): Promise<Node> {
+/**
+ * Presses the mouse at `offset` in the text of what `selector` finds first, or twice, which selects
+ * up to `to`, and gives its text.
+ */
+async function pressWords(selector: string, offset: number, to = offset): Promise<Node> {
   let text: Node = parent!.querySelector(selector)!;
   while (text.firstChild) text = text.firstChild;
   // An editor that took focus updates for it 10 ms later.
@@ -1290,7 +1296,7 @@ async function pressWords(selector: string, offset: number): Promise<Node> {
     setTimeout(resolve, 15);
   });
   text.parentElement!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-  document.getSelection()!.collapse(text, offset);
+  document.getSelection()!.setBaseAndExtent(text, offset, text, to);
   await new Promise((resolve) => {
     setTimeout(resolve);
   });
@@ -1377,6 +1383,63 @@ describe('one selection at a time', () => {
     expect([anchorNode, anchorOffset, isCollapsed]).toEqual([text, 7, true]);
   });
 
+  test('a word double-clicked there ends it too, and is selected', async () => {
+    const shown = selecting();
+    shown.setThreads([thread('right', at('a', 'new', 10))], plain().render);
+    await pressWords('[data-thread-id="right"]', 7, 11);
+    document.dispatchEvent(new Event('selectionchange'));
+    expect(selectedIn('After')).toBe('');
+    expect(document.getSelection()!.toString()).toBe('open');
+  });
+
+  test('so does a press in the threads’ popover, but for one that puts the caret nowhere, as on a button', async () => {
+    const shown = selecting(events(), { threads: 'beside' });
+    shown.setThreads([ranged('one', at('a', 'new', 8), undefined)], plain().render, {
+      popover: popped().render,
+    });
+    vi.useFakeTimers();
+    newBubble().dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
+    vi.advanceTimersByTime(REST);
+    vi.useRealTimers();
+    expect(layer().hidden).toBe(false);
+    const button = document.createElement('button');
+    layer().append(button);
+    // The caret where a field in the find bar left it, focus gone on from there.
+    button.focus();
+    document.getSelection()!.collapse(parent!, 0);
+    button.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    await new Promise((resolve) => {
+      setTimeout(resolve);
+    });
+    expect(selectedIn('After')).not.toBe('');
+    await pressWords('.lo-threadpop [data-comment]', 1);
+    expect(selectedIn('After')).toBe('');
+  });
+
+  test('a press in the code lets go of words selected in a card, a right-click too', async () => {
+    const shown = open();
+    shown.focus();
+    shown.setThreads([thread('right', at('a', 'new', 10))], plain().render);
+    pageSelects(await pressCard('right', 7), 7, 11);
+    const line = parent!.querySelector('.cm-content[aria-label="After"] .cm-line')!;
+    line.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 2 }));
+    await new Promise((resolve) => {
+      setTimeout(resolve);
+    });
+    editorOf('After').dispatch({ selection: { anchor: 3 } });
+    document.dispatchEvent(new Event('selectionchange'));
+    expect(document.getSelection()!.toString()).toBe('');
+  });
+
+  test('a key half typed on the lines goes with it', () => {
+    const shown = selecting();
+    vimIn('After').keys('f');
+    expect(shown.keyState().pending).toBe(true);
+    vimIn('Before').content.focus();
+    vimIn('After').content.focus();
+    expect(shown.keyState().pending).toBe(false);
+  });
+
   test('words selected in a card stay selected as the editor updates, until the next key but `⌘C`', async () => {
     const shown = open();
     shown.focus();
@@ -1432,6 +1495,8 @@ describe('one selection at a time', () => {
   test('a drag in a card goes on from its press, wherever its editor put the cursor since', async () => {
     const shown = open();
     shown.setThreads([thread('right', at('a', 'new', 10))], plain().render);
+    await pressCard('right', 7);
+    // Again, where the caret already is.
     const text = await pressCard('right', 7);
     // Focus comes to the editor with the press, and the browser drags on from where its cursor is.
     shown.focus();
@@ -1489,6 +1554,30 @@ describe('a fold in what’s selected', () => {
     expect(await foldsMarked('After')).toEqual([true, true, true]);
     select('After', 'line 18', 'line 19');
     expect(await foldsMarked('After')).toEqual([false, false, false]);
+  });
+
+  test('is marked, copied and commented on whole from a blank line in it too, where `V` selects nothing', async () => {
+    const lines = { old: aOld.with(11, ''), new: aNew.with(11, '') };
+    const shown = open(events(), { files: [{ ...files[0]!, lines }] });
+    shown.reveal(onLine('a', 'new', 8));
+    shown.focus();
+    const after = vimIn('After');
+    // The header's line is the document's first.
+    after.keys('1', '3', 'G');
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 12));
+    expect(await foldsMarked('After')).toEqual([false, false, false]);
+    after.keys('V');
+    expect(editorOf('After').state.selection.main.empty).toBe(true);
+    expect(await foldsMarked('After')).toEqual([true, false, false]);
+    expect(shown.keyState().target).toMatchObject({ at: { from: 9, to: 17 } });
+    expect(copiedFrom('After')).toBe(lines.new.slice(8, 17).join('\n'));
+    after.keys('<Esc>');
+    expect(await foldsMarked('After')).toEqual([false, false, false]);
+    // Out of its fold, it's a line like any other.
+    shown.fold(onLine('a', 'new', 12), 'open');
+    after.keys('1', '3', 'G', 'V');
+    expect(shown.keyState().target).toMatchObject({ at: { from: 12, to: 12 } });
+    expect(copiedFrom('After')).toBe('');
   });
 
   test('is marked as it closes over what’s selected, and not once that ends', async () => {
@@ -3995,8 +4084,11 @@ describe('gaps', () => {
     for (const keys of [[], ['V']]) {
       on.copied.mockClear();
       vimIn('After').keys(...keys);
-      expect(copiedFrom('After')).toBeUndefined();
-      expect(on.copied.mock.lastCall).toEqual([{ lines: 18, files: 0 }, true]);
+      for (const does of ['copy', 'cut'] as const) {
+        on.copied.mockClear();
+        expect(copiedFrom('After', does)).toBeUndefined();
+        expect(on.copied.mock.lastCall).toEqual([{ lines: 18, files: 0 }, true]);
+      }
     }
   });
 
