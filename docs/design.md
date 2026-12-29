@@ -1503,10 +1503,11 @@ is. `⏎` on the timeline leaves it there too, and shows even a thread the diff 
 the threads panel does. Under 480 px, the timeline's markers are smaller, so its cards keep the
 room. However narrow it is, it never scrolls sideways: a row's words wrap beside its date, which
 stays on their first line, or goes under them where they'd have less room than a name takes. A
-thread's line under a review stays one line. Its words go first, then who wrote the last reply, then
-"replies", "Out of date" and "Resolved" for their marks, then its lines, and the file's name last,
-cut at its start so its end shows. What a line leaves out is in a tooltip, and a screen reader still
-hears it.
+thread's line under a review stays one line. Its words are cut to a few letters first. Then who
+wrote the last reply goes, then "replies", "Out of date" and "Resolved" for their marks, then its
+lines. Then the file's name is cut, at its start so its end shows, and last its words go. The lines
+of one review leave out the same: as much as the one with the least room must. What a line leaves
+out is in a tooltip, and a screen reader still hears it.
 
 It lists the threads of the view on screen, so each layer of a stack shows its own. A run of layers
 has none of its own, and the panel says to show one of its layers. Threads are grouped by file in

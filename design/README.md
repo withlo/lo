@@ -303,10 +303,12 @@ where the action's target is.
   and the popover's Resolve's words, then its count, before either cuts its lines. With nothing left
   to give up, it cuts its words at their end: never under its buttons. A row that a list can have
   hundreds of, as a thread's line under a review in the timeline, takes `useGiveUpInList`, which
-  measures them all together. That line gives up who wrote the last reply, then "replies", then its
-  tags, each for its mark, then its lines, and cuts its file's name last, at its start
-  (`cut-start`), since a name's end tells it from the others. Its words take the room it has to
-  spare, and none under 48 px (`cut-or-none`).
+  measures them all together. That line's words take the room it has to spare, 48 px at least
+  (`w-cut`). For that, it gives up who wrote the last reply, then "replies", then its tags, each for
+  its mark, then its lines, and cuts its file's name, at its start (`cut-start`), since a name's end
+  tells it from the others. Its words go last: a reader picks a comment by what it says, not by "Out
+  of date". The lines under one review are a `group`: each gives up as much as the one with the
+  least room for what it says.
 - **A choice of two to four is one `SegmentedControl`,** never buttons or pills drawn by hand: the
   header's view switch, the Files panel's Tree and Review order, the threads' filter, a comment
   box's Write and Preview, and Settings' choices are all one. Its thumb slides to the segment
