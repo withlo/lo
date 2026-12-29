@@ -212,7 +212,7 @@ async function comesBack(page: Page, line: number): Promise<void> {
 }
 
 /** What the event of a press of `key` says, as the page's own events of input do. */
-function press(key: string): KeyboardEventInit {
+function press(key: string): { key: string; bubbles: boolean; cancelable: boolean } {
   return { key, bubbles: true, cancelable: true };
 }
 
