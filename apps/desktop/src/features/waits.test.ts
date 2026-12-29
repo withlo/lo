@@ -151,8 +151,9 @@ function textsOf(held: ReadonlyMap<string, Held>): string[] {
   return [...held.values()].map(({ body }) => body);
 }
 
-/** GitHub's #94, by rozed-bot's pending review, and the poller of it. */
+/** GitHub's `pull`, by rozed-bot's pending review, and the poller of it. */
 class Github {
+  readonly #pull: PullRef;
   /** The comments of the pending review, by ID. */
   readonly pending = new Map<string, Held>([
     [FIRST, { body: 'First.', line: 2, createdAt: '2026-11-13T11:00:00Z' }],
@@ -175,6 +176,10 @@ class Github {
   #threads = this.threads();
   readonly #hears = new Set<(event: PollEvent) => void>();
   #made = 1;
+
+  constructor(pull: PullRef) {
+    this.#pull = pull;
+  }
 
   get poller(): WriterPoller & SubmitPoller {
     const made: Partial<Record<keyof (WriterPoller & SubmitPoller), unknown>> = {
@@ -226,11 +231,11 @@ class Github {
     return made as unknown as WriterPoller & SubmitPoller;
   }
 
-  /** The poller reads #94's threads, as it does for a tab on screen. */
+  /** The poller reads the pull request's threads, as it does for a tab on screen. */
   reads(): void {
     this.#threads = this.threads();
     const { name } = REVIEW_THREADS;
-    for (const hears of this.#hears) hears({ kind: 'read', pull: PULL, name });
+    for (const hears of this.#hears) hears({ kind: 'read', pull: this.#pull, name });
   }
 
   /** The reader's comments, as the dialog lists them. */
@@ -432,7 +437,7 @@ function main(
       ]),
     ),
   );
-  const github = new Github();
+  const github = new Github(new PullRef('rozed-dev', 'e2e', on.number));
   const { poller } = github;
   const drafts: DraftsView[] = [];
   const acts: ActsView[] = [];
@@ -945,9 +950,9 @@ const UNSURE = { edit: undefined, unsure: true };
 /** How long each message between the window and main takes in {@link writing}, in milliseconds. */
 const TRIP = 3;
 
-/** The editor of a box, as far as what's typed in it, sent and attached here asks of it. */
-function editor(): Composer {
-  let text = '';
+/** The editor of a box, `begun` in it, as far as what's typed, sent and attached here asks of it. */
+function editor(begun: string, changed: (text: string) => void): Composer {
+  let text = begun;
   const none = () => undefined;
   const made: Partial<Record<keyof Composer, unknown>> = {
     get text() {
@@ -957,15 +962,16 @@ function editor(): Composer {
     onScreen: true,
     replace: (from: number, to: number, by: string) => {
       text = text.slice(0, from) + by + text.slice(to);
+      changed(text);
     },
     insert: (by: string) => {
       text += by;
+      changed(text);
     },
     freeze: none,
     focus: none,
     close: none,
     dismiss: none,
-    landed: none,
   };
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only these are asked for.
   return made as unknown as Composer;
@@ -1021,10 +1027,9 @@ function writing(number: number) {
   knowPull(open.tab);
   const box = keepWords(id, onLine(9), 'Ship it?');
   const ahead = { box, goes: '', close: () => undefined, left: () => undefined };
-  const composer = editor();
-  composer.replace(0, 0, 'Ship it?');
-  drawnAhead(ahead, composer);
   const on = aheadEvents(ahead);
+  const composer = editor('Ship it?', (text) => on.change(text));
+  drawnAhead(ahead, composer);
   const pull = new PullRef('rozed-dev', 'e2e', number);
   return {
     github,
@@ -1033,7 +1038,6 @@ function writing(number: number) {
     /** Types `more` after what it says, and has it saved now. */
     adds: (more: string) => {
       composer.insert(more);
-      on.change(composer.text);
       box.saveNow();
     },
     /** Something else of the drafts changes, so main says how they all stand. */
@@ -1041,7 +1045,11 @@ function writing(number: number) {
     refusing: (now: boolean) => {
       refuses = now;
     },
-    attach: () => on.files?.([new File([new Uint8Array(4)], 'shot.png', { type: 'image/png' })]),
+    /** Its box, open again, takes a file. */
+    attach: () => {
+      drawnAhead(ahead, composer);
+      on.files?.([new File([new Uint8Array(4)], 'shot.png', { type: 'image/png' })]);
+    },
     attached: () =>
       uploaded({ kind: 'uploaded', markdown: '![shot](https://example.com/a.png)', viaGh: false }),
     /** What the dialog says a review leaves out now, and what main has the comment as pressed to go in. */

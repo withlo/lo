@@ -4554,14 +4554,16 @@ describe('sending', () => {
       const place = onLines(null, 5);
       const { box, draft, uploaded } = await sentUploading();
       const kept = { id: VIEW, place, text: draft, home: null };
-      expect(last()).toEqual({ ...kept, waits: 'review' });
+      expect(last()).toEqual({ ...kept, waits: 'review', pressed: 'review' });
       takeBack(VIEW, sentId(box.send!));
-      expect(last()).toEqual(kept);
+      expect(last()).toEqual({ ...kept, pressed: null });
       // Sent alone, your review goes without it. And its tab closes: a toast has said it didn't go.
       const again = send(box, 'now');
-      expect(last()).toEqual({ ...kept, waits: 'alone' });
+      expect(last()).toEqual({ ...kept, waits: 'alone', pressed: 'alone' });
+      await box.saved;
       close();
-      expect(last()).toEqual({ ...kept, pressed: 'alone' });
+      // How it was pressed stands: main has it.
+      expect(last()).toEqual(kept);
       uploaded();
       await again;
       expect(asked('comments.send')).toEqual([]);
@@ -4667,7 +4669,7 @@ describe('sending', () => {
     await going;
     expect(asked('comments.send')).toEqual([]);
     expect(asked('comments.draft')).toEqual([
-      { id: VIEW, place: onLines(null, 5), text: 'Ship it.', home: null },
+      { id: VIEW, place: onLines(null, 5), text: 'Ship it.', home: null, pressed: 'review' },
     ]);
   });
 
@@ -6512,12 +6514,21 @@ describe('beside lines', () => {
       });
 
       test('on other lines, as its box is moved to them', async () => {
-        const { box } = await refused();
-        void changingLines('lineBelow').run({ kind: 'box', box: box.id });
+        const { drawn } = fakeDiff();
+        const at = { file: 'f0', side: 'new', from: 4, to: 5 } as const;
+        await comment(tab(), { kind: 'line', at }, 'review');
+        const box = boxIn(drawn[0]!);
+        drawn[0]!.composer.replace(0, 0, 'Ship it?');
+        answers['comments.send'] = () => ({ kind: 'refused', refusal: { kind: 'quit' } });
+        await send(box, 'review');
         await box.saved;
-        const moved = { text: 'Ship it?', pressed: 'review' };
-        const at = { place: onLines(5, 6), ...moved };
-        expect(asked('comments.draft')).toContainEqual(expect.objectContaining(at));
+        // Its popover is open again.
+        showing(VIEW, [sentId(box.send!)])!();
+        const { composer, options } = drawn.at(-1)!;
+        composer.move = () => true;
+        void changingLines('lineBelow').run({ kind: 'lines', box: options!.name! });
+        const moved = { place: onLines(4, 6), text: 'Ship it?', pressed: 'review' };
+        expect(asked('comments.draft').at(-2)).toMatchObject(moved);
         expect(missed.get(VIEW)).toEqual([NOT_SENT]);
       });
 

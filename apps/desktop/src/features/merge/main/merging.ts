@@ -259,7 +259,7 @@ export interface MergingOptions {
   /** The merges confirmed whose end the window hasn't heard, for a Lo started again. */
   readonly pressed: Pick<
     PressedStore,
-    'list' | 'keep' | 'approved' | 'unsent' | 'taken' | 'refused' | 'progress' | 'drop'
+    'list' | 'keep' | 'goesOn' | 'unsent' | 'taken' | 'refused' | 'progress' | 'drop'
   >;
   /** Sends a merge to the window, each time it changes. */
   readonly publish: (job: JobView) => void;
@@ -3008,7 +3008,7 @@ function requestOf(plan: MergePlan, into: Into): MergeRequest | MergeRefusal {
 }
 
 /** What's left of `plan` once it's taken back with its approval gone: that alone. */
-function onlyApproval(plan: MergePlan): MergePlan {
+function onlyApproval(plan: SentPlan): SentPlan {
   return { ...plan, ...(plan.approval && { approval: { ...plan.approval, alone: true } }) };
 }
 
