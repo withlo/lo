@@ -2,8 +2,8 @@
 // whose GitHub keeps each file's viewed mark as GitHub does. `e` in the diff marks the file at the
 // cursor viewed, closes it and goes on to the next file that isn't viewed, round the end, keeping
 // the next file's header where the reader expects it; it's refused in GitHub's pause; clearing a
-// mark opens the file again; a write GitHub refuses takes back the mark alone; and a file a push
-// changed since it was viewed opens to what changed since.
+// mark opens the file again; a write GitHub refuses takes back the mark alone; a file a push changed
+// since it was viewed opens to what changed since; and a large file, once loaded, is marked as any.
 
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
