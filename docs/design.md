@@ -667,16 +667,18 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   diff under 900 px it asks for side by side there too, which Lo keeps for every diff that narrow,
   across restarts, until you ask for inline, with `gi` in one or as the setting. A panel that opens
   beside the diff can take it under 900 px, and closing it brings the two sides back. As the layout
-  changes with the width, the cursor's line stays where it is, or the line at the top of the screen
-  where the cursor is off it, and a thread or a comment box that's open stays open, with focus where
-  it was. While you drag a panel's edge or the window's, the diff turns inline once, and back only
-  as the drag ends. `⇥` switches sides. The seam between the sides drags to share the width between
-  them, and `>`, `<` and `=` widen, narrow and even the side the cursor is on. The share is the
-  window's, kept for every diff and across restarts. Each side keeps at least 240 px or a quarter of
-  the diff, and a diff 480 px wide splits evenly. A narrower one is always inline, and Side by side
-  and Inline both refuse, saying to widen the window first: the menu dims them and the palette
-  leaves them out. As the sides change width, the first row under the file's header stays where it
-  is, and the rows stay level.
+  changes, by `gi` or with the width, the cursor's line stays where it is, or the line at the top of
+  the screen where the cursor is off it, or the line a comment box you're writing in is under. By
+  either end of the diff it's as near to there as the scroll goes, and back there as the layout
+  changes back. A thread or a comment box that's open stays open, with focus where it was. While you
+  drag a panel's edge or the window's, the diff turns inline once, and back only as the drag ends.
+  `⇥` switches sides. The seam between the sides drags to share the width between them, and `>`, `<`
+  and `=` widen, narrow and even the side the cursor is on. The share is the window's, kept for
+  every diff and across restarts. Each side keeps at least 240 px or a quarter of the diff, and a
+  diff 480 px wide splits evenly. A narrower one is always inline, and Side by side and Inline both
+  refuse, saying to widen the window first: the menu dims them and the palette leaves them out. As
+  the sides change width, the first row under the file's header stays where it is, and the rows stay
+  level.
 - **Drawn from its first files.** The diff shows once the files of its first screen are in: those
   you come back to or asked for, or else the first. The rest show their headers, with "Reading
   file…" under them, and fill in from where you are outward, while the comment box you're writing
@@ -1266,6 +1268,9 @@ trust.
   finds that these don't, the box says so and offers the file, the text kept. On lines whose last
   comment is still being sent, `c` opens another box. Otherwise it opens the draft kept on that
   line, or, where a comment there goes on the file or the PR itself, the newest draft kept for it.
+  Text a box opened with is no draft, since nobody wrote it: closed with just that, an edit or a
+  suggested change leaves no mark, and nothing is kept, though the comment changed on GitHub or a
+  push moved the lines meanwhile. It's yours once you've changed it, or sent a suggestion as it is.
   Comments can also be written on an overview's code blocks (section 8), by the mouse as in the
   diff.
 - **In the diff.** A thread is its mark beside the code, and opens over the code in a popover under
@@ -1315,30 +1320,31 @@ trust.
   where its time will be once GitHub takes more than a moment. Its box closes at once, and focus
   goes back to its line, so the next key acts on the code. Beside lines the popover shows its thread
   until you leave the line. Nothing can be done to a comment until GitHub has it. A box you're
-  writing in stays where it is as comments come and go above it. If a comment isn't sent, it goes,
-  and its box opens again with its text and why. Focus comes back to the box only if you've done
-  nothing since, and if the box is out of sight, a toast says so and shows it. One sent before Lo
-  has read the PR waits for that. One write to a PR goes at a time, so a second comment waits for
-  the first's answer, and joins the review that says is pending. When GitHub's answer is lost, the
-  comment is settled by the first read that shows it. If none has after a while, Lo reads your
-  comments to find out whether it posted, after a restart too, and until it knows, the comment can't
-  be sent again. Lo never sends it again by itself. The same goes for a lost answer to an edit, a
-  resolve or a delete: Lo reads the comment or the thread again after a while to see whether it
-  went. If three looks can't tell, it says so and offers to check again. Meanwhile an edit or a
-  resolve says "Checking…". A comment you deleted stays gone until the first look finds it still
-  there: then it's back in its place, and says "Checking…" too. When someone pushes as a comment on
-  lines goes into your pending review, GitHub puts it on the new push, so Lo deletes it again and
-  keeps your text. If the delete's answer is lost, the text stays until Lo reads that the comment is
-  still there. A comment on lines is sent only where they're the lines it was written on. When you
-  load a newer push, or the base branch changes under the same commits, Lo looks at the file on each
-  side the comment is on, and where that differs or Lo can't tell, it sends nothing, keeps the text
-  and says why. Its "Show latest" starts the diff from the new base, where a draft on the old side
-  is on its lines, and one whose lines are gone says so and offers the file. The window says which
-  diff each of those lines was chosen in, so a draft first saved after the diff came to start
-  elsewhere is on its lines too. A comment that GitHub puts on a later revision than the one it was
-  written on, as it does with one on a whole file that joins your pending review, is labeled with
-  that revision: "On r5". One on a removed line, sent as the base branch changed, is labeled "May be
-  on another line", unless it's the same line in the new base.
+  writing in stays where it is as comments and code come and go above it, and keeps focus until you
+  take it elsewhere: scrolled out of sight, it's back on screen at the next letter. If a comment
+  isn't sent, it goes, and its box opens again with its text and why. Focus comes back to the box
+  only if you've done nothing since, and if the box is out of sight, a toast says so and shows it.
+  One sent before Lo has read the PR waits for that. One write to a PR goes at a time, so a second
+  comment waits for the first's answer, and joins the review that says is pending. When GitHub's
+  answer is lost, the comment is settled by the first read that shows it. If none has after a while,
+  Lo reads your comments to find out whether it posted, after a restart too, and until it knows, the
+  comment can't be sent again. Lo never sends it again by itself. The same goes for a lost answer to
+  an edit, a resolve or a delete: Lo reads the comment or the thread again after a while to see
+  whether it went. If three looks can't tell, it says so and offers to check again. Meanwhile an
+  edit or a resolve says "Checking…". A comment you deleted stays gone until the first look finds it
+  still there: then it's back in its place, and says "Checking…" too. When someone pushes as a
+  comment on lines goes into your pending review, GitHub puts it on the new push, so Lo deletes it
+  again and keeps your text. If the delete's answer is lost, the text stays until Lo reads that the
+  comment is still there. A comment on lines is sent only where they're the lines it was written on.
+  When you load a newer push, or the base branch changes under the same commits, Lo looks at the
+  file on each side the comment is on, and where that differs or Lo can't tell, it sends nothing,
+  keeps the text and says why. Its "Show latest" starts the diff from the new base, where a draft on
+  the old side is on its lines, and one whose lines are gone says so and offers the file. The window
+  says which diff each of those lines was chosen in, so a draft first saved after the diff came to
+  start elsewhere is on its lines too. A comment that GitHub puts on a later revision than the one
+  it was written on, as it does with one on a whole file that joins your pending review, is labeled
+  with that revision: "On r5". One on a removed line, sent as the base branch changed, is labeled
+  "May be on another line", unless it's the same line in the new base.
 - **Suggestions.** `s` opens the comment box with the selected lines in a `suggestion` block, ready
   to edit. It works on the new side only, because GitHub can only apply suggestions there. Applying
   them happens on GitHub. A thread shows a suggested change as the diff shows a change: the lines it

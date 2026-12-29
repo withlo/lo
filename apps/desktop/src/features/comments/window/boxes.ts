@@ -38,6 +38,7 @@ import {
   lineRefText,
   Lines,
   Screen,
+  sameCommentText,
   suggestionBlock,
   takesSuggestion,
 } from '@lo/review';
@@ -411,9 +412,14 @@ function onLineOf(box: Box, home: Home, place: DraftPlaceRow): boolean {
   return spot !== undefined && lineOf(box) === spot;
 }
 
-/** Whether there's anything written in box `box`. */
+/** Whether there's no text in box `box`. */
+function isBlank({ state: { text } }: Box): boolean {
+  return text.trim() === '';
+}
+
+/** Whether there's anything of the reader's in box `box`: more than the text it started from. */
 function hasWords(box: Box): boolean {
-  return box.state.text.trim() !== '';
+  return !isBlank(box) && !sameCommentText(box.state.text, box.base);
 }
 
 /**
@@ -595,6 +601,13 @@ export class Box {
    * none since.
    */
   askedAt: number | undefined;
+  /**
+   * The text it started from, which nobody has written there: for an edit, the comment's as GitHub
+   * had it then; for a suggestion, the block with its lines, until it's pressed to go
+   * ({@link takeAsWritten}). Its text while it's still that is no draft, whatever GitHub, or a push,
+   * has made of the comment or the lines since.
+   */
+  base = '';
   /**
    * Whether a press now is too soon for it, where it came back open by itself as the window did, as
    * after a crash.
@@ -973,7 +986,7 @@ function save(box: Box, place: DraftPlaceRow, text: string, home: DraftHomeRow |
     settle && box.state.uploading ? (goesInReview(box) ? 'review' : 'alone') : undefined;
   const on = numbersOf(place, box.numbered);
   const saved = main()
-    .draft({ id: view, as: login, place, text, home, on, waits })
+    .draft({ id: view, as: login, place, text, home, on, waits, base: baseOf(box, text) })
     .then(
       (): Saved => {
         settle?.(true);
@@ -989,6 +1002,14 @@ function save(box: Box, place: DraftPlaceRow, text: string, home: DraftHomeRow |
       },
     );
   if (settle) box.saved = saved;
+}
+
+/**
+ * The text main is told that `text`, `box`'s, started from, to keep nothing of it where it's still
+ * that as Lo starts again.
+ */
+function baseOf({ base }: Box, text: string): string | undefined {
+  return base === '' || text.trim() === '' ? undefined : base;
 }
 
 /** What main is told numbers the lines of a comment at `place`: only those on the old side. */
@@ -1052,14 +1073,12 @@ function savedAfterAll(key: string): void {
 
 /** Keeps the text of `box`, closed with its tab, or as its view's account was switched, as `login`'s. */
 function keepUnsaved(box: Box, login: string): void {
-  const { view, home, numbered } = box;
-  const { place, primary, text, where } = box.state;
-  const pull = box.closedOn ?? pullNamed(view);
+  const pull = box.closedOn ?? pullNamed(box.view);
   // Nothing typed is left of it.
-  if (text.trim() === '' || !pull) return;
+  if (!hasWords(box) || !pull) return;
   const own = unsaved.get(pullKey(pull)) ?? new Map<string, Unsaved>();
   unsaved.set(pullKey(pull), own);
-  own.set(unsavedKey(login, place), { view, login, place, numbered, home, primary, text, where });
+  own.set(unsavedKey(login, box.state.place), { ...asItIs(box), login });
   // Switched back, or open again, already.
   for (const open of views.keys()) {
     if (!takeUnsaved(open)) continue;
@@ -1100,10 +1119,10 @@ function saveAgainSoon(): void {
 function saveUnsaved(): void {
   for (const [pull, own] of unsaved) {
     for (const [key, each] of own) {
-      const { view, login, place, text, home } = each;
+      const { view, login, place, text, home, base } = each;
       const on = numbersOf(place, each.numbered);
       main()
-        .draft({ id: view, as: login, place, text, home: homeRow(home), on })
+        .draft({ id: view, as: login, place, text, home: homeRow(home), on, base })
         .then(
           () => {
             if (own.get(key) === each) own.delete(key);
@@ -1425,27 +1444,10 @@ function eventsOf(box: Box): ComposerEvents {
       pressedSend(box, sends(box, key));
     },
     close(keep) {
-      box.composer = undefined;
-      box.open = false;
-      // Shut, it's kept nowhere, and takes no focus the next time it opens by itself.
-      box.kept = undefined;
-      box.focusOnOpen = false;
-      unsay(box);
+      shut(box);
+      if (keep && hasWords(box)) box.saveNow();
+      else keepNothing(box);
       replyingChanged(box.view);
-      if (keep) {
-        box.saveNow();
-        return;
-      }
-      // Nothing to keep: its draft goes, unless main is still settling what it sent, and nothing
-      // still uploading goes into it. An edit's keeps its draft even with no text, so it goes as
-      // discarded.
-      box.dropSave();
-      endUploads(box);
-      if (box.sentMark || box.state.busy) return;
-      boxesOf(box.view).delete(box.key);
-      holdDropped(box);
-      if (box.state.place.kind === 'edit') discard(box);
-      else save(box, box.state.place, '', null);
     },
     mode(mode) {
       box.set({ mode });
@@ -1467,6 +1469,36 @@ function eventsOf(box: Box): ComposerEvents {
       dragLines(box, at);
     },
   };
+}
+
+/** Shuts box `box`: it's kept nowhere, and takes no focus the next time it opens by itself. */
+function shut(box: Box): void {
+  box.composer = undefined;
+  box.open = false;
+  box.kept = undefined;
+  box.focusOnOpen = false;
+  unsay(box);
+}
+
+/**
+ * Nothing of box `box` is kept as it closes: it goes with its draft, unless main is still settling what
+ * it sent, and nothing still uploading goes into it. An edit's keeps its draft even with no text, so
+ * it goes as discarded.
+ */
+function keepNothing(box: Box): void {
+  box.dropSave();
+  endUploads(box);
+  if (box.sentMark || box.state.busy) return;
+  boxesOf(box.view).delete(box.key);
+  holdDropped(box);
+  if (box.state.place.kind === 'edit') discard(box);
+  else save(box, box.state.place, '', null);
+}
+
+/** Has main keep box `box` as it goes with its tab or its account: nothing, where it has no words. */
+function keepWritten(box: Box): void {
+  if (isBlank(box) || hasWords(box) || going(box)) box.saveNow();
+  else keepNothing(box);
 }
 
 /**
@@ -1864,7 +1896,7 @@ export function restore(view: string): void {
       else if (went === 'gone') {
         box.open = false;
         closed = true;
-      } else if (went === 'nowhere' && !notComing(box)) nowhere.push(box);
+      } else if (went === 'nowhere' && !notComing(box) && hasWords(box)) nowhere.push(box);
     } else show(box, diff);
   }
   if (moved) queueMicrotask(() => reopen(view));
@@ -1931,8 +1963,9 @@ function seekLines(box: Box, drawn: DrawnDiff): void {
   numberedNow(view, place, was)
     .then((now) => {
       seeking.delete(box);
-      // It closed, or its tab did, meanwhile, or it was written in: main moves its draft.
-      if (boxesOf(view).get(box.key) !== box || (box.composer && hasWords(box))) return;
+      // It closed, or its tab did, meanwhile, or it was written in, closed since or not: main
+      // moves its draft.
+      if (boxesOf(view).get(box.key) !== box || !isBlank(box)) return;
       if (now === null) {
         if (!box.composer) dropEmpty(box);
         return;
@@ -1963,7 +1996,7 @@ export function keepsDiff(view: string, next: DrawnDiff): boolean {
     (placedOn(box, next, placed, place) ?? headerAt(place, next)) !== undefined;
   if (sentFromDiff(view).some((box) => !goesThere(box))) return true;
   return inDiffNow(view).some((box) => {
-    if (sendingNow(box.state) || !(box.state.focused || hasWords(box))) return false;
+    if (sendingNow(box.state) || !(box.state.focused || !isBlank(box))) return false;
     if (seeksLines(box, next) || numbersElse(box, next)) return true;
     return !goesThere(box, samePlaceIn(box, next));
   });
@@ -2059,7 +2092,7 @@ export function crossBoxes(view: string, next: DrawnDiff): void {
   }
 }
 
-/** Box `box`, with nothing typed in it, goes: its lines are no longer there. */
+/** Box `box`, with nothing in it, goes: its lines are no longer there. */
 function dropEmpty(box: Box): void {
   boxesOf(box.view).delete(box.key);
   box.open = false;
@@ -2351,6 +2384,7 @@ export function takeDrafts(given: DraftsView): void {
     let box = own.get(key);
     if (!box) {
       box = new Box(view, row.place, 'review', row.text);
+      box.base = row.base ?? '';
       box.home = homeOf(row);
       if (row.home) box.set({ where: whereOf(view, row.home, row.place) });
       box.open = row.restored || first;
@@ -2474,6 +2508,7 @@ function takeRow(box: Box, row: DraftRow): void {
   const { composer } = box;
   const blank = composer !== undefined && !box.saving && composer.text === '' && row.text !== '';
   const typed = (composer !== undefined || box.saving) && !blank;
+  if (!typed || box.sentMark) box.base = row.base ?? '';
   box.set({
     sending: row.sending,
     ...(row.restored ? { restored: row.savedAt } : {}),
@@ -2510,13 +2545,17 @@ function boxAtHome(
   let box = own.get(key);
   if (!box) {
     box = new Box(view, place, how, draft);
+    box.base = draft;
     box.numbered = on;
     own.set(key, box);
     dropped.get(view)?.delete(key);
   } else {
-    const blank = !box.composer && box.state.text.trim() === '';
+    const blank = !box.composer && isBlank(box);
     // With nothing in it, it's on the line it was asked for on, as that's drawn now.
-    if (blank) box.numbered = on;
+    if (blank) {
+      box.numbered = on;
+      box.base = draft;
+    }
     box.set({ primary: how, ...(blank ? { text: draft } : {}) });
   }
   // Opened here by the reader: it's kept nowhere else.
@@ -2574,6 +2613,7 @@ export function openAt(
   replyingChanged(view);
   if (!shown) return undefined;
   if (fresh && box.composer) {
+    box.base = draft;
     box.composer.replace(0, box.composer.text.length, draft);
     box.composer.focus();
   }
@@ -2711,7 +2751,10 @@ export function closeAhead(box: Box, untouched: boolean): void {
     composer?.dismiss();
     return;
   }
-  eventsOf(box).close(hasWords(box));
+  if (untouched) {
+    shut(box);
+    replyingChanged(view);
+  } else eventsOf(box).close(hasWords(box));
   composer?.dismiss();
   const diff = writingDiff(view);
   if (hasWords(box) && !untouched && !(diff && inDiffAt(box, diff))) say(view, [box]);
@@ -2804,9 +2847,9 @@ export function openDraftsBetween(): void {
     let opened = false;
     for (const box of own.values()) {
       if (box.open || box.composer || box.laid || sentBoxes.has(box)) continue;
-      const { place, text } = box.state;
+      const { place } = box.state;
       const opens = opensAt(box).kind;
-      if (text.trim() === '') continue;
+      if (!hasWords(box)) continue;
       if (opens !== 'block' && (opens !== 'diff' || place.kind === 'conversation')) continue;
       box.open = true;
       box.focusOnOpen = false;
@@ -2994,10 +3037,14 @@ export async function comment(
   if (!composer) return;
   const { text } = composer;
   if (text === block.slice(0, end)) {
+    box.base = block;
     composer.replace(text.length, text.length, block.slice(end));
     return;
   }
-  composer.replace(text.length, text.length, `${text.trim() === '' ? '' : '\n\n'}${block}`);
+  const added = `${text.trim() === '' ? '' : '\n\n'}${block}`;
+  // With nothing of the reader's in it yet, there still isn't.
+  if (!hasWords(box)) box.base = `${text}${added}`;
+  composer.replace(text.length, text.length, added);
   composer.focus();
 }
 
@@ -3674,6 +3721,7 @@ function moveTo(relining: Relining, lines: Lines): boolean {
     const from = text.indexOf(before);
     const after = suggestionOf(diff, at, lines);
     if (from >= 0 && after !== undefined && after !== before) {
+      box.base = box.base.replace(before, () => after);
       composer.replace(from, from + before.length, after, false);
     }
   }
@@ -3865,6 +3913,7 @@ export async function send(box: Box, how: Send): Promise<void> {
     return;
   }
   if (!sendable(box) || drawing.has(box)) return;
+  takeAsWritten(box);
   // Its text is what it was at the press, and the next key is for what's around it.
   const had = box.state.focused;
   box.composer?.freeze(true);
@@ -3883,6 +3932,18 @@ export async function send(box: Box, how: Send): Promise<void> {
   } finally {
     handed();
   }
+}
+
+/**
+ * Box `box`'s comment is pressed to go: its text is the reader's from here on, though it's still the
+ * one it started from, and main keeps it as theirs before anything else, whatever becomes of it. An
+ * edit's still what GitHub has isn't: there's nothing in it to lose, and main saves over what it
+ * started from.
+ */
+function takeAsWritten(box: Box): void {
+  if (box.base === '' || box.state.place.kind === 'edit') return;
+  box.base = '';
+  keepNow(box);
 }
 
 /**
@@ -4625,6 +4686,8 @@ function notComing(box?: Box): boolean {
   typed.lost();
   noteSoon();
   if (!box || hasWords(box)) return false;
+  // Main has the text it started from.
+  if (!isBlank(box)) keepNothing(box);
   dropEmpty(box);
   return true;
 }
@@ -5012,11 +5075,7 @@ export function act(box: Box, offer: Offer): void {
  */
 function drop(box: Box): void {
   const { view, key } = box;
-  const text = box.composer?.text ?? box.state.text;
-  if (text.trim() !== '') {
-    const { place, primary, where } = box.state;
-    remember({ view, place, numbered: box.numbered, home: box.home, primary, text, where });
-  }
+  if (hasWords(box)) remember(asItIs(box));
   endUploads(box);
   boxesOf(view).delete(key);
   box.dropSave();
@@ -5037,7 +5096,16 @@ export interface Discarded {
   readonly home: Home;
   readonly primary: Send;
   readonly text: string;
+  /** The text it started from, which nobody wrote, for one never pressed to go. */
+  readonly base: string | undefined;
   readonly where: BoxWhere | undefined;
+}
+
+/** Box `box`'s draft as it is, for what brings it back. */
+function asItIs(box: Box): Discarded {
+  const { view, numbered, home } = box;
+  const { place, primary, text, where } = box.state;
+  return { view, place, numbered, home, primary, text, base: baseOf(box, text), where };
 }
 
 /** How long "Undo" is offered for a draft discarded, in ms. */
@@ -5101,12 +5169,14 @@ export function undiscard(): void {
  * Puts `draft` back in its place's box, open as its view next opens its boxes, and has it saved. One
  * there since keeps what was typed in it, with the draft's text after.
  */
-function putBack({ view, place, numbered, home, primary, text, where }: Discarded): Box {
+function putBack(draft: Discarded): Box {
+  const { view, place, numbered, home, primary, text, base = '', where } = draft;
   const own = boxesOf(view);
   const key = placeKey(place);
   let box = own.get(key);
   if (!box) {
     box = new Box(view, place, primary, text);
+    box.base = base;
     box.numbered = numbered;
     box.home = home;
     box.set({ where });
@@ -5187,9 +5257,8 @@ export function hasBox(view: string, place: DraftPlaceRow): boolean {
 
 /**
  * Lets go of the draft of the edit at `place` in view `view` that `i` started as account `as`, as it
- * gave up before its box opened: it goes as an untouched edit's does as its box closes, with the box main's drafts
- * brought for it meanwhile, so no dot says it's there, and it isn't kept through a restart. One the
- * reader opened meanwhile stays.
+ * gave up before its box opened: it goes as an untouched edit's does as its box closes, with the box
+ * main's drafts brought for it meanwhile. One the reader opened meanwhile stays.
  */
 export function dropStartedEdit(view: string, place: DraftPlaceRow, as: string): void {
   const now = loginOf(view);
@@ -5225,6 +5294,7 @@ function toFile(box: Box, chose = false): void {
   if (place.kind !== 'thread') return;
   const diff = writingDiff(view);
   if (home.kind === 'diff' && !diff) return;
+  const base = baseOf(box, text);
   const onFile: DraftPlaceRow = { ...place, lines: null };
   // Of blocks drawn the same, it opens again in the one it's in.
   const block = box.drawnBlock;
@@ -5234,6 +5304,7 @@ function toFile(box: Box, chose = false): void {
   if (!there?.composer) return;
   const kept = there.composer.text.replace(/\s+$/, '');
   const moved = kept === '' ? text : `${kept}\n\n${text}`;
+  if (kept === '') there.base = base ?? '';
   there.composer.replace(0, there.composer.text.length, moved);
   there.composer.focus();
 }
@@ -5264,7 +5335,7 @@ export function leaveBoxes(view: string): void {
   const boxes = [...(own?.values() ?? [])];
   for (const box of boxes) {
     switchedAway.add(box);
-    box.saveNow();
+    keepWritten(box);
     leaveUploads(box);
     box.open = false;
     unsay(box);
@@ -5349,7 +5420,7 @@ export function keepBoxesOf(kept: ReadonlySet<string>): void {
   for (const [view, own] of views) {
     if (kept.has(view)) continue;
     for (const box of own.values()) {
-      box.saveNow();
+      keepWritten(box);
       leaveUploads(box);
     }
     saySaved(pulls.get(view), [...own.values()]);
@@ -5521,9 +5592,11 @@ export function openInTimeline(view: string, place: DraftPlaceRow, base: string)
   let box = own.get(key);
   if (!box) {
     box = new Box(view, place, 'review', base);
+    box.base = base;
     own.set(key, box);
     dropped.get(view)?.delete(key);
-  } else if (!box.composer && box.state.text.trim() === '') {
+  } else if (!box.composer && isBlank(box)) {
+    box.base = base;
     box.set({ text: base });
   }
   box.open = true;
@@ -5536,8 +5609,8 @@ export function openInTimeline(view: string, place: DraftPlaceRow, base: string)
 /**
  * The events of a box the timeline draws. `Esc` in normal mode, or in the preview, leaves it,
  * keeping its draft: the pull request's own box stays where it is, and an edit's closes, its card
- * showing the comment again, unless it holds no text, which discards the edit. Focus goes back to
- * the timeline's list, as `leave` does. Files are attached as in the diff's boxes.
+ * showing the comment again, and is discarded where it has no words of the reader's. Focus goes back
+ * to the timeline's list, as `leave` does. Files are attached as in the diff's boxes.
  */
 export function timelineEvents(box: Box, leave: () => void): ComposerEvents {
   return {
@@ -5563,16 +5636,8 @@ export function timelineEvents(box: Box, leave: () => void): ComposerEvents {
         return;
       }
       box.open = false;
-      if (keep) box.saveNow();
-      else {
-        box.dropSave();
-        endUploads(box);
-        if (!box.sentMark && !box.state.busy) {
-          boxesOf(view).delete(box.key);
-          holdDropped(box);
-          discard(box);
-        }
-      }
+      if (keep && hasWords(box)) box.saveNow();
+      else keepNothing(box);
       replyingChanged(view);
       leave();
     },
@@ -5713,7 +5778,7 @@ export function markDrafts(view: string): void {
   const onBlocks = new Map<string, { box: Box; mark: DraftMark }[]>();
   const threads = new Set<string>();
   for (const box of views.get(view)?.values() ?? []) {
-    const { place, text } = box.state;
+    const { place } = box.state;
     // One sent and not known to have gone is a draft still, as nobody knows it went: its mark is
     // where "Check again" is. One on its way is the comment drawn there.
     if (sentBoxes.has(box) || box.laid) continue;
@@ -5732,7 +5797,7 @@ export function markDrafts(view: string): void {
     }
     if (place.kind === 'conversation' || opens.kind !== 'diff') continue;
     const shown = box.composer !== undefined && box.drawnIn === 'diff';
-    const written = text.trim() !== '';
+    const written = hasWords(box);
     const open = () => showDraft(box);
     if (place.kind === 'thread') {
       if (!shown && !written) continue;
@@ -5771,7 +5836,7 @@ export function markDrafts(view: string): void {
  */
 function blockMark(box: Box, home: DraftHomeRow): DraftMark | undefined {
   const shown = box.composer !== undefined && box.drawnIn === 'block';
-  const written = box.state.text.trim() !== '';
+  const written = hasWords(box);
   if (box.composer !== undefined && !shown) return undefined;
   const open = () => showDraft(box);
   const thread = inThread(box.state.place);
@@ -5819,7 +5884,7 @@ export function takenDown(box: Box, composer: Composer): void {
   else if (box.drawnIn === 'diff' && box.open) {
     keepFrom(box, composer);
     if (!keptOnScreen(box)) return;
-    if (!sendingNow(box.state)) say(box.view, [box]);
+    if (!sendingNow(box.state) && hasWords(box)) say(box.view, [box]);
     restoreSoon(box.view);
   }
 }
