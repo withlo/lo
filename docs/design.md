@@ -1295,7 +1295,10 @@ trust.
   again: beside lines in the thread's popover, with the thread. Its line shows among collapsed ones.
   A file that shows none of its lines, as one closed, says in its header which are on them ("Draft ·
   line 6", "2 drafts"), and a click there opens the file at the first, its box open. The lane is as
-  wide empty as full, so no mark coming or going moves a line.
+  wide empty as full, so no mark coming or going moves a line. A thread's line shows among collapsed
+  ones too, but one that comes there while you read opens nothing on screen: the collapsed lines'
+  row counts it, or says "New thread" with threads between lines, and a click on the row, `]t` or
+  the thread's row in the panel opens them there.
 - **Threads.** You can reply, resolve and unresolve from the thread's buttons, and edit or delete
   your own comments from each one's `⋯`, which shows on the comment under the pointer or the
   keyboard. The thread's own `⋯`, at its head, shows the same way on the card under the pointer or
