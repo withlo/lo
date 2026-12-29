@@ -1453,18 +1453,17 @@ describe('one selection at a time', () => {
     });
     expect(shown.inHand()).toEqual({});
     const after = editorOf('After');
-    const select = (anchor: number, head: number) =>
-      after.dispatch({ selection: { anchor, head } });
-    select(3, 9);
+    const picks = (anchor: number, head: number) => after.dispatch({ selection: { anchor, head } });
+    picks(3, 9);
     const { selected } = shown.inHand();
     expect(selected).toBeDefined();
-    select(3, 9);
+    picks(3, 9);
     expect(shown.inHand().selected).toBe(selected);
-    select(3, 3);
+    picks(3, 3);
     expect(shown.inHand().selected).toBeUndefined();
-    select(3, 9);
+    picks(3, 9);
     expect(shown.inHand().selected).not.toBe(selected);
-    select(3, 3);
+    picks(3, 3);
     shown.pinThread('left');
     const { threads } = shown.inHand();
     expect(threads).toBeDefined();
