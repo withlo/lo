@@ -46,7 +46,10 @@ let current: Registry | undefined;
 /** The views that are the middle of the window, the newest on top: a cover over a tab's own. */
 const middles: Middle[] = [];
 
-/** What focus was last on in a view side by side with another, to tell which had it last. */
+/**
+ * What focus was last on in a view side by side with another, or that view, clicked on nothing in
+ * since, to tell which had it last.
+ */
 let lastIn: Element | undefined;
 
 /** What focus was last on in each view with an element of its own, by that element. */
@@ -71,13 +74,18 @@ function noteFocus(event: FocusEvent): void {
 }
 
 /**
- * A click on nothing in a view, which took focus from what had it there, leaves that behind: keys
- * pressed next are the view's own, and not typed into a box clicked away from.
+ * A click on nothing in a view, which took focus from what had it there or in the view beside it,
+ * leaves that behind: keys pressed next are the view's own, and not typed into a box clicked away
+ * from.
  */
 function leaveFocus(event: MouseEvent): void {
   const root = rootAround(event.target);
-  const { activeElement, body } = document;
-  if (root && (activeElement === null || activeElement === body)) lastOn.delete(root);
+  if (!root) return;
+  // Nothing has it now, or what's around the view, as the window's middle takes it.
+  const { activeElement } = document;
+  if (activeElement !== null && (activeElement === root || !activeElement.contains(root))) return;
+  lastOn.delete(root);
+  lastIn = root;
 }
 
 /**

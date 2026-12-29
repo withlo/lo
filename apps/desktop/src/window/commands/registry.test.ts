@@ -268,6 +268,37 @@ describe('focus that comes back to a view', () => {
     expect(document.activeElement).toBe(document.body);
   });
 
+  it('is the view clicked on nothing in, for a key pressed next, and in no box, of it or of the one beside it', () => {
+    const at = writing();
+    const code = drawn('diff');
+    taken.push(setMiddle(code.middle));
+    // As the window draws them: what's around them takes focus from a click on nothing in one.
+    const around = document.createElement('main');
+    around.tabIndex = -1;
+    around.append(at.box, code.box);
+    document.body.append(around);
+    const clickNothing = (box: HTMLElement) => {
+      around.focus();
+      box.click();
+    };
+    at.writing.focus();
+    clickNothing(code.box);
+    expect(here()?.view).toBe('diff');
+    keysToFront();
+    expect(document.activeElement).toBe(code.box);
+    // The box has it again as the reader goes back to its view.
+    expect(focusMiddleIn(at.box)).toBe(true);
+    expect(document.activeElement).toBe(at.writing);
+    clickNothing(at.box);
+    keysToFront();
+    expect(document.activeElement).toBe(at.box);
+    // A click on what takes no focus leaves it where it is.
+    at.writing.focus();
+    code.box.click();
+    keysToFront();
+    expect(document.activeElement).toBe(at.writing);
+  });
+
   it('is there for a key pressed on the window around it, but not in a box scrolled out of sight', () => {
     const near = writing();
     near.writing.focus();
