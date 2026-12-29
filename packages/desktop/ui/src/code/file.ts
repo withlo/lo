@@ -305,6 +305,11 @@ class WholeFile implements FileView {
     );
   }
 
+  selectedLines(): number {
+    const { anchor, head } = selectedLines(this.#view);
+    return Math.abs(head - anchor) + 1;
+  }
+
   isPeeking(): boolean {
     return this.#peek !== undefined;
   }

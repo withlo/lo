@@ -1782,6 +1782,21 @@ describe('copying what’s selected', () => {
     expect(copiedFrom('Changes')).toBe('line 4\nline 5\nline 5, changed\nline 6');
   });
 
+  test('is said as one thing until another is, however it’s selected', () => {
+    const shown = open();
+    shown.reveal(onLine('a', 'new', 8));
+    shown.focus();
+    // Onto the fold of new lines 9 to 17, by one of its lines.
+    vimIn('After').keys('V', '1', '1', 'G');
+    const lines = shown.selected()!;
+    expect(lines.across).toEqual([{ file: 'a', side: 'new', from: 8, to: 17 }]);
+    expect(shown.selected()).toBe(lines);
+    vimIn('After').keys('v');
+    expect(shown.selected()).toMatchObject({ vim: 'characters', across: lines.across });
+    vimIn('After').keys('1', '9', 'G');
+    expect(shown.selected()!.across).toEqual([{ file: 'a', side: 'new', from: 8, to: 18 }]);
+  });
+
   test('on a header it’s the file’s path, by the cursor alone or selected', () => {
     const shown = open();
     shown.reveal(onHeader('b', 'new'));

@@ -318,6 +318,13 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
     // another push loads after one that couldn't be read.
   }, [shows, holds, again, nonceValue, showsBox]);
 
+  /** Goes back to what's selected, as a key at it does once it's out of sight. */
+  const back = () => {
+    const drawn = view.current?.view;
+    drawn?.keyState().away?.line?.();
+    drawn?.focus();
+  };
+
   // `⌘R` again, as the note's button, shows the next view though it waits.
   const slow = useSlow(waits !== undefined);
   const refreshes =
@@ -429,6 +436,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
               range={rangeOf(snapshot.state?.comparison ?? null, revisionsOf)}
               drawn={again?.ready.at}
               onShow={show}
+              onBack={back}
             />
           ),
         }}

@@ -255,6 +255,11 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
     });
   }, [tab.id, refreshes, show]);
   const saysWait = useSaysWait(waits, false);
+  /** Goes back to what's selected, as a key at it does once it's out of sight. */
+  const back = () => {
+    view.current?.keyState().away?.line?.();
+    view.current?.focus();
+  };
 
   // What keys act on while there's no code to act on.
   useEffect(() => {
@@ -491,6 +496,7 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
                 range={undefined}
                 drawn={mine?.at}
                 onShow={show}
+                onBack={back}
               />
             ) : (
               loads && <Spinner />
