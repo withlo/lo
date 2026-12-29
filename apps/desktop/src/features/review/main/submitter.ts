@@ -722,11 +722,8 @@ export class Submitter {
     const { login, pull } = target;
     const key = keyOf(target);
     const kept = this.#options.drafts.summary(login, pull);
-    const stands = this.#standing(key, kept?.sent ?? null);
-    if (stands === 'waiting') return { kind: 'refused', refusal: { kind: 'busy', why: 'sending' } };
-    if (stands === 'sending' || stands === 'checking' || stands === 'unknown') {
-      return { kind: 'refused', refusal: { kind: 'busy', why: stands } };
-    }
+    const busy = this.#busy(target);
+    if (busy) return { kind: 'refused', refusal: busy };
     this.#options.drafts.writesSummary(login, pull, id);
     const at = on.toLowerCase();
     const notShown = press.known ? '' : (this.#wroteOver.get(id) ?? kept?.text ?? '');
@@ -852,7 +849,13 @@ export class Submitter {
           // Nothing in it is news.
           const says = body.trim() !== '' || review.pending !== undefined;
           if (event === 'APPROVE' && !says && (await this.#gave(target, at))) {
-            return refuse({ kind: 'approved' });
+            // The one before stands, so nothing failed: only who pressed it hears why. It counts from
+            // now there, until a read sure to be from after says whether it still does.
+            if (!over) {
+              this.#settled(target, null, null);
+              this.#readMerge(target);
+            }
+            return { kind: 'refused', refusal: { kind: 'approved' } };
           }
           const before = await this.#said(target, at);
           stillGoes();
@@ -1063,11 +1066,12 @@ export class Submitter {
   /**
    * Approves `head`, the revision on screen in view `id`, as approve and ship does: submitted as the
    * dialog submits, with the summary kept, and no pending comment that wasn't `shown`. Nor once Lo
-   * knows of a newer push, which the merge after it would refuse, nor right after GitHub took one of
-   * `head` ({@link Submitter.given}), nor while a file that goes with it may still be on its way in
-   * ({@link Submitter.uploading}). When GitHub's answer is lost, it resolves once a read of your
-   * reviews says how it went. It was pressed at `at`, `going` is called right before it goes, and it's
-   * taken back until then through `signal`. Who asks says what comes of it, so nothing here does.
+   * knows of a newer push, which the merge after it would refuse, nor while a file that goes with it
+   * may still be on its way in ({@link Submitter.uploading}). Where GitHub took one of `head` before
+   * ({@link Submitter.given}), that's it, and one with nothing new isn't sent. When GitHub's answer is
+   * lost, it resolves once a read of your reviews says how it went. It was pressed at `at`, `going` is
+   * called right before it goes, and it's taken back until then through `signal`. Who asks says what
+   * comes of it, so nothing here does.
    */
   async approve(id: string, head: string, asked: Approving): Promise<Approved> {
     const { at, shown, going, signal } = asked;
@@ -1075,13 +1079,13 @@ export class Submitter {
     const kept = target && this.#options.drafts.summary(target.login, target.pull)?.text;
     const uploading = this.uploading(id);
     if (uploading !== undefined) return notApproved(uploading);
+    // At the press: one on its way takes the summary with it, which could be while Lo reads below.
+    const busy = target && this.#busy(target);
+    if (busy) return stoppedBy(busy);
     let outcome: SubmitOutcome;
     try {
       if (target && (await this.#pullOf(target)).head.toLowerCase() !== head.toLowerCase()) {
         return notApproved('A newer revision is on GitHub.');
-      }
-      if (target && (await this.#gave(target, head.toLowerCase()))) {
-        return notApproved(approvalRefusal({ kind: 'approved' }));
       }
       if (signal.aborted) return stoppedBy(CANCELED);
       const press = { page: undefined, at, shown, known: true, asker: { going, signal } };
@@ -1093,6 +1097,8 @@ export class Submitter {
       case 'submitted':
         return { kind: 'approved' };
       case 'refused':
+        // The one before stands.
+        if (outcome.refusal.kind === 'approved') return { kind: 'approved' };
         return stoppedBy(outcome.refusal);
       case 'takenBack':
         return notApproved(REMOVED);
@@ -1263,8 +1269,8 @@ export class Submitter {
 
   /**
    * Reads the merge status of `target` again once it's sure to be from after the verdict GitHub just
-   * took, a second to spare: a push since may have dropped it, which a read before then can't tell
-   * from GitHub not having got to it.
+   * took, or that Lo just found to stand, a second to spare: a push since may have dropped it, which a
+   * read before then can't tell from GitHub not having got to it.
    */
   #readMerge({ login, pull }: Target): void {
     this.#later(CATCHES_UP + 1_000, async () => {
@@ -1469,6 +1475,14 @@ export class Submitter {
    */
   #standing(key: string, sent: string | null): Submitting | undefined {
     return this.#submitting.get(key) ?? (sent === null ? undefined : 'checking');
+  }
+
+  /** Why no other review goes to `target` now: one is on its way, or Lo can't tell yet if one went. */
+  #busy(target: Target): SubmitRefusal | undefined {
+    const kept = this.#options.drafts.summary(target.login, target.pull);
+    const stands = this.#standing(keyOf(target), kept?.sent ?? null);
+    if (stands === undefined || stands === 'notSubmitted') return undefined;
+    return { kind: 'busy', why: stands === 'waiting' ? 'sending' : stands };
   }
 
   /** Submitting on `target` stands as `now`, or not at all, and `submitted` was, if anything. */

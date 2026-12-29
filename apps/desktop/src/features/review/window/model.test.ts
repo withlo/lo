@@ -124,6 +124,38 @@ test('the main button is named for the verdict, and dimmed with why while what c
   expect(off({ subject: subject({ pending: { kind: 'unknown' } }) })).toBeUndefined();
 });
 
+test('an approval goes no more where yours stands, unless something’s new in it', () => {
+  const at = 100_000;
+  const none = subject({ pending: { kind: 'none' } });
+  const approves = { subject: none, event: 'APPROVE', text: ' ' } as const;
+  const off = (overrides: Partial<StepInput>) =>
+    stepOf(input({ ...approves, ...overrides }), label).off;
+  const read = verdictRead(R3, at);
+  expect(off({ read })).toBe('You already approved this revision');
+  const done = sent('APPROVE', { stage: 'done', at });
+  // Not there yet, in a read that may be from before it.
+  expect(off({ sent: done, read: verdictRead(null, at + 1_000) })).toBeDefined();
+  // A comment since leaves it as it is.
+  expect(off({ sent: { ...done, event: 'COMMENT' }, read })).toBeDefined();
+  for (const goes of [
+    { read, text: 'Still good.' },
+    { read, subject: subject() },
+    // Which may hold comments, or there may be a summary, for main to say.
+    { read, subject: subject({ pending: { kind: 'loading' } }) },
+    { read, kept: false },
+    { read, event: 'REQUEST_CHANGES', text: 'Hold on.' },
+    { read: verdictRead(R2, at) },
+    { read: verdictRead(R3, at, 'REQUEST_CHANGES') },
+    { sent: { ...done, event: 'REQUEST_CHANGES' }, read },
+    { sent: { ...done, on: R2 } },
+    // Dismissed since.
+    { sent: done, read: verdictRead(null, at + 60_000) },
+    {},
+  ] satisfies Partial<StepInput>[]) {
+    expect(off(goes)).toBeUndefined();
+  }
+});
+
 test('until Lo knows of a summary it keeps, the button is at work and still takes a press', () => {
   const early = { subject: subject({ pending: { kind: 'none' } }), kept: false };
   const checks = { busy: true, takes: true, working: 'Checking…', off: undefined };

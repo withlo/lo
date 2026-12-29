@@ -495,6 +495,8 @@ export interface StepInput {
   readonly checking: boolean;
   /** Why nothing can be sent now: offline, signed out, a pause, a file uploading. */
   readonly blocked: string | undefined;
+  /** Your verdict, as GitHub has it. */
+  readonly read?: VerdictRead | undefined;
 }
 
 const CHECK = 'Check again';
@@ -547,7 +549,7 @@ export function stepOf(input: StepInput, label: (head: string) => string, now = 
   if (subject === undefined) return { ...submits, off: READING, problem };
   // What `@lo/review` plans says why before anything's sent. A pending review that isn't read, or
   // couldn't be, holds nothing here: main reads it as it's sent.
-  const planned = plannedRefusal(subject, event, input.text);
+  const planned = plannedRefusal(subject, event, input.text) ?? approvedAlready(input, subject);
   // Until Lo knows of a summary it keeps, it can't say what goes, nor, till it has read your pending
   // review, that there's nothing to.
   const bare = event !== 'APPROVE' && input.text.trim() === '';
@@ -556,6 +558,16 @@ export function stepOf(input: StepInput, label: (head: string) => string, now = 
   const off = input.blocked ?? (why && reasonOf(why, label, now));
   const busy = off === undefined && unknown;
   return { ...submits, busy, off, problem };
+}
+
+/** Why an approval doesn't go again: nothing's new in it, and your last one of `subject` stands. */
+function approvedAlready(
+  { event, text, kept, sent, read }: StepInput,
+  { on, pending }: Subject,
+): SubmitRefusal | undefined {
+  const bare = kept && text.trim() === '' && pending.kind === 'none';
+  if (event !== 'APPROVE' || !bare) return undefined;
+  return verdictOn(on, verdictIn(sent), read) === 'APPROVE' ? { kind: 'approved' } : undefined;
 }
 
 /** What went wrong with the review last `sent`, if it didn't go: it says so until the next goes. */
@@ -635,6 +647,29 @@ export function stillSaid<S extends Submitting | null>(
   return says(read?.yours) && !says(had) ? { sent: undefined, state: null } : { sent, state };
 }
 
+/** The review last `sent`, where it gives a verdict: a comment since leaves yours as it is. */
+export function verdictIn(sent: Sent | undefined): Sent | undefined {
+  return sent?.event === 'COMMENT' ? undefined : sent;
+}
+
+/** Whether what GitHub says, `read`, is sure to be from after it took the review last `sent`. */
+function isSettled(sent: Sent | undefined, read: VerdictRead | undefined): boolean {
+  return read !== undefined && read.readAt > (sent?.at ?? 0) + CATCHES_UP;
+}
+
+/**
+ * Your verdict on revision `on`, as far as the window knows: that of the review last `sent` from here,
+ * once GitHub took it, until what it says, `read`, is sure to be from after it, and then that.
+ */
+export function verdictOn(
+  on: string,
+  sent: Sent | undefined,
+  read: VerdictRead | undefined,
+): ReviewEventRow | undefined {
+  if (sent?.stage === 'done' && sent.on === on && !isSettled(sent, read)) return sent.event;
+  return read?.yours?.on === on ? read.yours.event : undefined;
+}
+
 /**
  * How your review of the revision on screen, `on`, stands: as the review last `sent` from here does,
  * at once, and then as GitHub says in the merge status, `read`. Where that review is of another
@@ -679,12 +714,14 @@ export function standingOf(
     return { kind: 'waiting', event: sent.event, going: true, text };
   }
   if (sent?.stage === 'going') return did(sent.event, sent.on, true);
-  const settled = read !== undefined && read.readAt > (sent?.at ?? 0) + CATCHES_UP;
-  if (sent?.stage === 'done' && sent.on === on && !settled) return did(sent.event, sent.on, false);
+  if (on === undefined) return undefined;
+  const verdict = verdictOn(on, sent, read);
+  if (verdict !== undefined) return did(verdict, on, false);
+  if (sent?.stage !== 'done' || sent.on === on) return undefined;
   const yours = read?.yours;
-  if (yours?.on != null && yours.on === on) return did(yours.event, yours.on, false);
-  if (sent?.stage !== 'done' || sent.on === on || on === undefined) return undefined;
-  if (settled && (yours?.event !== sent.event || yours.on !== sent.on)) return undefined;
+  if (isSettled(sent, read) && (yours?.event !== sent.event || yours.on !== sent.on)) {
+    return undefined;
+  }
   const said = did(sent.event, sent.on, false);
   return newer ? { ...said, text: `${said.text}. ${label(on)} is new` } : said;
 }

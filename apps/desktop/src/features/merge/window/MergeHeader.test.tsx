@@ -11,7 +11,8 @@
 // ready for a queue says what's ahead of it, read once as the panel opens. Where the pull request sits
 // says what its main button merges: a GitHub stack's layers below it too, a chain's bottom layer,
 // with the layers it moves, or nothing until the chain is a GitHub stack, which the panel offers while
-// the stacks offer it over the tree. The button is busy while the status doesn't say yet.
+// the stacks offer it over the tree. The button is busy while the status doesn't say yet. And whether
+// your verdict is still to be read, for the review's buttons beside it.
 
 import { handlers, holdRegistry } from '@lo/ui/commands';
 import { act, type ReactNode } from 'react';
@@ -30,6 +31,7 @@ import feature from './index.ts';
 import { LeftBanner } from './LeftBanner.tsx';
 import { MergeHeader } from './MergeHeader.tsx';
 import { autoMergeFromPanel, canAutoMerge, turnOffAutoMerge } from './merging.ts';
+import { useReadsVerdict } from './shared.ts';
 import { merging, panels } from './store.ts';
 import { HEAD, NOW, stateOf } from './test/states.ts';
 
@@ -431,6 +433,27 @@ it('says it can’t check merge status once a read failed, and its panel says wh
   // The title says it, and the box only why.
   expect(panel()?.querySelector('h2')?.textContent).toBe('Can’t check merge status');
   expect(panel()?.querySelector('[role="alert"]')?.textContent).toBe('GitHub didn’t answer.');
+});
+
+function Reads() {
+  return String(useReadsVerdict('t52'));
+}
+
+it('has your verdict still to be read until the first read says, or fails', () => {
+  const page = draw(<Reads />);
+  const says = (view: MergeView) => {
+    act(() => bridge.push('merge.status', { id: 't52', view }));
+    return page.textContent;
+  };
+  expect([page.textContent, says({ kind: 'loading' })]).toEqual(['true', 'true']);
+  for (const view of [
+    { kind: 'known', state: BLOCKED },
+    { kind: 'failed', why: 'GitHub didn’t answer.' },
+    { kind: 'none', why: 'Sign in to merge' },
+  ] satisfies MergeView[]) {
+    expect(says(view)).toBe('false');
+    says({ kind: 'loading' });
+  }
 });
 
 it('says in its line what a read may be missing, and nothing of it on hover', async () => {

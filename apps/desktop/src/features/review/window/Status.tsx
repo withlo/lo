@@ -1,10 +1,10 @@
 // Where the mouse submits a review, beside the merge status: the header's "Approve…", on a pull
 // request that takes your approval, whose place your verdict takes from the press, "You approved r5",
 // with a ring while GitHub takes a while to answer, or what went wrong, with why in its tooltip, and
-// "You approved r5. r6 is new" once a newer revision is on screen; and "Submit review…", always
-// there, and dimmed with why while the view can't submit. And the status bar's item for your pending
-// review, "3 pending comments", while it holds comments, whose tooltip names the command and its key.
-// Each runs its command, as its key does.
+// "You approved r5. r6 is new" once a newer revision is on screen, and which holds only its room until
+// Lo knows whether you gave one; and "Submit review…", always there, and dimmed with why while the view
+// can't submit. And the status bar's item for your pending review, "3 pending comments", while it holds
+// comments, whose tooltip names the command and its key. Each runs its command, as its key does.
 
 import {
   Button,
@@ -19,7 +19,7 @@ import {
 import { controlOf, heldRegistry, runControl } from '@lo/ui/commands';
 import { useEffect, useId, useState, useSyncExternalStore } from 'react';
 
-import { useYourVerdict } from '../../merge/window/shared.ts';
+import { useReadsVerdict, useYourVerdict } from '../../merge/window/shared.ts';
 import { useHeadDrawn } from '../../revisions/window/shared.ts';
 import { usePull, useRun, useTabState, type PullTab } from '../../tab/window/shared.ts';
 import type { ReviewEventRow } from '../contract.ts';
@@ -152,6 +152,7 @@ export function ReviewButtons({ tab }: { tab: PullTab }) {
   const login = pull?.acting?.kind === 'account' ? pull.acting.login : undefined;
   useKeymap();
   const standing = useStanding(tab.id);
+  const reads = useReadsVerdict(tab.id);
   // What the dialog opens with is there before it's asked for, and one open as the window crashed is
   // open again.
   useEffect(() => {
@@ -170,6 +171,7 @@ export function ReviewButtons({ tab }: { tab: PullTab }) {
           command={APPROVE}
           event="APPROVE"
           standing={standing}
+          unknown={reads && standing === undefined}
           onOpen={() => {
             const at = pullOnScreen();
             // One that didn't go, may not have, or waits to, opens as it was sent.
@@ -186,16 +188,21 @@ export function ReviewButtons({ tab }: { tab: PullTab }) {
   );
 }
 
-/** One of the header's buttons: its command's words and key, or what it says in their place. */
+/**
+ * One of the header's buttons: its command's words and key, or what it says in their place, or, while
+ * that's `unknown`, only the room of its words.
+ */
 function Opener({
   command,
   event,
   standing,
+  unknown = false,
   onOpen,
 }: {
   command: string;
   event: ReviewEventRow;
   standing?: Standing | undefined;
+  unknown?: boolean;
   onOpen: () => void;
 }) {
   const why = useId();
@@ -204,7 +211,7 @@ function Opener({
   const off = standing === undefined && control.off !== undefined;
   const reason = off ? control.off : standing?.why;
   return (
-    <>
+    <span className={unknown ? 'invisible contents' : 'contents'}>
       <Button
         variant={standing ? 'ghost' : 'secondary'}
         aria-disabled={off || undefined}
@@ -237,7 +244,7 @@ function Opener({
           {standing?.why === undefined ? standing?.text : `${standing.text}. ${standing.why}.`}
         </span>
       )}
-    </>
+    </span>
   );
 }
 
