@@ -6,13 +6,16 @@
  * Only for a git asked about commits and trees by their IDs, whose answer nothing in the clone
  * decides: Lo's git takes no attributes from its `HEAD`, and Lo opens no clone with settings or
  * attributes of its own (`trust.ts`). What it was asked names the file, with which git it was and
- * the settings Lo gives it, so another git's answer is never read, nor one from before Lo changed
- * them. A sum goes before each answer: one cut short, altered or put in another's place is no
+ * what Lo gives every git, so another git's answer is never read, nor one from before Lo changed
+ * that. A sum goes before each answer: one cut short, altered or put in another's place is no
  * answer, and git is asked again. They go with the clone, and the longest unread go first.
+ *
+ * Only plain files with a name of Lo's own are ever deleted, and nothing is read, written or
+ * deleted through a link, which would be someone else's.
  */
 
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 /** The folder in the clone. */
@@ -20,6 +23,9 @@ const FOLDER = 'lo-answers';
 
 /** How the files are laid out. Raise it with any change to that, and older ones are never read. */
 const LAYOUT = 1;
+
+/** An answer's name, with what tells one still being written from it. */
+const NAMED = /^[0-9a-f]{64}(\.[0-9a-f-]{36})?$/;
 
 /** How many bytes the sum before an answer takes. */
 const SUM = 32;
@@ -45,8 +51,8 @@ export class KeptAnswers {
   #writing: Promise<void> = Promise.resolve();
 
   /**
-   * The answers that `git`, a program and its version and then the settings Lo gives it, gave in the
-   * clone at `clone`.
+   * The answers that `git`, a program and its version and then what Lo gives it, gave in the clone
+   * at `clone`.
    */
   constructor(clone: string, git: readonly string[], log: (line: string) => void) {
     this.#folder = join(clone, FOLDER);
@@ -62,6 +68,7 @@ export class KeptAnswers {
     const path = join(this.#folder, name);
     let kept: Buffer;
     try {
+      if (!(await this.#isOwn(path))) return undefined;
       kept = await readFile(path);
     } catch (error) {
       if (!isMissing(error)) this.#log(`reading ${FOLDER}/${name}: ${describe(error)}`);
@@ -104,6 +111,7 @@ export class KeptAnswers {
     await mkdir(this.#folder).catch((error: unknown) => {
       if (codeOf(error) !== 'EEXIST') throw error;
     });
+    if (!(await lstat(this.#folder)).isDirectory()) throw new Error(`${FOLDER} isn’t a folder`);
     const aside = join(this.#folder, `${name}.${randomUUID()}`);
     try {
       await writeFile(aside, Buffer.concat([sumOf(name, said), said]));
@@ -116,23 +124,24 @@ export class KeptAnswers {
     if (this.#unwritten.size === 1) await this.#makeRoom();
   }
 
+  /** Whether the file at `path` is a plain one, in the clone's own folder. */
+  async #isOwn(path: string): Promise<boolean> {
+    return (await lstat(this.#folder)).isDirectory() && (await lstat(path)).isFile();
+  }
+
   /** Deletes the answers unread for the longest until the rest fit, and what a quit cut short. */
   async #makeRoom(): Promise<void> {
     const files = await Promise.all(
       (await readdir(this.#folder)).map(async (name) => {
         const path = join(this.#folder, name);
-        const found = await stat(path).catch(() => undefined);
-        return {
-          path,
-          whole: !name.includes('.'),
-          size: found?.size ?? 0,
-          at: found?.mtimeMs ?? 0,
-        };
+        const found = NAMED.test(name) ? await lstat(path).catch(() => undefined) : undefined;
+        if (!found?.isFile()) return [];
+        return [{ path, whole: !name.includes('.'), size: found.size, at: found.mtimeMs }];
       }),
     );
     let bytes = 0;
     let answers = 0;
-    for (const { path, whole, size, at } of files.toSorted((a, b) => b.at - a.at)) {
+    for (const { path, whole, size, at } of files.flat().toSorted((a, b) => b.at - a.at)) {
       if (whole) {
         bytes += size;
         answers += 1;

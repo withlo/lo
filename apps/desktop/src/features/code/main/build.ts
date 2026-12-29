@@ -122,8 +122,10 @@ async function generated(repo: TreeRepo, commit: Oid, files: readonly Candidate[
   if (files.length === 0) return marked;
   const paths = files.map((file) => Buffer.from(file.path, 'utf8'));
   try {
+    // What's said of so many files would leave no room for what a diff asks.
     const attributes = await repo.attribute(commit, 'linguist-generated', paths, {
       download: true,
+      keep: false,
     });
     for (const [index, attribute] of attributes.entries()) {
       const file = files[index];
