@@ -17,7 +17,7 @@ import {
   useHintsSqueezed,
   useSlow,
 } from '@lo/ui';
-import { GOES_BACK, type InHand } from '@lo/ui/code';
+import { type InHand, LEAVES_OPEN } from '@lo/ui/code';
 import { useLayoutEffect, useRef } from 'react';
 
 import { revisionLabel, useRevisions } from '../../revisions/window/shared.ts';
@@ -81,15 +81,11 @@ export function WaitNote({
   const shows = `Show ${name ?? 'latest'}`;
   const keys = refresh?.off === undefined ? refresh?.keys : undefined;
   return (
-    <span className="flex min-w-0 items-center gap-8">
+    <span className="flex min-w-0 items-center gap-8" {...{ [LEAVES_OPEN]: '' }}>
       <Tooltip label={text} cut>
         <span role="status" data-fit className="truncate">
           <Glyphs text={says} />
-          {back && (
-            <span {...{ [GOES_BACK]: '' }}>
-              <LinkButton onClick={() => onBack(back)}>{IN_HAND[back]}</LinkButton>
-            </span>
-          )}
+          {back && <LinkButton onClick={() => onBack(back)}>{IN_HAND[back]}</LinkButton>}
         </span>
       </Tooltip>
       {LASTING.has(waits) && (

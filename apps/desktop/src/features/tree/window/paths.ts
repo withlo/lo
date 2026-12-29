@@ -73,19 +73,6 @@ export function folderText(path: TreePath): string {
   return slash < 0 ? '' : path.text.slice(0, slash);
 }
 
-/** `path` for an address, each byte that isn't safe in one escaped, its slashes kept. */
-export function addressPath(path: TreePath): string {
-  const bytes = path.hex === undefined ? new TextEncoder().encode(path.text) : hexBytes(path.hex);
-  let address = '';
-  for (const byte of bytes) {
-    const character = String.fromCharCode(byte);
-    address += /[A-Za-z0-9\-._~/]/.test(character)
-      ? character
-      : `%${byte.toString(16).toUpperCase().padStart(2, '0')}`;
-  }
-  return address;
-}
-
 /** The path a key names, as {@link keyOf} made it. */
 export function pathOfKey(key: string): TreePath {
   if (!key.startsWith('\0')) return { text: key };
