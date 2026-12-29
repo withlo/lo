@@ -28,14 +28,22 @@ function setup(
   const asked: string[] = [];
   /** The keys that were no sequence, and where. */
   const none: string[] = [];
+  /** The characters typed in code that nothing there takes, and where. */
+  const unused: string[] = [];
   const registry = new Registry({
     system: options.system ?? 'mac',
     commands: options.commands ?? testCommands(ran),
     ...(options.here ? { here: options.here } : {}),
     onError: (error, command) => errors.push([error, command?.id ?? 'view']),
     onRefused: (reason, id) => refused.push([reason, id]),
-    onNoSequence: (strokes, where) =>
-      none.push(`${keyLabels(strokes, 'mac').join('')} in ${where}`),
+    onNoSequence: (strokes, where, _within, onThread) =>
+      none.push(
+        `${keyLabels(strokes, 'mac').join('')} in ${where}${onThread ? ', on a thread' : ''}`,
+      ),
+    onNoKey: (stroke, where, _within, onThread) =>
+      unused.push(
+        `${keyLabels([stroke], 'mac').join('')} in ${where}${onThread ? ', on a thread' : ''}`,
+      ),
     onAsked: ({ id }) => asked.push(id),
     onBroughtBack: ({ id }) => asked.push(`${id} brought back`),
   });
@@ -50,7 +58,7 @@ function setup(
     const read = strokes.map((text) => systemStrokes(parseKeys(text), registry.system)[0]!);
     return registry.handle({ strokes: read, repeat: false, composing: false }, where).kind;
   };
-  return { registry, ran, errors, refused, none, asked, press, pressRead };
+  return { registry, ran, errors, refused, none, unused, asked, press, pressRead };
 }
 
 describe('a target out of sight', () => {
@@ -202,6 +210,28 @@ describe('a target out of sight', () => {
     expect(registry.run('sight.resolve', target, undefined, true)).toBe(true);
     expect(ran).toEqual([['sight.resolve', target]]);
   });
+
+  const under = place(4);
+  test.each([
+    { kind: 'thread', thread: 't1', on: under },
+    { kind: 'note', at: { file: 'a.ts', side: 'new', line: 4 } },
+  ] as const)(
+    'is brought back by a key on the line or its file in a $kind’s popover, scrolled away too',
+    (target) => {
+      const { registry, ran, brought } = scrolledAway();
+      const back = () => brought.push('popover') > 0;
+      const away = { thread: back, line: back };
+      for (const id of ['diff.comment', 'sight.fold']) {
+        expect([id, registry.run(id, { ...target, away }, undefined, true)]).toEqual([id, '']);
+        expect([id, registry.run(id, target, undefined, true)]).toEqual([id, true]);
+      }
+      expect(brought).toEqual(['popover', 'popover']);
+      expect(ran).toEqual([
+        ['diff.comment', under],
+        ['sight.fold', under],
+      ]);
+    },
+  );
 
   test('is brought back by the palette and the app menu too', () => {
     const { registry, ran, view, target, brought } = scrolledAway('line');
@@ -385,6 +415,34 @@ describe('keys', () => {
     expect(press(['e'], scope('tree', broken))).toEqual(['stop']);
     expect(ran).toEqual([]);
     expect(errors.map(([, id]) => id)).toEqual(['diff.markViewed']);
+  });
+
+  test('a character no one takes in a code view with no Vim is told of, but not one held or typed', () => {
+    const { unused, none, press } = setup();
+    const view = new FakeView();
+    view.target = { ...place(4), thread: 't1' };
+    // With Vim it's Vim's to take or leave.
+    expect(press(['r', 'j'], scope('file', view))).toEqual(['pass', 'pass']);
+    expect(unused).toEqual([]);
+    view.plain = true;
+    // `j` is the view's own.
+    expect(press(['r', 'j', 'down', 'cmd+r'], scope('file', view))).toEqual([
+      'pass',
+      'pass',
+      'pass',
+      'pass',
+    ]);
+    expect(unused).toEqual(['r in file, on a thread']);
+    press(['r'], scope('file', view), true);
+    view.mode = 'insert';
+    press(['r'], scope('box', view, 'editable'));
+    view.mode = 'normal';
+    press(['r'], scope('timeline'));
+    expect(unused).toHaveLength(1);
+    view.target = place(5);
+    press(['r', ']', 'x'], scope('file', view));
+    expect(unused.slice(1)).toEqual(['r in file']);
+    expect(none).toEqual([']x in file']);
   });
 
   test('in a code view with no Vim, a motion’s key runs it, from a header as from a line', () => {

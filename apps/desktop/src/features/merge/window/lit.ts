@@ -9,7 +9,7 @@
 
 import type { Asked, MergeState, Method, Offering, PlanKind, Shown } from '../contract.ts';
 import { listOf, typedUnder } from './bypass.ts';
-import { approving, merges, type Sent } from './standing.ts';
+import { isDoing, type Sent } from './standing.ts';
 import type { Panel } from './store.ts';
 import {
   APPROVING,
@@ -231,7 +231,7 @@ export function litOf(now: PanelNow): Lit | undefined {
       press: undefined,
     };
   }
-  const going = sent?.going === true && (merges(sent.job) || approving(sent.job));
+  const going = sent?.going === true && isDoing(sent.job);
   if (panel.sending === undefined && going) return undefined;
   const asked = askedOf(state, panel);
   if (asked === 'merge' && state.verdict !== 'ready') {

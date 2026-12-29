@@ -98,7 +98,7 @@ function whenRested(follow: () => void): void {
  * has recorded it already, which recording again leaves as it is, and walking the history records
  * nothing.
  */
-function leave(): void {
+export function leave(): void {
   const from = here();
   if (from) registry().history.record(from);
 }
@@ -555,13 +555,13 @@ function coming(tab: string, id: string): boolean {
 
 /**
  * Shows the files the tree asks for: a changed one in the diff, its header at the top of the
- * screen with focus staying in the tree, and the diff brought back to show it; any one whole.
- * Either is a jump, which `⌃o` comes back from, whether a key or a click asked for it. With code
- * beside a reading view, the header Lands, and focus in either view, as Go to file… gives it
- * back there, goes to the code.
+ * screen, and the diff brought back to show it; any one whole. Focus stays in the tree, unless it
+ * `enters` the file, as `→` there does. Either is a jump, which `⌃o` comes back from, whether a key
+ * or a click asked for it. With code beside a reading view, the header Lands, and focus in either
+ * view, as Go to file… gives it back there, goes to the code.
  */
 export function showTreeFiles(): void {
-  onShowFile('diff', (tab, key) => {
+  onShowFile('diff', (tab, key, _path, enters) => {
     // Its id, though the diff hasn't had its files yet, as before it's first shown: the files take
     // the same one as they come.
     const target = { kind: 'file', file: loaderOf(tab).ids.of(key) } as const;
@@ -570,22 +570,25 @@ export function showTreeFiles(): void {
       if (drawn.order.includes(target.file)) {
         leave();
         drawn.toTop(target.file);
-        if (besideNow()) {
-          drawn.view.land(target);
-          if (focusInView()) drawn.view.focus();
-        }
+        if (besideNow()) drawn.view.land(target);
+        if (enters || (besideNow() && focusInView())) drawn.view.focus();
       } else if (coming(tab, target.file)) {
         // A view of other files is about to be drawn, as the local copy's are: it shows it.
         leave();
-        revealWhenDrawn(tab, { target, focus: false, top: true });
+        revealWhenDrawn(tab, { target, focus: enters, top: true });
       }
       return;
     }
     leave();
-    revealWhenDrawn(tab, { target, focus: false, top: true });
+    revealWhenDrawn(tab, { target, focus: enters, top: true });
     showMiddle(tab, DIFF_VIEW);
   });
-  onShowFile('whole', (tab, key, path) =>
-    openWhole(tab, { key, path, version: 'new', focus: besideNow() && focusInView() }),
+  onShowFile('whole', (tab, key, path, enters) =>
+    openWhole(tab, {
+      key,
+      path,
+      version: 'new',
+      focus: enters || (besideNow() && focusInView()),
+    }),
   );
 }

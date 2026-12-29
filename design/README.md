@@ -303,10 +303,12 @@ where the action's target is.
   and the popover's Resolve's words, then its count, before either cuts its lines. With nothing left
   to give up, it cuts its words at their end: never under its buttons. A row that a list can have
   hundreds of, as a thread's line under a review in the timeline, takes `useGiveUpInList`, which
-  measures them all together. That line gives up who wrote the last reply, then "replies", then its
-  tags, each for its mark, then its lines, and cuts its file's name last, at its start
-  (`cut-start`), since a name's end tells it from the others. Its words take the room it has to
-  spare, and none under 48 px (`cut-or-none`).
+  measures them all together. That line's words take the room it has to spare, 48 px at least
+  (`w-cut`). For that, it gives up who wrote the last reply, then "replies", then its tags, each for
+  its mark, then its lines, and cuts its file's name, at its start (`cut-start`), since a name's end
+  tells it from the others. Its words go last: a reader picks a comment by what it says, not by "Out
+  of date". The lines under one review are a `group`: each gives up as much as the one with the
+  least room for what it says.
 - **A choice of two to four is one `SegmentedControl`,** never buttons or pills drawn by hand: the
   header's view switch, the Files panel's Tree and Review order, the threads' filter, a comment
   box's Write and Preview, and Settings' choices are all one. Its thumb slides to the segment
@@ -880,10 +882,11 @@ Every action has a key; see `keyboard.md` for the rules and focus, and section 1
 - One window, a tab per PR (a whole stack in one tab). Rows top to bottom: tab strip
   (`lo-tabbar-h`), PR header, banners, body, status bar (`lo-statusbar-h`).
 - A PR's tab is its mark, the state's ball or the spinner, then its repository, number, stack's
-  count and title. As it narrows, the title is cut short first, then the repository's name, each to
-  a few letters; then the count goes, the number, and last the repository. So the narrowest tab
-  still says what the PR is about, and its tooltip the rest. Without a title yet, it keeps its
-  number.
+  count and title. As it narrows, the title is cut short first, then the repository's name. The
+  count goes and then the repository once the title would have less than 64 px, but the number only
+  once it would have less than 20, so the narrowest tab keeps a number of up to six digits: the
+  number tells two tabs of one repository apart, and the first letters of their titles don't. The
+  tab's tooltip says the rest. Without a title yet, it keeps its number.
 - The tabs' order is the reader's: only a drag or a move changes it. Those that don't fit fold into
   "N more", whose rows have the tab's mark and words. The strip shows the tab on screen always: one
   from further along is drawn in its last place, and keeps its own in the order.

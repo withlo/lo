@@ -215,9 +215,10 @@ has one wording.
 | Merge not confirmed   | It was sent, and how it went isn’t known.                                                                                             |
 | Merged, Closed        | GitHub’s own words for its state.                                                                                                     |
 
-What the reader asks for is said as it will be, from the press: “Queued”, “Auto-merge is on”. What
-didn’t go has the verb of its own error: “Couldn’t add to merge queue”, “Couldn’t turn on
-auto-merge”.
+What the reader asks for is said as it will be, from the press: “Queued”, “Auto-merge is on”. Only
+while it waits in line for another write is it said as what it does: “Adding to merge queue…”,
+“Turning on auto-merge…”. Once it’s said as it will be, only a refusal takes that back. What didn’t
+go has the verb of its own error: “Couldn’t add to merge queue”, “Couldn’t turn on auto-merge”.
 
 Never “mergeable”, “pending”, “dequeued” or “clean”.
 

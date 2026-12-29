@@ -50,13 +50,18 @@ every code view and comment box follows at once.
   takes, and the second never means what it does alone. Where the two are no shortcut, neither acts,
   and the status bar says where they work, or that they're none. In a code view with Vim keys on
   both go to Vim, and only to Vim. A test presses every first key and every second one in each scope
-  (`window/commands/sequences.test.ts`).
+  (`window/commands/sequences.test.ts`). With Vim keys off, one key of the diff's pressed in other
+  code, a file shown whole or an overview's, says where it works as well (`noKey`).
+- **A key that scrolls a list moves the keyboard's row with it:** `gg`, `G`, `PgUp` and `PgDn` never
+  leave it out of sight (`pageList` in `@lo/ui`).
 - **Single letters act on what has focus.** In the file tree, `t`, `f`, `l` and `h` mean tree
   things; in the diff, the table's meanings hold.
 - **One act has one key, wherever it is.** `gx` opens what has focus on GitHub, and the pull request
   itself where nothing smaller has focus; `i` edits; `dd` deletes, or removes what loses its place,
-  and asks first; `⌘⏎` only sends; and `⌥⏎` is the other way, in a comment box as in a palette. So a
-  thing's keys go wherever it's listed: a thread's work in the threads panel and the timeline too.
+  and asks first; `⌘⏎` only sends; `⌥⏎` is the other way, in a comment box as in a palette; and `/`
+  searches wherever `⌘F` does. So a thing's keys go wherever it's listed: a thread's work in the
+  threads panel and the timeline too, and a line's and its file's in a popover open at that line
+  (`on` in the popover's target).
 - **A right-click menu lists what its target can do, with the keys,** and greys what can't run
   there, with the reason. `Menu` or `⇧F10` opens the menu of what has focus, a link's own on a link,
   at it: under a list's row or the cursor's line, wherever the view is scrolled; `j`/`k` or the

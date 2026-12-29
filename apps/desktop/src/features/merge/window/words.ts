@@ -20,6 +20,7 @@ import type {
   MergeState,
   MergeView,
   Method,
+  Moved,
   Named,
   Off,
   Offer,
@@ -29,7 +30,6 @@ import type {
   Refusal,
   Reviewer,
   StackLayer,
-  TakenBack,
   Together,
   Unchecked,
   WriteKind,
@@ -1792,7 +1792,7 @@ export function cancelledMerge(press: Cancelled): string {
 export const HAD_APPROVED = 'Your approval had already gone.';
 
 /** What stays of a press the reader cancelled: the base branch it had moved `pr` onto, or may have. */
-export function stays({ pr, to, sure }: NonNullable<TakenBack['moved']>): string {
+export function stays({ pr, to, sure }: Moved): string {
   return sure ? `#${pr}’s base branch is now ${to}.` : `#${pr}’s base branch move isn’t confirmed.`;
 }
 

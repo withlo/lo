@@ -30,7 +30,6 @@ import {
   EditorView,
   gutter,
   GutterMarker,
-  lineNumbers,
   ViewPlugin,
 } from '@codemirror/view';
 import type { FileDiff, MovedBlock } from '@lo/diff';
@@ -145,7 +144,6 @@ import {
   type FileNote,
   fileBlocks,
   fileMarks,
-  type HeaderThreads,
   inlineBlocks,
   type ViewFile,
   type ViewThread,
@@ -468,7 +466,7 @@ const fileField = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field),
 });
 
-/** A line number in the inline layout's gutters. */
+/** A line number in the gutters. */
 class NumberMarker extends GutterMarker {
   readonly number: string;
 
@@ -484,6 +482,22 @@ class NumberMarker extends GutterMarker {
   override toDOM(): Node {
     return document.createTextNode(this.number);
   }
+}
+
+/**
+ * A column of line numbers, of class `name`: `numberOf` says what a line of the document has there, or
+ * nothing where it has none. It's as wide as five digits from the first frame, whatever lines are in, so
+ * no code moves across, or wraps anew, as those of longer files come.
+ */
+function numbersGutter(name: string, numberOf: (line: number) => string | undefined): Extension {
+  return gutter({
+    class: name,
+    lineMarker: (view, block) => {
+      const number = numberOf(view.state.doc.lineAt(block.from).number);
+      return number === undefined ? null : new NumberMarker(number);
+    },
+    initialSpacer: () => new NumberMarker('99999'),
+  });
 }
 
 /** A comment box open in the view, and the line it's under. */
@@ -3494,6 +3508,7 @@ class View implements DiffView {
         },
         render: () => this.#renderNotes,
       },
+      spot: (at) => this.#spot(at),
       mode: () => this.#mode,
       threadsIn: (file) => this.#threads[file],
       fileOf: (id) => this.#index.get(id),
@@ -4670,7 +4685,7 @@ class View implements DiffView {
     }
     const line: LineTarget = { kind: 'line', at: this.#outward(at, column) };
     if (thread !== undefined) line.thread = thread;
-    // A draft's mark on it, beside lines: what `⏎` there, and a click on the mark, open.
+    // A draft's mark on it: what `⏎` there, and a click on the mark, open.
     else if (this.#beside.draftOn(at)) line.draft = true;
     // An overview note over it, which `⏎` opens where neither takes it.
     else if (this.#noteKeys(this.#outward(at)).length > 0) line.note = true;
@@ -6364,11 +6379,9 @@ class View implements DiffView {
       EditorView.editorAttributes.of({ 'data-side': side }),
       // From the sheet's edge in: the line numbers, the threads' lane, and on the newer side,
       // whose lines an overview marks, the overview's lane, each mark against the code it's about.
-      lineNumbers({
-        formatNumber: (line) => {
-          const number = layout.fileLine(side, line);
-          return number === 0 ? '' : String(number);
-        },
+      numbersGutter('cm-lineNumbers', (line) => {
+        const number = layout.fileLine(side, line);
+        return number === 0 ? '' : String(number);
       }),
       threadLane(),
       side === 'new'
@@ -6417,14 +6430,10 @@ class View implements DiffView {
         return { path: file.path, lines, text };
       }),
     );
-    const number = (side: Side): Extension =>
-      gutter({
-        class: `cm-lineNumbers lo-inlinenumbers lo-inlinenumbers--${side}`,
-        lineMarker: (view, block) => {
-          const shown = layout.lineAt(view.state.doc.lineAt(block.from).number)[side];
-          return shown > 0 ? new NumberMarker(String(shown)) : null;
-        },
-        initialSpacer: () => new NumberMarker('99999'),
+    const numbers = (side: Side): Extension =>
+      numbersGutter(`cm-lineNumbers lo-inlinenumbers lo-inlinenumbers--${side}`, (line) => {
+        const number = layout.lineAt(line)[side];
+        return number > 0 ? String(number) : undefined;
       });
     const view = new EditorView({
       parent: this.dom,
@@ -6433,8 +6442,8 @@ class View implements DiffView {
         extensions: [
           this.#common('inline'),
           EditorView.contentAttributes.of({ 'aria-label': 'Changes' }),
-          number('old'),
-          number('new'),
+          numbers('old'),
+          numbers('new'),
           threadLane(),
           markerGutter({
             clicked: (first, last) => this.#clickedBall('inline', first, last),
@@ -7147,19 +7156,8 @@ class View implements DiffView {
       headers: this.#headers,
       problem: this.#problemOf(file),
       tones: this.#beside.tones,
-      fileThreads: this.#headerThreads(file),
+      fileThreads: this.#beside.headerThreads(file),
     };
-  }
-
-  /**
-   * File `file`'s own threads, which its header's bubble draws, if it has any; beside lines, or a
-   * draft on the file, whose bubble it is where the file has no thread of its own.
-   */
-  #headerThreads(file: number): HeaderThreads | undefined {
-    const threads = this.#threads[file]!.get('new:0') ?? [];
-    if (this.#mode === 'beside') return this.#beside.headerThreads(file);
-    if (threads.length === 0) return undefined;
-    return { threads, open: this.#hosts.get(threads[0]!.id)?.open ?? false, beside: false };
   }
 
   /**
