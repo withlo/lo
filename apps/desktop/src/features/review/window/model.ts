@@ -9,7 +9,7 @@ import { ago, clock } from '@lo/ui';
 
 import { QUIT, type PendingReviewRow, type ThreadRow } from '../../comments/contract.ts';
 import type { ReviewNow } from '../../comments/window/shared.ts';
-import type { VerdictRead } from '../../merge/window/shared.ts';
+import type { MergesItself, VerdictRead } from '../../merge/window/shared.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
 import {
   APPROVED,
@@ -232,24 +232,44 @@ export function verdictsOf(
   }));
 }
 
-/** The line under the verdicts: what the one chosen, `event`, does, or why it can't be chosen. */
+/** What the line under the verdicts says, and whether that's a warning. */
+interface VerdictLine {
+  readonly says: string;
+  readonly warns: boolean;
+}
+
+/** What requesting changes doesn't stop, by what merges it all the same, and where to stop that. */
+const STILL_MERGES: Record<MergesItself, string> = {
+  autoMerge: 'Auto-merge is on, so it can still merge. Turn it off in the merge panel.',
+  autoMergeKept: 'Auto-merge is on, so it can still merge.',
+  queue: 'It’s in the merge queue, so it can still merge. Remove it in the merge panel.',
+};
+
+/**
+ * The line under the verdicts: what the one chosen, `event`, does, or why it can't be chosen; or, for
+ * Request changes, what merges it all the same, `past`, if anything does.
+ */
 export function verdictLine(
   subject: Subject | undefined,
   event: ReviewEventRow,
   label: (head: string) => string,
-): string {
+  past?: MergesItself,
+): VerdictLine {
   const off = subject && verdictRefusal(subject, event, label);
-  if (off !== undefined) return `${off}.`;
+  if (off !== undefined) return { says: `${off}.`, warns: false };
   switch (event) {
     case 'COMMENT':
-      return 'Feedback without a verdict.';
-    case 'APPROVE':
-      return subject ? `Approves the changes at ${label(subject.on)}.` : 'Approves the changes.';
+      return { says: 'Feedback without a verdict.', warns: false };
+    case 'APPROVE': {
+      const at = subject ? ` at ${label(subject.on)}` : '';
+      return { says: `Approves the changes${at}.`, warns: false };
+    }
     case 'REQUEST_CHANGES':
-      return 'Asks for changes before it merges.';
+      if (past) return { says: STILL_MERGES[past], warns: true };
+      return { says: 'Asks for changes before it merges.', warns: false };
     default:
       event satisfies never;
-      return '';
+      return { says: '', warns: false };
   }
 }
 

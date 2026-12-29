@@ -9,7 +9,13 @@ import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
 import type { MergeState, MergeView, QueuePlace } from '../contract.ts';
 import { forgetQueued, takeQueued } from './queued.ts';
-import { autoMergeAsked, queuedPull, saysApproval } from './shared.ts';
+import {
+  autoMergeAsked,
+  mergesPast,
+  queuedPull,
+  saysApproval,
+  type MergesItself,
+} from './shared.ts';
 import { merging, pullKey, statuses } from './store.ts';
 import { HEAD, jobOf, KEYS, waitingOf } from './test/states.ts';
 
@@ -69,6 +75,27 @@ describe('asking to turn on auto-merge from outside the panel', () => {
 function reads(view: MergeView): void {
   statuses.setState({ views: new Map([[TAB.id, view]]) });
 }
+
+/** What merges a pull request past changes requested, with `change`, where its base asks for no review. */
+function past(change: Partial<MergeState>): MergesItself | undefined {
+  return mergesPast({ kind: 'known', state: state({ afterPush: 'noReview', ...change }) });
+}
+
+describe('what merges a pull request past changes requested', () => {
+  it('is auto-merge or its queue, where its base asks for no review', () => {
+    const auto = {
+      autoMerge: { method: 'SQUASH', by: 'jun-park' },
+      auto: { kind: 'off' },
+    } satisfies Partial<MergeState>;
+    expect(past({})).toBeUndefined();
+    expect(past(auto)).toBe('autoMerge');
+    const kept = { kind: 'notPossible', reason: 'cantTurnOff' } as const;
+    expect(past({ ...auto, auto: kept })).toBe('autoMergeKept');
+    expect(past({ ...auto, verdict: 'queued', position: 3 })).toBe('queue');
+    expect(past({ ...auto, afterPush: 'keepsApprovals' })).toBeUndefined();
+    expect(mergesPast({ kind: 'loading' })).toBeUndefined();
+  });
+});
 
 describe('the pull request on screen in its merge queue', () => {
   beforeEach(() => {

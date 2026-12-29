@@ -186,6 +186,26 @@ export function useReadsVerdict(view: string): boolean {
   return now === undefined || now.kind === 'loading';
 }
 
+/** What merges a pull request by itself: its merge queue, or auto-merge, if you may turn it off or not. */
+export type MergesItself = 'queue' | 'autoMerge' | 'autoMergeKept';
+
+/**
+ * What still merges a pull request that stands as `now` once you request changes on it, where its base
+ * asks for no review.
+ */
+export function mergesPast(now: MergeView | undefined): MergesItself | undefined {
+  if (now?.kind !== 'known' || now.state.afterPush !== 'noReview') return undefined;
+  const { verdict, autoMerge, auto } = now.state;
+  if (verdict === 'queued') return 'queue';
+  if (!autoMerge) return undefined;
+  return auto.kind === 'off' ? 'autoMerge' : 'autoMergeKept';
+}
+
+/** {@link mergesPast}, for view `view`'s pull request. */
+export function useMergesPast(view: string): MergesItself | undefined {
+  return mergesPast(useStore(statuses, ({ views }) => views.get(view)));
+}
+
 function verdictIn(now: MergeView | undefined): VerdictRead | undefined {
   return now?.kind === 'known' ? { yours: now.state.yours, readAt: now.state.readAt } : undefined;
 }

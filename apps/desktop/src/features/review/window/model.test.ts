@@ -3,6 +3,7 @@ import { expect, test } from 'vitest';
 
 import type { PendingReviewRow, ThreadRow, Unsettled } from '../../comments/contract.ts';
 import type { ReviewNow } from '../../comments/window/shared.ts';
+import type { MergesItself } from '../../merge/window/shared.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
 import type { ReviewEventRow, SubmitRefusal } from '../contract.ts';
 import {
@@ -70,7 +71,7 @@ test('every verdict is offered, and on your own pull request Approve and Request
     { value: 'COMMENT', label: 'Comment', off: undefined },
     { value: 'REQUEST_CHANGES', label: 'Request changes', off: undefined },
   ]);
-  expect(verdictLine(theirs, 'APPROVE', label)).toBe('Approves the changes at r3.');
+  expect(verdictLine(theirs, 'APPROVE', label).says).toBe('Approves the changes at r3.');
   const mine = subject({ own: true, pending: { kind: 'none' } });
   const own = 'Authors can’t approve their own pull request';
   expect(verdictsOf(mine, label).map(({ off }) => off)).toEqual([
@@ -78,7 +79,33 @@ test('every verdict is offered, and on your own pull request Approve and Request
     undefined,
     'Authors can’t request changes on their own pull request',
   ]);
-  expect(verdictLine(mine, 'APPROVE', label)).toBe(`${own}.`);
+  expect(verdictLine(mine, 'APPROVE', label).says).toBe(`${own}.`);
+});
+
+test('requesting changes on one that merges all the same says so, and where to stop that', () => {
+  const says = (event: ReviewEventRow, past?: MergesItself, of = subject()) =>
+    verdictLine(of, event, label, past);
+  expect(says('REQUEST_CHANGES')).toEqual({
+    says: 'Asks for changes before it merges.',
+    warns: false,
+  });
+  expect(says('REQUEST_CHANGES', 'autoMerge')).toEqual({
+    says: 'Auto-merge is on, so it can still merge. Turn it off in the merge panel.',
+    warns: true,
+  });
+  expect(says('REQUEST_CHANGES', 'autoMergeKept').says).toBe(
+    'Auto-merge is on, so it can still merge.',
+  );
+  expect(says('REQUEST_CHANGES', 'queue')).toEqual({
+    says: 'It’s in the merge queue, so it can still merge. Remove it in the merge panel.',
+    warns: true,
+  });
+  expect(says('COMMENT', 'autoMerge').warns).toBe(false);
+  // One that can't go merges nothing either way.
+  const mine = subject({ own: true, pending: { kind: 'none' } });
+  expect(says('REQUEST_CHANGES', 'queue', mine).says).toBe(
+    'Authors can’t request changes on their own pull request.',
+  );
 });
 
 /** The verdict after each, or with -1 before it. */

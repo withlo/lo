@@ -1703,6 +1703,11 @@ conversations, conflicts, an out-of-date branch, draft status, and other rules o
 and `k` move between the rows, `gx` opens the page of the one you're on, or the PR's where it has
 none, and `]t` goes to the next unresolved conversation, whether or not one blocks the merge.
 
+Where no review is required, GitHub merges past changes requested, so with auto-merge on or in the
+queue the status never says it can't: "Changes requested · auto-merge is on", or "Queued, 2nd ·
+Changes requested". Lo turns neither off by itself. The submit dialog says before the press on
+"Request changes" that it can still merge, and that the merge panel is where to stop that.
+
 A merge you sent shows there from the press: "Merging…", then "Merged into main", with "Open #4822"
 beside it for the PR above it in its stack. A PR that merged or closed before you came to its tab
 has no merge status, since its state, first in the header, says so. A queue entry is "Queued" and

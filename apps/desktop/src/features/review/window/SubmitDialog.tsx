@@ -19,7 +19,7 @@ import { loginImage } from '../../../window/images.ts';
 import { useAccounts } from '../../accounts/window/shared.ts';
 import { SHOW_COMMENT } from '../../comments/contract.ts';
 import { type ReviewNow, useReviewNow } from '../../comments/window/shared.ts';
-import { useShip, useYourVerdict } from '../../merge/window/shared.ts';
+import { useMergesPast, useShip, useYourVerdict } from '../../merge/window/shared.ts';
 import { usePull, useTabState } from '../../tab/window/shared.ts';
 import { SUBMIT_THERE, type ReviewEventRow } from '../contract.ts';
 import {
@@ -135,6 +135,7 @@ export function SubmitDialog() {
   useTabState(pendings, view);
   const comparison = useTabState(revisions, view);
   useYourVerdict(view);
+  const past = useMergesPast(view);
   usePull(view);
   const now = useReviewNow(view);
   // Once the approve and merge it showed is over it isn't drawn again, so it fades as it was.
@@ -184,6 +185,8 @@ export function SubmitDialog() {
   const show = subject && showFor(subject);
   const off = step?.off;
   const why = open?.tried === true ? off : undefined;
+  const line =
+    why === undefined ? verdictLine(subject, event, label, past) : { says: `${why}.`, warns: true };
   const problem = step?.problem;
   // The other way on, where Lo can't read all that would go.
   const there = [{ label: SUBMIT_THERE, onClick: submitThere, ref: way }];
@@ -244,9 +247,9 @@ export function SubmitDialog() {
             />
             <p
               role="status"
-              className={`m-0 text-small ${why === undefined ? 'text-fg-muted' : 'text-warning'}`}
+              className={`m-0 text-small ${line.warns ? 'text-warning' : 'text-fg-muted'}`}
             >
-              {ship?.says ?? (why === undefined ? verdictLine(subject, event, label) : `${why}.`)}
+              {ship?.says ?? line.says}
             </p>
             {show !== undefined && (
               <div>

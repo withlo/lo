@@ -206,6 +206,53 @@ test('the header says each kind in one line, and opens the panel while it can me
   ).toMatchObject({ verdict: 'Ready for merge queue', detail: 'Merge queue for main' });
 });
 
+test('changes requested stop nothing where the base asks for no review: the header says what merges it', () => {
+  const asked: Blocker = { kind: 'changesRequested', by: ['mira-chen'] };
+  const running: Blocker = { kind: 'check', check: { name: 'ci', state: 'running', url: null } };
+  const failed: Blocker = { kind: 'check', check: { name: 'lint', state: 'failed', url: null } };
+  const auto = state({
+    verdict: 'blocked',
+    autoMerge: { method: 'SQUASH', by: 'jun-park' },
+    blockers: [asked, running],
+  });
+  expect(known(auto)).toEqual({
+    kind: 'auto',
+    verdict: 'Changes requested',
+    detail: 'auto-merge is on',
+    opens: true,
+  });
+  expect(panelHead(auto)).toMatchObject({
+    kind: 'auto',
+    verdict: 'Changes requested',
+    after: 'Squash · turned on by jun-park',
+  });
+  // Where it asks for one, or something else is in the way, it can't merge.
+  const blocked = { kind: 'blocked', verdict: 'Can’t merge' };
+  expect(known({ ...auto, afterPush: 'keepsApprovals' })).toMatchObject({
+    ...blocked,
+    detail: 'Changes requested · 1 check running · auto-merge is on',
+  });
+  expect(known({ ...auto, blockers: [asked, failed] })).toMatchObject(blocked);
+  expect(known({ ...auto, blockers: [failed] })).toMatchObject(blocked);
+  expect(known({ ...auto, blockers: [] })).toMatchObject(blocked);
+  expect(known({ ...auto, autoMerge: null })).toMatchObject(blocked);
+  // In the queue, the request comes before when it merges.
+  const queued = state({ verdict: 'queued', position: 2, blockers: [asked] });
+  const place: QueuePlace = {
+    kind: 'listed',
+    position: 2,
+    state: 'QUEUED',
+    timeToMerge: 720,
+    failed: [],
+    partial: false,
+  };
+  expect(known(queued)).toMatchObject({ verdict: 'Queued, 2nd', detail: 'Changes requested' });
+  expect(headerLine({ kind: 'known', state: queued }, { place, left: null })).toMatchObject({
+    verdict: 'Queued, 2nd',
+    detail: 'Changes requested · merges in about 12 min',
+  });
+});
+
 test('the header says it’s checking before the first read, and that it can’t when that fails', () => {
   expect(headerLine(undefined)).toBeUndefined();
   expect(headerLine({ kind: 'none', why: 'Sign in to merge' })).toBeUndefined();
