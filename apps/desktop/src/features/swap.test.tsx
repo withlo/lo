@@ -2053,8 +2053,14 @@ test.each([
   expect(keptAway.get(TAB.id)).toHaveLength(1);
 });
 
+/** The file asked for whole: the one at `text`, as `version` has it. */
+interface Asked {
+  text: string;
+  version: Version;
+}
+
 /** Asks for `version` of the file at `text` whole, its line 20 marked. */
-function asksWhole({ text = 'src/a.ts', version = 'new' as Version } = {}): void {
+function asksWhole({ text = 'src/a.ts', version = 'new' }: Partial<Asked> = {}): void {
   const path = { text };
   const marked = { from: 20, to: 20 };
   openWhole(TAB.id, { key: fileKey(path), path, version, marked, focus: true });
@@ -2069,7 +2075,7 @@ function localAt(mergeBase: string): void {
 }
 
 /** A file whole at r4, as {@link asksWhole} asks for it, on screen, the cursor on line 20 of it. */
-async function openedWhole(file: Parameters<typeof asksWhole>[0] = {}) {
+async function openedWhole(file: Partial<Asked> = {}) {
   showTabs({ tabs: [TAB], active: TAB.id });
   act(() => mainAt(R4, FILES));
   asksWhole(file);

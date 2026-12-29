@@ -579,6 +579,11 @@ function peekedUnder(): string | undefined {
   return block?.previousElementSibling?.textContent ?? undefined;
 }
 
+/** A hint at the end of line `line`. */
+function hint(line: number, label: string): Mark {
+  return { kind: 'hint', at: { file: 'a', side: 'new', line }, label };
+}
+
 /** `lines` with line 5 out, two lines in before line 12, and line 30 rewritten, and what does it. */
 const pushed = lines.flatMap((line, index) => {
   if (index === 4) return [];
@@ -704,11 +709,6 @@ describe('a push', () => {
     vi.useFakeTimers();
     onTestFinished(() => void vi.useRealTimers());
     const keyword = tokenNames.indexOf('keyword');
-    const hint = (line: number, label: string): Mark => ({
-      kind: 'hint',
-      at: { file: 'a', side: 'new', line },
-      label,
-    });
     const shown = open(events(), { marks: [hint(1, 'was')] });
     // Given later, one waits for the reader's next input.
     Object.defineProperty(parent!.querySelector('.lo-fileview'), 'clientHeight', { value: 600 });
