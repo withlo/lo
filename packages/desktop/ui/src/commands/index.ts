@@ -29,9 +29,11 @@ export {
   type VimMeeting,
 } from './checks.ts';
 export {
+  commandsChanged,
   controlOf,
   heldRegistry,
   holdRegistry,
+  onCommandsChanged,
   runControl,
   type CommandControl,
 } from './control.ts';

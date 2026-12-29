@@ -8,8 +8,9 @@
 // screen until the other has laid out (`hold.ts`). Until the diff and the threads arrive, the middle
 // says what's coming, and a pull request the tab can't show says why there.
 
-import { Panes, PRHeader, StatusBar, StatusMode, type ViewFocus } from '@lo/ui';
+import { ControlsIn, Panes, PRHeader, StatusBar, StatusMode, type ViewFocus } from '@lo/ui';
 import { focusedMode, onFocusedMode } from '@lo/ui/code';
+import { commandsChanged } from '@lo/ui/commands';
 import {
   useCallback,
   useLayoutEffect,
@@ -21,7 +22,6 @@ import {
 } from 'react';
 import { useStore } from 'zustand';
 
-import { menuStale } from '../../../window/commands/bar.ts';
 import { HeldKeys } from '../../../window/commands/held.tsx';
 import { useMenuTarget } from '../../../window/commands/menus.tsx';
 import { RefusedStatus } from '../../../window/commands/notices.tsx';
@@ -227,10 +227,10 @@ export function PullRequestTab({ tab }: { tab: PullTab }) {
   const fresh = onScreen.filter((id) => !drawnViews.includes(id));
   if (fresh.length > 0) setDrawnViews([...drawnViews, ...fresh]);
   useLayoutEffect(() => setViewsShown(tab.id, onScreen));
-  // The app menu checks the views on screen, which change as one stops waiting or is chosen, with
-  // nothing else the menu hears of.
+  // The app menu checks the views on screen, and what some commands can run on goes by them. They
+  // change as one stops waiting or is chosen, with nothing else that says so.
   const seen = onScreen.join('\n');
-  useLayoutEffect(() => menuStale(), [tab.id, seen, choosing]);
+  useLayoutEffect(() => commandsChanged(), [tab.id, seen, choosing]);
   // Focus left in a view as it's hidden goes where keys typed meanwhile go on.
   const views = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => catchHidden(views.current));
@@ -280,7 +280,9 @@ export function PullRequestTab({ tab }: { tab: PullTab }) {
               data-lo-middle-view={each.id}
             >
               <MiddleViewOf value={each.id}>
-                <each.render tab={tab} shown={each.id === here} />
+                <ControlsIn shown={each.id === here}>
+                  <each.render tab={tab} shown={each.id === here} />
+                </ControlsIn>
               </MiddleViewOf>
             </div>
           );

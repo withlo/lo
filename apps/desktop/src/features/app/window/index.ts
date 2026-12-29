@@ -1,8 +1,7 @@
 import { setTheme } from '@lo/ui';
-import { handlers } from '@lo/ui/commands';
+import { commandsChanged, handlers } from '@lo/ui/commands';
 
 import { IpcError } from '../../../ipc/contract.ts';
-import { menuStale } from '../../../window/commands/bar.ts';
 import { fail, notify, saidBy } from '../../../window/commands/notices.tsx';
 import { NO_TEXT_APP, TEXT_APP_QUERY, UNSUPPORTED } from '../../../window/explain.ts';
 import type { WindowFeature } from '../../../window/features.ts';
@@ -90,7 +89,7 @@ export default {
     app.subscribe('theme', showTheme);
     app.subscribe('screen', ({ full }) => {
       fullScreen = full;
-      menuStale();
+      commandsChanged();
     });
     app
       .info()
