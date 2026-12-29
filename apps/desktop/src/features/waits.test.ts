@@ -488,6 +488,7 @@ function main(
     pressed: new PressedStore(database),
     taken: new TakenStore(database),
     readReviews: () => Promise.resolve({ reviews: [], ahead: 0 }),
+    readVerdicts: () => Promise.resolve([]),
     publish: (each) => {
       said.push(each);
       hears(each);

@@ -530,6 +530,7 @@ function connected(github: Github, wait: Wait, reads = 0) {
     pressed: new PressedReviews(database),
     taken: new TakenStore(database),
     readReviews: () => wait(60, 400).then(() => ({ reviews: github.reviews, ahead: 0 })),
+    readVerdicts: () => wait(60, 400).then(() => github.reviews),
     publish: (submission) => void says().then(() => act(() => heard(submission))),
     summaryChanged: log,
     approvalChanged: log,

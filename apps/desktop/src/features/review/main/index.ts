@@ -2,10 +2,11 @@
 // drafts; and submitting your review, in its turn among the comments feature's writes to the pull
 // request (`./submitter.ts`). When GitHub's answer is lost, your latest reviews are read afresh
 // (`YourReviews`) to find out whether it was submitted, with GitHub's clock as that answer gives
-// it, and again when the reader asks. Other features approve the same way, through
-// `review.submissions`, as approve and ship does before it merges.
+// it, and again when the reader asks. Where what the merge needs doesn't show an approval of yours,
+// your latest verdicts are read (`YourVerdicts`) to find out whether it was dismissed. Other features
+// approve the same way, through `review.submissions`, as approve and ship does before it merges.
 
-import { PullRef, YourReviewsDocument } from '@lo/github';
+import { PullRef, YourReviewsDocument, YourVerdictsDocument } from '@lo/github';
 
 import { defineFeature } from '../../../main/features.ts';
 import { provides } from '../../../main/services.ts';
@@ -116,6 +117,15 @@ export default defineFeature(contract, {
           ),
           ahead: read.ahead,
         };
+      },
+      async readVerdicts(login, pull) {
+        const poller = await use(github).poller(login);
+        const { owner, name } = pull.repo;
+        const variables = { owner, name, number: pull.number, login };
+        const read = await poller.readOnce((client) =>
+          client.graphql(YourVerdictsDocument, variables),
+        );
+        return (read.repository?.pullRequest?.reviews?.nodes ?? []).flatMap((node) => node ?? []);
       },
       publish: (submission) => publish('submitted', submission),
       summaryChanged: changed,
