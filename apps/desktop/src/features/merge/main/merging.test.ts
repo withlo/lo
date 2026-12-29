@@ -4144,6 +4144,17 @@ describe('a chain’s bottom layer on a merged pull request’s branch', () => {
       expect(await run.merging.movedFirst(offer.key)).toEqual(moved);
       await stopsThere(run);
     });
+
+    it('once its merge had left, goes on, and says nothing of its base branch', async () => {
+      const run = onMerged();
+      run.merging.list(run.window.page());
+      const offer = await run.offer();
+      run.confirm(offer);
+      await vi.waitFor(() => expect(run.sent).toHaveLength(1));
+      expect(run.merging.letGo(offer.key)).toBe('left');
+      expect(await run.merging.movedFirst(offer.key)).toBeNull();
+      await run.ended('merged');
+    });
   });
 });
 
