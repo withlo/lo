@@ -30,6 +30,7 @@ import { comment, keptAway, openKeptDraft } from './comments/window/boxes.ts';
 import comments from './comments/window/index.ts';
 import type * as CommentsMain from './comments/window/main.ts';
 import { shownAt } from './comments/window/threads.ts';
+import { patchShown } from './diff/background/patch.ts';
 import { contract, type DiffState, type FileText, type FileVersions } from './diff/contract.ts';
 import type { FileJob, FileResult } from './diff/jobs.ts';
 import { Diff } from './diff/window/Diff.tsx';
@@ -67,14 +68,26 @@ const OLD = Array.from({ length: 40 }, (_, at) => `line ${at + 1}`);
 const AT_R4 = OLD.with(19, 'line 20, changed');
 /** The push adds three lines at the top of `src/a.ts`, and leaves `src/b.ts` as it is. */
 const AT_R5 = ['one more', 'two more', 'three more', ...AT_R4];
+/** GitHub's patch of a file at r4. */
+const PATCH = [
+  '@@ -17,7 +17,7 @@',
+  ...OLD.slice(16, 19).map((line) => ` ${line}`),
+  '-line 20',
+  '+line 20, changed',
+  ...OLD.slice(20, 23).map((line) => ` ${line}`),
+].join('\n');
 /** A later one rewrites a line of it. */
 const AT_R7 = AT_R5.with(24, 'line 22, rewritten');
+
+const NO_CHANGES = { deleted: [], added: [] };
 
 /** What the background process and main do, and what each waits for before it answers. */
 const work = vi.hoisted(() => ({
   texts: undefined as ((files: readonly number[]) => Promise<void>) | undefined,
   /** Whether the push leaves `src/a.ts` as it was too. */
   leaves: false,
+  /** Whether main has only GitHub's diff so far, with the lines around the changes alone. */
+  github: false,
   /** What the first file's newer side says at a head, in place of what follows. */
   says: undefined as Readonly<Record<string, readonly string[]>> | undefined,
   /** What main does as it's asked for another diff. */
@@ -87,12 +100,14 @@ vi.mock('./diff/window/main.ts', async (original) => ({
     files: ({ files }: { files: FileJob[] }): Promise<FileResult[]> =>
       Promise.resolve(
         files.map((file) => {
-          if (file.kind === 'patch') throw new Error('No patches here.');
+          if (file.kind === 'patch') {
+            return { ok: true, tokens: {}, changes: NO_CHANGES, ...patchShown(file.patch) };
+          }
           return {
             ok: true,
             diff: diffText(file.old ?? '', file.new ?? ''),
             tokens: {},
-            changes: { deleted: [], added: [] },
+            changes: NO_CHANGES,
           };
         }),
       ),
@@ -123,7 +138,8 @@ const answers: Record<string, (input: unknown) => unknown> = {
   'diff.drawn': () => undefined,
   'diff.shown': () => undefined,
   async 'diff.texts'(input): Promise<FileText[]> {
-    const { at, files } = contract.requests.texts.input.parse(input);
+    const { at, files, from } = contract.requests.texts.input.parse(input);
+    if (from === 'github') return files.map(() => ({ kind: 'patch', patch: PATCH }));
     if (at !== R4) await work.texts?.(files);
     return files.map((nth) => {
       const pushed = at === R7 ? AT_R7 : AT_R5;
@@ -201,9 +217,11 @@ function mainAt(
     compareFrom: null,
     since: null,
     waiting: null,
-    from: files ? 'local' : null,
-    start: files ? start : null,
-    files: files && filesAt(at, files),
+    from: files ? (work.github ? 'github' : 'local') : null,
+    start: files && !work.github ? start : null,
+    files:
+      files &&
+      filesAt(at, files).map((file) => (work.github ? { ...file, old: null, new: null } : file)),
     partial: false,
     uncompared: false,
     problem,
@@ -372,6 +390,7 @@ beforeEach(() => {
   TAB = { kind: 'pull', id: `t${number}`, owner: 'rozed-dev', repo: 'e2e', number };
   work.texts = undefined;
   work.leaves = false;
+  work.github = false;
   work.says = undefined;
   work.asked = undefined;
   bridge.calls.length = 0;
@@ -940,6 +959,30 @@ test('lines selected are the same lines selected in the push, wherever it has th
     head: { ...was.head, line: 26 },
     across: [{ file: fileAt(0), side: 'new', from: 24, to: 26 }],
   });
+});
+
+test('what’s selected and opened in files that still show GitHub’s diff, though all their lines have come, is so in the push', async () => {
+  work.github = true;
+  const { host } = await opened();
+  const { view, shownAs } = drawnFor(TAB.id)!;
+  vi.spyOn(view, 'filesOnScreen').mockReturnValue([fileAt(0), fileAt(1)]);
+  work.github = false;
+  act(() => mainAt(R4, FILES));
+  await settled();
+  expect([0, 1].map((at) => shownAs!(fileAt(at))?.from)).toEqual(['github', 'github']);
+  act(() => runControl('diff.openRun', { kind: 'line', at: lineOn(23, 1) }));
+  const left = view.left().files.get(fileAt(1))!;
+  expect(left.opened.lines).toEqual([
+    { first: 1, last: 16 },
+    { first: 24, last: 40 },
+  ]);
+  selects(18, 21);
+  expect(shownAs!(fileAt(0))?.from).toBe('github');
+  act(() => mainAt(R5, FILES));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5, note: undefined });
+  expect(drawnFor(TAB.id)!.view.selected()?.across).toMatchObject([{ from: 21, to: 24 }]);
+  expect(drawnFor(TAB.id)!.view.left().files.get(fileAt(1))).toEqual(left);
 });
 
 /** r4 with three lines in two places, as a guard in two functions, one from line 10, one from 30. */

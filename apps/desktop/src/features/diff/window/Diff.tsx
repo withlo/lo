@@ -261,7 +261,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
       from.shown(id)?.lines[side];
     const before =
       goesOn && was
-        ? carried(was, lines(source), now && lines({ shown: (id) => now.shownAs(id) }))
+        ? carried(was, lines(source), now && lines({ shown: (id) => now.linesOf(id) }))
         : was;
     const made = drawIn(parent, {
       tab,

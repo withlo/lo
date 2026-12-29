@@ -16,7 +16,7 @@ function openedNext(opened: { first: number; last: number }[], old = LINES, blob
       pinned: undefined,
     }),
     entryOf: () => fileAs('was'),
-    shownAs: showing(LINES),
+    linesOf: showing(LINES),
   };
   const { files } = leftNext(from, [fileAs(blob)], { shown: showing(old) });
   return files.get('f')!.opened.lines;

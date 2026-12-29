@@ -57,7 +57,7 @@ import { type Nearby, nearbyShown } from './carried.ts';
 import { hintsShown, restedIn } from './code.ts';
 import { copiedWithout, NOT_LOADED } from './copied.ts';
 import { explainer, marksOf, onExplained, sameMarks } from './explained.ts';
-import { diffFileOf, drawnFrom, headerOf, skipOf, startWith } from './files.ts';
+import { diffFileOf, drawnFrom, headerOf, sameSides, skipOf, startWith } from './files.ts';
 import type { Entry, Loader, Moved, Ready, Shown, Sink } from './loader.ts';
 import { main } from './main.ts';
 import { followLabel } from './moved.ts';
@@ -152,6 +152,8 @@ export interface Drawing {
   readonly order: readonly string[];
   /** What file `id` is drawn from, while it shows its lines. */
   shownAs(id: string): Shown | undefined;
+  /** Its lines, to find them in another diff by ({@link Drawn.linesOf}). */
+  linesOf(id: string): Shown | undefined;
   /** File `id` as it has it now. */
   entryOf(id: string): Entry | undefined;
   /** What the reader has open in it, for the view that takes its place. */
@@ -620,6 +622,12 @@ export function draw(options: DrawOptions): Drawing {
     showMoves(true);
   };
 
+  const linesOf = (id: string): Shown | undefined => {
+    const [on, latest] = [shownAs.get(id), loader.shown(id)];
+    const isWhole = on && latest?.gaps.length === 0 && sameSides(on.versions, latest.versions);
+    return isWhole ? latest : on;
+  };
+
   /** Whether a pass of `settleOne` is waiting its turn. */
   let settling = false;
 
@@ -1055,6 +1063,7 @@ export function draw(options: DrawOptions): Drawing {
         order,
         threaded,
         shownAs: (id) => shownAs.get(id),
+        linesOf,
         awaits: (id) => awaited.has(id) || asked.has(id),
         acted,
         enter,
@@ -1228,6 +1237,7 @@ export function draw(options: DrawOptions): Drawing {
     view,
     order,
     shownAs: (id) => shownAs.get(id),
+    linesOf,
     entryOf,
     left: leftOpen,
     update(next) {
