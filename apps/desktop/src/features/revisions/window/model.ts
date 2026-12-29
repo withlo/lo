@@ -34,6 +34,11 @@ export function comparisonLabel(view: ComparisonView, compared: Compared): strin
   return `${from} → ${labelOf(view, compared.to)}`;
 }
 
+/** That `compared` couldn't be compared, as every place says it: "Couldn’t compare base → r1". */
+export function couldnt(view: ComparisonView, compared: Compared): string {
+  return `Couldn’t compare ${comparisonLabel(view, compared)}`;
+}
+
 /** What went wrong reading or comparing the revisions, as a title and one reason. */
 export function problemWords(
   view: ComparisonView,
@@ -42,7 +47,7 @@ export function problemWords(
   if (problem.kind === 'read') {
     return { title: 'Can’t read the revisions', reason: explain(problem.cause) };
   }
-  const title = `Couldn’t compare ${comparisonLabel(view, problem)}`;
+  const title = couldnt(view, problem);
   const { why } = problem;
   switch (why.kind) {
     case 'gone':

@@ -102,7 +102,10 @@ const render: RenderThread = (host, thread) => {
   } else host.append(card);
   cards.set(thread.id, card);
   return {
-    update() {},
+    // Closed, it's its header alone.
+    update({ open }) {
+      card.style.height = `${open ? (heights.get(thread.id) ?? 60) : 30}px`;
+    },
     destroy() {
       card.remove();
       cards.delete(thread.id);
@@ -351,6 +354,34 @@ function root(): HTMLElement {
   return found;
 }
 
+/** A block `down` px down the page, which scrolls. */
+function blockAt(down: number): HTMLElement {
+  // As the overview's scroll is, so the popover's layer in it moves with what it scrolls.
+  root().style.cssText = 'position: relative; overflow-y: auto';
+  const block = document.createElement('div');
+  block.style.margin = `${down}px 0 1500px`;
+  root().append(block);
+  return block;
+}
+
+/** New lines 20 to `to` of the file's diff, drawn in `block`. */
+function excerptIn(block: HTMLElement, to: number, threads: ThreadsMode): ExcerptView {
+  return createExcerptView(
+    block,
+    {
+      id: 'a',
+      path: 'src/a.ts',
+      lines: { old, new: changed },
+      diff: diffText(textOf(old), textOf(changed)),
+      range: { side: 'new', from: 20, to },
+      vimKeys: [],
+      nonce: 'harness',
+      threads,
+    },
+    { cursor: ignore, mode: ignore, jumped: ignore, menu: ignore },
+  );
+}
+
 const harness = {
   /**
    * Draws the view in `layout`, its first `wrapped` lines long enough to wrap, and `added` lines
@@ -421,6 +452,38 @@ const harness = {
       const before = lines.old.length === 0 ? undefined : textOf(lines.old);
       shown.setDiff(id, diffText(before, textOf(lines.new)));
     }
+  },
+  /**
+   * Draws two files side by side, every one of `src/a.ts`'s 300 lines wrapped, and in `src/b.ts`, a
+   * comment box under its header holding `words`, with focus in it: a new comment's, or with `reply`,
+   * one in a thread on the file. The cursor is on a line below it.
+   */
+  openOnFile(reply: boolean): void {
+    setLines(300);
+    const b = linesOf('b', 60);
+    const header = { additions: 1, deletions: 1 };
+    shown = createDiffView(
+      root(),
+      {
+        files: [
+          { id: 'a', path: 'src/a.ts', change: 'modified', lines: { old, new: changed }, header },
+          { id: 'b', path: 'src/b.ts', change: 'added', lines: { old: [], new: b }, header },
+        ],
+        layout: 'split',
+        vimKeys: [],
+        nonce: 'harness',
+      },
+      { cursor: ignore, mode: ignore, file: ignore, jumped: ignore, load: ignore, menu: ignore },
+    );
+    shown.setDiff('a', diffText(textOf(old), textOf(changed)));
+    shown.setDiff('b', diffText(undefined, textOf(b)));
+    const at = { file: 'b' };
+    if (reply) shown.setThreads([{ id: 't', at, open: true, version: 1 }], render, { now: true });
+    const on = { change: ignore, submit: ignore, close: ignore };
+    shown.scrollTo({ at: { kind: 'header', file: 'b', side: 'new' }, offset: 0 });
+    shown.compose(reply ? { thread: 't' } : at, 'words', on);
+    shown.reveal({ kind: 'line', at: { file: 'b', side: 'new', line: 9 } });
+    document.querySelector<HTMLElement>('.lo-diffcomposer .cm-content')!.focus();
   },
   /**
    * Draws `count` files side by side, `src/1.ts` and on, each with a line changed and a thread open
@@ -989,33 +1052,18 @@ const harness = {
     file().scrollTo(was);
   },
   /**
-   * Draws new lines 20 to `to` of the file's diff in a block, 300 px down a page that scrolls, with
-   * thread `t` on line 22, `mode` lines, focus in the code and the cursor on that line; beside
-   * lines, its popover pinned. The `+` comments, as where lines are picked.
+   * Draws new lines 20 to `to` of the file's diff, `added` lines of it before line 20, in a block, 300
+   * px down a page that scrolls, with thread `t` on line 22, `mode` lines, focus in the code and the
+   * cursor on that line; beside lines, its popover pinned. The `+` comments, as where lines are picked.
    */
-  openExcerpt(mode: ThreadsMode, to = 39): void {
+  openExcerpt(
+    mode: ThreadsMode,
+    { to = 39, added = 0 }: { to?: number; added?: number } = {},
+  ): void {
     hearComments();
-    setLines(0);
-    // As the overview's scroll is, so the popover's layer in it moves with what it scrolls.
-    root().style.cssText = 'position: relative; overflow-y: auto';
-    const block = document.createElement('div');
-    block.style.margin = '300px 0 1500px';
-    root().append(block);
+    setLines(0, added);
+    excerpt = excerptIn(blockAt(300), to, mode);
     const at: Place = { file: 'a', side: 'new', line: 22 };
-    excerpt = createExcerptView(
-      block,
-      {
-        id: 'a',
-        path: 'src/a.ts',
-        lines: { old, new: changed },
-        diff: diffText(textOf(old), textOf(changed)),
-        range: { side: 'new', from: 20, to },
-        vimKeys: [],
-        nonce: 'harness',
-        threads: mode,
-      },
-      { cursor: ignore, mode: ignore, jumped: ignore, menu: ignore },
-    );
     heights.set('t', 120);
     excerpt.setThreads([{ id: 't', at, open: true, version: 1, mark: markOf(22) }], render, {
       popover,
@@ -1023,6 +1071,23 @@ const harness = {
     excerpt.reveal({ kind: 'line', at });
     excerpt.focus();
     if (mode === 'beside') excerpt.pinThread('t');
+  },
+  /**
+   * Draws new lines 20 to `to` of the file's diff, each long enough to wrap, in a block 6,000 px down a
+   * page that scrolls, with a line of words after it.
+   */
+  openFarExcerpt(to: number): void {
+    setLines(300);
+    const block = blockAt(6000);
+    excerpt = excerptIn(block, to, 'between');
+    const after = document.createElement('p');
+    after.id = 'after';
+    after.textContent = 'What the code is for.';
+    block.append(after);
+  },
+  /** How far down that page the words after its block start, wherever it's scrolled. */
+  afterExcerpt(): number {
+    return document.getElementById('after')!.getBoundingClientRect().top + root().scrollTop;
   },
   /** Opens a comment box on line `line` of that block, with focus in `words`. */
   excerptBox(line: number): void {
@@ -1199,6 +1264,10 @@ const harness = {
       { popover, now: true },
     );
   },
+  /** Closes thread `id`, between lines, as the reader had it in the view this one comes in place of. */
+  goOnClosed(id: string): void {
+    view().goOn({ threads: new Map([[id, false]]), pinned: undefined });
+  },
   /** Shows threads beside lines or between them, as the setting does. */
   threadsMode(mode: ThreadsMode): void {
     view().setThreadsMode(mode);
@@ -1217,6 +1286,10 @@ const harness = {
   /** Pins thread `id`'s popover, beside lines, as a key does. */
   pin(id: string): boolean {
     return view().pinThread(id);
+  },
+  /** Goes back to the thread pinned, as the note over a diff that waits for it does. */
+  backToPinned(): void {
+    view().backTo('threads');
   },
   /** Closes the threads' popover, as `Esc` does. */
   closePopover(): boolean {

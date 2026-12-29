@@ -91,6 +91,7 @@ import {
 } from '../contract.ts';
 import type { Approved, Approving, SummaryKept } from '../service.ts';
 import type { PressedReview, PressedStore } from './pressed.ts';
+import type { Taken, TakenStore } from './taken.ts';
 
 /** What submitting uses of an account's poller. */
 export type SubmitPoller = Pick<
@@ -109,6 +110,9 @@ export interface ReviewNode {
   /** The commit it's on, while GitHub has it. */
   readonly commit: string | null;
 }
+
+/** One of your verdicts, an approval or a request for changes, as `YourVerdicts` reads it. */
+export type Verdict = Pick<ReviewNode, 'id' | 'state'>;
 
 /**
  * Your latest reviews on a pull request, read afresh, and how far GitHub's clock is ahead of this
@@ -132,8 +136,12 @@ export interface SubmitterOptions {
   readonly drafts: DraftsService;
   /** The reviews pressed that haven't settled, for a Lo started again. */
   readonly pressed: Pick<PressedStore, 'list' | 'keep' | 'refused' | 'drop' | 'forget'>;
+  /** The last verdict GitHub took of each account's on each pull request, for a Lo started again. */
+  readonly taken: Pick<TakenStore, 'list' | 'keep' | 'drop' | 'forget'>;
   /** `login`'s latest reviews on `pull`, read afresh from GitHub. */
   readonly readReviews: (login: string, pull: PullRef) => Promise<ReviewsRead>;
+  /** `login`'s latest verdicts on `pull`, dismissed ones too, oldest first, read afresh from GitHub. */
+  readonly readVerdicts: (login: string, pull: PullRef) => Promise<readonly Verdict[]>;
   readonly publish: (submission: Submission) => void;
   /** Another summary would go with `login`'s approval of `pull` now ({@link Submitter.summaryOf}). */
   readonly summaryChanged: (pull: PullRef, login: string) => void;
@@ -216,25 +224,9 @@ const STATES: Readonly<Record<ReviewEvent, string>> = {
   REQUEST_CHANGES: 'CHANGES_REQUESTED',
 };
 
-/** The state of an approval, or a request for changes, once it was dismissed. */
-const DISMISSED = 'DISMISSED';
-
 /** The verdict a submitted review's state says, if it says one. */
 function eventOf(state: string): ReviewEvent | null {
   return REVIEW_EVENTS.find((event) => STATES[event] === state) ?? null;
-}
-
-/** The last review GitHub took that approves or asks for changes. */
-interface Taken {
-  /** GraphQL's `PullRequestReviewState` of it, as it was submitted. */
-  readonly state: string;
-  /** The head it's of. */
-  readonly head: string;
-  /** When it was sent, and when GitHub had taken it, by this computer's clock. */
-  readonly sentAt: number;
-  readonly at: number;
-  /** What your reviews of that head said before it, as far as Lo knows: what still says so is from before. */
-  readonly was: ReadonlySet<string>;
 }
 
 /**
@@ -258,18 +250,11 @@ function mayPredate(shown: string, readAt: number, { state, at, was }: Taken): b
 }
 
 /**
- * Whether `read`, your latest reviews, has `taken` as dismissed: by GitHub's clock, none of that head
- * from when it was sent on stands.
+ * Whether `verdicts`, your latest, say `taken` no longer stands: it's among them, and the last of them
+ * was dismissed or says otherwise. Without it among them, they're from before it.
  */
-function dismissedIn({ reviews, ahead = 0 }: ReviewsRead, { head, sentAt }: Taken): boolean {
-  const since = reviews.filter(
-    ({ state, commit, submittedAt }) =>
-      (state === DISMISSED || state === STATES.APPROVE || state === STATES.REQUEST_CHANGES) &&
-      sameCommit(commit, head) &&
-      submittedAt !== null &&
-      Date.parse(submittedAt) >= sentAt + ahead - CLOCK_SLACK,
-  );
-  return since.length > 0 && since.every(({ state }) => state === DISMISSED);
+function isOver(verdicts: readonly Verdict[], { id, state }: Taken): boolean {
+  return verdicts.some((each) => each.id === id) && verdicts.at(-1)?.state !== state;
 }
 
 /** A view's account and pull request. */
@@ -540,7 +525,10 @@ export class Submitter {
   readonly #staying = new Map<string, (refusal?: SubmitRefusal) => void>();
   /** Who waits to hear how an approval whose answer was lost settles, by account and pull request. */
   readonly #settling = new Map<string, ((approved: Approved) => void)[]>();
-  /** The last approval GitHub took, or request for changes, by account and pull request. */
+  /**
+   * The last approval GitHub took, or request for changes, by account and pull request, before Lo last
+   * quit too.
+   */
   readonly #taken = new Map<string, Taken>();
   /**
    * The last look for whether an approval was dismissed, by account and pull request: after which read
@@ -560,6 +548,9 @@ export class Submitter {
   constructor(options: SubmitterOptions) {
     this.#options = options;
     this.#now = options.now ?? Date.now;
+    for (const { login, pull, taken } of options.taken.list()) {
+      this.#taken.set(keyOf({ login, pull }), taken);
+    }
   }
 
   /**
@@ -890,7 +881,7 @@ export class Submitter {
           }
           const { review: made = null } = sent;
           // GitHub has it, whatever fails here.
-          this.#safely(() => this.#submitted(target, body, sentAt, { event, on: at, id: made }));
+          this.#safely(() => this.#submitted(target, body, { event, on: at, id: made }));
           return { kind: 'submitted', event, id: made };
         };
         return await this.#options.reviews.inTurn(id, write, answered);
@@ -978,18 +969,10 @@ export class Submitter {
     return true;
   }
 
-  /** {@link Submissions.took}. */
-  took(login: string, pull: PullRef, head: string, at: number): void {
-    const key = keyOf({ login, pull });
-    if ((this.#taken.get(key)?.at ?? 0) > at) return;
-    const state = STATES.APPROVE;
-    this.#taken.set(key, { state, head: head.toLowerCase(), sentAt: at, at, was: new Set() });
-    this.#options.approvalChanged(pull, login);
-  }
-
   /**
-   * Asks GitHub whether `taken`, `target`'s approval, was dismissed, once for each read of what the
-   * merge needs that shows none, sent at `readAt`, and one at a time: then it counts no more.
+   * Asks GitHub whether `taken`, `target`'s approval, was dismissed, or a later verdict took its place,
+   * once for each read of what the merge needs that shows none, sent at `readAt`, and one at a time:
+   * then it counts no more.
    */
   #lookDismissed(target: Target, taken: Taken, readAt: number): void {
     const key = keyOf(target);
@@ -999,9 +982,10 @@ export class Submitter {
       await last?.over;
       if (this.#stopped || this.#taken.get(key) !== taken) return;
       try {
-        const read = await this.#options.readReviews(target.login, target.pull);
-        if (this.#stopped || this.#taken.get(key) !== taken || !dismissedIn(read, taken)) return;
+        const verdicts = await this.#options.readVerdicts(target.login, target.pull);
+        if (this.#stopped || this.#taken.get(key) !== taken || !isOver(verdicts, taken)) return;
         this.#taken.delete(key);
+        this.#safely(() => this.#options.taken.drop(target.login, target.pull));
         this.#options.approvalChanged(target.pull, target.login);
       } catch (error) {
         this.#options.log(`looking whether an approval was dismissed: ${describe(error)}`);
@@ -1149,6 +1133,7 @@ export class Submitter {
    */
   forget(login: string): void {
     this.#options.pressed.forget(login);
+    this.#options.taken.forget(login);
     const own = `${login.toLowerCase()}|`;
     for (const [key, never] of this.#staying) if (key.startsWith(own)) never();
     const [pressed, askers, refusals] = [this.#pressed, this.#askers, this.#refusals];
@@ -1243,36 +1228,37 @@ export class Submitter {
       : { kind: 'pendingUnseen', review, unseen: missed };
   }
 
-  /**
-   * The review sent with the summary `sent`, at `sentAt`, was `submitted`: the summary goes, unless it
-   * changed.
-   */
-  #submitted(
-    target: Target,
-    sent: string,
-    sentAt: number,
-    submitted: Submission['submitted'],
-  ): void {
+  /** The review sent with the summary `sent` was `submitted`: the summary goes, unless it changed. */
+  #submitted(target: Target, sent: string, submitted: Submission['submitted']): void {
     const { login, pull } = target;
     const key = keyOf(target);
-    if (submitted?.event && submitted.event !== 'COMMENT' && submitted.on !== null) {
+    const { event, on, id } = submitted ?? {};
+    if (event && event !== 'COMMENT' && on && id) {
       this.#taken.set(key, {
-        state: STATES[submitted.event],
-        head: submitted.on,
-        sentAt,
+        id,
+        state: STATES[event],
+        head: on,
         at: this.#now(),
         was: this.#before.get(key) ?? new Set(),
       });
-    } else if (submitted?.event !== 'COMMENT') {
+    } else if (event !== 'COMMENT') {
       // It took the last one's place, or Lo can't tell what it says.
       this.#taken.delete(key);
     }
-    const { drafts, pressed } = this.#options;
-    // A Lo started again that had only one of them would say it wasn't submitted.
-    const settled = () => drafts.tookSummary(login, pull, sent, () => pressed.drop(login, pull));
+    const { drafts, pressed, taken } = this.#options;
+    // Where its mark is gone, so is its account, and nothing of it is kept.
+    const marked = drafts.summary(login, pull)?.sent != null;
+    const now = marked ? this.#taken.get(key) : undefined;
+    const settles = () => {
+      pressed.drop(login, pull);
+      if (now) taken.keep(login, pull, now);
+      else taken.drop(login, pull);
+    };
+    // A Lo started again that had only some of them would say it wasn't submitted, or offer it again.
+    const settled = () => drafts.tookSummary(login, pull, sent, settles);
     this.#summaryChanges(target, () => this.#safely(settled));
     this.#settled(target, null, submitted);
-    if (submitted?.event !== 'COMMENT') this.#readMerge(target);
+    if (event !== 'COMMENT') this.#readMerge(target);
   }
 
   /**
@@ -1428,7 +1414,7 @@ export class Submitter {
       const asked = this.#pressed.get(key);
       const found = submittedAmong(read.reviews, sent, sentThere, asked);
       if (found) {
-        this.#submitted(target, sent, sentAt, found);
+        this.#submitted(target, sent, found);
         return;
       }
       if (lookedAt < lostAt + CATCHES_UP) {

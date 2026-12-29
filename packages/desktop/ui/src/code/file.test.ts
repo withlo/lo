@@ -654,12 +654,16 @@ describe('a push', () => {
     shown.focus();
     const frame = { update: vi.fn<() => void>(), destroy: vi.fn<() => void>() };
     shown.peek(at(8), definition(), () => frame);
-    expect(shown.isPeeking()).toBe(true);
+    const { peek } = shown.inHand();
+    expect(peek).toBeDefined();
     shown.setFile({ lines: pushed, changes, marks: [] });
-    expect(shown.isPeeking()).toBe(false);
+    expect(shown.inHand().peek).toBeUndefined();
     expect(frame.destroy).toHaveBeenCalledOnce();
     expect(parent!.querySelector('.lo-diffpeek')).toBeNull();
     expect(document.activeElement).toBe(vim().content);
+    // Opened again, it's another.
+    shown.peek(at(8), definition());
+    expect(shown.inHand().peek).toBeGreaterThan(peek!);
   });
 
   test('a file goes to no lines and back', () => {

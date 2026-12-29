@@ -28,6 +28,8 @@ const threadsTold: string[] = [];
 const counted: string[] = [];
 /** The files the stand-in view was made with whose lines were still coming. */
 let madeComing: string[] = [];
+/** The files of the stand-in view last made that are closed in it. */
+let closed = new Set<string>();
 /** How many moves the stand-in view was given each time. */
 const movesTold: number[] = [];
 /** Whether the stand-in view was told that more files are to come than it has, last. */
@@ -60,7 +62,15 @@ vi.mock('@lo/ui/code', () => ({
   } => {
     events = on;
     madeComing = init.files.flatMap(({ id, coming }) => (coming ? [id] : []));
+    closed = new Set(init.files.flatMap(({ id, collapsed }) => (collapsed ? [id] : [])));
+    const opened = { lines: [], whole: false };
     return {
+      left: () => ({
+        files: new Map(init.files.map(({ id }) => [id, { closed: closed.has(id), opened }])),
+        threads: new Map(),
+        pinned: undefined,
+      }),
+      goOn: () => undefined,
       viewport: () => onTop,
       writing: () => written,
       scrollTo: (viewport) => {
@@ -94,7 +104,11 @@ vi.mock('@lo/ui/code', () => ({
       setSkip: (id, skip) => void told.push(`skip ${id} ${skip}`),
       setDiff: (id, diff) => void told.push(`diff ${id} ${names.get(diff) ?? ''}`),
       setTokens: (id, side) => void told.push(`tokens ${id} ${side}`),
-      setCollapsed: (id, collapsed) => void told.push(`collapsed ${id} ${String(collapsed)}`),
+      setCollapsed: (id, collapsed) => {
+        told.push(`collapsed ${id} ${String(collapsed)}`);
+        if (collapsed) closed.add(id);
+        else closed.delete(id);
+      },
       setHeader: (id, header) => {
         headers.push(`${id} ${header.viewed ?? 'none'}`);
         if (header.tags) tagged.push(`${id} ${header.tags.join(', ')}`);
@@ -1174,6 +1188,34 @@ describe('viewed files', () => {
     expect(headers).toEqual(['d0 viewed', 'd0 unviewed']);
     expect(told).not.toContain('collapsed d0 false');
     expect(moved.filter((each) => each.startsWith('reveal'))).toEqual([]);
+  });
+
+  it('go to the next view as they are: closed by its mark, open once cleared, and opened again', async () => {
+    const loader = new Loader(work);
+    loader.setWhitespace(true);
+    // Generated, they'd all start out closed.
+    const paths = ['src/a.ts', 'src/b.ts', 'src/c.ts'];
+    loader.take(state('collapsed', 'local', paths));
+    await frames();
+    const before = marksOf([
+      ['src/a.ts', 'unviewed'],
+      ['src/b.ts', 'viewed'],
+      ['src/c.ts', 'viewed'],
+    ]);
+    drawing = drawReady(loader, undefined, { marks: before });
+    drawnFor(TAB.id)?.viewedHere('d0', true, 'd1');
+    drawnFor(TAB.id)?.viewedHere('d1', false, undefined);
+    // `za` on the third.
+    closed.delete('d2');
+    const left = drawing.left();
+    drawing.stop();
+    const after = marksOf([
+      ['src/a.ts', 'viewed'],
+      ['src/b.ts', 'unviewed'],
+      ['src/c.ts', 'viewed'],
+    ]);
+    drawing = drawReady(loader, undefined, { marks: after, left });
+    expect([...closed]).toEqual(['d0']);
   });
 
   it('clearing a mark opens the file again in place', async () => {

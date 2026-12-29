@@ -1,7 +1,7 @@
 // What the revisions' keys do: open the picker on the pull request on screen, move in it, set an
 // end, and compare. A comparison goes to main, which says once it's on screen.
 
-import { activeTab } from '../../tab/window/shared.ts';
+import { activeTab, asksForDiff } from '../../tab/window/shared.ts';
 import type { Compared } from '../contract.ts';
 import { compareFailed } from './failed.ts';
 import { main } from './main.ts';
@@ -92,6 +92,7 @@ export function setEnd(key?: string): void {
 /** Compares `compared` on tab `id`, and closes its picker. */
 async function compare(id: string, compared: Compared): Promise<void> {
   pickers.set(id, { open: false });
+  asksForDiff(id);
   const view = views.get(id);
   const now = view?.pending ?? view?.comparison;
   // What's on screen may be there in place of another, one offered or one that failed, which main

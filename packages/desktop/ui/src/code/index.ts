@@ -17,6 +17,7 @@ export type {
   DiffLayout,
   DiffNote,
   DiffView,
+  InHand,
   DraftMark,
   DrawNote,
   ExcerptEvents,
@@ -40,7 +41,6 @@ export type {
   KeptBox,
   KeySource,
   Left,
-  LineChange,
   LineTarget,
   LinesMark,
   Mark,
@@ -91,11 +91,12 @@ export type {
   VimKey,
   WordRange,
 } from './api.ts';
+export { lineAfter, type LineChange, linesStay } from './after.ts';
 export { diffMotions, PEEK_LINES, plainKeys } from './api.ts';
 export { createComposer } from './composer.ts';
 export { createExcerptView } from './excerpt.ts';
 export { createFileView } from './file.ts';
-export { lineAfter } from './after.ts';
+export { GOES_BACK } from './popover.ts';
 export { type Selected, selectedIn, type SelectedIn } from './selected.ts';
 export { createDiffView } from './view.ts';
 export { pageFinder, type PageFind, type PageHost } from './page.ts';

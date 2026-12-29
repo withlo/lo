@@ -47,6 +47,7 @@ import {
   setScopeSource,
   type Target,
 } from '../commands/index.ts';
+import { keepClearOfLines } from '../clear.ts';
 import { cutShort } from '../cut.ts';
 import { dragEdge, limitOf, onceLetGo, resizing } from '../drag.ts';
 import { EDIT_SLOT_EVENT } from '../edits.ts';
@@ -115,6 +116,7 @@ import type {
   ThreadView,
   Viewport,
   VimKey,
+  InHand,
 } from './api.ts';
 import { viewControls } from './api.ts';
 import {
@@ -144,6 +146,8 @@ import {
 import { BoxPlace, hidesCursor } from './boxplace.ts';
 import { CommentBox, placeKey } from './comments.ts';
 import {
+  coveredBy,
+  type CoveredThreads,
   type FileNote,
   fileBlocks,
   fileMarks,
@@ -152,6 +156,7 @@ import {
   type ViewThread,
 } from './decorations.ts';
 import { codeEditor } from './editor.ts';
+import { nextInHand } from './hand.ts';
 import { gutterReach, HEADER_HEIGHT, Pin } from './heads.ts';
 import { type FileTokens, highlighting, lineStarts, tokensChanged } from './highlight.ts';
 import { columnAt, type FileHints, hintRanges, hintsOf, sameHints } from './hints.ts';
@@ -162,6 +167,7 @@ import {
   addCodeEditor,
   clearVim,
   type Copied,
+  endSelection,
   handlingKey,
   idle,
   installVim,
@@ -172,6 +178,7 @@ import {
   passToVim,
   readsAround,
   selectAgain,
+  hasSelected,
   selectedLines,
   selectionOf,
   setVimKeys,
@@ -237,7 +244,9 @@ import { heldByScreenKey } from './screen.ts';
 import { searchesWait, type Waiting } from './search.ts';
 import { sameSpans, type Selected, type SelectedEnd } from './selected.ts';
 import { cursorBox, lineInSight, lineOn, movesLine } from './sight.ts';
+import { endWords, type SelectedWords, wordsIn } from './single.ts';
 import { commentIn, named, newNames, rangeNamed, type ThreadHost, Threads } from './threads.ts';
+import { cover, covering, uncover } from './unseen.ts';
 import {
   type BoxHost,
   CollapsedWidget,
@@ -694,6 +703,12 @@ class View implements DiffView {
    * comment, which its line says has come (`ArrivedWidget`).
    */
   readonly #arrived = new Set<string>();
+  /**
+   * The lines, by `waitKey`, of threads that came inside a fold on screen. It stays closed, its row
+   * saying so, until the reader opens it there or goes to one: only then do they show as any other
+   * thread's line does (`#keepAt`).
+   */
+  readonly #covered = new Set<string>();
   /** File lines on each side that stay shown: those under threads and comment boxes. */
   readonly #keep: { old: Set<number>; new: Set<number> }[];
   /** Lines comment boxes were opened under, which stay shown once they close. */
@@ -764,6 +779,10 @@ class View implements DiffView {
   #windowWait: ReturnType<typeof setTimeout> | undefined;
   /** Stops waiting for the edge being dragged to be let go, while more room waits for that. */
   #edgeWait: (() => void) | undefined;
+  /** The numbers of what was last selected in it, and of the peek and the note last opened. */
+  #selection = 0;
+  #peeked = 0;
+  #opened = 0;
   /** The editor that last had focus, or the cursor was last revealed in. */
   #lastPane: Pane = 'new';
   /** The side that last had the cursor, which a header in the inline layout, on both, keeps. */
@@ -1083,7 +1102,8 @@ class View implements DiffView {
     // Anywhere in the window: a jump that goes on moves more than this view, as the threads panel,
     // whose keys act on the thread the reader went to there since.
     const moves = { passive: true, capture: true, signal: this.#gone.signal } as const;
-    for (const type of INPUT) win?.addEventListener(type, this.#moveOn, moves);
+    // VoiceOver's press makes a mouse down, and no pointer down.
+    for (const type of [...INPUT, 'mousedown']) win?.addEventListener(type, this.#moveOn, moves);
     this.#stops.push(tips(this.dom, (control) => this.#tipOf(control)));
     this.dom.addEventListener('keydown', this.#escape, { capture: true });
     this.dom.addEventListener('scroll', this.#letNotesGo, scrolls);
@@ -1599,7 +1619,7 @@ class View implements DiffView {
     if (options.popover) this.#beside.render = options.popover;
     const renamed = this.#rename(threads);
     if (this.#mode === 'beside') {
-      this.#placeBeside(threads, false, renamed);
+      this.#placeBeside(threads, options.now, false, renamed);
       return;
     }
     // What comes under the line of a comment box, open or closed since, is the reader's doing,
@@ -1622,23 +1642,33 @@ class View implements DiffView {
       else next[file]!.set(key, [thread]);
     }
     this.#wanted = next;
-    // A line whose threads are others waits for them; one off screen takes them now.
+    /** Whether one came inside a fold on screen. */
+    let come = false;
+    // A line whose threads are others waits for them; one off screen takes them now, and so does one
+    // inside a fold, whose row says so.
     next.forEach((byPlace, file) => {
       const drawn = this.#threads[file]!;
       for (const key of new Set([...drawn.keys(), ...byPlace.keys()])) {
         const wanted = byPlace.get(key);
+        const each = waitKey(file, key);
         if (!sameIds(drawn.get(key), wanted)) {
-          this.#waiting.add(waitKey(file, key));
-          changed.add(waitKey(file, key));
+          changed.add(each);
+          if (this.#comesCovered(file, key, wanted, options.now)) {
+            come ||= wanted !== undefined;
+            this.#waiting.delete(each);
+            if (wanted) drawn.set(key, wanted);
+            else drawn.delete(key);
+            marked.add(file);
+          } else this.#waiting.add(each);
           continue;
         }
-        this.#waiting.delete(waitKey(file, key));
+        this.#waiting.delete(each);
         if (!wanted) continue;
         // The same threads, saying something else of themselves: their marks change, and a
         // file's own, its header's bubble.
         if (!sameMarks(drawn.get(key), wanted)) {
           this.#laneDirty.add(file);
-          if (key === 'new:0') marked.add(file);
+          if (key === 'new:0' || this.#covered.has(each)) marked.add(file);
         }
         drawn.set(key, wanted);
       }
@@ -1651,7 +1681,7 @@ class View implements DiffView {
     const now = this.#freeLines((file, key) => theirs.has(waitKey(file, key)));
     if (now[0]) this.#keepUnasked(() => this.#showLines(now));
     this.#letThreadsGo(options.now ? 'all' : 'off', true);
-    this.#markArrived();
+    this.#markArrived(come);
     this.#dropThreads();
     this.#markKeyed();
     // Their marks, with what the threads say of themselves now: no line moves.
@@ -1698,11 +1728,13 @@ class View implements DiffView {
   /**
    * Beside lines, each line takes its threads at once, as nothing in the flow moves for them: their
    * marks change, and fade in where they're new. A line that comes out of a fold as a thread comes
-   * to it leaves what's on screen where it is. `switching` to this mode, the caller draws every
-   * file again, and nothing fades in. The headers of files `renamed` draw their threads by other ids.
+   * to it leaves what's on screen where it is: a fold on screen stays closed, unless they come all
+   * at once, `now`. `switching` to this mode, the caller draws every file again, and nothing fades
+   * in. The headers of files `renamed` draw their threads by other ids.
    */
   #placeBeside(
     threads: readonly ThreadView[],
+    now = false,
     switching = false,
     renamed: ReadonlySet<number> = new Set(),
   ): void {
@@ -1728,9 +1760,10 @@ class View implements DiffView {
         const drawn = this.#threads[file]!;
         for (const key of new Set([...drawn.keys(), ...byPlace.keys()])) {
           const was = drawn.get(key);
-          const now = byPlace.get(key);
-          if (now && sameIds(was, now) && sameMarks(was, now)) continue;
+          const wanted = byPlace.get(key);
+          if (wanted && sameIds(was, wanted) && sameMarks(was, wanted)) continue;
           this.#laneDirty.add(file);
+          if (this.#comesCovered(file, key, wanted, now)) redraw.add(file);
           // A file's own threads' bubble is in its header, and so are drafts in those of its lines
           // while it shows none.
           if (key === 'new:0' || (this.#noteOf(file) && this.#beside.hasDrafts(file))) {
@@ -1738,7 +1771,7 @@ class View implements DiffView {
           }
           if (!seen) continue;
           const before = new Set((was ?? []).map((thread) => thread.id));
-          for (const { id } of now ?? []) if (!before.has(id)) this.#beside.arrive(id);
+          for (const { id } of wanted ?? []) if (!before.has(id)) this.#beside.arrive(id);
         }
         this.#threads[file] = byPlace;
         const kept = this.#keep[file]!;
@@ -1786,8 +1819,9 @@ class View implements DiffView {
         this.#held.clear();
         this.#waiting.clear();
         this.#arrived.clear();
+        this.#covered.clear();
         this.#hosts.drop(() => true);
-        this.#placeBeside(this.#given?.threads ?? [], true);
+        this.#placeBeside(this.#given?.threads ?? [], true, true);
       } else if (this.#given) {
         this.setThreads(this.#given.threads, this.#given.render, { now: true });
       }
@@ -1802,15 +1836,15 @@ class View implements DiffView {
 
   /**
    * Marks the lines on screen where someone else's new comment waits, a thread drawn nowhere yet,
-   * so the reader knows it's there before their next input lets it in.
+   * so the reader knows it's there before their next input lets it in, and tells the caller of
+   * those, or that one has `come` inside a fold.
    */
-  #markArrived(): void {
+  #markArrived(come = false): void {
     const drawn = new Set<string>();
     for (const byPlace of this.#threads) {
       for (const threads of byPlace.values()) for (const thread of threads) drawn.add(thread.id);
     }
     const files = new Set<number>();
-    let come = false;
     for (const each of this.#arrived) {
       if (this.#waiting.has(each)) continue;
       this.#arrived.delete(each);
@@ -1827,6 +1861,60 @@ class View implements DiffView {
     }
     this.#refreshAll([...files]);
     if (come) this.#on.arrived?.();
+  }
+
+  /**
+   * Whether line `key` of file `file` is inside a fold that stays closed as its threads become
+   * `threads`: the first came there while it was on screen, unless they come all at once, `now`.
+   */
+  #comesCovered(
+    file: number,
+    key: string,
+    threads: readonly ThreadView[] | undefined,
+    now = false,
+  ): boolean {
+    const each = waitKey(file, key);
+    if (this.#covered.has(each)) {
+      if (!threads) this.#covered.delete(each);
+      return true;
+    }
+    const at = lineAt(file, key);
+    if (now || !threads || at.line === 0 || this.#threads[file]!.has(key)) return false;
+    const span = this.#collapsedAt(at) ? this.#lineSpan(file, key) : undefined;
+    if (!span || !this.#spanOnScreen(span.top, span.bottom)) return false;
+    this.#covered.add(each);
+    return true;
+  }
+
+  /** The threads of file `file` inside its folds, by their lines. */
+  #coveredIn(file: number): CoveredThreads[] {
+    return [...this.#covered].flatMap((each) => {
+      const { file: of, key } = splitKey(each);
+      const threads = of === file ? this.#threads[file]!.get(key) : undefined;
+      return threads ? [{ ...lineAt(file, key), threads }] : [];
+    });
+  }
+
+  /** Those of file `file` whose fold has opened over them are as any other thread from then on. */
+  #uncoverShown(file: number): void {
+    if (this.#noteOf(file)) return;
+    const shown = [...this.#covered].filter((each) => {
+      const { file: of, key } = splitKey(each);
+      return of === file && !this.#collapsedAt(lineAt(file, key));
+    });
+    if (shown.length === 0) return;
+    for (const each of shown) this.#covered.delete(each);
+    this.#laneDirty.add(file);
+    this.#keepAt(file);
+  }
+
+  /** Opens the fold thread `id` came inside of, if it did, as the reader goes to it. */
+  #uncoverThread(id: string): void {
+    const at = this.#threadPlace(id);
+    if (!at || !this.#covered.delete(waitKey(at.file, `${at.side}:${at.line}`))) return;
+    this.#laneDirty.add(at.file);
+    this.#keepAt(at.file);
+    this.#keepTop(() => this.#refresh(at.file));
   }
 
   /** The lines of file `file`, by `side:line`, where someone else's new comment waits. */
@@ -2459,6 +2547,12 @@ class View implements DiffView {
     return true;
   }
 
+  /** Where a peek is open in the code: one in a closed file is drawn only as that opens. */
+  #peekedAt(): At | undefined {
+    const place = this.#peek?.place;
+    return place && this.#drawable(place) ? place : undefined;
+  }
+
   hasOpenNote(): boolean {
     return this.#notes.some(({ shown }) => this.#drawable(shown));
   }
@@ -2497,6 +2591,7 @@ class View implements DiffView {
       const mark = this.#markKeys.get(key);
       if (!mark || this.#noteFor(key) || !this.#drawable(this.#shownOf(mark))) continue;
       this.#notes.push({ key, shown: this.#shownOf(mark) });
+      this.#opened = nextInHand();
       this.#noteLines[mark.file]![mark.side].add(this.#shownOf(mark).line);
       files.add(mark.file);
       // Its ball says it's open.
@@ -3393,10 +3488,12 @@ class View implements DiffView {
   // The threads' popover, beside lines --------------------------------------------------------
 
   pinThread(id: string, focus = false): boolean {
+    this.#uncoverThread(id);
     return this.#beside.pinThread(id, focus);
   }
 
   showThread(id: string): boolean {
+    this.#uncoverThread(id);
     const between = this.#mode === 'between';
     if (between && !this.openThread(id, true)) return false;
     const found = this.#atOf({ kind: 'thread', thread: id });
@@ -3434,6 +3531,48 @@ class View implements DiffView {
 
   popoverPinned(): boolean {
     return this.#beside.popoverPinned();
+  }
+
+  inHand(): InHand {
+    const selects = this.#panes().some((pane) => hasSelected(this.#viewOf(pane)));
+    const words = wordsIn(this.dom);
+    return {
+      selected: selects ? this.#selection : undefined,
+      words: words && this.#wordsSeen(words) ? words.number : undefined,
+      threads: this.#beside.pinning(),
+      peek: this.#peekedAt() ? this.#peeked : undefined,
+      note: this.hasOpenNote() ? this.#opened : this.#beside.notesPinned(),
+    };
+  }
+
+  /** Whether any of the words selected in `own`, a card or a part of one, over `area`, can be seen. */
+  #wordsSeen({ own, area }: SelectedWords): boolean {
+    const pane = this.dom.getBoundingClientRect();
+    const popover = own.closest('.lo-threadpop')?.getBoundingClientRect() ?? pane;
+    const screen = {
+      top: Math.max(pane.top, popover.top),
+      bottom: Math.min(pane.bottom, popover.bottom),
+    };
+    return uncovered(area, own, screen);
+  }
+
+  backTo(what: keyof InHand): void {
+    // Seen while they're in hand, and focus going elsewhere would end them.
+    if (what === 'words') return;
+    if (what === 'selected') this.keyState().away?.line?.();
+    const place =
+      what === 'peek'
+        ? this.#peekedAt()
+        : what === 'note'
+          ? this.#notes.findLast(({ shown }) => this.#drawable(shown))?.shown
+          : undefined;
+    if (place) this.reveal(this.#lineTarget(place, 0));
+    else if (what !== 'selected' && this.#beside.backToPinned()) return;
+    this.focus();
+  }
+
+  endWords(): void {
+    endWords(this.dom);
   }
 
   closePopover(): boolean {
@@ -3714,6 +3853,9 @@ class View implements DiffView {
     this.#lastSide = place.side;
     this.#aligner.follow(pane === 'inline' ? undefined : pane);
     view.dispatch({ selection: { anchor: line.from + Math.min(column, line.length) } });
+    // With focus in the popover, the editor says nothing of it, and a cursor off the popover's lines
+    // takes focus with it.
+    if (this.#beside.hasFocus()) this.#tell(pane);
     if (how !== 'still') this.#bring(pane, line.number, how);
     // The ring goes onto a header the cursor moves to, or off one, with focus here or elsewhere.
     this.#markKeyed(place);
@@ -3866,7 +4008,7 @@ class View implements DiffView {
     const { skipped } = this.#files[file]!;
     const drawn = this.#loaded.has(file) || this.#coming.has(file);
     if (skipped || !drawn || this.#closed.has(file) === collapsed) return;
-    if (collapsed) this.#closed.add(file);
+    if (collapsed) this.#close(file);
     else this.#closed.delete(file);
     this.#refresh(file, [], { inline: this.#inline && !collapsed ? this.#addInline(file) : [] });
   }
@@ -3959,10 +4101,6 @@ class View implements DiffView {
     if (pinned) this.#beside.goOn(pinned);
   }
 
-  isPeeking(): boolean {
-    return this.#peek !== undefined || this.hasOpenNote() || this.#beside.notesPinned();
-  }
-
   selected(): Selected | undefined {
     for (const pane of this.#panes()) {
       const view = this.#viewOf(pane);
@@ -3983,15 +4121,17 @@ class View implements DiffView {
         const at = selection[which];
         const line = lines[which];
         const place = this.#placeAt(pane, line);
-        // Collapsed lines at an end are taken whole, and so is the last line, where the selection
-        // goes on to the start of the next: its line break too.
-        const top = which === (lines.head < lines.anchor ? 'head' : 'anchor');
+        // Collapsed lines at an end are taken whole, whichever of them it's on, and so is the last
+        // line, where the selection goes on to the start of the next: its line break too.
+        const up = selection.head.line < selection.anchor.line;
+        const top = which === (up ? 'head' : 'anchor');
         const edge = top ? 0 : doc.line(line).length + (at.line > line ? 1 : 0);
+        const cut = line === at.line && !this.#foldOver(pane, line);
         return {
           file: this.#ids[place.file]!,
           side: place.side,
           line: place.line,
-          column: line === at.line ? at.column : edge,
+          column: cut ? at.column : edge,
         };
       };
       const selected: Selected = {
@@ -4016,8 +4156,13 @@ class View implements DiffView {
     const [from, to] = [lineOf(anchor), lineOf(head)];
     if (from === undefined || to === undefined) return false;
     if (!sameSpans(this.#spansIn(pane, from, to), across)) return false;
-    this.#openPicked(across);
-    selectAgain(this.#viewOf(pane), {
+    const view = this.#viewOf(pane);
+    const down = from === to ? head.column >= anchor.column : to > from;
+    const [first, last] = down ? [anchor, head] : [head, anchor];
+    const short = last.column < view.state.doc.line(down ? to : from).length;
+    const cut = [...(first.column > 0 ? [first] : []), ...(short ? [last] : [])];
+    this.#openPicked(across, vim === 'lines' ? [] : cut);
+    selectAgain(view, {
       anchor: { line: from, column: anchor.column },
       head: { line: to, column: head.column },
       vim,
@@ -4026,10 +4171,11 @@ class View implements DiffView {
   }
 
   /**
-   * Opens the lines of `across` that are among collapsed ones it has only some of: to select those
-   * would take the others with them.
+   * Opens the lines of `across` that are among collapsed ones it has only some of, or that one of the
+   * ends `cut` is within a line of: to select those would take the others with them, and the whole of
+   * that line.
    */
-  #openPicked(across: readonly Span[]): void {
+  #openPicked(across: readonly Span[], cut: readonly SelectedEnd[]): void {
     const files = new Set<number>();
     for (const { file: id, side, from, to } of across) {
       const file = this.#fileOf(id);
@@ -4039,7 +4185,11 @@ class View implements DiffView {
       const lines = shownRuns(diff, this.#keep[file], this.#open[file], gaps)
         .filter((run) => !inGap(run, gaps))
         .flatMap(({ old, [side]: { first, last } }) => {
-          const some = first <= to && last >= from && (first < from || last > to);
+          const cuts = cut.some(
+            ({ file: of, side: on, line }) =>
+              of === id && on === side && first <= line && line <= last,
+          );
+          const some = first <= to && last >= from && (first < from || last > to || cuts);
           if (!some) return [];
           const at = old.first - first;
           return [{ first: at + Math.max(first, from), last: at + Math.min(last, to) }];
@@ -4923,6 +5073,7 @@ class View implements DiffView {
       move: (moved, to) => this.#moveBox(moved, to),
       lines: (to) => on.lines?.(to),
     });
+    if (box.thread === undefined) keepClearOfLines(box.dom, this.dom);
     const first = 'from' in at ? Math.min(at.from, at.to) : place.line;
     const from = first < place.line ? { side: place.side, line: first } : undefined;
     this.#boxes.set(key, { box, place, from });
@@ -5155,6 +5306,7 @@ class View implements DiffView {
         if (open.place.file !== place.file) this.#refresh(open.place.file);
       }
       this.#peek = opened;
+      this.#peeked = nextInHand();
       this.#peekLines[place.file]![place.side].add(place.line);
       this.#keepAt(place.file);
       this.#refresh(place.file);
@@ -5436,6 +5588,8 @@ class View implements DiffView {
     const head = view.state.selection.main.head;
     const line = view.state.doc.lineAt(head);
     const at = this.#placeAt(pane, line.number);
+    // First: focus may come here from the popover with the cursor, and what's marked goes by focus.
+    if (this.#mode === 'beside') this.#beside.cursorMoved(pane, line.number, at);
     const landed = this.#landed;
     if (landed && (landed.file !== at.file || landed.side !== at.side || landed.line !== at.line)) {
       this.#land(undefined);
@@ -5449,7 +5603,6 @@ class View implements DiffView {
     this.#cursorIn = at.file;
     const waited = off && short.target === 'thread' && this.#walk === undefined;
     if (waited || (was !== undefined && was !== at.file)) this.#stray('moved');
-    if (this.#mode === 'beside') this.#beside.cursorMoved(pane, line.number, at);
     this.#keepKeyLit(pane, line.number);
     this.#markKeyed(at);
     this.#watchFile();
@@ -6414,6 +6567,7 @@ class View implements DiffView {
     };
     return [
       codeEditor(this.#nonce, moved),
+      covering(),
       keepsFocus(this.#showBox),
       // The scroll as the editor starts to take what it measured, which it then scrolls to keep
       // what's at the top of its screen where it was, as the lines above change height: it counts
@@ -6437,6 +6591,11 @@ class View implements DiffView {
       EditorView.updateListener.of(() => {
         this.#broughtIntoView();
         this.#tookEditorScroll();
+      }),
+      EditorView.updateListener.of(({ selectionSet, startState, state }) => {
+        if (selectionSet && !state.selection.eq(startState.selection)) {
+          this.#selection = nextInHand();
+        }
       }),
       // A click in the code.
       EditorView.updateListener.of((update) => {
@@ -6759,20 +6918,18 @@ class View implements DiffView {
 
   /** Draws `layout`'s editors, and hides the other's, with the edge and the boxes as it has them. */
   #drawLayout(layout: DiffLayout): void {
-    if (layout === 'inline') {
-      const inline = this.#inline ?? this.#makeInline();
-      this.#pane = 'inline';
-      this.#aligner.paused = true;
-      this.views.old.dom.hidden = true;
-      this.views.new.dom.hidden = true;
-      inline.view.dom.hidden = false;
-    } else {
-      this.#pane = 'split';
-      if (this.#inline) this.#inline.view.dom.hidden = true;
-      this.views.old.dom.hidden = false;
-      this.views.new.dom.hidden = false;
-      this.#aligner.paused = false;
-    }
+    if (layout === 'inline' && !this.#inline) this.#makeInline();
+    this.#pane = layout;
+    if (layout === 'inline') this.#aligner.paused = true;
+    const showing = this.#panes().map((pane) => this.#viewOf(pane));
+    const hidden = this.#editors().filter((view) => !showing.includes(view));
+    for (const view of hidden) view.dom.hidden = true;
+    for (const view of showing) view.dom.hidden = false;
+    // A box or a thread is one element: it leaves the editor out of sight before one shown draws it,
+    // which gives it back the focus it had.
+    for (const view of hidden) cover(view);
+    uncover(showing);
+    if (layout === 'split') this.#aligner.paused = false;
     this.#reach();
     this.#drawSeam();
     this.#moveBoxes();
@@ -7089,6 +7246,7 @@ class View implements DiffView {
 
   #rowsOf(file: number): FileRows {
     this.#folds[file] = undefined;
+    this.#uncoverShown(file);
     const lines = this.#layout.files[file]!;
     const diff = this.#diffs[file];
     // A file opened whole opens the runs it comes to have.
@@ -7111,7 +7269,10 @@ class View implements DiffView {
     );
   }
 
-  /** Keeps shown the lines a file's threads, comment boxes, notes and peeks are under. */
+  /**
+   * Keeps shown the lines a file's threads, comment boxes, notes and peeks are under, but for
+   * threads in a fold that stays closed (`#covered`).
+   */
   #keepAt(file: number): void {
     const keep = {
       old: new Set([
@@ -7125,9 +7286,9 @@ class View implements DiffView {
         ...this.#peekLines[file]!.new,
       ]),
     };
-    for (const threads of this.#threads[file]!.values()) {
+    for (const [key, threads] of this.#threads[file]!) {
       const { side, line } = placeOf(threads[0]!.at);
-      if (line > 0) keep[side].add(line);
+      if (line > 0 && !this.#covered.has(waitKey(file, key))) keep[side].add(line);
     }
     // Beside lines, the popover's comment box's line, as a box's in the flow.
     const popped = this.#beside.boxPlace;
@@ -7144,6 +7305,7 @@ class View implements DiffView {
     // Beside lines, no thread is drawn in the flow.
     const drawn = this.#mode === 'between' ? this.#threads[file]! : [];
     for (const [key, threads] of drawn) {
+      if (this.#covered.has(waitKey(file, key))) continue;
       const { side, line } = placeOf(threads[0]!.at);
       const hosts = threads.flatMap((thread) => this.#hosts.get(thread.id) ?? []);
       const id = placeKey({ file, side, line });
@@ -7270,6 +7432,7 @@ class View implements DiffView {
       moves: this.#movesIn(file),
       threads: this.#viewThreads(file),
       arrived: this.#arrivedIn(file),
+      covered: { threads: this.#coveredIn(file), waits: this.#mode === 'between' },
       keep: this.#keep[file]!,
       open: this.#open[file]!,
       gaps: this.#gaps[file]!,
@@ -7516,6 +7679,9 @@ class View implements DiffView {
     }
     // Its lines may have changed under what's lit, whose rows are lit again where they are now.
     this.#relight();
+    // Closed over the cursor, or opened again, its header is where the cursor shows, or no longer. With
+    // focus in the popover, that's said once it's back in the code.
+    if (files.includes(this.#cursorAt().file) && !this.#beside.hasFocus()) this.#markKeyed();
     this.#findAgain();
     this.#aligner.schedule();
   }
@@ -7917,6 +8083,7 @@ class View implements DiffView {
       return header;
     }
     if (found === undefined) return undefined;
+    this.#uncoverThread(found.thread);
     const place = this.#placeAt(pane, found.line);
     const drawn = this.#drawnKey(place.file, found.thread);
     this.#land(drawn === undefined ? undefined : { ...place, thread: found.thread, drawn });
@@ -8037,20 +8204,23 @@ class View implements DiffView {
   /** The thread whose card shows the keyboard is on it. */
   #keyed: string | undefined;
 
+  /** Where the cursor is, in the editor the keys go to. */
+  #cursorAt(): At {
+    const pane = this.#activePane();
+    const { doc, selection } = this.#viewOf(pane).state;
+    return this.#placeAt(pane, doc.lineAt(selection.main.head).number);
+  }
+
   /**
    * Shows which thread a key on the cursor's line `at` acts on, if any (`#threadAt`), on its card:
    * the card's keys show there, wherever the cursor came from.
    */
   #markKeyed(at?: At): void {
-    let place = at;
-    if (!place) {
-      const pane = this.#activePane();
-      const view = this.#viewOf(pane);
-      place = this.#placeAt(pane, view.state.doc.lineAt(view.state.selection.main.head).number);
-    }
+    const place = at ?? this.#cursorAt();
     // Only while the keys are the code's: with focus elsewhere, as in a box, no card's keys work.
     const focused = this.#panes().some((pane) => this.#viewOf(pane).hasFocus);
-    if (!focused) this.#byKey = false;
+    // In the popover they go on from the code's, and may take the cursor to a header.
+    if (!focused && !this.#beside.hasFocus()) this.#byKey = false;
     // On a file's header, or the row under it, the header's band is marked, and stays so while focus
     // is elsewhere, as in the tree, as where the keys go back to.
     const header = place.line === 0 || this.#noteOf(place.file) !== undefined;
@@ -8307,7 +8477,8 @@ class View implements DiffView {
    * it's them: `open` takes the 20 at the end `place` is nearer, and the line beyond that end
    * stays. Anywhere else, it's the ones above and below what's shown there, from the ends that
    * face it, and `place` stays: the change the cursor is in shows more lines around it, or as few
-   * as it had. Lines the view has only as placeholders stay collapsed.
+   * as it had. Lines the view has only as placeholders stay collapsed. A fold threads came inside
+   * of opens at them.
    */
   #foldsAt(place: At, how: 'open' | 'all' | 'close'): { lines: LineRange[]; stays: At } {
     const { file, side, line } = place;
@@ -8348,6 +8519,11 @@ class View implements DiffView {
         open.some(({ first, last }) => first <= run.old.last && last >= run.old.first);
       const runs = (own ? [own] : around(whole)).filter(opened);
       return { lines: runs.map((run) => run.old), stays: own ? beyond(own) : place };
+    }
+    const came = on && how === 'open' ? coveredBy(on, this.#coveredIn(file)) : [];
+    if (on && came.length > 0) {
+      const lines = came.map((at) => on.old.first + at.line - on[at.side].first);
+      return { lines: lines.map((first) => ({ first, last: first })), stays: beyond(on) };
     }
     const near = around(shown);
     const runs = on ? [on] : own ? near.filter((run) => isWithin(run, own)) : near;
@@ -8415,6 +8591,17 @@ class View implements DiffView {
     };
   }
 
+  /** Closes file `file`, and ends what's selected in it alone, which nothing would show. */
+  #close(file: number): void {
+    this.#closed.add(file);
+    for (const pane of this.#panes()) {
+      const view = this.#viewOf(pane);
+      if (!hasSelected(view)) continue;
+      const { anchor, head } = selectedLines(view);
+      if ([anchor, head].every((line) => this.#fileAt(pane, line) === file)) endSelection(view);
+    }
+  }
+
   /** `za`: loads a file kept out, or closes a file into one block, or opens it again. */
   #toggleFile(file: number): void {
     const note = this.#noteOf(file);
@@ -8430,7 +8617,7 @@ class View implements DiffView {
     }
     if (note && note !== 'closed' && !this.#coming.has(file)) return;
     if (this.#closed.has(file)) this.#closed.delete(file);
-    else this.#closed.add(file);
+    else this.#close(file);
     const opened = this.#inline && !this.#closed.has(file);
     this.#refresh(file, [], { inline: opened ? this.#addInline(file) : [] });
   }

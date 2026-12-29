@@ -14,6 +14,7 @@ import type { Extension } from '@codemirror/state';
 import { EditorView, ViewPlugin } from '@codemirror/view';
 
 import { isModifier } from '../commands/index.ts';
+import { nextInHand } from './hand.ts';
 import { endSelection } from './keys.ts';
 
 /** An end of the page's selection. */
@@ -31,6 +32,9 @@ let held: { readonly from: End; to: End | undefined } | undefined;
 /** Takes up the last press, once the page's caret is where it put it: see {@link pressed}. */
 let taking: (() => void) | undefined;
 
+/** The words selected that are in no editor's text, from end to end, and their number ({@link nextInHand}). */
+let words: { readonly ends: readonly unknown[]; readonly number: number } | undefined;
+
 /** Whether `node` is in an editor's text, and not in what's drawn between its lines, or in no editor. */
 function inText(node: Node): boolean {
   const at = node instanceof Element ? node : node.parentElement;
@@ -42,6 +46,13 @@ function inText(node: Node): boolean {
 function inField(): boolean {
   const { activeElement } = document;
   return activeElement instanceof HTMLInputElement || activeElement instanceof HTMLTextAreaElement;
+}
+
+/** Ends what's selected in `element` that's in no editor's text. */
+export function endWords(element: Element): void {
+  const selection = document.getSelection();
+  if (!selection?.anchorNode || inText(selection.anchorNode)) return;
+  if (element.contains(selection.anchorNode)) selection.removeAllRanges();
 }
 
 /** Ends the selection in every editor on screen but `kept`. */
@@ -72,9 +83,37 @@ function changed(): void {
   const selection = document.getSelection();
   if (!selection) return;
   putBack(selection);
-  if (selection.isCollapsed || !selection.anchorNode || inText(selection.anchorNode)) return;
+  if (selection.isCollapsed || !selection.anchorNode || inText(selection.anchorNode)) {
+    words = undefined;
+    return;
+  }
   endOthers();
   putBack(selection);
+  const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
+  const ends = [anchorNode, anchorOffset, focusNode, focusOffset];
+  if (words && ends.every((end, at) => end === words!.ends[at])) return;
+  words = { ends, number: nextInHand() };
+}
+
+/** Words selected that are in no editor's text. */
+export interface SelectedWords {
+  /** The element they're all in. */
+  readonly own: Element;
+  /** Where they are on the page. */
+  readonly area: DOMRect;
+  /** The number they got as they were selected ({@link nextInHand}). */
+  readonly number: number;
+}
+
+/** The words selected in `element` that are in no editor's text, as a thread's are. */
+export function wordsIn(element: Element): SelectedWords | undefined {
+  const selection = document.getSelection();
+  if (!words || !selection || selection.isCollapsed || inField()) return undefined;
+  const range = selection.getRangeAt(0);
+  const { commonAncestorContainer: node } = range;
+  const own = node instanceof Element ? node : node.parentElement;
+  if (!own || !element.contains(own)) return undefined;
+  return { own, area: range.getBoundingClientRect(), number: words.number };
 }
 
 /**

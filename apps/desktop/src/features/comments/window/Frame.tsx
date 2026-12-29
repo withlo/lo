@@ -12,6 +12,7 @@ import {
   CommentBoxFootBar,
   CommentBoxHeadBar,
   CommentBoxNotes,
+  Glyphs,
   type CommentBoxAction,
   type CommentBoxFoot,
   type CommentBoxHead,
@@ -207,7 +208,7 @@ function Head({ box, composer }: { box: Box; composer: Composer }): ReactNode {
         },
         previewKeys: boxKeys('preview'),
         where: state.where?.head ?? whereText(place),
-        why: state.ahead ?? state.where?.why,
+        why: state.ahead === undefined ? state.where?.why : <Glyphs text={state.ahead} />,
         account,
         close: closes ? { keys: boxKeys('close'), onClick: () => composer.leave() } : undefined,
         // On a new comment's lines, the words are a button whose menu changes them.

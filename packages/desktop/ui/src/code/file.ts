@@ -41,6 +41,7 @@ import type {
   FileNow,
   FileView,
   FileViewport,
+  InHand,
   LineChange,
   Mark,
   Mode,
@@ -57,6 +58,7 @@ import { BoxPlace, hidesCursor } from './boxplace.ts';
 import { codeEditor } from './editor.ts';
 import { docFinder, findRoom, hearFind } from './find.ts';
 import { type FileTokens, highlighting, lineStarts, tokensChanged } from './highlight.ts';
+import { nextInHand } from './hand.ts';
 import { columnAt, type HintAt, hintRanges, hintsOf, sameHintList } from './hints.ts';
 import { keepsFocus } from './keepfocus.ts';
 import { LAND_AT, LAND_ROOM, landLine } from './landing.ts';
@@ -65,6 +67,7 @@ import {
   clearVim,
   endSelection,
   handlingKey,
+  hasSelected,
   installVim,
   onVimMode,
   ownChange,
@@ -140,6 +143,9 @@ class WholeFile implements FileView {
   #settling: ReturnType<typeof setTimeout> | undefined;
   /** The peek open, under a line. */
   #peek: { line: number; block: PeekBlock } | undefined;
+  /** The numbers of what was last selected in it, and of the peek last opened. */
+  #selection = 0;
+  #peeked = 0;
   /** What the events last said, so each says only what changed. */
   readonly #said: { cursor?: string; mode: Mode } = { mode: 'normal' };
   readonly #stops: (() => void)[] = [];
@@ -188,6 +194,12 @@ class WholeFile implements FileView {
             tokens: () => this.#tokens,
           }),
           peekField,
+          EditorView.updateListener.of(({ selectionSet, docChanged, startState, state }) => {
+            // A push's lines take it with them: it's the same.
+            if (selectionSet && !docChanged && !state.selection.eq(startState.selection)) {
+              this.#selection = nextInHand();
+            }
+          }),
         ],
       }),
     });
@@ -321,8 +333,18 @@ class WholeFile implements FileView {
     return Math.abs(head - anchor) + 1;
   }
 
-  isPeeking(): boolean {
-    return this.#peek !== undefined;
+  inHand(): InHand {
+    return {
+      selected: hasSelected(this.#view) ? this.#selection : undefined,
+      peek: this.#peek ? this.#peeked : undefined,
+    };
+  }
+
+  backTo(what: keyof InHand): void {
+    if (what === 'selected') this.keyState().away?.line?.();
+    const at = what === 'peek' ? this.#peek?.line : undefined;
+    if (at !== undefined) this.reveal(this.#spot(at));
+    this.focus();
   }
 
   /**
@@ -633,6 +655,7 @@ class WholeFile implements FileView {
     const shown = this.#keepPeek(at.line, () => {
       open?.block.destroy();
       this.#peek = opened;
+      this.#peeked = nextInHand();
       view.dispatch({ effects: setPeek.of(opened) });
     });
     if (focused) block.focus();

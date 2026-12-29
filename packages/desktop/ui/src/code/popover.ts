@@ -32,6 +32,7 @@ import { whenSettled } from '../motion.ts';
 import { reveal } from '../reveal.ts';
 import { uncovered } from '../sight.ts';
 import type { PopoverContent, PopoverView, Reading, RenderPopover } from './api.ts';
+import { endWords } from './single.ts';
 
 /** How long the pointer rests on a mark before its preview opens, in milliseconds. */
 export const REST = 200;
@@ -59,6 +60,9 @@ const FREE = 16;
 
 /** What opens over everything, from a popover too: a menu, or a dialog it asks in. */
 const OVER = '[role="menu"], [role="dialog"], [role="alertdialog"]';
+
+/** Marks what goes back to what's open in a code view, a popover too, which a press on it leaves open. */
+export const GOES_BACK = 'data-goes-back';
 
 /** A key pressed alone that's no key of its own, as `⌘` held for a click: it closes no preview. */
 const MODIFIERS: readonly string[] = ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Fn'];
@@ -557,11 +561,11 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
   }
 
   reading(): Reading {
-    const active = document.activeElement;
-    const comment = active?.closest<HTMLElement>('[data-comment]')?.dataset.comment;
-    // A comment box's focus is its own to keep.
-    const own = this.hasFocus() && !active?.closest('.lo-diffcomposer');
-    return { focus: own ? (comment ?? '') : undefined, scrolled: this.#popover?.scrollTop ?? 0 };
+    const on = document.activeElement?.closest<HTMLElement>('[data-comment]')?.dataset.comment;
+    return {
+      focus: this.hasFocus() ? (on ?? '') : undefined,
+      scrolled: this.#popover?.scrollTop ?? 0,
+    };
   }
 
   goOn(reading: Reading): void {
@@ -611,6 +615,8 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
     this.#aside = false;
     clearTimeout(this.#crossing);
     this.#host.shown(undefined);
+    // Before it fades: what's selected in it is in hand no longer.
+    endWords(this.dom);
     if (held && focus) this.#host.focusLine(at);
     this.dom.dataset.endingStyle = '';
     this.#leaving?.();
@@ -899,8 +905,8 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
     if (!(target instanceof Element) || this.dom.contains(target)) return;
     const x = event instanceof MouseEvent ? event.clientX : 0;
     if (this.#host.onMark({ target, clientX: x }, this.#at) || this.#host.holds(this.#at)) return;
-    // What it opened over everything, as its thread's menu, is its own.
-    if (target.closest(OVER) !== null) return;
+    // What it opened over everything, as its thread's menu, is its own, and what goes back to it too.
+    if (target.closest(`${OVER}, [${GOES_BACK}]`) !== null) return;
     this.close(false);
   }
 

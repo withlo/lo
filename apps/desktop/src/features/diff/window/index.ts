@@ -292,6 +292,13 @@ function layoutNow(): true | string {
   return drawn.view.room !== 'none' || 'Widen the window first';
 }
 
+/** Whether the diff on screen has two sides to go between, or why not. */
+function sidesNow(): true | string {
+  const drawn = onScreen();
+  if (typeof drawn === 'string') return drawn;
+  return drawn.view.probe.layout === 'split' || 'The diff is inline';
+}
+
 /** How the diff on screen is laid out, or before it's drawn, as Settings says. */
 function layoutShown(): 'split' | 'inline' {
   if (besideNow()) return 'inline';
@@ -348,7 +355,7 @@ export default {
         return typeof drawn !== 'string' && viewedAt(drawn, target) ? 'Unmark viewed' : undefined;
       },
     },
-    otherSide: { run: withDiff(({ view }) => view.otherSide()), enabled: drawnNow },
+    otherSide: { run: withDiff(({ view }) => view.otherSide()), enabled: sidesNow },
     // Checked as the diff is drawn: inline beside a reading view, or where two sides are tight and
     // weren't asked for there, whatever Settings says.
     sideBySide: {

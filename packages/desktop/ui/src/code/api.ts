@@ -178,8 +178,8 @@ export interface Opened {
 /** Where the reader is in a thread's popover. */
 export interface Reading {
   /**
-   * What has focus in it: a comment, by its id, or, as `''`, the popover itself. Nothing while focus
-   * is elsewhere, or in a comment box in it.
+   * What has focus in it: a comment, by its id, or, as `''`, anything else in it. Nothing while
+   * focus is elsewhere.
    */
   readonly focus: string | undefined;
   /** How far down its comments are scrolled, in pixels. */
@@ -809,6 +809,20 @@ export interface Probe {
   spotBottom(spot: Spot): number | undefined;
 }
 
+/**
+ * What the reader has in hand in a diff: code they `selected`; `words` they selected in a card, as a
+ * thread's, while some of them can be seen; a popover of `threads` they opened; and a `peek`, or an
+ * overview's `note`, open in it. Each is the number it got as they took it up, which no other has in
+ * any diff, so the same taken up again is another.
+ */
+export interface InHand {
+  readonly selected?: number | undefined;
+  readonly words?: number | undefined;
+  readonly threads?: number | undefined;
+  readonly peek?: number | undefined;
+  readonly note?: number | undefined;
+}
+
 /** A pull request's diff, both sides in one scroll. */
 export interface DiffView extends KeySource {
   /** Shows a file's diff. Its lines must be in the view already. */
@@ -905,7 +919,9 @@ export interface DiffView extends KeySource {
    * the room the box left, where that's tall enough. What comes with the reader's input leaves what
    * they read where it is: the comment box they write in, or the thread they clicked; or else the
    * cursor's line, while it's on screen; or else the top of the screen. `]t` counts the threads
-   * waiting on screen, which come as it's pressed. What the reader does to a thread, such as
+   * waiting on screen, which come as it's pressed. One that comes inside a fold on screen leaves it
+   * closed, however threads show: its row says so, until a press on that, or going to the thread,
+   * opens it there. What the reader does to a thread, such as
    * opening it, keeps its line where it is. With `now`, lines on screen take their threads at once
    * too: for a view the reader hasn't seen yet, as one made in the same task.
    */
@@ -966,6 +982,12 @@ export interface DiffView extends KeySource {
   pinned(): readonly string[];
   /** Whether the popover is pinned, with threads in it or a comment box alone. */
   popoverPinned(): boolean;
+  /** What the reader has in hand in it. */
+  inHand(): InHand;
+  /** Goes back to `what` they have in hand, wherever they've scrolled since, with focus there. */
+  backTo(what: keyof InHand): void;
+  /** Ends what they've selected of the words in a card. */
+  endWords(): void;
   /**
    * Closes the popover, as `Esc` does: focus in it goes to its line. A comment box open in it
    * closes first, keeping its draft. Says whether one was open.
@@ -1077,8 +1099,6 @@ export interface DiffView extends KeySource {
    * files are a new view's own (`DiffFile.collapsed` and `opened`).
    */
   goOn(left: Omit<Left, 'files'>): void;
-  /** Whether a peek is open in it, or an overview's note. */
-  isPeeking(): boolean;
   /**
    * What's selected in the code, if anything is, for `select` in another view (`selectedIn`): the
    * same object until that changes.
@@ -1545,8 +1565,10 @@ export interface FileView extends KeySource {
   keepsSelected(changes: readonly LineChange[] | undefined): boolean;
   /** How many lines what's selected is on, in whole or in part: one with nothing selected. */
   selectedLines(): number;
-  /** Whether a peek is open. */
-  isPeeking(): boolean;
+  /** What the reader has in hand in it: a selection, or a peek. */
+  inHand(): InHand;
+  /** Goes back to `what` they have in hand, wherever they've scrolled since, with focus there. */
+  backTo(what: keyof InHand): void;
   /**
    * Moves the cursor to what `at` names, and brings it on screen: a line, the last line `v`
    * selected, its header or its file, which are its first line. Says whether it could: a place on

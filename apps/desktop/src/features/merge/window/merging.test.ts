@@ -76,7 +76,7 @@ const OFF = '00000000-0000-4000-8000-000000000002';
 let off: Confirmed = { kind: 'sent' };
 let asks = true;
 let moves: Confirmed = { kind: 'sent' };
-let letsGo: TakenBack = { went: 'all', moved: null };
+let letsGo: () => TakenBack = () => ({ went: 'all', moved: null });
 
 /** The merges main has as the window loads. */
 let sent: JobView[] = [];
@@ -88,7 +88,7 @@ const bridge = installBridge({
   'merge.askAgain': () => asks,
   'merge.dismiss': () => undefined,
   'merge.moveLayers': () => moves,
-  'merge.letGo': () => letsGo,
+  'merge.letGo': () => letsGo(),
 });
 
 /** Lets main's answers to what was asked come. */
@@ -486,7 +486,7 @@ test('an approve and merge the submit dialog cancels is taken back only while ma
     // How it ended says itself.
     ['over', 'merge', []],
   ] as const) {
-    letsGo = { went, moved: null };
+    letsGo = () => ({ went, moved: null });
     ships(kind);
     stopShip(TAB.id);
     await answered();
@@ -494,4 +494,21 @@ test('an approve and merge the submit dialog cancels is taken back only while ma
     for (const { title, body } of notices()) withdraw(title, body);
   }
   expect(takenBack()).toEqual(Array.from({ length: 5 }, () => ['merge.letGo', { key: ON }]));
+});
+
+test('a cancel main never answers says that it may still go, with why', async () => {
+  letsGo = () => {
+    throw new Error('Main is gone.');
+  };
+  ships('merge');
+  stopShip(TAB.id);
+  await answered();
+  expect(notices()).toMatchObject([
+    {
+      title: 'Couldn’t cancel the merge of #225',
+      body: 'It may still go.',
+      tone: 'danger',
+      details: 'Main is gone.',
+    },
+  ]);
 });

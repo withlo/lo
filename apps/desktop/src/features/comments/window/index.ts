@@ -106,7 +106,6 @@ import {
   focusAgainIn,
   frameWith,
   goOnInBox,
-  joinReview,
   keepBoxesOf,
   keepsDiff,
   keepOpenAcross,
@@ -160,9 +159,10 @@ import {
   stopsAt,
   strayed,
   threadsSpent,
+  unresolvedOf,
 } from './panel.ts';
 import { Said, tell } from './Said.tsx';
-import { ThreadsPanel, UnresolvedCount, unresolvedOf } from './ThreadsPanel.tsx';
+import { ThreadsPanel, UnresolvedCount } from './ThreadsPanel.tsx';
 import { followThreadsMode, threadsMode } from './mode.ts';
 import { askNonce } from './page.ts';
 import {
@@ -191,7 +191,6 @@ import {
   shownAt,
   takeReview,
   threadOn,
-  whenReviewComes,
   whenThreadsCome,
 } from './threads.ts';
 import { followVim, switchVim } from './vim.ts';
@@ -310,10 +309,15 @@ function canComment(target: CommentTarget): true | string {
   return enabled(target.kind === 'thread' ? writable : inDiff)();
 }
 
-/** Whether view `view`'s threads' first read has ended: asked of main once, if it's said nothing. */
+/**
+ * Whether what view `view`'s threads are on is drawn without waiting for them: beside lines, where
+ * one moves nothing as it comes, and between them once their first read has ended. Main is asked
+ * for them once, if it's said nothing.
+ */
 function settled(view: string): boolean {
   const threads = held.get(view).threads;
   if (threads === undefined) catchUp(view);
+  if (threadsMode() === 'beside') return true;
   return threads !== undefined && threads.status !== 'loading';
 }
 
@@ -611,7 +615,6 @@ export default {
     // A comment sent from here, and a change asked, are drawn with them from the press, until they
     // have GitHub's.
     drawThreadsWith(changed);
-    whenReviewComes(joinReview);
     main().subscribe('review', takeReview);
     main().subscribe('acts', takeActs);
     // What was asked of a thread and didn't go, or may not have, with no window there to hear it.

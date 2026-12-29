@@ -1,19 +1,20 @@
 // What a tab's next diff waits for once it's ready, before it takes the place of the one on screen:
 // nothing the reader is at is taken from under them. That's a comment being written on lines it
 // doesn't have, until GitHub has that, or it's closed; lines they've selected that it doesn't have
-// as they are, until nothing is, or a part of one, as a word, until that's out of sight; a thread
-// open in its popover that it doesn't have, or a peek, until that's closed; the lines of the files
-// they're at; their hands (`hands.ts`), in the middle of a press, a drag, an input method's word or
+// as they are, until nothing is, or a part of one, as a word, or words in a thread, until that's out
+// of sight; a thread open in its popover that it doesn't have, a peek, or an overview's note, until
+// that's closed; the lines of the files they're at; their hands (`hands.ts`), in the middle of a press, a drag, an input method's word or
 // a shortcut of several keys, whose last could be another's alone; a dialog, a menu or a popover
 // that's open, which is about the diff they see, and a command chosen in one, which runs a moment
-// after it closes; and for a second at most, what a key held down or the wheel moves. They can have
-// it at once by `⌘R`, by the note over the diff, or by asking for its revision or for something
-// only it has, but not from under their hands, or a dialog other than the one they ask in. A file
-// shown whole changes in place as a push changes it, so what moves on screen and a shortcut half
-// typed go on, and hold nothing.
+// after it closes; and for a second at most, what a key held down or the wheel moves. What they ask
+// for doesn't wait for what they'd selected or opened before they asked: that's done with. As it
+// waits, they can have it at once by `⌘R`, by the note over the diff, or by asking for its revision
+// or for something only it has, but not from under their hands, or a dialog other than the one they
+// ask in. A file shown whole changes in place as a push changes it, so what moves on screen and a
+// shortcut half typed go on, and hold nothing.
 
+import type { FileView, InHand } from '@lo/ui/code';
 import { KEY_EVENT, type Target } from '@lo/ui/commands';
-import type { FileView } from '@lo/ui/code';
 import {
   useCallback,
   useEffect,
@@ -27,6 +28,8 @@ import {
 import { isOver, onOver, registry } from '../../../window/commands/registry.ts';
 import { handsFull, handsMove, onHands } from '../../../window/hands.ts';
 import { onShowNow, showsNow } from '../../revisions/window/shared.ts';
+import { onAsksForDiff } from '../../tab/window/shared.ts';
+import { comparisonOf, goesOnFrom } from './compares.ts';
 import { diffOf } from './drawing.ts';
 import { places } from './kept.ts';
 import type { Entry, Loader, Ready } from './loader.ts';
@@ -37,21 +40,21 @@ import { drawnName, onWanted, wantedIn } from './wanted.ts';
 import { type Read, reads } from './whole.ts';
 
 /**
- * What the next diff waits for: a `comment` being written on lines it doesn't have; a `selection` of
- * lines it doesn't have as they are; a `thread` open in its popover that it doesn't have; a `peek`
- * open in the code; the `lines` of a file the reader is at, on their way; their `hands`, in the middle
- * of something; what's open `over` the view; or what's on screen `moving` by a key held down or the
- * wheel.
+ * What the next diff waits for: a `comment` being written on lines it doesn't have; what the reader
+ * has in hand that can't go on in it; the `lines` of a file they're at, on their way; their `hands`,
+ * in the middle of something; what's open `over` the view; or what's on screen `moving` by a key held
+ * down or the wheel.
  */
-export type Wait =
-  'comment' | 'selection' | 'thread' | 'peek' | 'lines' | 'hands' | 'over' | 'moving';
+export type Wait = 'comment' | keyof InHand | 'lines' | 'hands' | 'over' | 'moving';
 
 /** What may be waited for as long as the reader likes, so there's a way to have the next at once. */
 export const LASTING: ReadonlySet<Wait> = new Set<Wait>([
   'comment',
-  'selection',
-  'thread',
+  'selected',
+  'words',
+  'threads',
   'peek',
+  'note',
   'lines',
 ]);
 
@@ -108,15 +111,17 @@ export function comesTo(tab: string, entries: readonly Entry[], drawn: boolean):
 
 /**
  * Calls `listener` once each key the reader presses, or shortcut, has done what it does, or a
- * shortcut's first keys are dropped, and as the window is left, which drops Vim's. Returns a function
- * that stops it.
+ * shortcut's first keys are dropped; as focus moves, which ends a selection elsewhere, whatever
+ * moves it; and as the window is left, which drops Vim's. Returns a function that stops it.
  */
 function onKeyDone(listener: () => void): () => void {
   const done = () => setTimeout(listener);
   window.addEventListener(KEY_EVENT, done, true);
+  window.addEventListener('focusin', done, true);
   window.addEventListener('blur', done);
   return () => {
     window.removeEventListener(KEY_EVENT, done, true);
+    window.removeEventListener('focusin', done, true);
     window.removeEventListener('blur', done);
   };
 }
@@ -142,37 +147,58 @@ function halfTyped(tab: string): boolean {
   return registry().isPending() || drawnFor(tab)?.view.keyState().pending === true;
 }
 
+/** Whether each of what the reader has in `hand` is there, and wasn't among what they `had`. */
+function inHandSince(hand: InHand, had: InHand | undefined): (what: keyof InHand) => boolean {
+  return (what) => hand[what] !== undefined && hand[what] !== had?.[what];
+}
+
 /**
- * What the reader has in hand in tab `tab`'s diff on screen that `next`, of `entries` in `loader`,
- * can't have in its place: lines they selected, which may still be on their way there; a thread open
- * in its popover; or a peek.
+ * What of what the reader has in hand in tab `tab`'s diff on screen holds the next, `files` in
+ * `loader`: lines they selected, or a thread open in its popover, that it doesn't have, and what no
+ * other view takes on, but nothing they `had` as they asked for it. Lines selected may be on their
+ * way there. Another comparison than the one on screen takes on nothing.
  */
-function hasInHand(
+function holds(
   tab: string,
   loader: Loader,
-  entries: readonly Entry[],
-  next: DrawnDiff,
+  { ready, entries }: NonNullable<Next['files']>,
+  had: InHand | undefined,
 ): Wait | undefined {
   const from = drawnFor(tab);
-  if (!from) return undefined;
-  const selected = selectedNext(from, entries, loader);
-  if (selected === 'gone' && inUse(linesOf(from.view.selected()), from.view)) return 'selection';
-  const goes = (thread: string) => threader()?.goesOn?.(tab, next, thread) !== false;
-  if (!from.view.pinned().every(goes)) return 'thread';
-  if (from.view.isPeeking()) return 'peek';
-  return selected === 'coming' ? 'lines' : undefined;
+  const { held } = loader.snapshot();
+  if (!from || !held) return undefined;
+  const { view } = from;
+  const has = inHandSince(view.inHand(), had);
+  const follows = goesOnFrom(comparisonOf(held), comparisonOf(ready));
+  const there = follows ? selectedNext(from, entries, loader) : 'gone';
+  if (has('selected') && there === 'gone' && inUse(linesOf(view.selected()), view))
+    return 'selected';
+  if (has('words')) return 'words';
+  const next = diffOf(ready, entries, loader);
+  const goes = (id: string) => follows && threader()?.goesOn?.(tab, next, id) !== false;
+  if (has('threads') && !view.pinned().every(goes)) return 'threads';
+  if (has('peek')) return 'peek';
+  if (has('note')) return 'note';
+  return there === 'coming' ? 'lines' : undefined;
 }
 
 /**
  * What tab `tab`'s `next` diff, ready in `loader`, waits for now. The reader asked for it as it waited
- * where it's `named`; it has waited for what's moving for long enough where it's `past` that; and
- * something is open `over` the view. A diff that isn't `shown` takes nothing from under the reader.
+ * where it's `named`; it has waited for what's moving for long enough where it's `past` that;
+ * something is open `over` the view; and they `had` that in hand as they last asked for another. A
+ * diff that isn't `shown` takes nothing from under the reader.
  */
 function waitsFor(
   tab: string,
   loader: Loader,
   { files }: Next,
-  { named, past, over, shown }: Record<'named' | 'past' | 'over' | 'shown', boolean>,
+  {
+    named,
+    past,
+    over,
+    shown,
+    had,
+  }: Record<'named' | 'past' | 'over' | 'shown', boolean> & { readonly had: InHand | undefined },
 ): Wait | undefined {
   const at = loader.snapshot().state?.at;
   const now = typeof at === 'string' && showsNow(tab, at);
@@ -181,8 +207,7 @@ function waitsFor(
   const drawn = files ? diffOf(files.ready, files.entries, loader) : NOTHING;
   const seeks = files !== undefined && askedOfNext(tab, loader);
   if (!asked && !seeks && threader()?.keeps?.(tab, drawn)) return 'comment';
-  const has =
-    files && shown && !asked && !seeks ? hasInHand(tab, loader, files.entries, drawn) : undefined;
+  const has = files && shown && !asked && !seeks ? holds(tab, loader, files, had) : undefined;
   if (has) return has;
   const comes = named || !files ? [] : comesTo(tab, files.entries, false);
   if (comes.some((file) => loader.awaits(file))) return 'lines';
@@ -241,7 +266,8 @@ export function useWait(
     (listener: () => void) => [onBoxes(tab, listener), onWanted(listener)],
     [tab],
   );
-  return useWaiting(next?.key, shown, hear, (asked) =>
+  const hand = useCallback(() => drawnFor(tab)?.view.inHand(), [tab]);
+  return useWaiting({ tab, key: next?.key, shown, hand, hear }, (asked) =>
     next ? waitsFor(tab, loader, next, { ...asked, shown }) : undefined,
   );
 }
@@ -257,7 +283,8 @@ export function useWholeWait(
   shown: boolean,
 ): Waiting {
   const key = next && `${next.at}|${next.from ?? ''}`;
-  return useWaiting(key, shown, NOTHING_ELSE, ({ named, over }) => {
+  const hand = useCallback(() => view.current?.inHand(), [view]);
+  return useWaiting({ tab, key, shown, hand, hear: NOTHING_ELSE }, ({ named, over, had }) => {
     // One that shows the same moves nothing.
     if (!next || !view.current || !shown || next.content === reads.get(tab)?.content) {
       return undefined;
@@ -267,10 +294,10 @@ export function useWholeWait(
       const { content } = next;
       const changes = content.kind === 'text' ? content.changes : undefined;
       const { current } = view;
-      if (!current.keepsSelected(changes) && inUse(current.selectedLines(), current)) {
-        return 'selection';
-      }
-      if (current.isPeeking()) return 'peek';
+      const has = inHandSince(current.inHand(), had);
+      const keeps = current.keepsSelected(changes);
+      if (has('selected') && !keeps && inUse(current.selectedLines(), current)) return 'selected';
+      if (has('peek')) return 'peek';
     }
     if (handsFull()) return 'hands';
     return !now && over ? 'over' : undefined;
@@ -291,20 +318,32 @@ interface Asked {
   readonly past: boolean;
   /** Something is open over the view, or was until a moment ago ({@link useOver}). */
   readonly over: boolean;
+  /** What they had in hand as they last asked for another. */
+  readonly had: InHand | undefined;
+}
+
+/** A view, and what comes in its place. */
+interface Coming {
+  readonly tab: string;
+  /** What comes, by a name of its own, or nothing while nothing does. */
+  readonly key: string | undefined;
+  /** Whether the view is on screen. */
+  readonly shown: boolean;
+  /** What the reader has in hand in it. */
+  readonly hand: () => InHand | undefined;
+  /** Hears of what else changes what it waits for. */
+  readonly hear: (listener: () => void) => (() => void)[];
 }
 
 /** What {@link useWaiting} hears of besides the reader's keys and hands, for a view with no more. */
 const NOTHING_ELSE = (): (() => void)[] => [];
 
 /**
- * What the next view, `key`, waits for, as `waitsNow` says of it, over one that's `shown` or not:
- * looked at again as the reader does anything, and as what `hear` hears of changes. Nothing with none
- * to come.
+ * What the next view waits for, as `waitsNow` says of it: looked at again as the reader does
+ * anything, and as what's heard of changes. Nothing with none to come.
  */
 function useWaiting(
-  key: string | undefined,
-  shown: boolean,
-  hear: (listener: () => void) => (() => void)[],
+  { tab, key, shown, hand, hear }: Coming,
   waitsNow: (asked: Asked) => Wait | undefined,
 ): Waiting {
   /** The one the reader asked for as it waited, by its key. */
@@ -313,9 +352,16 @@ function useWaiting(
   const [past, setPast] = useState<string>();
   const [, look] = useReducer((count: number) => count + 1, 0);
   const isOpen = useOver(key !== undefined && shown, look);
+  /** What they had in hand as they last asked for another diff. */
+  const had = useRef<InHand>(undefined);
   const subscribe = useCallback(
     (listener: () => void) => {
       const hearing = [
+        onAsksForDiff((asked) => {
+          if (asked !== tab) return;
+          had.current = hand();
+          listener();
+        }),
         ...hear(listener),
         onShowNow(listener),
         onHands(listener),
@@ -325,12 +371,12 @@ function useWaiting(
         for (const unhear of hearing) unhear();
       };
     },
-    [hear],
+    [tab, hand, hear],
   );
   const waits = useSyncExternalStore(subscribe, () =>
     key === undefined
       ? undefined
-      : waitsNow({ named: named === key, past: past === key, over: isOpen() }),
+      : waitsNow({ named: named === key, past: past === key, over: isOpen(), had: had.current }),
   );
   // What moves to a file whose lines are on their way is moving still.
   const moved = useRef(false);

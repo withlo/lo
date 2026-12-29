@@ -257,6 +257,9 @@ export const CANCELLED_APPROVAL = 'Cancelled your approval';
 /** What's said of what the reader cancelled once it had left. */
 export const HAD_GONE = 'It had already gone.';
 
+/** What's said of what the reader cancelled where Lo couldn't tell whether that was in time. */
+export const MAY_GO = 'It may still go.';
+
 /** What the button says that opens the pull request on github.com, where that review can go. */
 export const SUBMIT_THERE = 'Submit it on GitHub';
 

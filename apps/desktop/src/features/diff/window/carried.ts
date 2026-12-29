@@ -9,6 +9,7 @@ import { z } from 'zod';
 
 import type { Place } from './drawing.ts';
 import type { Shown } from './loader.ts';
+import { placeNow } from './same.ts';
 
 /** How many lines on each side of a line tell it from others with the same text. */
 const AROUND = 3;
@@ -149,21 +150,30 @@ export function nearbyIn(excerpt: Excerpt | undefined, line: number): Nearby | u
   return near && { ...near, line };
 }
 
+/** `place`, with the cursor on what was at the top of the screen. */
+export function onTopOf(place: Place): Place {
+  const { viewport, near } = place;
+  const cursor = { spot: viewport.at, lines: near?.top };
+  return { ...place, cursor: viewport.at, cursorAt: undefined, near: near && { ...near, cursor } };
+}
+
+/** The lines of a diff's files, by file and side, for those it has. */
+type LinesOf = (file: string, side: Side) => readonly string[] | undefined;
+
 /**
  * `place`, where the reader was in a diff, in the diff of a newer revision, whose files' lines
  * `linesOf` gives, for those it has: the cursor, the comment box being written in and what was at the
  * top of the screen on the lines they're on now, as far from the screen's top as they were, and the
  * cursor at its column. A file the newer revision shows no lines of has its header in the line's
- * place.
+ * place. `linesWere` gives the lines of the one they were in, while that's known.
  */
-export function carried(
-  place: Place,
-  linesOf: (file: string, side: Side) => readonly string[] | undefined,
-): Place {
+export function carried(place: Place, linesOf: LinesOf, linesWere?: LinesOf): Place {
   const moved = (spot: Spot, near: Nearby | undefined): Spot => {
-    if (spot.kind !== 'line' || !near) return spot;
+    if (spot.kind !== 'line') return spot;
     const { file, side } = spot.at;
-    const line = lineNow(near, linesOf(file, side) ?? []);
+    const [was, now] = [linesWere?.(file, side), linesOf(file, side) ?? []];
+    if (!was && !near) return spot;
+    const line = was ? placeNow(was, now, spot.at.line) : lineNow(near!, now);
     return line === undefined
       ? { kind: 'header', file, side }
       : { kind: 'line', at: { ...spot.at, line } };

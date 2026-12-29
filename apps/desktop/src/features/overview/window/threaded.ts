@@ -3,9 +3,9 @@
 // drafts not sent. A block asks for its threads as it's drawn, and again each time they change or
 // how they show does, and gives them to its code view, which shows them as the diff does: beside
 // its lines, in a popover the threader draws, one for every block in the overview, or between them,
-// each in an element of its own; what would move a line on screen waits in the view. A block waits
-// a moment for its tab's threads before it's first drawn, so those on its lines come with it. Each
-// block drawn is kept here while it is, as the keys and menus find it.
+// each in an element of its own; what would move a line on screen waits in the view. Between lines, a
+// block waits a moment for its tab's threads before it's first drawn, so those on its lines come with
+// it. Each block drawn is kept here while it is, as the keys and menus find it.
 
 import type {
   BoxFrame,
@@ -92,7 +92,10 @@ export interface WritingBlock {
 export interface BlockThreads {
   /** The threads on `block`'s lines, placed on its code view's lines. */
   threadsOn(block: DrawnBlock): readonly ThreadView[];
-  /** Whether tab `tab`'s threads' first read has ended, or there are none to read. */
+  /**
+   * Whether tab `tab`'s blocks wait for its threads no longer: beside lines they never do, and between
+   * them until their first read ends, or there are none to read.
+   */
   settled(tab: string): boolean;
   /**
    * What draws the threads of `tab`'s blocks in the elements a code view makes for them. A
@@ -197,8 +200,9 @@ export function threadsBetween(block: DrawnBlock): string {
 }
 
 /**
- * Resolves once tab `tab`'s threads' first read has ended, or has had {@link WAIT_FOR_THREADS}
- * ({@link waitLeft}), or at once with nothing to place them.
+ * Resolves once a block of tab `tab` waits for its threads no longer ({@link BlockThreads.settled}):
+ * at the latest once their first read has had {@link WAIT_FOR_THREADS} ({@link waitLeft}), and at
+ * once with nothing to place them.
  */
 export function threadsSettled(tab: string): Promise<void> {
   return new Promise((resolve) => {

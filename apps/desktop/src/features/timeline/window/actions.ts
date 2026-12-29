@@ -17,7 +17,7 @@ import {
   whyNotNow,
 } from '../../comments/window/shared.ts';
 import { goToThread as followThread, showDiff, type ShowHow } from '../../diff/window/shared.ts';
-import { activeTab, besideNow, type PullTab } from '../../tab/window/shared.ts';
+import { activeTab, asksForDiff, besideNow, type PullTab } from '../../tab/window/shared.ts';
 import {
   type ForcePush,
   keysIn,
@@ -619,6 +619,7 @@ export function toggleName(target: RowTarget): string | undefined {
 /** Compares revision `from` with `to`, as a force-push's "Compare" does, and shows the diff. */
 export function compare(tab: string, from: RevisionMark, to: RevisionMark): void {
   showDiff(tab);
+  asksForDiff(tab);
   revisions()
     .compare({ id: tab, from: from.head, to: to.head })
     .catch((error: unknown) => {

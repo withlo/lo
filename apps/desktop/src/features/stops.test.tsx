@@ -59,6 +59,7 @@ import { heardJob, pressLit } from './merge/window/merging.ts';
 import { merging as sentMerges, panels, statuses } from './merge/window/store.ts';
 import { jobOf, owedOf, stateOf, waitingOf } from './merge/window/test/states.ts';
 import { PressedStore as PressedReviews } from './review/main/pressed.ts';
+import { TakenStore } from './review/main/taken.ts';
 import { type ReviewNode, Submitter, type SubmitPoller } from './review/main/submitter.ts';
 import { heard, openDialog } from './review/window/actions.ts';
 import reviewFeature from './review/window/index.ts';
@@ -273,18 +274,23 @@ class Github {
   refuses = false;
   /** Until when another write of the account's is ahead of the rest. */
   busyUntil = 0;
+  /** What's read of the merge is from before it was sent anything, as what Lo saved, or one that lags. */
+  lags = false;
   readonly #takes: () => Promise<void>;
+  readonly #before: MergeFacts;
   #facts: MergeFacts;
   /** When GitHub took the approval. */
   #took: number | undefined;
 
   constructor(facts: MergeFacts, takes: () => Promise<void>) {
+    this.#before = facts;
     this.#facts = facts;
     this.#takes = takes;
   }
 
   /** What decides the merge, as a read of it shows now. */
   get facts(): MergeFacts {
+    if (this.lags) return this.#before;
     if (this.#took !== undefined && Date.now() >= this.#took + COUNTS_AFTER) {
       const { pullRequest, ...rest } = this.#facts;
       const counted = {
@@ -405,7 +411,7 @@ class Github {
 /** What the window asks main, by the channel, and what each press ends as it's over. */
 const asks: Record<string, (input: unknown) => unknown> = {};
 const ends: (() => void)[] = [];
-/** Where main keeps what's pressed. */
+/** Where main keeps what's pressed, from one start to the next. */
 let database: Database;
 
 const log = () => undefined;
@@ -424,9 +430,60 @@ async function joined(
   { asked, facts, state }: Pick<Case, 'asked' | 'facts' | 'state'>,
   { loses = false, refuses = false, reads = 0, busy = 0 } = {},
 ) {
+  database = emptyDatabase();
   const random = numbersFrom(567);
-  const wait = (least: number, most: number) =>
-    new Promise<void>((resolve) => setTimeout(resolve, least + random() * (most - least)));
+  const wait: Wait = (least, most) =>
+    new Promise((resolve) => setTimeout(resolve, least + random() * (most - least)));
+  const github = new Github(facts, () => wait(60, 400));
+  github.loses = loses;
+  github.refuses = refuses;
+  github.busyUntil = Date.now() + busy;
+  // What the panel offers, and that pressed in it.
+  const offers = await connected(github, wait, reads)();
+  const offering = offers[asked];
+  if (offering.kind !== 'goes') throw new Error(`Not offered: ${JSON.stringify(offering)}`);
+  const { key, ...said }: Offer = offering.offer;
+  act(() =>
+    statuses.setState({ views: new Map([[TAB.id, { kind: 'known', state: state({ offers }) }]]) }),
+  );
+  const lit: Lit = {
+    does: asked,
+    label: '',
+    now: { kind: 'ready' },
+    press: { asked, key, shown: said, typed: undefined },
+  };
+  const pressedAt = Date.now();
+  const headers = heads();
+  act(() => pressLit(TAB, lit));
+  /** What the panel offers once Lo has quit, and started again. */
+  const offersAgain = () => {
+    starts();
+    return connected(github, wait)();
+  };
+  return { github, pressedAt, headers, offersAgain };
+}
+
+/** A database with every table in it, as a Lo installed just now has it, until the test ends. */
+function emptyDatabase(): Database {
+  const made = openDatabase(':memory:');
+  onTestFinished(() => made.close());
+  migrate(
+    made,
+    Object.fromEntries(
+      Object.entries(migrations).map(([path, sql]) => [path.replace(/^\./, '/src/features'), sql]),
+    ),
+  );
+  return made;
+}
+
+/** Takes from `least` to `most` milliseconds. */
+type Wait = (least: number, most: number) => Promise<void>;
+
+/**
+ * The window joined to a main that starts, as {@link joined} has them, on what the last one kept. Gives
+ * what the merge panel offers, as Lo reads it by then.
+ */
+function connected(github: Github, wait: Wait, reads = 0) {
   const lane = () => {
     let last: Promise<unknown> = Promise.resolve();
     return () => (last = Promise.all([last, wait(0, 5)]));
@@ -438,10 +495,6 @@ async function joined(
     await back();
     return answer;
   };
-  const github = new Github(facts, () => wait(60, 400));
-  github.loses = loses;
-  github.refuses = refuses;
-  github.busyUntil = Date.now() + busy;
   const { poller } = github;
   const drafts = new DraftStore(database);
   const submitter = new Submitter({
@@ -475,7 +528,9 @@ async function joined(
     },
     drafts: summaries(() => drafts),
     pressed: new PressedReviews(database),
+    taken: new TakenStore(database),
     readReviews: () => wait(60, 400).then(() => ({ reviews: github.reviews, ahead: 0 })),
+    readVerdicts: () => wait(60, 400).then(() => github.reviews),
     publish: (submission) => void says().then(() => act(() => heard(submission))),
     summaryChanged: log,
     approvalChanged: log,
@@ -503,7 +558,6 @@ async function joined(
       summary: (id) => submitter.summaryOf(id),
       uploading: (id) => submitter.uploading(id),
       given: (...given) => submitter.given(...given),
-      took: (...took) => submitter.took(...took),
       unsure: (...unsure) => submitter.unsure(...unsure),
       approve: (...approve) => submitter.approve(...approve),
       settled: (...settled) => submitter.settled(...settled),
@@ -537,25 +591,12 @@ async function joined(
       return { went, moved: merges.movesFirst(key) };
     });
 
-  // What the panel offers, and that pressed in it.
-  await placing.of(poller, PULL, facts);
-  const offers = merges.offers(VIEW, poller, facts, placing.known(poller, PULL, facts));
-  const offering = offers[asked];
-  if (offering.kind !== 'goes') throw new Error(`Not offered: ${JSON.stringify(offering)}`);
-  const { key, ...said }: Offer = offering.offer;
-  act(() =>
-    statuses.setState({ views: new Map([[TAB.id, { kind: 'known', state: state({ offers }) }]]) }),
-  );
-  const lit: Lit = {
-    does: asked,
-    label: '',
-    now: { kind: 'ready' },
-    press: { asked, key, shown: said, typed: undefined },
+  merges.resume();
+  return async () => {
+    const { facts } = github;
+    await placing.of(poller, PULL, facts);
+    return merges.offers(VIEW, poller, facts, placing.known(poller, PULL, facts));
   };
-  const pressedAt = Date.now();
-  const headers = heads();
-  act(() => pressLit(TAB, lit));
-  return { github, pressedAt, headers };
 }
 
 /** Numbers from 0 to 1 that look random, the same each time from one `seed`. */
@@ -669,13 +710,6 @@ function starts(): void {
 
 beforeEach(() => {
   vi.useFakeTimers({ now: LISTED_AT });
-  database = openDatabase(':memory:');
-  migrate(
-    database,
-    Object.fromEntries(
-      Object.entries(migrations).map(([path, sql]) => [path.replace(/^\./, '/src/features'), sql]),
-    ),
-  );
   Object.assign(asks, {
     'app.info': () => ({ nonce: '' }),
     'comments.attachable': () => ({ kind: 'yes' }),
@@ -709,7 +743,6 @@ beforeEach(() => {
 
 afterEach(() => {
   starts();
-  database.close();
   vi.useRealTimers();
 });
 
@@ -852,8 +885,44 @@ describe('the approval of an approve and merge', () => {
       await pass(5);
     }
     expect(words).toEqual(['Cancel', 'Close']);
+    // It's closed for good: the next press of all doesn't open it by itself.
+    expect(reviewStore.getState().dialog).toBeUndefined();
     expect(github.writes.map(({ what }) => what)).toEqual(['approval', 'merge']);
   });
+
+  const autoMerge = { method: 'SQUASH', enabledBy: 'jun-park' };
+  const checks = [{ kind: 'checkRun' as const, ...RUNNING }];
+  test.each<[how: string, press: Case, by: 'Cancel' | 'quitting' | undefined, sent: string[]]>([
+    [
+      'nothing followed',
+      { ...CASES['auto-merge'], facts: waiting({ checksPending: true, checks, autoMerge }) },
+      undefined,
+      [],
+    ],
+    ['was cancelled as it was on its way', CASES.merge, 'Cancel', []],
+    ['a merge was still to follow', CASES.merge, 'quitting', []],
+    ['the merge queue followed', CASES.queue, undefined, ['merge']],
+    ['auto-merge followed', CASES['auto-merge'], undefined, ['auto-merge']],
+  ])(
+    'that %s isn’t offered again by a Lo started again, nor by the next, before a read shows it',
+    async (_how, press, by, sent) => {
+      const { github, offersAgain } = await joined(press);
+      await pass(SOON);
+      opens(false);
+      while (github.sentAt('approval') === undefined) await pass(5);
+      if (by === 'Cancel') leave('button');
+      // GitHub has answered all of it by now, but for a merge that waits until it counts the approval.
+      await pass(by === 'quitting' ? 400 + SOON : 10_000);
+      saying();
+      github.lags = true;
+      for (const start of ['first', 'second']) {
+        expect([start, (await offersAgain()).ship]).toEqual([start, { kind: 'status' }]);
+        await pass(10_000);
+      }
+      expect(github.writes.map(({ what }) => what)).toEqual(['approval', ...sent]);
+      expect(saying()).toEqual([]);
+    },
+  );
 
   test('that the merge queue has the pull request of already, closes the dialog as it last was', () => {
     asks['review.dialog'] = () => new Promise(() => undefined);

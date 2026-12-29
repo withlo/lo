@@ -674,13 +674,13 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   either end of the diff it's as near to there as the scroll goes, and back there as the layout
   changes back. A thread or a comment box that's open stays open, with focus where it was. While you
   drag a panel's edge or the window's, the diff turns inline once, and back only as the drag ends.
-  `⇥` switches sides. The seam between the sides drags to share the width between them, and `>`, `<`
-  and `=` widen, narrow and even the side the cursor is on. The share is the window's, kept for
-  every diff and across restarts. Each side keeps at least 240 px or a quarter of the diff, and a
-  diff 480 px wide splits evenly. A narrower one is always inline, and Side by side and Inline both
-  refuse, saying to widen the window first: the menu dims them and the palette leaves them out. As
-  the sides change width, the first row under the file's header stays where it is, and the rows stay
-  level.
+  `⇥` and `⇧⇥` switch sides. The seam between the sides drags to share the width between them, and
+  `>`, `<` and `=` widen, narrow and even the side the cursor is on. The share is the window's, kept
+  for every diff and across restarts. Each side keeps at least 240 px or a quarter of the diff, and
+  a diff 480 px wide splits evenly. A narrower one is always inline, and Side by side and Inline
+  both refuse, saying to widen the window first: the menu dims them and the palette leaves them out.
+  As the sides change width, the first row under the file's header stays where it is, and the rows
+  stay level.
 - **Drawn from its first files.** The diff shows once the files of its first screen are in: those
   you come back to or asked for, or else the first. The rest show their headers, with "Reading
   file…" under them, and fill in from where you are outward, while the comment box you're writing
@@ -699,24 +699,30 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   it, stays where it is otherwise, and brings the next one in no sooner. A file shown whole goes on
   too, until it's read at the push, and then changes in place: what you're reading stays where it is
   on the screen, and the cursor and what you selected are on the same lines.
-- **What the next one waits for.** Nothing you're at is taken from under you. A comment you're
-  writing on lines the next one doesn't have holds it until you close the comment, or GitHub has it:
-  one GitHub doesn't take is in its box again, on its lines. Lines you've selected that aren't all
-  in it as they are hold it until nothing is selected, so `c` and `⌘C` take what you picked,
-  wherever you scroll meanwhile: a click on "your selection" in the note goes back to them. A word,
-  or anything within one line, holds it only while you can see it. A thread you've opened in its
-  popover that it doesn't have, and a peek, hold it until you close them, and so do the lines of the
-  file you're in, while they're on their way. The note over the diff says which once it's more than
-  a moment, "r5 waits for your comment", "r5 waits for your selection", "r5 waits for the open
-  thread", "r5 is ready" for a peek, or, if they're slow, "r5 waits for this file’s lines", with
-  "Show r5", which `⌘R` does too. "Show r5" anywhere else shows it as well, and so does going to a
-  thread or a place that only the next one has: the comment is kept as a draft. A press, a drag, an
-  input method's word half written, a shortcut half typed, and a dialog, a menu or a popover that's
-  open hold it too, always, unless "Show r5" is pressed in that dialog: it comes as they end, and
-  the note says "r5 is ready" meanwhile. What you choose in a menu or the command palette acts on
-  the diff you chose it in. What a key held down or the wheel moves holds it for a second at most. A
-  file shown whole waits only for a selection the push changes, a peek, a press or a drag, and
-  what's open over it, and says so in its bar.
+- **What the next one waits for.** Nothing you're at is taken from under you. What you selected goes
+  on in the next one where that has the same lines, as the file's changes say, never on others that
+  only say the same, and otherwise the next one waits. A comment you're writing on lines it doesn't
+  have holds it until you close the comment, or GitHub has it: one GitHub doesn't take is in its box
+  again, on its lines. Lines you select that aren't all in it as they are hold it until nothing is
+  selected, so `c` and `⌘C` take what you picked, wherever you scroll meanwhile. More than 500 lines
+  always do, and so do lines over several files with the diff inline. A word, or anything within one
+  line, holds it only while you can see it, and so do words you select in a thread. A thread you
+  open in its popover that it doesn't have, definitions and an overview note hold it until you close
+  them, and the lines of the file you're in while they're on their way. What you had selected or
+  open before you asked for the next one doesn't hold it, so it comes as you ask. Comparing two
+  revisions, a push goes on from the one before the same way. Another comparison takes on nothing,
+  so what you select or open meanwhile holds it. The note over the diff says which once it's more
+  than a moment, "r5 waits for your comment", "r5 waits for your selection", "r5 waits for the open
+  thread", "r5 waits for the open definitions", "r5 waits for the open overview note", or, if
+  they're slow, "r5 waits for this file’s lines", with "Show r5", which `⌘R` does too. A click on
+  what you selected or opened, in the note, goes back to it. "Show r5" anywhere else shows it as
+  well, and so does going to a thread or a place that only the next one has: the comment is kept as
+  a draft. A press, a drag, an input method's word half written, a shortcut half typed, and a
+  dialog, a menu or a popover that's open hold it too, always, unless "Show r5" is pressed in that
+  dialog: it comes as they end, and the note says "r5 is ready" meanwhile. What you choose in a menu
+  or the command palette acts on the diff you chose it in. What a key held down or the wheel moves
+  holds it for a second at most. A file shown whole waits only for a selection the push changes,
+  definitions, a press or a drag, and what's open over it, and says so in its bar.
 - **Going to what's on its way.** A jump to the next change, thread or note stops at the header of a
   file still on its way, so it passes nothing you haven't seen. The same key there waits, and goes
   on to the file's first, or its last going back, once the file is in. A jump to a line or a thread
@@ -740,7 +746,8 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   aren't loaded". `yy` does the same, and with Vim keys on, so does whatever Vim yanks in code, by
   `yw`, `y$`, `y/` and a search, or `y` in visual mode, which copies at once: it's in Vim's register
   as well. In a comment box, Vim's registers are its own, and what's deleted is never copied. With
-  nothing selected, `⌘C` copies the cursor's line, or on a file's header its path.
+  nothing selected, `⌘C` copies the cursor's line, or on a file's header its path. A blank line by
+  itself is copied as its line break.
 - **On a file's header.** The cursor there is a dot at the header's left end, and a ring around the
   header too once a key has moved it there. It's on the header too in a file closed around it, so a
   key there acts on the file, not on a line you can't see, and it's back on its line once the file
@@ -1311,7 +1318,10 @@ trust.
   again: beside lines in the thread's popover, with the thread. Its line shows among collapsed ones.
   A file that shows none of its lines, as one closed, says in its header which are on them ("Draft ·
   line 6", "2 drafts"), and a click there opens the file at the first, its box open. The lane is as
-  wide empty as full, so no mark coming or going moves a line.
+  wide empty as full, so no mark coming or going moves a line. A thread's line shows among collapsed
+  ones too, but one that comes there while you read opens nothing on screen: the collapsed lines'
+  row counts it, or says "New thread" with threads between lines, and a click on the row, `]t` or
+  the thread's row in the panel opens them there.
 - **Threads.** You can reply, resolve and unresolve from the thread's buttons, and edit or delete
   your own comments from each one's `⋯`, which shows on the comment under the pointer or the
   keyboard. The thread's own `⋯`, at its head, shows the same way on the card under the pointer or
@@ -1329,11 +1339,11 @@ trust.
   popover opens at the comment you're on, and whose link `yl` there copies. On a comment that isn't
   yours, or a thread with none of yours, the menu dims Edit and Delete, with why, and the keys say
   the same. In the popover, the keys for a line or its file act on those it's open at: `c` comments
-  there again, `s` suggests, `e` marks the file viewed, and `]f` and `]e` go on from there. A file
-  shown whole draws no threads: `⏎` on a line with one goes to it in the diff, and the thread's
-  other keys say to show it first. Between lines, a reply box and a comment box on the same line can
-  both be open; beside lines the popover holds one box at a time, and the one open closes as another
-  opens, keeping its draft.
+  there again, `s` suggests, `e` marks the file viewed and goes to the next one, and `]f` and `]e`
+  go on from there. A file shown whole draws no threads: `⏎` on a line with one goes to it in the
+  diff, and the thread's other keys say to show it first. Between lines, a reply box and a comment
+  box on the same line can both be open; beside lines the popover holds one box at a time, and the
+  one open closes as another opens, keeping its draft.
 - **Edits and deletes.** An edit keeps the text it started from with its draft, through a restart.
   GitHub's edit doesn't check what it replaces, so before saving Lo reads the comment again, and
   saves only if GitHub's text is still the one the edit started from. If it was edited elsewhere
@@ -1441,7 +1451,8 @@ trust.
 - **A comment Lo still looks for.** A review goes with no comment its dialog didn't count, and the
   dialog counts none that wasn't sent, or that Lo can't tell of. It says so under its list: "1
   comment wasn't sent, so it's left out.", and of an edit, "1 edit wasn't saved, so the old text
-  goes." One Lo couldn't tell of is in it again once a read shows it there. While Lo looks for a
+  goes." Either is said until it's sent or discarded, after a restart too. One Lo couldn't tell of
+  is in it again once a read shows it there, whatever you've added to it since. While Lo looks for a
   comment in it whose answer was lost, or an edit of one, the review waits. The dialog says that
   before you press: the comment's row ends in "Checking…", and under the list is "1 comment isn't
   confirmed yet. The review waits for it." After the press the header says "Checking… then approves
@@ -1558,18 +1569,20 @@ show, such as an outdated one, shows in the whole diff of the revision it's on, 
 first, saying so: "Showing r1 for this thread", with Back. `⌃o` then goes back to the comparison
 before and the place in it, and `⌃i` comes forward again. The last move wins: a comparison still
 coming is called off, with what Lo said of it, when the diff on screen shows the next thread asked
-for, or when `⌃o` or `⌃i` goes elsewhere first. A file-level thread shows its file's header. In the
-diff, `]t` and `[t` jump between the threads the panel lists, as its filter says, a stop for each, a
-file's threads under its header included. The thread landed on is ringed, the panel goes to it, and
-the status bar says which it is: "Unresolved thread 4 of 31". A closed file opens for a thread in
-it. After the diff's last, `]t` goes on to those the diff doesn't show, such as outdated ones, as
-`⏎` on them in the panel does, and `[t` from the first of them comes back to the diff it left. One
-you scrolled away from as its revision loaded is the next. Both go on from the last thread they went
-to, there or still loading, while you stay in its file and revision, so moving about to read one
-doesn't lose the place: by lines, by scrolling, or by `{`, `}`, `%` and the keys for the lines on
-screen. After a click in the code, a search, `G`, going into another file, or another jump, they go
-on from the cursor. Beyond the diff, where they go by the panel's list, only that other jump loses
-the place, so each outdated thread still comes, wherever you click to read one. Another jump is a
+for, or when `⌃o` or `⌃i` goes elsewhere first. Where that revision can't be compared, what Lo said
+goes, and the note over the diff says why it isn't on screen: "Couldn’t compare base → r1". A box
+opened to reply there says the same. A file-level thread shows its file's header. In the diff, `]t`
+and `[t` jump between the threads the panel lists, as its filter says, a stop for each, a file's
+threads under its header included. The thread landed on is ringed, the panel goes to it, and the
+status bar says which it is: "Unresolved thread 4 of 31". A closed file opens for a thread in it.
+After the diff's last, `]t` goes on to those the diff doesn't show, such as outdated ones, as `⏎` on
+them in the panel does, and `[t` from the first of them comes back to the diff it left. One you
+scrolled away from as its revision loaded is the next. Both go on from the last thread they went to,
+there or still loading, while you stay in its file and revision, so moving about to read one doesn't
+lose the place: by lines, by scrolling, or by `{`, `}`, `%` and the keys for the lines on screen.
+After a click in the code, a search, `G`, going into another file, or another jump, they go on from
+the cursor. Beyond the diff, where they go by the panel's list, only that other jump loses the
+place, so each outdated thread still comes, wherever you click to read one. Another jump is a
 change, a file, a note, a definition or a thread from the panel, and `⌃o` and `⌃i`. Where `]t` can't
 get to some, it says how many: "3 more unresolved threads in the panel".
 
@@ -1669,7 +1682,7 @@ waiting won't fix: missing approvals (including which code owners), changes requ
 checks that failed, are running or haven't reported (each linked to its run), unresolved
 conversations, conflicts, an out-of-date branch, draft status, and other rules on the branch. `j`
 and `k` move between the rows, `gx` opens the page of the one you're on, or the PR's where it has
-none, and `]t` goes to the next unresolved conversation.
+none, and `]t` goes to the next unresolved conversation, whether or not one blocks the merge.
 
 A merge you sent shows there from the press: "Merging…", then "Merged into main", with "Open #4822"
 beside it for the PR above it in its stack. A PR that merged or closed before you came to its tab
@@ -1750,7 +1763,8 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   press. The status bar says "Cancelled the merge of #4821", or "Didn't turn on auto-merge for
   #4821". Where a chain's bottom layer had moved onto the base first, that stays, and a toast says
   both: "#4821's base branch is now main." A Cancel pressed just as the merge leaves comes too late:
-  "Couldn't cancel the merge of #4821". Turning auto-merge off merges nothing, so nothing stops it.
+  "Couldn't cancel the merge of #4821". Where Lo can't tell whether it did, the toast adds "It may
+  still go." Turning auto-merge off merges nothing, so nothing stops it.
 - **Whose commits it takes.** GitHub can take seconds to say which other PRs hold a commit, so the
   panel and its button don't wait for that, and only the press does, held the same way. What Lo knew
   before a push, to the PR or to a layer below that merges with it, says nothing of the new commits,
@@ -1841,14 +1855,14 @@ plain one.
   then Close. Cancel works as well while Lo has yet to read the PR, and while it looks for an
   approval whose answer was lost. Once the approval has left, nothing follows it, however GitHub
   answers: no merge, no queue entry, no auto-merge and no merge in its place. One toast says both,
-  "Cancelled the merge of #4821", with "Your approval had already gone."
+  "Cancelled the merge of #4821", with "Your approval had already gone." If Lo quits before GitHub
+  answers, its next start says nothing of the merge, and only how the approval went, once it knows.
 - **Never twice.** From the moment GitHub has taken your approval, Lo counts it, though what it
   reads may not show it for a while: the panel offers what's left, a merge or auto-merge. Nothing
-  approves that revision again until GitHub says your approval was dismissed, not even a Lo quit
-  before the rest went and started again. What the merge needs leaves a dismissed review out, as it
-  does one GitHub doesn't show yet, so where your approval isn't there 30 seconds on, Lo asks GitHub
-  for your reviews, which say which it is. Only the review dialog approves again, with a summary or
-  comments to go with it.
+  approves that revision again until GitHub says your approval was dismissed, after a restart too.
+  What the merge needs leaves a dismissed review out, as it does one GitHub doesn't show yet, so
+  where your approval isn't there 30 seconds on, Lo asks GitHub for your reviews, which say which it
+  is. Only the review dialog approves again, with a summary or comments to go with it.
 - **An approval Lo can't tell of.** Its answer lost, Lo reads your reviews, and sends nothing more
   until it knows. If they don't show it 30 seconds on, GitHub didn't take it: "Couldn't approve".
   Where Lo can't read them for a minute, the header says "Approval not confirmed", and "Check again"
@@ -1977,7 +1991,7 @@ file, `~/.config/lo/keymap`. `?` shows every key.
 | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Move            | `j`/`k` line, `gg`/`G` top and bottom, and with Vim keys on, `w`/`b` word                                                                                                                                                                                                                                                                                             |
 | Jump            | `]c`/`[c` change, `]f`/`[f` file, `]e`/`[e` unviewed file, `]t`/`[t` thread, `]s`/`[s` stack layer, `gm` the other end of moved code                                                                                                                                                                                                                                  |
-| Act             | `c` comment, `C` comment right away, `s` suggest, `e` mark viewed, `⇥` switch side, `⇧↓`/`⇧↑` select lines, or with Vim keys on, `v`                                                                                                                                                                                                                                  |
+| Act             | `c` comment, `C` comment right away, `s` suggest, `e` mark viewed, `⇥`/`⇧⇥` switch side, `⇧↓`/`⇧↑` select lines, or with Vim keys on, `v`                                                                                                                                                                                                                             |
 | Threads         | In the diff, a thread's popover, the threads panel and the timeline: `r` reply, `x` resolve or unresolve, `i` edit your comment, `dd` delete your comment                                                                                                                                                                                                             |
 | Code            | `gd` definition, `gr` references, `K` type hover, `gh` inline type hints, `gO` outline, `⌃o`/`⌃i` back and forward                                                                                                                                                                                                                                                    |
 | Peek            | `j`/`k` pick an answer, `⏎` go to it, `gr` the references of the same name, `Esc` close it                                                                                                                                                                                                                                                                            |

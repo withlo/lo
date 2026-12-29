@@ -71,6 +71,27 @@ test('a dialog gives focus back as it’s asked to close, keeps its top edge bet
   expect(await focused(page)).toBe('open-dialog');
 });
 
+test('what a press brings is on screen in the next frame, though it’s still coming in', async () => {
+  const page = await open();
+  /** Whether each thing `selector` finds shows in the first frame painted after `id` is clicked. */
+  const next = (id: string, selector: string) =>
+    page.evaluate(
+      async ([button, what]) => {
+        document.getElementById(button)?.click();
+        await window.waits.frames('the frame after the click');
+        return [...document.querySelectorAll(what)].map(
+          (each) => Number(getComputedStyle(each).opacity) > 0,
+        );
+      },
+      [id, selector] as const,
+    );
+  expect(await next('open-hung', '[role="dialog"]')).toEqual([true]);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  // One in the middle of the window, over its scrim.
+  expect(await next('open-dialog', '[role="dialog"], [data-lo-scrim]')).toEqual([true, true]);
+});
+
 test('a popover takes focus as it opens, and gives it back to its trigger as it closes', async () => {
   const page = await open();
   await page.locator('#open-popover').click();
