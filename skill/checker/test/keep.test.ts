@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 
 import { git, testGitEnvironment } from '@lo/testing/git';
 
-import { HISTORY, keep, type WorkflowOptions } from '../src/keep.ts';
+import { HISTORY, keep, pullOf, type WorkflowOptions } from '../src/keep.ts';
 import type { PullRequest } from '../src/github.ts';
 import { Workspace } from '../src/remote.ts';
 import {
@@ -22,6 +22,7 @@ import {
   keptLog,
   openWorkspace,
   overviewText,
+  refsIn,
   Repos,
   stackText,
 } from './remotes.ts';
@@ -39,26 +40,34 @@ afterAll(() => root.remove());
 
 const PR = 5;
 
-/** A base repository and a fork, and a way to run `keep` for them with what GitHub says. */
+/**
+ * A base repository and a fork, and a way to run `keep` for them with what GitHub says, and `more`
+ * of its options.
+ */
 function setUp() {
   const base = repos.bare('base');
   const fork = repos.bare('fork');
-  const run = async (pulls: readonly PullRequest[] = [fromFork(PR)], pr = PR) => {
+  const run = async (
+    pulls: readonly PullRequest[] = [fromFork(PR)],
+    more: Partial<WorkflowOptions> = {},
+  ) => {
     const log = keptLog();
     const workspace = await openWorkspace();
     const options: WorkflowOptions = {
-      pr,
+      pr: PR,
       base: { name: 'us/repo', remote: { url: base } },
       fork: (name) => {
         expect(name).toBe('them/repo');
         return { url: fork };
       },
+      refs: refsIn(base),
       github: fakeGitHub(pulls),
       log,
       workspace,
+      ...more,
     };
     try {
-      await keep(options);
+      await keep(options, await pullOf(options));
     } finally {
       workspace.close();
     }
@@ -130,25 +139,23 @@ describe('copying a fork’s overview', () => {
   });
 
   test('copies nothing, and says why, when the fork can’t be read', async () => {
-    const { base } = setUp();
-    const log = keptLog();
-    const workspace = await openWorkspace();
-    try {
-      await keep({
-        pr: PR,
-        base: { name: 'us/repo', remote: { url: base } },
-        fork: () => ({ url: join(root.dir, 'no-such-fork.git') }),
-        github: fakeGitHub([fromFork(PR)]),
-        log,
-        workspace,
-      });
-    } finally {
-      workspace.close();
-    }
-    expect(log.lines.at(-1)).toMatch(
-      /^warning: them\/repo couldn't be read, so its refs\/lo\/pr\/5 isn't copied\./,
+    const { base, run } = setUp();
+    const gone = { url: join(root.dir, 'no-such-fork.git') };
+    expect((await run([fromFork(PR)], { fork: () => gone })).at(-1)).toMatch(
+      /^warning: them\/repo couldn't be read, so its refs\/lo\/pr\/5 isn't copied\. /,
     );
     expect(repos.ref(base, KEPT)).toBeUndefined();
+  });
+
+  test('fails, for the next run to copy it, when the copy moved since the run listed it', async () => {
+    const { base, fork, run } = setUp();
+    repos.push(fork, repos.commit({ 'artifact.md': overviewText(PR) }), `refs/lo/pr/${PR}`);
+    const other = repos.commit({ 'artifact.md': overviewText(PR, 'Another run’s.') });
+    repos.push(base, other, KEPT);
+    await expect(run([fromFork(PR)], { refs: new Set() })).rejects.toThrow(
+      `${KEPT} moved as it was copied to`,
+    );
+    expect(repos.ref(base, KEPT)).toBe(other);
   });
 
   test('copies nothing when the fork has no overview', async () => {
@@ -159,9 +166,68 @@ describe('copying a fork’s overview', () => {
     expect(repos.ref(base, KEPT)).toBeUndefined();
   });
 
+  test('says so, and goes on, when the base repository refuses the copy', async () => {
+    const { base, fork, run } = setUp();
+    repos.push(fork, repos.commit({ 'artifact.md': overviewText(PR) }), `refs/lo/pr/${PR}`);
+    git(base, 'config', 'receive.hideRefs', 'refs/lo/kept');
+    expect((await run()).at(-1)).toMatch(
+      /^warning: us\/repo refused the copy to refs\/lo\/kept\/pr\/5, so it isn't made: .*hidden ref/,
+    );
+    expect(repos.ref(base, KEPT)).toBeUndefined();
+  });
+
   test('fails when GitHub has no such pull request', async () => {
     const { run } = setUp();
     await expect(run([])).rejects.toThrow('us/repo has no pull request #5.');
+  });
+});
+
+/** Runs `keep` for a fork whose time is up once `step` of its workspace's is, and what it said. */
+async function late(step: 'fetchIfThere' | 'walk') {
+  const { base, fork, run } = setUp();
+  repos.push(fork, repos.chain(3, PR), `refs/lo/pr/${PR}`);
+  const time = new AbortController();
+  const theirs = await Workspace.open(testGitEnvironment(), root.dir, time.signal);
+  const fetchIfThere = theirs.fetchIfThere.bind(theirs);
+  const walk = theirs.walk.bind(theirs);
+  theirs.fetchIfThere = async (...args) => {
+    const got = await fetchIfThere(...args);
+    if (step === 'fetchIfThere') time.abort();
+    return got;
+  };
+  theirs.walk = async (...args) => {
+    const got = await walk(...args);
+    if (step === 'walk') time.abort();
+    return got;
+  };
+  const workspace = await openWorkspace();
+  workspace.another = async () => theirs;
+  let lines: string[];
+  try {
+    lines = await run([fromFork(PR)], { workspace, forkLimit: 7_000 });
+  } finally {
+    workspace.close();
+  }
+  expect(repos.ref(base, KEPT)).toBeUndefined();
+  // Its folder is removed, with what was fetched.
+  expect(existsSync(theirs.dir)).toBe(false);
+  return lines.at(-1);
+}
+
+describe('the time a pull request’s fork has', () => {
+  test('is one for all of it: past it, neither what was fetched nor what’s under it is checked', async () => {
+    const said =
+      "warning: them/repo took more than 7 s, so what's left of #5's overview isn't copied.";
+    expect(await late('fetchIfThere')).toBe(said);
+    expect(await late('walk')).toBe(said);
+  });
+
+  test('stops a git that’s running', async () => {
+    const { fork, run } = setUp();
+    repos.push(fork, repos.commit({ 'artifact.md': overviewText(PR) }), `refs/lo/pr/${PR}`);
+    expect((await run([fromFork(PR)], { forkLimit: 0 })).at(-1)).toMatch(
+      /^warning: them\/repo took more than 0 s/,
+    );
   });
 });
 
