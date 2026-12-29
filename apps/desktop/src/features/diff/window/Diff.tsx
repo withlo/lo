@@ -255,8 +255,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
     const file = fileOf(place?.cursor);
     const top = place && fileOf(place.viewport.at);
     const gone = place !== undefined && follows && !has(file);
-    const inFile = place?.cursorAt !== undefined && place.written === undefined;
-    const renamed = gone && inFile ? newPathOf(now, file, entries) : undefined;
+    const renamed = gone && place.cursorAt ? newPathOf(now, file, entries) : undefined;
     const was = gone && has(top) ? onTopOf(place) : place;
     const goesOn =
       another &&

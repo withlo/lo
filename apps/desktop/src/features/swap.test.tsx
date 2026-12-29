@@ -1170,6 +1170,29 @@ const renameOf = (path: string, previous: string): FileVersions => ({
   previous: { text: previous },
 });
 
+/** The diff of three files, `was` the last, the cursor in that, on screen `at` pixels down, if it is. */
+async function underAnother(was: FileVersions, at: number | undefined) {
+  const kept = [versions('src/a.ts'), versions('src/c.ts')];
+  const { host } = await opened([...kept, was]);
+  goTo(20, 2);
+  const { view } = drawnFor(TAB.id)!;
+  const end = { at: { kind: 'line', at: lineOn(40, 1) }, offset: 0 } as const;
+  vi.spyOn(view, 'viewport').mockReturnValue(end);
+  vi.spyOn(view.probe, 'spotTop').mockReturnValue(at);
+  const layer = host.querySelector('.lo-diffview')!.parentElement!;
+  layer.getBoundingClientRect = () => DOMRect.fromRect({ height: 800 });
+  return kept;
+}
+
+/** The file the cursor is in, by its path, and whether it's on its header. */
+function cursorIn() {
+  const { view, loader } = drawnFor(TAB.id)!;
+  const { target } = view.keyState();
+  const file =
+    target.kind === 'header' ? target.file : target.kind === 'line' ? target.at.file : '';
+  return { kind: target.kind, path: loader.ids.keyOf(file) };
+}
+
 test.each([
   ['renames', versions('src/d.ts'), renameOf('src/0.ts', 'src/d.ts')],
   ['renames once more', renameOf('src/d.ts', 'src/e.ts'), renameOf('src/0.ts', 'src/e.ts')],
@@ -1177,25 +1200,21 @@ test.each([
 ])(
   'where the push %s the file the cursor’s in, on screen under the end of another, it’s at the top there',
   async (_, was, is) => {
-    const kept = [versions('src/a.ts'), versions('src/c.ts')];
-    const { host } = await opened([...kept, was]);
-    goTo(20, 2);
-    const { view } = drawnFor(TAB.id)!;
-    const end = { at: { kind: 'line', at: lineOn(40, 1) }, offset: 0 } as const;
-    vi.spyOn(view, 'viewport').mockReturnValue(end);
-    vi.spyOn(view.probe, 'spotTop').mockReturnValue(300);
-    const layer = host.querySelector('.lo-diffview')!.parentElement!;
-    layer.getBoundingClientRect = () => DOMRect.fromRect({ height: 800 });
+    const kept = await underAnother(was, 300);
     act(() => mainAt(R5, [is, ...kept]));
     await settled();
-    expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
-    const next = drawnFor(TAB.id)!;
-    const { target } = next.view.keyState();
-    expect(target).toMatchObject({ kind: 'header' });
-    const file = target.kind === 'header' ? target.file : '';
-    expect(next.loader.ids.keyOf(file)).toBe(is.path.text);
+    expect(headOnScreen(TAB.id)).toBe(R5);
+    expect(cursorIn()).toEqual({ kind: 'header', path: is.path.text });
   },
 );
+
+test('where the push renames the file the cursor’s in, off the screen, the reader stays in the one that’s on it', async () => {
+  const kept = await underAnother(versions('src/d.ts'), undefined);
+  act(() => mainAt(R5, [renameOf('src/0.ts', 'src/d.ts'), ...kept]));
+  await settled();
+  expect(headOnScreen(TAB.id)).toBe(R5);
+  expect(cursorIn()).toEqual({ kind: 'line', path: 'src/c.ts' });
+});
 
 test.each(['beside', 'between'])(
   'lines selected are in the push, and the cursor, with a comment open on others, threads %s the lines',
@@ -1753,6 +1772,13 @@ test('what the reader has open is open in the push: a thread’s popover, once i
   // GitHub hasn't said yet where the thread is in it.
   await noteSays(host, 'r5 waits for the open thread');
   expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
+  // A press on the button that shows it leaves the thread open, as the push may have it.
+  const shows = [...host.querySelectorAll('button')].find((each) =>
+    /Show r5/.test(each.textContent),
+  );
+  for (const type of ['pointerdown', 'pointerup'])
+    act(() => void shows!.dispatchEvent(new PointerEvent(type, { bubbles: true })));
+  expect(drawnFor(TAB.id)!.view.pinned()).toEqual(['T1']);
   act(() => threadsAre([{ ...thread('T1', 23, R5, R4), originalLine: 20 }]));
   await settled();
   expect(onScreen(host)).toMatchObject({ held: false, head: R5 });

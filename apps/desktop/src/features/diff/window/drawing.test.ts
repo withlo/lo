@@ -696,15 +696,17 @@ describe('the comment box being written in', () => {
     written = { at: { kind: 'header', file: 'd1', side: 'new' }, offset: -200 };
     const writing = drawing?.place();
     written = undefined;
-    const reading = drawing?.place();
+    const reading = drawing!.place()!;
+    const cursorAt = { at: { kind: 'header', file: 'd1', side: 'new' }, offset: -90 } as const;
     moved.length = 0;
-    for (const place of [writing, reading]) {
+    for (const place of [writing, { ...reading, cursorAt }, reading]) {
       drawing?.stop();
       drawing = drawReady(loader, place);
     }
     expect(moved.filter((each) => each.startsWith('scroll'))).toEqual([
       'scroll d1 -200',
       // As full a screen as it was, whatever's left under it.
+      'scroll d1 -90, 40 empty',
       'scroll d0 0, 40 empty',
     ]);
   });
