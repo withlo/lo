@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { StatusBar } from '@lo/ui';
-import { defineCommands, handlers, listen, NO_TARGET } from '@lo/ui/commands';
+import { defineCommands, handlers, listen, NO_TARGET, setScopeSource } from '@lo/ui/commands';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -363,7 +363,7 @@ describe('notices', () => {
 function type(key: string, after = 100, init: KeyboardEventInit = {}): void {
   act(() => {
     vi.advanceTimersByTime(after);
-    document.body.dispatchEvent(
+    (document.activeElement ?? document.body).dispatchEvent(
       new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }),
     );
   });
@@ -501,8 +501,11 @@ describe('what’s typed on after a key for a field that didn’t open', () => {
   /** What a comment box is refused with as it's asked for, or later, if it's refused. */
   let why: string | undefined;
   let late: (() => void) | undefined;
+  /** Whether the row the keyboard is on is scrolled out of sight. */
+  let away: boolean;
 
   beforeEach(() => {
+    away = false;
     ran = [];
     why = 'No thread on this line';
     late = undefined;
@@ -512,6 +515,20 @@ describe('what’s typed on after a key for a field that didn’t open', () => {
       next: { label: 'Next', group: 'Go', keys: ['j', 'down'], repeat: true },
       // Refused as `write` is, but opens nothing to type in.
       settle: { label: 'Settle', group: 'Comments', keys: ['x'] },
+      reply: {
+        label: 'Reply',
+        group: 'Comments',
+        keys: ['i'],
+        targets: ['row'],
+        opensField: 'reply to it',
+      },
+      unlabelled: {
+        label: 'Edit',
+        group: 'Comments',
+        keys: ['g i'],
+        targets: ['row'],
+        opensField: true,
+      },
     });
     const commands = handlers(declared, {
       write: {
@@ -524,9 +541,23 @@ describe('what’s typed on after a key for a field that didn’t open', () => {
       mark: { run: () => void ran.push('mark') },
       next: { run: () => void ran.push('next') },
       settle: { run: () => undefined, enabled: () => 'Go to a thread first' },
+      reply: { run: () => void ran.push('reply') },
+      unlabelled: { run: () => void ran.push('unlabelled') },
     });
     createRegistry(commands, 'mac');
     draw(true);
+    const list = document.createElement('div');
+    list.dataset['loScope'] = 'list';
+    list.tabIndex = 0;
+    document.body.append(list);
+    setScopeSource(list, {
+      target: () => ({
+        kind: 'row',
+        row: '1',
+        ...(away && { away: { line: () => void (away = false) } }),
+      }),
+    });
+    list.focus();
     return hear();
   });
 
@@ -588,6 +619,43 @@ describe('what’s typed on after a key for a field that didn’t open', () => {
     type('r');
     type('e');
     expect(ran).toEqual(['write']);
+  });
+
+  it('runs no command after a key that only brought its row back, and says what to press once there’s any', () => {
+    away = true;
+    type('i');
+    expect(away).toBe(false);
+    expect(said()).toBe('');
+    // At once, as one who knows does.
+    type('i', 50);
+    expect(ran).toEqual(['reply']);
+    away = true;
+    type('i');
+    for (const key of ['e', 'j', 'e']) {
+      type(key);
+      expect(said()).toBe('Press i again to reply to it');
+    }
+    act(() => {
+      vi.advanceTimersByTime(NOTICE_TIME * 2);
+    });
+    expect(said()).toBe('Press i again to reply to it');
+    type('i');
+    expect(ran).toEqual(['reply', 'reply']);
+    expect(said()).toBe('');
+    // It goes as that's pressed however soon, and names a sequence whole.
+    away = true;
+    type('g');
+    type('i');
+    type('e', 350);
+    expect(said()).toBe('Press gi again');
+    type('Escape', 50);
+    expect(said()).toBe('');
+    // Nothing typed, nothing said.
+    away = true;
+    type('i');
+    type('j', 500);
+    expect(ran).toEqual(['reply', 'reply', 'next']);
+    expect(said()).toBe('');
   });
 
   it('is a command after one that opens no field', () => {

@@ -1238,15 +1238,16 @@ trust.
 - **Where.** `c` comments on the current line, and `v` then `c` on a range of lines, on either side
   of the diff. By the mouse, a click on a line's number, or on the `+` the pointer brings beside it,
   comments on it, a drag from there on the lines it crosses, Shift with the click on the lines from
-  the cursor's, and a right-click inside lines selected on those lines. `c` on a file's header, or
-  on its row in the file tree, leaves a file-level comment, its box under the header, in the
-  header's popover beside lines. GitHub takes line comments only on lines in the PR's diff, so on
-  any other line Lo says so at once, and `⏎` then comments on the file instead. The box opens at
-  once and the next key goes in it, before Lo has asked which lines take a comment: if it finds that
-  these don't, the box says so and offers the file, the text kept. On lines whose last comment is
-  still being sent, `c` opens another box. Otherwise it opens the draft kept on that line, or, where
-  a comment there goes on the file or the PR itself, the newest draft kept for it. Comments can also
-  be written on an overview's code blocks (section 8), by the mouse as in the diff.
+  the cursor's, and a right-click inside lines selected on those lines. `c` on a file's header,
+  selected or not, or on its row in the file tree, leaves a file-level comment, its box under the
+  header, in the header's popover beside lines. GitHub takes line comments only on lines in the PR's
+  diff, so on any other line Lo says so at once, and `⏎` then comments on the file instead. The box
+  opens at once and the next key goes in it, before Lo has asked which lines take a comment: if it
+  finds that these don't, the box says so and offers the file, the text kept. On lines whose last
+  comment is still being sent, `c` opens another box. Otherwise it opens the draft kept on that
+  line, or, where a comment there goes on the file or the PR itself, the newest draft kept for it.
+  Comments can also be written on an overview's code blocks (section 8), by the mouse as in the
+  diff.
 - **In the diff.** A thread is its mark beside the code, and opens over the code in a popover under
   its last line: the pointer resting on the mark previews it, and a click, `⏎` on its line or `]t`
   pins it. A reply's, an edit's and a new comment's box open in the popover too, so no line moves
@@ -1945,6 +1946,8 @@ letters typed on at once were meant for that, so they run no commands: each that
 of the one before, or of the reason. The reason is still there when you look up, until the next key
 or click. A key pressed after a look acts as always, and so does any that types nothing, as `Esc`.
 The key you asked with always acts: again, in a word or not, `c` opens the box or says why it can't.
+It's the same where the key only brought its line back on screen: once you type on, the status bar
+says "Press `c` again to comment".
 
 A count typed before a key repeats it, as in Vim, for `e`, `yy`, `]s` and `[s`, and `j` and `k` in
 the file tree: `3e` marks three files viewed, and `2yy` copies two lines as they show. A count

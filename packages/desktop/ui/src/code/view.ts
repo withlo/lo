@@ -4496,17 +4496,18 @@ class View implements DiffView {
     const other = this.#placeAt(pane, anchorLine);
     const taken = this.#takes(pane, anchorLine, end);
     const { across, ...missing } = taken;
+    const [top] = across;
+    const bottom = across.at(-1);
+    // Only headers: the cursor's, as with nothing selected.
+    if (!top || !bottom) return target;
     if (other.file === last.file && other.side === last.side) {
       const from = Math.max(1, Math.min(last.line, other.line));
       const to = Math.max(1, last.line, other.line);
       const span: Span = { file: this.#ids[last.file]!, side: last.side, from, to };
-      return across.length === 0 || isOnly(across, span)
+      return isOnly(across, span)
         ? { kind: 'line', at: span, ...missing }
         : { kind: 'line', at: span, ...taken };
     }
-    const [top] = across;
-    const bottom = across.at(-1);
-    if (!top || !bottom) return target;
     // From a line to a header: the lines of one file on one side after all.
     if (across.length === 1) return { kind: 'line', at: top, ...missing };
     if (target.kind === 'line') return { ...target, ...taken };
