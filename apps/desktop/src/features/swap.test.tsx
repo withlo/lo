@@ -6,11 +6,13 @@
 
 import { diffText } from '@lo/diff';
 import { KEY_EVENT } from '@lo/ui/commands';
-import { act } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeAll, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 
 import { startCommands } from '../window/commands/index.ts';
+import { Menus, openMenu } from '../window/commands/menus.tsx';
+import { openPalette, Overlays } from '../window/commands/overlays.tsx';
 import { featureViews } from '../window/features.ts';
 import { Slots } from '../window/slots.tsx';
 import { installBridge } from '../window/test/bridge.ts';
@@ -124,6 +126,7 @@ const answers: Record<string, (input: unknown) => unknown> = {
   'comments.draft': () => undefined,
   'comments.sizes': () => [],
   'comments.unsaid': () => [],
+  'tab.copy': () => undefined,
   'revisions.list': () => undefined,
   'revisions.compare': () => undefined,
   'tree.current': () => undefined,
@@ -154,6 +157,13 @@ function versions(path: string): FileVersions {
   };
 }
 
+/** `files` at `at`: the push changes the first, unless it `leaves` it. */
+function filesAt(at: string, files: readonly FileVersions[]): FileVersions[] {
+  const [first, ...others] = files;
+  if (!first || at === R4 || work.leaves) return [...files];
+  return [{ ...first, new: { blob: at, size: 20 } }, ...others];
+}
+
 /**
  * Main says the diff is at `at`, with its files, or, with none, that it's on its way, or can't be
  * read for `problem`. Its changes start at `start`.
@@ -173,7 +183,7 @@ function mainAt(
     waiting: null,
     from: files ? 'local' : null,
     start: files ? start : null,
-    files: files ? [...files] : null,
+    files: files && filesAt(at, files),
     partial: false,
     uncompared: false,
     problem,
@@ -470,6 +480,67 @@ async function noteSays(host: HTMLElement, text: string | undefined): Promise<vo
   });
 }
 
+/** Draws `node`, which takes the keys over the diff, in a root of its own until the test ends. */
+function over(node: ReactNode): void {
+  const place = document.createElement('div');
+  place.id = 'root';
+  document.body.append(place);
+  const root = createRoot(place);
+  act(() => root.render(node));
+  onTestFinished(() => {
+    act(() => root.unmount());
+    place.remove();
+  });
+}
+
+/** Does `what` as the window does it: React draws, and what's asked for runs, in its own time. */
+async function lively(what: () => void): Promise<void> {
+  Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', false);
+  what();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
+  await settled();
+}
+
+/** What's open over the diff that takes the keys, by its rows of `role`. */
+const rows = (role: string) => [
+  ...document.querySelectorAll<HTMLElement>(`[data-lo-over] [role="${role}"]`),
+];
+
+/** The pointer presses `element` and lets go. */
+function clicks(element: HTMLElement): void {
+  for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup'])
+    element.dispatchEvent(new MouseEvent(type, { bubbles: true }));
+  element.click();
+}
+
+const enter = (element: HTMLElement) =>
+  element.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+  );
+
+/** Chooses the command called `label` in the line's menu, or in the palette, both open, by a click or `⏎`. */
+const choices = {
+  'a click in the menu': (label: string) =>
+    clicks(rows('menuitem').find((row) => row.textContent?.startsWith(label))!),
+  '⏎ in the menu': (label: string) => {
+    const row = rows('menuitem').find((each) => each.textContent?.startsWith(label))!;
+    row.focus();
+    enter(row);
+  },
+  'a click in the palette': (label: string) =>
+    clicks(rows('option').find((row) => row.textContent?.startsWith(label))!),
+  '⏎ in the palette': (label: string) => {
+    const field = document.querySelector<HTMLInputElement>('[data-lo-over] input')!;
+    act(() => {
+      Reflect.set(HTMLInputElement.prototype, 'value', label, field);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(rows('option')[0]?.textContent).toMatch(new RegExp(`^${label}`));
+    enter(field);
+  },
+};
+
 /** Where a draft on line `line` of the newer side of the file at `path` is, at `commit`. */
 const draftOn = (path: string, commit: string, line: number): DraftPlaceRow => ({
   kind: 'thread',
@@ -696,6 +767,206 @@ test('what’s open over the diff holds the push back until it closes, unless th
   act(() => void showRevision(TAB.id, R6));
   await settled();
   expect(onScreen(host)).toMatchObject({ held: false, head: R6 });
+
+  // Asked for there while it's on its way, it comes though they type on in what they asked in.
+  const field = document.createElement('textarea');
+  over.append(field);
+  field.focus();
+  act(() => mainAt(R7, null));
+  act(() => void showRevision(TAB.id, R7));
+  await settled();
+  act(() => void field.dispatchEvent(new Event(KEY_EVENT, { bubbles: true })));
+  act(() => mainAt(R7, FILES));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R7 });
+});
+
+test.each(Object.entries(choices))(
+  'a command chosen by %s, open as the push gets ready, acts on the line it was opened for',
+  async (how, choose) => {
+    const { host } = await opened();
+    over(
+      <>
+        <Menus />
+        <Overlays />
+      </>,
+    );
+    goTo(20);
+    const opens = () =>
+      act(() => {
+        if (how.endsWith('palette')) openPalette();
+        else openMenu({ kind: 'line', at: lineOn(20) }, { x: 1, y: 1 }, true);
+      });
+    opens();
+    await settled();
+    loads()();
+    await noteSays(host, 'r5 is ready');
+    await lively(() => choose('Comment'));
+    expect(boxes(host)).toEqual([{ text: '', focused: true }]);
+    type('Why?');
+    await noteSays(host, 'r5 waits for your comment');
+    expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
+    pressIn(document.activeElement, { key: 'Escape' });
+    await vi.waitFor(() =>
+      expect(bridge.calls.findLast(([name]) => name === 'comments.draft')?.[1]).toMatchObject({
+        place: draftOn('src/a.ts', R4, 20),
+      }),
+    );
+    await settled();
+    expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+    // The next push's line 20 is the same as this one's: what's copied is this one's, whose 23rd it is.
+    act(() => mainAt(R4, FILES));
+    await settled();
+    goTo(20);
+    opens();
+    await settled();
+    act(() => mainAt(R5, FILES));
+    await settled();
+    expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
+    await lively(() => choose('Copy lines'));
+    expect(bridge.calls.findLast(([name]) => name === 'tab.copy')?.[1]).toMatchObject({
+      text: expect.stringMatching(/^line 20, changed\n?$/),
+    });
+    await settled();
+    expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+  },
+);
+
+/** Selects from the start of line `from` of the newer side of `src/a.ts` into the line `to`, by keys. */
+function selects(from: number, to: number): void {
+  goTo(from);
+  const { length } = AT_R4.slice(from - 1, to - 1).join('\n');
+  // Through the last line's break, and one letter.
+  for (let step = 0; step < length + 2; step++)
+    pressIn(document.activeElement, { key: 'ArrowRight', shiftKey: true });
+}
+
+test.each([
+  ['by keys', () => selects(18, 20)],
+  [
+    'by a drag',
+    () => {
+      reader('pointerdown', { buttons: 1 });
+      selects(18, 20);
+      reader('pointerup');
+    },
+  ],
+])(
+  'code selected %s holds the push back, which the note says, until nothing is',
+  async (_, takes) => {
+    const { host } = await opened();
+    takes();
+    loads()();
+    await noteSays(host, 'r5 waits for your selection');
+    expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
+    // `c` comments on all of its lines, and the push waits for that.
+    pressIn(document.activeElement, { key: 'c' });
+    await settled();
+    type('All three');
+    await noteSays(host, 'r5 waits for your comment');
+    await vi.waitFor(() =>
+      expect(bridge.calls.findLast(([name]) => name === 'comments.draft')?.[1]).toMatchObject({
+        place: {
+          commit: R4,
+          lines: { start: { number: 18 }, end: { number: 20 } },
+        },
+      }),
+    );
+    pressIn(document.activeElement, { key: 'Escape' });
+    await settled();
+    expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+    // Or until the reader asks for the push.
+    takes();
+    act(() => mainAt(R6, FILES));
+    await settled();
+    expect(onScreen(host)).toMatchObject({ held: true, head: R5 });
+    await act(() => refresh());
+    await settled();
+    expect(onScreen(host)).toMatchObject({ held: false, head: R6 });
+  },
+);
+
+test('`v`, or a part of a line, holds the push back too, until `Esc`', async () => {
+  onTestFinished(() => settingsAre({}));
+  const { host } = await opened();
+  selects(18, 18);
+  loads()();
+  await noteSays(host, 'r5 waits for your selection');
+  pressIn(document.activeElement, { key: 'Escape' });
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+  settingsAre({ 'editor.vim': true });
+  goTo(18);
+  pressIn(document.activeElement, { key: 'v' });
+  act(() => mainAt(R6, FILES));
+  await noteSays(host, 'r6 waits for your selection');
+  pressIn(document.activeElement, { key: 'Escape' });
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R6 });
+});
+
+test('a thread opened in its popover holds the push back until it closes, unless it’s being replied to', async () => {
+  settingsAre({ 'comments.threads': 'beside' });
+  onTestFinished(() => settingsAre({}));
+  const { host } = await opened(FILES, [thread('T1', 20, R4)]);
+  act(() => void drawnFor(TAB.id)!.view.pinThread('T1', true));
+  loads()();
+  act(() => threadsAre([{ ...thread('T1', 23, R5, R4), originalLine: 20 }]));
+  await noteSays(host, 'r5 waits for the open thread');
+  expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
+  act(() => reply(TAB, { kind: 'thread', thread: 'T1' }));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+  expect(boxes(host)).toEqual([{ text: '', focused: true }]);
+  pressIn(document.activeElement, { key: 'Escape' });
+  await settled();
+  expect(drawnFor(TAB.id)!.view.pinned()).toEqual(['T1']);
+  act(() => mainAt(R6, FILES));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: true, head: R5 });
+  pressIn(document.activeElement, { key: 'Escape' });
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R6 });
+});
+
+test('a command of Vim’s half typed holds the push back until its last key, or the window is left', async () => {
+  settingsAre({ 'editor.vim': true });
+  onTestFinished(() => settingsAre({}));
+  const { host } = await opened();
+  goTo(20);
+  pressIn(document.activeElement, { key: '2' });
+  loads()();
+  await noteSays(host, 'r5 is ready');
+  expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
+  act(() => void window.dispatchEvent(new Event('blur')));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+});
+
+test('a shortcut’s first key dropped by a click that presses nothing, as VoiceOver’s, holds the push back no longer', async () => {
+  const { host } = await opened();
+  goTo(20);
+  pressIn(document.activeElement, { key: 'g' });
+  loads()();
+  await noteSays(host, 'r5 is ready');
+  act(() => document.body.click());
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+});
+
+test('a diff off the screen takes nothing from under a press or a dialog, so its push comes', async () => {
+  const { host, draw } = await opened();
+  const dialog = document.createElement('div');
+  dialog.setAttribute('data-lo-over', '');
+  document.body.append(dialog);
+  onTestFinished(() => dialog.remove());
+  draw('hidden');
+  reader('pointerdown', { buttons: 1 });
+  onTestFinished(() => reader('pointerup'));
+  loads()();
+  await settled();
+  draw();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
 });
 
 test('a key held down holds the push back for a second at most, and nothing is said of it', async () => {
@@ -716,6 +987,36 @@ test('a key held down holds the push back for a second at most, and nothing is s
   );
   expect(performance.now() - at).toBeGreaterThan(900);
   reader('keyup');
+  // Each time anew.
+  act(() => mainAt(R4, FILES));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R4 });
+  pressIn(document.activeElement, { key: 'j', repeat: true });
+  act(() => mainAt(R5, FILES));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
+  reader('keyup');
+});
+
+test('the second for what’s moving is one, whatever files are on their way under it', async () => {
+  const files = Array.from({ length: 14 }, (_, at) => versions(`src/${at + 10}.ts`));
+  const { host } = await opened(files);
+  goTo(20);
+  pressIn(document.activeElement, { key: 'j', repeat: true });
+  onTestFinished(() => reader('keyup'));
+  const timers = vi.spyOn(globalThis, 'setTimeout');
+  onTestFinished(() => timers.mockRestore());
+  const last = Promise.withResolvers<void>();
+  work.texts = (places) => (places.includes(13) ? last.promise : Promise.resolve());
+  act(() => mainAt(R5, files));
+  await settled();
+  goTo(20, 13);
+  pressIn(document.activeElement, { key: 'j', repeat: true });
+  await settled();
+  last.resolve();
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
+  expect(timers.mock.calls.filter(([, wait]) => wait === 1_000)).toHaveLength(1);
 });
 
 test('the note stops saying the push waits for a comment as another is read', async () => {

@@ -72,7 +72,7 @@ import { loaderOf, useSnapshot } from './tabs.ts';
 import { useSaysWaiting, useThreadsSettled } from './settled.ts';
 import { onBoxes, threader } from './threads.ts';
 import { useSaysWait, WaitNote } from './WaitNote.tsx';
-import { comesTo, fileAt, fileOf, useWait } from './waits.ts';
+import { comesTo, fileAt, fileOf, LASTING, useWait } from './waits.ts';
 import { DIFF_VIEW } from './whole.ts';
 
 /** The orders each tab's diffs are drawn in, newest first: the next one's, and that on screen. */
@@ -313,7 +313,8 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
 
   // `⌘R` again, as the note's button, shows the next view though it waits.
   const slow = useSlow(waits !== undefined);
-  const refreshes = shown && (waits === 'comment' || (waits === 'lines' && slow));
+  const refreshes =
+    shown && waits !== undefined && LASTING.has(waits) && (waits !== 'lines' || slow);
   useEffect(() => {
     if (!refreshes) return undefined;
     return onRefresh((id) => {

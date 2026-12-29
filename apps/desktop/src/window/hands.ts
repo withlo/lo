@@ -32,6 +32,7 @@ const FREE: Hands = { press: false, word: false, moves: false };
 let hands = FREE;
 let still: ReturnType<typeof setTimeout> | undefined;
 let written: ReturnType<typeof setTimeout> | undefined;
+let clicked: ReturnType<typeof setTimeout> | undefined;
 let hearing = false;
 const listeners = new Set<() => void>();
 
@@ -70,11 +71,15 @@ function hear(): void {
   if (hearing) return;
   hearing = true;
   on('pointerdown', () => {
+    clearTimeout(clicked);
     window.addEventListener('pointermove', noticeLetGo, true);
     set({ press: true });
   });
   // The click a press ends in comes right after it's let go, and is that press still.
-  on('pointerup', () => setTimeout(letGo));
+  on('pointerup', () => {
+    clearTimeout(clicked);
+    clicked = setTimeout(letGo);
+  });
   on('pointercancel', letGo);
   on('compositionstart', () => {
     clearTimeout(written);
@@ -100,11 +105,16 @@ function hear(): void {
   );
   // Any key let go ends it: a Mac tells of none that is while ⌘ is held.
   on('keyup', rest);
-  // The window's own, not that of something in it that focus leaves, as for what a press lands on.
   on('blur', ({ target }) => {
-    if (target instanceof Node) return;
     clearTimeout(written);
+    // Focus leaves something in the window, as for what a press lands on. A word being written there
+    // ends with that, which nothing else says of a field that's gone from the page.
+    if (target instanceof Node) {
+      set({ word: false });
+      return;
+    }
     clearTimeout(still);
+    clearTimeout(clicked);
     window.removeEventListener('pointermove', noticeLetGo, true);
     set(FREE);
   });

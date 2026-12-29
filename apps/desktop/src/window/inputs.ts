@@ -12,20 +12,39 @@ import { KEY_EVENT } from '@lo/ui/commands';
  */
 const INPUT = [KEY_EVENT, 'pointerdown', 'wheel'] as const;
 
+/** What's open over the views, whose inputs are about what it asks: a dialog, a menu or a popover. */
+const OVER = '[data-lo-over]';
+
 let inputs = 0;
+/** Those of them made in the views, under anything open over them. */
+let inViews = 0;
 let counting = false;
+
+function count({ target }: Event): void {
+  inputs += 1;
+  if (!(target instanceof Element && target.closest(OVER))) inViews += 1;
+}
+
+function countOn(): void {
+  if (counting) return;
+  counting = true;
+  for (const type of INPUT) window.addEventListener(type, count, true);
+}
 
 /**
  * How many keys, clicks, wheel turns and app menu commands the reader has made, since Lo first
  * needed to know.
  */
 export function inputsSoFar(): number {
-  if (!counting) {
-    counting = true;
-    const count = () => {
-      inputs += 1;
-    };
-    for (const type of INPUT) window.addEventListener(type, count, true);
-  }
+  countOn();
   return inputs;
+}
+
+/**
+ * How many of them the reader has made in the views, and not in a dialog, a menu or a popover open
+ * over them: what they've asked of a view there goes on while they go on in that.
+ */
+export function inputsInViews(): number {
+  countOn();
+  return inViews;
 }
