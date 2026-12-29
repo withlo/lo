@@ -1441,25 +1441,29 @@ trust.
   went wrong that has a button, `⇧⇥` goes from the summary to that button, and `⇥` back. On your own
   PRs only Comment can be chosen, since GitHub allows nothing else there. The dialog is there whole
   in the next frame, from what Lo has already, and the revision it names stays on screen: a newer
-  one GitHub answers with meanwhile is offered as any push is.
+  one GitHub answers with meanwhile is offered as any push is. As a PR opens, the place of
+  "Approve…", here and under the diff, stays empty until Lo knows whether you've approved the
+  revision, so it's never offered first and then taken back.
 - **After the press.** The dialog closes at once, and the header says your verdict in Approve…'s
   place, "You approved r5", with a ring once GitHub takes more than a moment. The review goes at the
   revision that was on screen, though you load another, leave the tab or close it, and with a newer
   one on screen by then, the header says so too: "You approved r5. r6 is new". A press made before
   Lo has read your pending review, or the summary it keeps, goes as well. If there turns out to be
-  nothing to send, or a summary you hadn't seen, the dialog comes back and says so. Submitting your
-  pending review publishes every comment in it, so right before, Lo reads which it holds: with one
-  the dialog hadn't listed, as one you wrote on github.com, nothing goes, and the dialog comes back
-  with your summary, to list that one too. Where GitHub leaves one out of what it gives, so Lo can't
-  list it, the dialog says so, with "Submit it on GitHub", and so does the merge panel for an
-  approval that goes before a merge. A review that hasn't left within 30 seconds of the press, sleep
-  included, never goes, and that's said then: one that landed hours later would be a surprise. A
-  pull request's tabs share one summary. If it fails, the header says so and opens the dialog again,
-  your summary in it, with why, until GitHub shows that verdict as yours, as when you give it on
-  github.com. Away from that header, or once its tab closes or its repo's account is switched with
-  GitHub's answer lost, a toast says how it went. If the window closes while a review is on its way,
-  the next one shows it so, and says if it didn't go, or if Lo can't tell: in the header, or in a
-  toast where that isn't on screen.
+  nothing to send, or a summary you hadn't seen, the dialog comes back and says so. A second
+  approval of the same revision, with nothing to go with it, doesn't go: the header still says "You
+  approved r5", and the dialog stays for a summary, with "You already approved this revision".
+  Submitting your pending review publishes every comment in it, so right before, Lo reads which it
+  holds: with one the dialog hadn't listed, as one you wrote on github.com, nothing goes, and the
+  dialog comes back with your summary, to list that one too. Where GitHub leaves one out of what it
+  gives, so Lo can't list it, the dialog says so, with "Submit it on GitHub", and so does the merge
+  panel for an approval that goes before a merge. A review that hasn't left within 30 seconds of the
+  press, sleep included, never goes, and that's said then: one that landed hours later would be a
+  surprise. A pull request's tabs share one summary. If it fails, the header says so and opens the
+  dialog again, your summary in it, with why, until GitHub shows that verdict as yours, as when you
+  give it on github.com. Away from that header, or once its tab closes or its repo's account is
+  switched with GitHub's answer lost, a toast says how it went. If the window closes while a review
+  is on its way, the next one shows it so, and says if it didn't go, or if Lo can't tell: in the
+  header, or in a toast where that isn't on screen.
 - **A comment Lo still looks for.** A review goes with no comment its dialog didn't count, and the
   dialog counts none that wasn't sent, or that Lo can't tell of. It says so under its list: "1
   comment wasn't sent, so it's left out.", and of an edit, "1 edit wasn't saved, so the old text
@@ -1875,7 +1879,8 @@ plain one.
   approves that revision again until GitHub says your approval was dismissed, after a restart too.
   What the merge needs leaves a dismissed review out, as it does one GitHub doesn't show yet, so
   where your approval isn't there 30 seconds on, Lo asks GitHub for your reviews, which say which it
-  is. Only the review dialog approves again, with a summary or comments to go with it.
+  is. Only an approval with a summary or comments to go with it goes again, and approve and merge
+  goes on to the merge.
 - **An approval Lo can't tell of.** Its answer lost, Lo reads your reviews, and sends nothing more
   until it knows. If they don't show it 30 seconds on, GitHub didn't take it: "Couldn't approve".
   Where Lo can't read them for a minute, the header says "Approval not confirmed", and "Check again"
