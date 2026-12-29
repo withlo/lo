@@ -404,9 +404,9 @@ export class PeekWidget extends WidgetType {
     return other.block === this.block;
   }
 
-  /** The peek, if `element` is in it, which goes into the block drawn next. */
-  holding(element: Element): HTMLElement | undefined {
-    return this.block.dom.contains(element) ? this.block.dom : undefined;
+  /** The peek, if `part` is in it, which goes into the block drawn next. */
+  holding(part: Element): HTMLElement | undefined {
+    return this.block.dom.contains(part) ? this.block.dom : undefined;
   }
 
   toDOM(): HTMLElement {

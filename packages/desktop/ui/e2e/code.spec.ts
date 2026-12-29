@@ -1367,7 +1367,7 @@ for (const [layout, mode] of [
     app = await launch(await harness());
     const page = await app.firstWindow();
     await page.waitForFunction(() => 'harness' in window);
-    await page.evaluate(([shown, threads]) => window.harness.openMany(shown, threads), [
+    await page.evaluate(([shown, threads]) => window.harness.openLarge(shown, threads), [
       layout,
       mode,
     ] as const);

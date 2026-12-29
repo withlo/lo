@@ -546,7 +546,7 @@ const harness = {
    * for `src/b.ts` in the middle of them: threads shown `mode`, a thread on its line 2, whose card
    * takes focus and holds a video that plays, and a comment box on its line 3, with focus in `words`.
    */
-  async openMany(layout: DiffLayout, mode: ThreadsMode): Promise<void> {
+  async openLarge(layout: DiffLayout, mode: ThreadsMode): Promise<void> {
     shown?.destroy();
     const b = linesOf('b', 60);
     const coming = Array.from({ length: 12 }, (_, index) => `f${index}`);

@@ -34,6 +34,12 @@ function giveBack(element: HTMLElement): void {
   else element.focus({ preventScroll: true });
 }
 
+/** The text field the reader types in with `event`, if they do: `Esc` and a chord type nothing. */
+function typedIn({ key, metaKey, ctrlKey, target }: KeyboardEvent): HTMLElement | undefined {
+  if (metaKey || ctrlKey || key === 'Escape' || isModifier(key)) return undefined;
+  return target instanceof HTMLElement && isEditable(target) ? target : undefined;
+}
+
 /** What `element` is in that `view` draws in a block between its lines, on screen or not. */
 function holding(view: EditorView, element: Element): HTMLElement | undefined {
   for (const drawn of view.state.facet(EditorView.decorations)) {
@@ -65,11 +71,14 @@ export function keepsFocus(show: (element: HTMLElement) => void = () => {}): Ext
     const leave = () => {
       if (!away.contains(page.activeElement)) away.remove();
     };
-    const typed = ({ key, metaKey, ctrlKey, target }: KeyboardEvent) => {
-      if (metaKey || ctrlKey || key === 'Escape' || isModifier(key)) return;
-      if (target instanceof HTMLElement && isEditable(target)) show(target);
-    };
-    away.addEventListener('keydown', typed, true);
+    away.addEventListener(
+      'keydown',
+      (event) => {
+        const field = typedIn(event);
+        if (field) show(field);
+      },
+      true,
+    );
     away.addEventListener('focusout', () => queueMicrotask(leave));
     return {
       update({ transactions }) {
