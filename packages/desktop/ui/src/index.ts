@@ -272,6 +272,7 @@ export {
   type SetupItemProps,
   type SetupListProps,
 } from './Setup.tsx';
+export { ControlsIn } from './ControlsIn.tsx';
 export { useControl } from './useControl.ts';
 export { Switch, type SwitchProps } from './Switch.tsx';
 export { Tag, type TagTone } from './Tag.tsx';

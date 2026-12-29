@@ -207,10 +207,11 @@ function noteStops(target: Target): true | string {
 
 /** Whether "Show in overview" has an open note on the target's line, or why not. */
 function shownNote(target: LineTarget | NoteTarget): true | string {
+  // The note's own button, which shows with it, whatever comes over the diff.
+  if (target.kind === 'note' && target.note !== undefined) return true;
   const drawn = onScreen();
   if (typeof drawn === 'string') return drawn;
   const at = placeOf(target.at);
-  if (target.kind === 'note' && target.note !== undefined) return true;
   if (drawn.view.noteOpenAt(at)) return true;
   return drawn.view.hasNote(at) ? 'Show the overview note first' : 'No overview note on this line';
 }

@@ -4,9 +4,8 @@
 
 import { isComing, type ViewFinder } from '@lo/ui';
 import type { FindKey } from '@lo/ui/code';
-import { NO_TARGET } from '@lo/ui/commands';
+import { commandsChanged, NO_TARGET } from '@lo/ui/commands';
 
-import { menuStale } from '../../../window/commands/bar.ts';
 import { here, registry, returnToMiddle } from '../../../window/commands/registry.ts';
 import { activeTab, middleShown, tabState } from '../../tab/window/shared.ts';
 
@@ -41,12 +40,12 @@ const findables = new Map<string, Map<string, Findable>>();
 export function offer(tab: string, view: string, findable: Findable): () => void {
   const views = findables.get(tab) ?? new Map<string, Findable>();
   findables.set(tab, views.set(view, findable));
-  menuStale();
+  commandsChanged();
   return () => {
     if (views.get(view) !== findable) return;
     views.delete(view);
     if (views.size === 0 && findables.get(tab) === views) findables.delete(tab);
-    menuStale();
+    commandsChanged();
   };
 }
 

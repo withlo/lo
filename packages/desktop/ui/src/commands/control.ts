@@ -7,6 +7,29 @@ import { liveKeys, liveShortcut } from './help.ts';
 import type { Registry } from './registry.ts';
 import { NO_TARGET, type Target } from './targets.ts';
 
+const listeners = new Set<() => void>();
+
+/**
+ * Says that what some command shows may have changed: its key, its label or whether it can run. The
+ * controls on screen and the app menu ask again. The registry held says so as its keys change, and
+ * as the tab's history does; whatever else a command goes by says so itself, as when another view
+ * or tab comes on screen, a panel closes or an update finishes downloading.
+ */
+export function commandsChanged(): void {
+  for (const listener of listeners) listener();
+}
+
+/**
+ * Calls `listener` each time {@link commandsChanged} is called, which can be several times for one
+ * change on screen. Returns a function that stops it.
+ */
+export function onCommandsChanged(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
 let held: Registry | undefined;
 
 /**
@@ -15,7 +38,9 @@ let held: Registry | undefined;
  */
 export function holdRegistry(registry: Registry): () => void {
   held = registry;
+  const stops = [registry.subscribe(commandsChanged), registry.history.subscribe(commandsChanged)];
   return () => {
+    for (const stop of stops) stop();
     if (held === registry) held = undefined;
   };
 }

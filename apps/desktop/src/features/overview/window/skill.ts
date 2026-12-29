@@ -3,9 +3,9 @@
 // terminal, which Settings shows and copies.
 
 import { COPIED_MS, type CopySaid } from '@lo/ui';
+import { commandsChanged } from '@lo/ui/commands';
 import { createStore } from 'zustand/vanilla';
 
-import { menuStale } from '../../../window/commands/bar.ts';
 import { announce, fail, notify, remark } from '../../../window/commands/notices.tsx';
 import type { Agent, SkillResult, SkillState } from '../contract.ts';
 import { main, tabs } from './main.ts';
@@ -74,7 +74,7 @@ export function followSkill(): () => void {
     const now = installable();
     if (now === was) return;
     was = now;
-    menuStale();
+    commandsChanged();
   });
   const stop = main().subscribe('skill', (state) => {
     pushes++;

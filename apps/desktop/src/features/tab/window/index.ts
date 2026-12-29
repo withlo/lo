@@ -1,7 +1,12 @@
-import { handlers, type History, type NoTarget, type TabTarget } from '@lo/ui/commands';
+import {
+  commandsChanged,
+  handlers,
+  type History,
+  type NoTarget,
+  type TabTarget,
+} from '@lo/ui/commands';
 import { createElement } from 'react';
 
-import { menuStale } from '../../../window/commands/bar.ts';
 import { openMenuOf } from '../../../window/commands/menus.tsx';
 import { remark } from '../../../window/commands/notices.tsx';
 import { registry } from '../../../window/commands/registry.ts';
@@ -511,7 +516,7 @@ export default {
     // as the layout changes, and as the row's width puts a panel away or brings it back, but not at
     // each frame of a drag.
     for (const store of [tabsStore, panels, layout, refreshingStore]) {
-      store.subscribe(() => menuStale());
+      store.subscribe(() => commandsChanged());
     }
     let choice = choosable(activeTab());
     for (const store of [pullsStore, switchesStore]) {
@@ -519,7 +524,7 @@ export default {
         const now = choosable(activeTab());
         if (now === choice) return;
         choice = now;
-        menuStale();
+        commandsChanged();
       });
     }
     let shownRow = rowShown();
@@ -527,7 +532,7 @@ export default {
       const now = rowShown();
       if (now === shownRow) return;
       shownRow = now;
-      menuStale();
+      commandsChanged();
     });
     tabs
       .list()
