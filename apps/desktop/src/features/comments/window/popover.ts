@@ -7,15 +7,16 @@
 import { ringComment } from '@lo/ui';
 import type { Target } from '@lo/ui/commands';
 
-import { writingDiff } from '../../diff/window/shared.ts';
+import { diffOnScreen, writingDiff } from '../../diff/window/shared.ts';
 import { blockWithFocus } from '../../overview/window/shared.ts';
 import { activeTab, type PullTab } from '../../tab/window/shared.ts';
 import { threadFor, type ThreadKeyTarget } from './acts.ts';
 import { takeOffer } from './boxes.ts';
 import { threadsMode } from './mode.ts';
+import { enterThread } from './panel.ts';
 
 /** The diff of the pull request on screen, while it's drawn. */
-function diffOnScreen(): ReturnType<typeof writingDiff> {
+function diffDrawn(): ReturnType<typeof writingDiff> {
   const tab = activeTab();
   if (tab?.kind !== 'pull') return undefined;
   return writingDiff(tab.id);
@@ -31,7 +32,7 @@ function blockHere(): ReturnType<typeof blockWithFocus> {
  * `⏎` on a thread: its popover pinned, focus in it on its first comment, and a draft of yours in
  * it, in a box that's closed, opened again there, focus in its box. Just after a line refused a
  * comment, a comment on its file instead, as `⏎` is on a line with no mark. On a code block's line,
- * the block's own popover.
+ * the block's own popover. A file shown whole draws no threads: the diff shows it.
  */
 export function showPopover(target: Target): void {
   const block = blockHere();
@@ -43,23 +44,29 @@ export function showPopover(target: Target): void {
   }
   const tab = activeTab();
   if (tab?.kind !== 'pull' || takeOffer(tab) || target.kind !== 'thread') return;
-  const diff = diffOnScreen();
+  if (!diffOnScreen(tab.id)) {
+    enterThread(tab, target.thread);
+    return;
+  }
+  const diff = diffDrawn();
   if (diff?.pinThread(target.thread, true)) diff.openDraft({ thread: target.thread });
 }
 
-/** Whether a thread's popover can open: a code block has focus, or the diff is drawn. */
+/** Whether a thread can show: a code block has focus, or there's a diff to show it in. */
 export function canShowPopover(): true | string {
-  return blockHere() || diffOnScreen() ? true : '';
+  const tab = activeTab();
+  if (tab?.kind !== 'pull') return '';
+  return blockHere() || diffDrawn() || !diffOnScreen(tab.id) ? true : '';
 }
 
 /** `Esc` in a thread's popover: it closes, focus going to its line. */
 export function closePopover(): void {
-  (blockHere() ?? diffOnScreen())?.closePopover();
+  (blockHere() ?? diffDrawn())?.closePopover();
 }
 
 /** Whether a thread's popover is pinned, or a new comment's, which `Esc` closes. */
 export function popoverPinned(): true | string {
-  return (blockHere() ?? diffOnScreen())?.popoverPinned() ? true : '';
+  return (blockHere() ?? diffDrawn())?.popoverPinned() ? true : '';
 }
 
 /** `j` or `k` in a thread's popover: the ring goes to the next comment, or the one before. */

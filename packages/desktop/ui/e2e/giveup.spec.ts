@@ -2,7 +2,7 @@
 
 import type { ElectronApplication, Page } from '@playwright/test';
 
-import { buildPage, expect, launch, test, utilities } from './electron.ts';
+import { buildPage, expect, inTheAppsFont, launch, test, utilities } from './electron.ts';
 
 /** Where the page is built, once in each worker. */
 const harness = () => buildPage('giveup.tsx', 'Give up', utilities);
@@ -19,22 +19,6 @@ async function open(): Promise<Page> {
   const page = await app.firstWindow();
   await page.waitForSelector('#frame .give-up');
   return page;
-}
-
-/**
- * Has the page draw in the app's own typeface, for a test of what's measured to the pixel: Lo's
- * stylesheet names its files by a path this page, built elsewhere, doesn't have them at.
- */
-async function inTheAppsFont(page: Page): Promise<void> {
-  const file = '@fontsource-variable/host-grotesk/files/host-grotesk-latin-wght-normal.woff2';
-  await page.evaluate(
-    async (url) => {
-      const face = new FontFace('Host Grotesk', `url("${url}")`, { weight: '300 800' });
-      document.fonts.add(await face.load());
-      await window.waits.frames('drawn in the app’s font', 2);
-    },
-    new URL(`../node_modules/${file}`, import.meta.url).href,
-  );
 }
 
 /**

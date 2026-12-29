@@ -239,18 +239,17 @@ export function showable(tab: string, key: string): true | string {
 }
 
 /**
- * Shows the file `key`: a changed file in the diff, an unchanged one whole. On a folder, opens or
- * closes it.
+ * Shows the file `key`: a changed file in the diff, an unchanged one whole, focus staying in the tree
+ * unless it `enters` the file's code. On a folder, opens or closes it.
  */
-export function show(tab: string, key: string): void {
+export function show(tab: string, key: string, enters = false): void {
   const row = rowsOf(tab).find((each) => each.key === key);
   if (row?.kind === 'folder') {
     setOpen(tab, row.key, !row.open);
     return;
   }
   focus.set(tab, key);
-  if (changeOf(tab, key)) showFile('diff', tab, key);
-  else showFile('whole', tab, key);
+  showFile(changeOf(tab, key) ? 'diff' : 'whole', tab, key, enters);
 }
 
 /** Why `key` can't be opened whole, or `true`. */

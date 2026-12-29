@@ -13,7 +13,7 @@ import { Decoration } from '@codemirror/view';
 import type { FileDiff, MovedBlock } from '@lo/diff';
 
 import type { ThreadView } from './api.ts';
-import { bubbleOf, type Tones } from './bubbles.ts';
+import { bubbleOf, type DraftSaid, type Tones } from './bubbles.ts';
 import type { InlineLines } from './inline.ts';
 import type { Side } from './layout.ts';
 import {
@@ -83,10 +83,10 @@ export interface HeaderThreads {
   /** Whether threads show beside lines, where the bubble opens their popover. */
   readonly beside: boolean;
   /**
-   * A draft on the file, or in one of its threads: the dot on their bubble, or the draft's own where
-   * it has none.
+   * A draft on the file, or in one of its threads, or, while none of its lines show, on them: the
+   * dot on their bubble, or the draft's own where it has none.
    */
-  readonly draft?: { readonly words: string } | undefined;
+  readonly draft?: DraftSaid | undefined;
 }
 
 /**

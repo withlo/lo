@@ -1145,13 +1145,15 @@ export interface TimelineThreadWords {
 export interface TimelineThreadProps extends Omit<TimelineUnderProps, 'children'> {
   /** What it says: until the threads are read, nothing, and the line holds its room. */
   thread: TimelineThreadWords | undefined;
+  /** The review it's under, by a key of its own: the lines of one review leave out the same. */
+  review?: string | undefined;
 }
 
 /**
  * A thread a review left a comment in, as a line under the review's card: where it is, the opening
- * of what the review said there, its replies and its state. The words give way first.
+ * of what the review said there, its replies and its state. The words are cut short first.
  */
-export function TimelineThread({ thread, ...line }: TimelineThreadProps) {
+export function TimelineThread({ thread, review, ...line }: TimelineThreadProps) {
   return (
     <Under {...line} aria-busy={thread === undefined || undefined}>
       {thread === undefined ? (
@@ -1160,7 +1162,7 @@ export function TimelineThread({ thread, ...line }: TimelineThreadProps) {
           <ThreadWaits />
         </>
       ) : (
-        <ThreadLine {...thread} />
+        <ThreadLine {...thread} review={review} />
       )}
     </Under>
   );
@@ -1178,11 +1180,13 @@ function ThreadWaits() {
 }
 
 /**
- * What a thread's line gives up as it narrows, once its words have no room: who wrote the last
- * reply, "replies" for a mark, its tags for theirs, then its lines. Its file's name is what's read,
- * so it goes last, cut at its start: a name's end is what tells it from the others.
+ * What a thread's line gives up as it narrows, once its words are cut to a few letters: who wrote
+ * the last reply, "replies" for a mark, its tags for theirs, then its lines. Then its file's name is
+ * cut, at its start, since a name's end is what tells it from the others. Its words, which a reader
+ * knows a comment by, go last. The lines of one review give up as much as one another, so they read
+ * as one list.
  */
-const LINE_STEPS = ['last', 'replies', 'tags', 'where', 'cut'];
+const LINE_STEPS = ['last', 'replies', 'tags', 'where', 'cut', 'words'];
 
 function ThreadLine({
   path,
@@ -1193,9 +1197,10 @@ function ThreadLine({
   pending = 0,
   resolved,
   outdated = false,
-}: TimelineThreadWords) {
+  review,
+}: TimelineThreadWords & Pick<TimelineThreadProps, 'review'>) {
   const row = useRef<HTMLDivElement>(null);
-  const given = useGiveUpInList(row, LINE_STEPS);
+  const given = useGiveUpInList(row, LINE_STEPS, review);
   /** What says `says` once the line has given up `step`, which says it at more length. */
   const short = (step: string, says: string) =>
     LINE_STEPS.indexOf(step) < given ? says : undefined;
@@ -1235,11 +1240,15 @@ function ThreadLine({
           </span>
         </>
       )}
-      {/* It has the room the rest leaves, and none once they need it all. */}
-      <span
-        className={`-ms-8 cut-or-none min-w-0 flex-1 basis-0 ps-8 ${resolved ? '' : 'text-fg'}`}
-      >
-        <span>{words}</span>
+      {/* They have the room the rest leaves. Once they're given up, so is the gap before them. */}
+      <span className="-ms-8 flex flex-1 basis-0">
+        <span
+          data-gives="words"
+          data-heard
+          className={`ms-8 w-cut grow truncate ${resolved ? '' : 'text-fg'}`}
+        >
+          {words}
+        </span>
       </span>
       {replies > 0 && (
         <span {...repliesTip} className="flex flex-none items-center">

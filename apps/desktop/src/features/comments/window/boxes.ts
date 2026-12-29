@@ -1744,6 +1744,8 @@ interface Kept {
   readonly focused: boolean;
   /** How much the reader had done as it was taken down: focus comes back with nothing since. */
   readonly inputs: number;
+  /** It wasn't open, and the reader asked for it: it opens only with nothing done since. */
+  readonly asked?: boolean;
 }
 
 /**
@@ -1946,6 +1948,11 @@ export function restore(view: string): void {
     const awaited = box.askedAt === inputsSoFar();
     if (box.askedAt !== undefined && !awaited) box.focusOnOpen = false;
     box.askedAt = undefined;
+    // Nor does one open whose file's lines came after they went on to something else.
+    if (box.kept?.asked && box.kept.inputs !== inputsSoFar()) {
+      box.kept = undefined;
+      box.focusOnOpen = false;
+    }
     // A box opens as the reader asks for it: a draft that would open by itself stays closed, its mark
     // on its lines, and so does one the reader asked for that couldn't open. One the diff took down
     // as it was drawn again opens as it was, and so does one that was open, as its tab comes back.
@@ -4525,18 +4532,20 @@ function showElsewhere(box: Box): void {
 }
 
 /**
- * Opens box `box` in its view's diff, `diff`, focused. Where its line isn't drawn, it opens there as
- * the line comes, or, in a file closed as viewed, under the file's header, and takes focus only if
- * the reader has done nothing since.
+ * Opens box `box` in its view's diff, `diff`, focused. Where its line isn't drawn, it opens under its
+ * file's header, as in a file closed as viewed, or, while the line is on its way, there as it comes.
+ * If the reader has done something else by then, it stays closed, as its mark, or, brought back open
+ * (`back`), it opens unfocused.
  */
-function openInDiff(box: Box, diff: WritingDiff | undefined): void {
+function openInDiff(box: Box, diff: WritingDiff | undefined, back = false): void {
   box.open = true;
   box.focusOnOpen = true;
   box.askedAt = undefined;
   box.kept = undefined;
   if (show(box, diff)) return;
   const { text } = box.state;
-  box.kept = { box: { text, editor: undefined }, focused: true, inputs: inputsSoFar() };
+  const inputs = inputsSoFar();
+  box.kept = { box: { text, editor: undefined }, focused: true, inputs, asked: !back };
   restore(box.view);
 }
 
@@ -5363,7 +5372,7 @@ export function undiscard(): void {
   dropped.get(view)?.delete(placeKey(place));
   const box = putBack(last);
   if (box.composer) box.composer.focus();
-  else if (opensAt(box).kind === 'diff') openInDiff(box, writingDiff(view));
+  else if (opensAt(box).kind === 'diff') openInDiff(box, writingDiff(view), true);
   else {
     // As its block or its timeline is drawn, if the reader has done nothing since.
     box.focusOnOpen = true;

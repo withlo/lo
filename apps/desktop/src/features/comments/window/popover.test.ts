@@ -9,6 +9,8 @@ import type { PullTab } from '../../tab/window/shared.ts';
 
 const state = vi.hoisted(() => ({
   mode: 'beside' as 'beside' | 'between',
+  /** Whether the diff is on screen, rather than a file shown whole. */
+  onScreen: true,
   pinned: [] as string[],
   pins: true,
   asked: [] as string[],
@@ -22,7 +24,12 @@ vi.mock('./boxes.ts', () => ({ takeOffer: () => false }));
 
 vi.mock('./acts.ts', () => ({ threadFor: () => ({ id: 'one' }) }));
 
+vi.mock('./panel.ts', () => ({
+  enterThread: (_tab: unknown, id: string) => state.asked.push(`${id} in the diff`),
+}));
+
 vi.mock('../../diff/window/shared.ts', () => ({
+  diffOnScreen: () => state.onScreen,
   writingDiff: () => ({
     pinned: () => state.pinned,
     pinThread: (id: string) => {
@@ -39,7 +46,8 @@ vi.mock('../../overview/window/shared.ts', () => ({ blockWithFocus: () => state.
 
 vi.mock('../../tab/window/shared.ts', () => ({ activeTab: () => state.tab }));
 
-const { closePopover, pinFirst, popoverPinned, showPopover } = await import('./popover.ts');
+const { canShowPopover, closePopover, pinFirst, popoverPinned, showPopover } =
+  await import('./popover.ts');
 
 const TAB: PullTab = { id: 'tab', kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 94 };
 
@@ -48,6 +56,7 @@ const LINE = { kind: 'line', at: { file: 'a', side: 'new', line: 5 } } as const;
 
 beforeEach(() => {
   state.mode = 'beside';
+  state.onScreen = true;
   state.pinned = [];
   state.pins = true;
   state.asked = [];
@@ -79,6 +88,15 @@ describe('pinFirst', () => {
     expect(pinFirst(TAB, LINE)).toBe('shown');
     expect(state.asked).toEqual([]);
   });
+});
+
+test('`⏎` on a thread’s line in a file shown whole goes to the thread in the diff', () => {
+  expect(canShowPopover()).toBe('');
+  state.tab = TAB;
+  state.onScreen = false;
+  expect(canShowPopover()).toBe(true);
+  showPopover({ kind: 'thread', thread: 'one' });
+  expect(state.asked).toEqual(['one in the diff']);
 });
 
 describe('the popover’s keys', () => {

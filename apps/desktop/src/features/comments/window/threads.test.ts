@@ -31,6 +31,7 @@ import {
   takeReview,
   takeThreads,
   threadOfReview,
+  threadOn,
   whenThreadsCome,
 } from './threads.ts';
 
@@ -317,6 +318,22 @@ describe('a diff on screen that isn’t of the newest push', () => {
     expect(lineAt(id, older.writtenOn)).toEqual([newLine(2)]);
     // On one it never was on, it's nowhere.
     expect(lineAt(id, 'd'.repeat(40))).toEqual([]);
+  });
+
+  it('has a line’s first unresolved thread for a key there, or else its first, by where they’re drawn', () => {
+    const id = fresh();
+    const on = { currentOn: NOW, writtenOn: NOW };
+    const rows = [
+      { ...thread('done', 'First'), ...on, resolved: true },
+      { ...thread('open', 'Second'), ...on },
+      { ...thread('other', 'Third'), ...on, resolved: true, line: 9, originalLine: 9 },
+    ];
+    takeThreads(view(id, rows));
+    lineAt(id, NOW);
+    expect(threadOn(id, { file: 'd0', side: 'new', line: 5 })).toBe('open');
+    expect(threadOn(id, { file: 'd0', side: 'new', line: 9 })).toBe('other');
+    expect(threadOn(id, { file: 'd0', side: 'new', line: 6 })).toBeUndefined();
+    expect(threadOn(id, { file: 'd0', side: 'old', line: 5 })).toBeUndefined();
   });
 
   it('has them there still after many pushes, as while its tab is behind another', () => {

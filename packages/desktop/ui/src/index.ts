@@ -242,7 +242,14 @@ export {
   whenSettled,
   type Motion,
 } from './motion.ts';
-export { reveal, scrollPane, type RevealBlock, type RevealOptions } from './reveal.ts';
+export {
+  pageList,
+  reveal,
+  scrollPane,
+  type Paging,
+  type RevealBlock,
+  type RevealOptions,
+} from './reveal.ts';
 export { isSelected } from './selection.ts';
 export { bringBack } from './sight.ts';
 export { keepEnd, scrollWithEnd } from './ends.ts';
@@ -265,6 +272,7 @@ export {
   type SetupItemProps,
   type SetupListProps,
 } from './Setup.tsx';
+export { ControlsIn } from './ControlsIn.tsx';
 export { useControl } from './useControl.ts';
 export { Switch, type SwitchProps } from './Switch.tsx';
 export { Tag, type TagTone } from './Tag.tsx';
