@@ -2331,6 +2331,17 @@ describe('an approval GitHub took', () => {
     expect(setup({ taken }).made.given('rozed-bot', PULL, facts())).toBe(false);
   });
 
+  test('whose answer came as Lo quit counts from its next start', async () => {
+    vi.useFakeTimers();
+    const taken = new TakenStore(reviewsDatabase());
+    const { made } = setup({ taken, answers: [{ review: 'PRR_3' }], takes: 100 });
+    void made.approve('t1', HEAD);
+    await vi.advanceTimersByTimeAsync(50);
+    made.stop();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(setup({ taken }).made.given('rozed-bot', PULL, facts())).toBe(true);
+  });
+
   test('counts no more in a Lo started again once GitHub said it was dismissed, or its account was removed', async () => {
     vi.useFakeTimers();
     const taken = new TakenStore(reviewsDatabase());
