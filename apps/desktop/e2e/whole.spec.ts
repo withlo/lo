@@ -30,7 +30,15 @@ declare global {
       | {
           file(): { id: string; path: string; version: 'old' | 'new' } | undefined;
           content():
-            'reading' | 'text' | 'failed' | 'large' | 'binary' | 'refused' | 'waiting' | undefined;
+            | 'reading'
+            | 'text'
+            | 'failed'
+            | 'large'
+            | 'tooLarge'
+            | 'binary'
+            | 'refused'
+            | 'waiting'
+            | undefined;
           cursor(): Target | undefined;
         }
       | undefined;

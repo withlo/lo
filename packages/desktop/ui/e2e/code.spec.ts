@@ -923,6 +923,27 @@ test('the whole file drawn again is back where it was, partway down a line, thou
   near([await lineTop(page, 20)], [-48]);
 });
 
+test('a push’s lines come and go above the screen in the whole file, and what’s read stays where it is from the frame they do, the cursor on screen or off it', async () => {
+  const page = await openWhole();
+  for (const cursor of [35, 2]) {
+    await page.evaluate((line) => window.harness.fileCursor(line), cursor);
+    await frames(page);
+    await page.evaluate(() => window.harness.fileScrollTo(30, -8));
+    await frames(page);
+    const before = await lineTop(page, 30);
+    // 40 lines more, and then none of them.
+    for (const added of [40, 0]) {
+      const at = await page.evaluate((more) => {
+        window.harness.pushFile(more);
+        return window.harness.lineTop(30);
+      }, added);
+      near([at], [before]);
+      await frames(page);
+      near([await lineTop(page, 30)], [before]);
+    }
+  }
+});
+
 test('in the whole file, a search that finds nothing has the screen as it was before it', async () => {
   const page = await openWhole();
   await page.evaluate(() => {

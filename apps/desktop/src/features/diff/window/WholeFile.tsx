@@ -3,7 +3,9 @@
 // it's at, with the way back. A file that isn't text, or is too large, shows a note in place of its
 // lines, and one larger than Lo loads at once loads when asked. It opens from the diff (`gf`), the
 // tree and the file finder, and `⌃o` goes back through the tab's history to where it was opened
-// from. Keys in it act on the cursor's line, or on the file while it shows a note.
+// from. Keys in it act on the cursor's line, or on the file while it shows a note. As a push comes
+// in, what's on screen goes on until the file is read at it, and then changes in place, where the
+// reader is: the bar says it's at work, or what that waits for (`waits.ts`).
 
 import {
   Button,
@@ -13,13 +15,15 @@ import {
   Key,
   Loading,
   Problem,
+  Spinner,
   Tag,
   Tooltip,
   useControl,
+  useSlow,
   type ProblemAction,
 } from '@lo/ui';
 import { keyLabels, NO_TARGET, setScopeSource, type Target } from '@lo/ui/commands';
-import { createFileView, type FileView, type Mark } from '@lo/ui/code';
+import { createFileView, type FileView, lineAfter, type LineChange, type Mark } from '@lo/ui/code';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
 import { openMenu } from '../../../window/commands/menus.tsx';
@@ -30,6 +34,7 @@ import {
   focusNowhere,
   focusNowhereFor,
   MiddlePlaceholder,
+  onRefresh,
   tabState,
   useLocalCopy,
   usePull,
@@ -44,10 +49,14 @@ import { spotOf } from './drawing.ts';
 import { shownPath, tooLargeReason } from './files.ts';
 import { usePage } from './page.ts';
 import { placesFor } from './places.ts';
-import { loaderOf, useSnapshot } from './tabs.ts';
+import { filesOn, loaderOf, useSnapshot } from './tabs.ts';
+import { LASTING, useWholeWait } from './waits.ts';
+import { useSaysWait, WaitNote } from './WaitNote.tsx';
 import {
   changedIn,
   type Content,
+  isIn,
+  nextReads,
   opened,
   type Opened,
   pathIn,
@@ -56,6 +65,7 @@ import {
   reads,
   readWhole,
   setWholeDrawn,
+  takeNext,
   WHOLE_VIEW,
   openedAt,
   wholeFrom,
@@ -103,6 +113,30 @@ function marksOf(
   return [...lines, ...hints];
 }
 
+/** What's drawn on lines `from` to `to` of a file, once `changes` are made to it: none on others. */
+function movedSpan(
+  changes: readonly LineChange[],
+  { from, to }: { readonly from: number; readonly to: number },
+): { from: number; to: number } | undefined {
+  const [first, last] = [lineAfter(changes, from), lineAfter(changes, to)];
+  return first.same && last.same ? { from: first.line, to: last.line } : undefined;
+}
+
+/** Has what's drawn on the lines of tab `tab`'s file go with them, as `changes` are made to it. */
+function moveMarks(tab: string, changes: readonly LineChange[]): void {
+  opened.update(tab, (open) => {
+    if (!open?.marked) return open;
+    return { ...open, marked: movedSpan(changes, open.marked) };
+  });
+  hintsShown.update(tab, (shown) => ({
+    ...shown,
+    file: shown.file.flatMap((hint) => {
+      const { line, same } = lineAfter(changes, hint.at.line);
+      return same ? [{ ...hint, at: { ...hint.at, line } }] : [];
+    }),
+  }));
+}
+
 /** The file's header, which keys act on while it shows no lines. */
 function headerOf(open: Opened): Target {
   return { kind: 'header', file: open.id, side: open.version };
@@ -135,6 +169,7 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
   useKeys();
   const open = useTabState(opened, tab.id);
   const read = useTabState(reads, tab.id);
+  const next = useTabState(nextReads, tab.id);
   const loader = loaderOf(tab.id);
   const { state } = useSnapshot(loader);
   const local = useLocalCopy(tab.id);
@@ -145,22 +180,27 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
   // Main reads the base's version of a file once it knows where the diff starts, or that it can't.
   const startKnown = state?.start != null || state?.comparison != null || state?.problem != null;
   const readable = copyReady && (open?.version !== 'old' || startKnown);
-  const change = open && changedIn(state?.files, open.key);
+  // Until main has listed what a push changes, as the diff on screen says.
+  const files = state?.files ?? filesOn(tab.id).snapshot().state?.files;
+  const change = open && changedIn(files, open.key);
   const path = open && pathIn(change, open.version, () => open.path);
   const hints = useTabState(hintsShown, tab.id, (each) => each.file);
-  const content =
-    open && head !== undefined && readOf(read, open, head, from) ? read.content : undefined;
+  // What's read of the file stays, whatever the head, until it's read at this one.
+  const mine = open && read?.key === open.key && read.version === open.version ? read : undefined;
+  const content = mine?.content;
   const lines = content?.kind === 'text' ? content.lines : undefined;
   const tokens = content?.kind === 'text' ? content.tokens : undefined;
 
   const scope = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const view = useRef<FileView>(undefined);
+  /** The lines it shows. */
+  const linesDrawn = useRef<readonly string[]>([]);
   /** The code view once more, for the find bar over it to follow. */
   const [drawn, setDrawn] = useState<FileView>();
   // What a new code view is made with, read as it's made.
-  const latest = useRef({ path, tokens, shown });
-  latest.current = { path, tokens, shown };
+  const latest = useRef({ path, lines, tokens, shown });
+  latest.current = { path, lines, tokens, shown };
 
   // The tab's places in the diff and here, for `⌃o` and `⌃i`.
   useEffect(() => placesFor(tab.id), [tab.id]);
@@ -176,14 +216,44 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
   useEffect(() => {
     const filePath = latest.current.path;
     if (!open || head === undefined || !filePath) return;
-    const now = reads.get(tab.id);
+    const on = reads.get(tab.id);
+    if (readOf(on, open, head, from) && isIn(on.content) && on.content.kind !== 'failed') {
+      // Back at what's on screen, what was to take its place isn't.
+      nextReads.set(tab.id, undefined);
+      return;
+    }
+    const now = nextReads.get(tab.id) ?? on;
     if (readOf(now, open, head, from)) {
       const again = (now.content.kind === 'waiting' && readable) || now.content.kind === 'failed';
       if (!again) return;
     }
-    const large = readOf(now, open, head, from) && now.large;
+    // One the reader asked to load though it's large loads at a push too.
+    const large = now?.key === open.key && now.version === open.version && now.large;
     readWhole(tab.id, { ...open, path: filePath }, head, from, large, wholeWork(tab.id));
   }, [tab.id, open, head, from, readable]);
+
+  // Read at a newer push, it takes the place of what's on screen, unless that waits. What's marked
+  // in it goes with its lines.
+  const ready = next && isIn(next.content) ? next : undefined;
+  const { waits, show } = useWholeWait(tab.id, view, ready, shown);
+  useLayoutEffect(() => {
+    if (!ready || waits !== undefined) return;
+    const now = ready.content;
+    if (now.kind === 'text' && now !== reads.get(tab.id)?.content) {
+      moveMarks(tab.id, now.changes ?? []);
+    }
+    takeNext(tab.id);
+  }, [tab.id, ready, waits]);
+  const refreshes = shown && waits !== undefined && LASTING.has(waits);
+  useEffect(() => {
+    if (!refreshes) return undefined;
+    return onRefresh((tabId) => {
+      if (tabId !== tab.id) return false;
+      show();
+      return true;
+    });
+  }, [tab.id, refreshes, show]);
+  const saysWait = useSaysWait(waits, false);
 
   // What keys act on while there's no code to act on.
   useEffect(() => {
@@ -222,17 +292,19 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
     };
   }, [tab.id, shown]);
 
-  // The code, once its lines are read. A layout effect ends while the view's still on the page, so
-  // where the reader is can be read as their tab goes from the screen.
+  // The code, once its lines are read, until it's another file's, or shows none. A layout effect ends
+  // while the view's still on the page, so where the reader is can be read as their tab goes from the
+  // screen.
   const id = open?.id;
   const version = open?.version;
   const marked = open?.marked;
+  const showsLines = lines !== undefined;
   useLayoutEffect(() => {
     const parent = box.current;
-    const filePath = latest.current.path;
+    const { path: filePath, lines: own } = latest.current;
     if (
       !parent ||
-      !lines ||
+      !own ||
       !page ||
       id === undefined ||
       !version ||
@@ -248,7 +320,7 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
       const cursor = spot?.kind === 'line' ? spot.at.line : 1;
       wholePlaces.set(
         tab.id,
-        wholePlace({ key, version }, lines, { cursor, top: made.viewport() }),
+        wholePlace({ key, version }, linesDrawn.current, { cursor, top: made.viewport() }),
       );
     };
     let still: ReturnType<typeof setTimeout> | undefined;
@@ -262,7 +334,7 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
         id,
         path: shownPath(filePath.text),
         side: version,
-        lines,
+        lines: own,
         tokens: latest.current.tokens,
         marks: marksOf(id, version, opened.get(tab.id)?.marked, hintsShown.get(tab.id).file),
         vimKeys: keys.vimKeys(),
@@ -283,6 +355,7 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
       },
     );
     view.current = made;
+    linesDrawn.current = own;
     setDrawn(made);
     const stop = keys.subscribe(() => made.setVimKeys(keys.vimKeys()));
     // Shown again without a new ask, as when its tab's back, after a restart or at a newer push: where
@@ -290,7 +363,7 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
     const before = wholePlaces.get(tab.id);
     const asked = opened.get(tab.id)?.ask.count;
     if (answered.get(tab.id) === asked && before?.key === key && before.version === version) {
-      const { cursor, top } = wholeNow(before, lines);
+      const { cursor, top } = wholeNow(before, own);
       made.reveal({ kind: 'line', at: { file: id, side: version, line: cursor } });
       made.scrollTo(top);
     }
@@ -299,14 +372,28 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
     return () => {
       parent.removeEventListener('scroll', rest, { capture: true });
       clearTimeout(still);
-      // Its lines gone, as while a newer push's are read, it's off the page already.
+      // Its lines gone, as from a push that has the file no more, it's off the page already.
       if (parent.isConnected) keep();
       stop();
       view.current = undefined;
       setDrawn(undefined);
       made.destroy();
     };
-  }, [tab.id, lines, page, id, version, key]);
+  }, [tab.id, showsLines, page, id, version, key]);
+
+  // Its lines at a newer push, in place, with what's drawn on them.
+  const changes = content?.kind === 'text' ? content.changes : undefined;
+  useLayoutEffect(() => {
+    const made = view.current;
+    if (!made || !lines || lines === linesDrawn.current || id === undefined || !version) return;
+    linesDrawn.current = lines;
+    made.setFile({
+      lines,
+      changes: changes ?? [],
+      tokens,
+      marks: marksOf(id, version, opened.get(tab.id)?.marked, hintsShown.get(tab.id).file),
+    });
+  }, [tab.id, lines, changes, tokens, id, version]);
 
   useEffect(() => {
     if (tokens) view.current?.setTokens(tokens);
@@ -323,7 +410,7 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
   // file's still read there's neither: focus waits in the middle of the window, nowhere in
   // particular, so keys typed meanwhile go on in the code once it's drawn and takes focus. Shown
   // again with nothing new asked, as after `` ` ``, it takes focus that's free.
-  const settled = content !== undefined && content.kind !== 'reading' && content.kind !== 'waiting';
+  const settled = content !== undefined && isIn(content);
   useEffect(() => {
     if (!shown) return;
     const fresh = open !== undefined && answered.get(tab.id) !== open.ask.count;
@@ -371,6 +458,14 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
     };
   }, [tab.id, page, shown]);
 
+  // The commit it's at: what's on screen's, until it's read anew.
+  const held = mine !== undefined && (mine.at !== head || mine.from !== from);
+  const base = local?.kind === 'ready' ? local.mergeBase : null;
+  const commit = open?.version === 'old' ? (held ? mine.from : base) : (mine?.at ?? head);
+  // Without the local copy, which the header says why there's none of, nothing's on its way.
+  const stuck = local?.kind === 'failed' || local?.kind === 'noGit';
+  const loads = useSlow(next !== undefined && !(next.content.kind === 'waiting' && stuck));
+
   return (
     <div
       ref={scope}
@@ -384,7 +479,21 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
           open={open}
           path={path}
           change={change}
-          commit={open.version === 'new' ? head : local?.kind === 'ready' ? local.mergeBase : null}
+          commit={commit}
+          end={
+            saysWait ? (
+              <WaitNote
+                tab={tab.id}
+                waits={saysWait}
+                at={next?.at}
+                range={undefined}
+                drawn={mine?.at}
+                onShow={show}
+              />
+            ) : (
+              loads && <Spinner />
+            )
+          }
         />
       )}
       {lines ? (
@@ -423,19 +532,21 @@ function tagOf(change: FileVersions | undefined, version: Version): string {
 }
 
 /**
- * The bar over the file: the way back, the file's path, its commit, and what it is to the pull
- * request.
+ * The bar over the file: the way back, the file's path, its commit, what it is to the pull request,
+ * and at its `end`, that it's being read at a newer push, or what that waits for.
  */
 function Bar({
   open,
   path,
   change,
   commit,
+  end,
 }: {
   open: Opened;
   path: TreePath;
   change: FileVersions | undefined;
   commit: string | null | undefined;
+  end: ReactNode;
 }) {
   const header = headerOf(open);
   const text = shownPath(path.text);
@@ -467,6 +578,7 @@ function Bar({
       )}
       <Tag>{tagOf(change, open.version)}</Tag>
       <span className="min-w-8 flex-1" />
+      {end}
       <Button variant="ghost" size="sm" onClick={() => registry().run('diff.copyPath', header)}>
         Copy path
         <KeyFor id="diff.copyPath" />

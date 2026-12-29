@@ -3,7 +3,8 @@
 // Its editor is a code view's own, as the diff's are (`editor.ts`, `keys.ts`): no key changes its
 // text or enters insert or replace mode, its jumps go to the caller as places, and its cursor
 // doesn't blink. A peek opens under a line as a block of its own (`peek.ts`), and hints come into
-// lines with the reader's next input, as in the diff.
+// lines with the reader's next input, as in the diff. As a push changes the file, its lines change in
+// place (`lines.ts`), so what the reader's in the middle of goes on.
 //
 // Callers see none of this: they name the file by their own id, places by that id, the file's side
 // and a line, and reach the view only through `FileView` (`api.ts`). Keys reach it through the
@@ -11,6 +12,7 @@
 // `KeySource`.
 
 import {
+  type ChangeSet,
   EditorState,
   Prec,
   type Range,
@@ -31,12 +33,15 @@ import {
   setScopeSource,
   type Target,
 } from '../commands/index.ts';
+import type { Finder } from '../find.ts';
 import type {
   Anchor,
   FileEvents,
   FileInit,
+  FileNow,
   FileView,
   FileViewport,
+  LineChange,
   Mark,
   Mode,
   PeekFrame,
@@ -55,9 +60,11 @@ import { LAND_AT, LAND_ROOM, landLine } from './landing.ts';
 import {
   addCodeEditor,
   clearVim,
+  endSelection,
   handlingKey,
   installVim,
   onVimMode,
+  ownChange,
   passToVim,
   selectedLines,
   setVimKeys,
@@ -66,6 +73,7 @@ import {
   vimOn,
   vimPending,
 } from './keys.ts';
+import { editsOf, lineAfter, linesStay } from './lines.ts';
 import { marking, marksChanged } from './marks.ts';
 import { PeekBlock, PeekWidget, peekShownAt } from './peek.ts';
 import { heldByScreenKey } from './screen.ts';
@@ -110,14 +118,14 @@ const INPUT = ['wheel', KEY_EVENT, 'click'] as const;
 
 class WholeFile implements FileView {
   readonly dom: HTMLElement;
-  readonly finder: FileView['finder'];
+  readonly finder: Finder;
   readonly #view: EditorView;
   readonly #on: FileEvents;
   readonly #id: string;
   readonly #side: Side;
   /** How many lines the file has. A file with none shows one empty line, which is its header. */
-  readonly #count: number;
-  readonly #starts: Int32Array;
+  #count: number;
+  #starts: Int32Array;
   #tokens: FileTokens | undefined;
   /** The lines the marks pick out, as ranges of lines, first to last. */
   #marked: readonly { from: number; to: number }[];
@@ -153,7 +161,6 @@ class WholeFile implements FileView {
     this.dom.className = 'lo-fileview';
     this.dom.setAttribute(SCOPE_ATTRIBUTE, 'file');
     parent.append(this.dom);
-    const count = this.#count;
     const side = this.#side;
     const view = new EditorView({
       parent: this.dom,
@@ -165,10 +172,10 @@ class WholeFile implements FileView {
           ),
           codeEditor(init.nonce, () => this.#tell()),
           EditorView.contentAttributes.of({ 'aria-label': init.path }),
-          lineNumbers({ formatNumber: (line) => (count === 0 ? '' : String(line)) }),
+          lineNumbers({ formatNumber: (line) => (this.#count === 0 ? '' : String(line)) }),
           marking((doc, first, last) => this.#marks(doc, first, last)),
           highlighting({
-            lineAt: (line) => (line <= count ? { file: 0, side, line } : undefined),
+            lineAt: (line) => (line <= this.#count ? { file: 0, side, line } : undefined),
             tokens: () => this.#tokens,
           }),
           peekField,
@@ -247,6 +254,106 @@ class WholeFile implements FileView {
     const hints = this.#ownHints(marks);
     this.#wantedHints = sameHintList(hints, this.#hints) ? undefined : hints;
     if (!this.#showing()) this.#letHintsGo();
+  }
+
+  setFile({ lines, changes, tokens, marks }: FileNow): void {
+    const view = this.#view;
+    const peek = this.#peek;
+    const focused = peek?.block.hasFocus === true;
+    // What's selected on lines that don't stay as they are is selected no more.
+    if (!this.keepsSelected(changes)) endSelection(view);
+    // What an earlier jump has yet to scroll comes first.
+    view.lineBlockAtHeight(0);
+    const read = this.#readAcross(changes);
+    const edits = view.state.changes(editsOf(view.state.doc, this.#count, changes, lines));
+    const doc = edits.apply(view.state.doc);
+    const cursor = this.#count === 0 ? undefined : this.#cursorAcross(changes, edits, doc);
+    this.#count = lines.length;
+    this.#starts = lineStarts(lines);
+    this.#tokens = tokens && { tokens, starts: this.#starts };
+    this.#marked = this.#ownMarks(marks);
+    // Hints given last come with the lines they're on.
+    this.#wantedHints = undefined;
+    this.#hints = this.#ownHints(marks);
+    this.#peek = undefined;
+    view.dispatch({
+      changes: edits,
+      selection: cursor,
+      annotations: ownChange.of(true),
+      effects: setPeek.of(null),
+    });
+    // On its own: a scroll asked for with a change goes no further than the text before it did.
+    if (read) this.#showAt(read.line, read.down);
+    peek?.block.destroy();
+    if (focused) view.focus();
+    // It's there at once, as the editor measures now, so the frame it's drawn in has it in place.
+    if (this.#showing()) view.lineBlockAtHeight(0);
+    this.finder.changed();
+  }
+
+  keepsSelected(changes: readonly LineChange[] | undefined): boolean {
+    const { doc, selection } = this.#view.state;
+    const picked = vimMode(this.#view) === 'visual';
+    return selection.ranges.every(
+      ({ from, to, empty }) =>
+        (empty && !picked) ||
+        (changes !== undefined &&
+          linesStay(changes, doc.lineAt(from).number, doc.lineAt(to).number)),
+    );
+  }
+
+  isPeeking(): boolean {
+    return this.#peek !== undefined;
+  }
+
+  /**
+   * The line that stays where it is on screen as `changes` are made: the one it is then, and how far
+   * under the top of the box. It's the cursor's, while that's on screen, or else the first there, of
+   * those `changes` leave as they are; or where there's none, what's in the first one's place.
+   */
+  #readAcross(changes: readonly LineChange[]): { line: number; down: number } | undefined {
+    const view = this.#view;
+    const { doc, selection } = view.state;
+    const screen = this.dom.getBoundingClientRect();
+    const first = lineOnScreen(view, screen);
+    if (!first) return undefined;
+    const at = (number: number) => {
+      const top = drawnTop(view, doc.line(number).from);
+      return top !== undefined && top < screen.bottom ? top - screen.top : undefined;
+    };
+    const top = doc.lineAt(first.pos).number;
+    const { from, number: cursor } = doc.lineAt(selection.main.head);
+    const own = partlyOnScreen(view, from, screen) ? at(cursor) : undefined;
+    if (own !== undefined) {
+      const now = lineAfter(changes, cursor);
+      if (now.same) return { line: now.line, down: own };
+    }
+    for (let line = top; line <= doc.lines; line += 1) {
+      const down = at(line);
+      if (down === undefined) break;
+      const now = lineAfter(changes, line);
+      if (now.same) return { line: now.line, down };
+    }
+    return { line: lineAfter(changes, top).line, down: first.top - screen.top };
+  }
+
+  /**
+   * The cursor as `changes`, `edits` of the text that make it `doc`, are made: on its line, at its
+   * column, or on what's in its line's place. Nothing where the editor takes it there itself, as it
+   * does what's selected.
+   */
+  #cursorAcross(
+    changes: readonly LineChange[],
+    edits: ChangeSet,
+    doc: Text,
+  ): { anchor: number } | undefined {
+    const { state } = this.#view;
+    const { head, empty } = state.selection.main;
+    if (!empty || vimMode(this.#view) === 'visual') return undefined;
+    const was = state.doc.lineAt(head);
+    const line = doc.line(Math.min(lineAfter(changes, was.number).line, doc.lines));
+    const anchor = line.from + Math.min(head - was.from, line.length);
+    return edits.mapPos(head, -1) === anchor ? undefined : { anchor };
   }
 
   /** The hints among `marks` on this file and side. */

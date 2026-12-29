@@ -847,6 +847,13 @@ const harness = {
     drawFile();
     harness.fileScrollTo(line);
   },
+  /** A push has `added` lines that wrap before line 20 of the whole file, in place of any before. */
+  pushFile(added: number): void {
+    const was = changed;
+    setLines(0, added);
+    const { changes } = diffText(textOf(was), textOf(changed));
+    file().setFile({ lines: changed, changes, marks: [] });
+  },
   /**
    * Draws a file of `lines` whole, one of them short, and says how many rows each takes, which its
    * words start on, and whether all of it is within the view.

@@ -1,3 +1,4 @@
+import { diffText } from '@lo/diff';
 import { describe, expect, it } from 'vitest';
 
 import { IpcError } from '../../../ipc/contract.ts';
@@ -8,6 +9,7 @@ import { nearby } from './carried.ts';
 import {
   changeAt,
   changedIn,
+  nextReads,
   openedAt,
   type Opened,
   pathIn,
@@ -15,12 +17,15 @@ import {
   readOf,
   reads,
   readWhole,
+  roughly,
+  takeNext,
   versionOf,
   wholeFrom,
   type WholeWork,
 } from './whole.ts';
 
 const HEAD = 'a'.repeat(40);
+const PUSH = 'b'.repeat(40);
 
 /** A changed file as main lists it. */
 function changed(path: TreePath, change: FileVersions['change'], previous?: TreePath) {
@@ -48,6 +53,7 @@ function work() {
   const logged: unknown[] = [];
   const answers: ((text: WholeText | Error) => void)[] = [];
   const colors: ((tokens: Uint32Array | undefined) => void)[] = [];
+  const compared: { was: readonly string[]; lines: readonly string[] }[] = [];
   const made: WholeWork = {
     whole: ({ path, large }) => {
       asked.push({ path: path.text, large });
@@ -56,9 +62,14 @@ function work() {
       });
     },
     highlight: () => new Promise((resolve) => colors.push(resolve)),
+    compare: (_path, was, lines) => {
+      compared.push({ was, lines });
+      const { changes } = diffText(was.join('\n'), lines.join('\n'));
+      return new Promise((resolve) => colors.push((tokens) => resolve({ changes, tokens })));
+    },
     log: (_message, error) => logged.push(error),
   };
-  return { made, asked, logged, answers, colors };
+  return { made, asked, logged, answers, colors, compared };
 }
 
 /** Lets what's waiting on resolved promises run. */
@@ -140,6 +151,104 @@ describe('a file read whole', () => {
     expect(asked).toHaveLength(2);
     readAgain('t3', file.path, made);
     expect(asked).toHaveLength(2);
+  });
+
+  it('stays while it’s read at a newer push, whose lines, colors and changes come all at once', async () => {
+    const { made, answers, colors, compared } = work();
+    const file = { key: 'a.ts', version: 'new' as const, path: { text: 'a.ts' } };
+    readWhole('t4', file, HEAD, null, false, made);
+    answers.at(-1)?.({ kind: 'text', text: 'one\ntwo\n' });
+    await settle();
+    colors.at(-1)?.(Uint32Array.of(0, 3, 1));
+    await settle();
+    const shown = reads.get('t4');
+    expect(shown).toMatchObject({ at: HEAD, content: { lines: ['one', 'two'] } });
+    readWhole('t4', file, PUSH, null, false, made);
+    answers.at(-1)?.({ kind: 'waiting' });
+    await settle();
+    // Waiting for the local copy to have it, it's read again once that has.
+    expect(nextReads.get('t4')).toMatchObject({ at: PUSH, content: { kind: 'waiting' } });
+    readWhole('t4', file, PUSH, null, false, made);
+    answers.at(-1)?.({ kind: 'text', text: 'one\nand a half\ntwo\n' });
+    await settle();
+    expect(nextReads.get('t4')?.content).toEqual({ kind: 'reading' });
+    expect(compared).toEqual([{ was: ['one', 'two'], lines: ['one', 'and a half', 'two'] }]);
+    colors.at(-1)?.(Uint32Array.of(0, 3, 2));
+    await settle();
+    expect(reads.get('t4')).toBe(shown);
+    takeNext('t4');
+    expect(nextReads.get('t4')).toBeUndefined();
+    expect(reads.get('t4')).toMatchObject({
+      at: PUSH,
+      content: {
+        lines: ['one', 'and a half', 'two'],
+        tokens: Uint32Array.of(0, 3, 2),
+        changes: [{ old: { start: 2, end: 2 }, new: { start: 2, end: 3 } }],
+      },
+    });
+  });
+
+  it('is the same lines at a push that leaves it alone, whose colors still come', async () => {
+    const { made, answers, colors, compared } = work();
+    const file = { key: 'a.ts', version: 'new' as const, path: { text: 'a.ts' } };
+    readWhole('t5', file, HEAD, null, false, made);
+    answers.at(-1)?.({ kind: 'text', text: 'one\n' });
+    await settle();
+    const { content } = reads.get('t5')!;
+    readWhole('t5', file, PUSH, null, false, made);
+    answers.at(-1)?.({ kind: 'text', text: 'one\n' });
+    await settle();
+    expect(nextReads.get('t5')).toMatchObject({ at: PUSH });
+    expect(nextReads.get('t5')?.content).toBe(content);
+    expect(compared).toEqual([]);
+    takeNext('t5');
+    const tokens = Uint32Array.of(0, 3, 1);
+    colors.at(-1)?.(tokens);
+    await settle();
+    expect(reads.get('t5')).toMatchObject({ at: PUSH, content: { lines: ['one'], tokens } });
+  });
+
+  it('doesn’t stay for another file, nor in place of a read that failed, nor a large one asked for', async () => {
+    const { made, answers } = work();
+    const file = { key: 'a.ts', version: 'new' as const, path: { text: 'a.ts' } };
+    const reading = { kind: 'reading' };
+    for (const [answer, large, next] of [
+      [{ kind: 'binary', size: 12 }, false, reading],
+      [{ kind: 'large', size: 2_000_000 }, false, reading],
+      [{ kind: 'large', size: 2_000_000 }, true, undefined],
+      [new IpcError('unavailable', ''), false, undefined],
+    ] as const) {
+      readWhole('t6', { ...file, key: 'b.ts' }, HEAD, null, false, made);
+      readWhole('t6', file, HEAD, null, false, made);
+      expect(reads.get('t6')).toMatchObject({ key: 'a.ts', content: reading });
+      expect(nextReads.get('t6')).toBeUndefined();
+      answers.at(-1)?.(answer);
+      await settle();
+      readWhole('t6', file, PUSH, null, large, made);
+      expect(nextReads.get('t6')?.content).toEqual(next);
+      expect(reads.get('t6')?.at).toBe(next ? HEAD : PUSH);
+    }
+  });
+
+  it('says what a push changed though the background process can’t, as one change', async () => {
+    const { made, answers, logged } = work();
+    made.compare = () => Promise.reject(new Error('It stopped.'));
+    const file = { key: 'a.ts', version: 'new' as const, path: { text: 'a.ts' } };
+    readWhole('t7', file, HEAD, null, false, made);
+    answers.at(-1)?.({ kind: 'text', text: '1\n2\n3\n4\n' });
+    await settle();
+    readWhole('t7', file, PUSH, null, false, made);
+    answers.at(-1)?.({ kind: 'text', text: '1\nb\n4\n' });
+    await settle();
+    expect(logged).toEqual([new Error('It stopped.')]);
+    expect(nextReads.get('t7')?.content).toMatchObject({
+      lines: ['1', 'b', '4'],
+      changes: [{ old: { start: 2, end: 4 }, new: { start: 2, end: 3 } }],
+    });
+    // One line twice over is counted at one end only.
+    expect(roughly(['a', 'a'], ['a', 'a', 'a'])).toEqual([
+      { old: { start: 3, end: 3 }, new: { start: 3, end: 4 } },
+    ]);
   });
 
   it('is of one file, version, head and start', () => {

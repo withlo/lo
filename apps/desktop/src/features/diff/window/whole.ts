@@ -1,13 +1,14 @@
 // Files shown whole, in a pull request's tab's whole-file view: which file each tab has open, in
 // which version, and what main read of it from the local copy, highlighted in the background as
-// the diff's files are; and where the reader is in it. The file and the place are kept across
-// restarts, while the tab's open. A file is known by the tree's key and, in the views, by the tab's
-// id for it, the diff's own, so a place in the tab's history names the same file in the diff and
-// here; a path is never a key, since one can be long enough to slow any map keyed by it.
+// the diff's files are; and where the reader is in it. What's read of it stays as it is while it's
+// read again at a newer push. The file and the place are kept across restarts, while the tab's open.
+// A file is known by the tree's key and, in the views, by the tab's id for it, the diff's own, so a
+// place in the tab's history names the same file in the diff and here; a path is never a key, since
+// one can be long enough to slow any map keyed by it.
 
-import { splitLines } from '@lo/diff';
+import { defaultBudget, splitLines } from '@lo/diff';
 import type { Target } from '@lo/ui/commands';
-import type { FileView, FileViewport } from '@lo/ui/code';
+import type { FileView, FileViewport, LineChange } from '@lo/ui/code';
 import { z } from 'zod';
 
 import { IpcError } from '../../../ipc/contract.ts';
@@ -156,6 +157,8 @@ export type Content =
       readonly lines: readonly string[];
       /** `@lo/syntax`'s triples over its lines joined with `\n`, once they're worked out. */
       readonly tokens: Uint32Array | undefined;
+      /** What turns the lines it takes the place of into these, where a push changed them. */
+      readonly changes?: readonly LineChange[] | undefined;
     }
   | { readonly kind: 'failed'; readonly why: string }
   | Exclude<WholeText, { kind: 'text' }>;
@@ -173,8 +176,42 @@ export interface Read {
   readonly content: Content;
 }
 
-/** What each tab last read for its file. */
+/** What each tab shows of its file, or that it's being read. */
 export const reads = tabState<Read | undefined>(() => undefined);
+
+/**
+ * What each tab reads anew of its file, as at a newer push, while what it read of it before stays on
+ * screen: it takes that one's place once it's in, and nothing the reader is at holds it back.
+ */
+export const nextReads = tabState<Read | undefined>(() => undefined);
+
+/** Whether what was asked of a file has been said, whatever it is. */
+export function isIn(content: Content): boolean {
+  return content.kind !== 'reading' && content.kind !== 'waiting';
+}
+
+/**
+ * Whether what's shown, `shown`, stays while the same file is read anew: at another push, or from
+ * another start. Not a read that failed, or a large file the reader asked to load.
+ */
+function goesOn(shown: Read | undefined, read: Omit<Read, 'content'>): shown is Read {
+  return (
+    shown?.key === read.key &&
+    shown.version === read.version &&
+    (shown.at !== read.at || shown.from !== read.from) &&
+    isIn(shown.content) &&
+    shown.content.kind !== 'failed' &&
+    !(shown.content.kind === 'large' && read.large)
+  );
+}
+
+/** Shows what tab `tab` read anew of its file, which is in, in place of what it showed of it. */
+export function takeNext(tab: string): void {
+  const next = nextReads.get(tab);
+  if (!next) return;
+  reads.set(tab, next);
+  nextReads.set(tab, undefined);
+}
 
 /** The whole-file view drawn in each tab while it's on screen: its code view, once it has one. */
 const drawn = new Map<string, () => FileView | undefined>();
@@ -282,13 +319,24 @@ export interface WholeWork {
   }): Promise<WholeText>;
   /** `@lo/syntax`'s triples over `text` as the file at `path` is highlighted, if it can be. */
   highlight(path: string, text: string): Promise<Uint32Array | undefined>;
+  /** What turns the lines `was` of the file at `path` into `lines`, with `lines`' highlighting. */
+  compare(
+    path: string,
+    was: readonly string[],
+    lines: readonly string[],
+  ): Promise<{
+    readonly changes: readonly LineChange[];
+    readonly tokens: Uint32Array | undefined;
+  }>;
   log(message: string, error: unknown): void;
 }
 
 /**
  * Reads `file` whole for tab `tab`, at the head on screen, `at`, past the size Lo loads at once if
  * `large` says, and keeps what comes in {@link reads}: its lines first, then their highlighting.
- * A newer read for the tab drops what an older one brings.
+ * Where that has it from another push already, that stays, and what comes is kept in
+ * {@link nextReads}, all at once, with what the push changed of it. A newer read for the tab drops
+ * what an older one brings.
  */
 export function readWhole(
   tab: string,
@@ -298,43 +346,85 @@ export function readWhole(
   large: boolean,
   work: WholeWork,
 ): void {
-  const read: Read = {
-    key: file.key,
-    version: file.version,
-    at,
-    from,
-    large,
-    content: { kind: 'reading' },
-  };
-  reads.set(tab, read);
+  const { key, version, path } = file;
+  const read: Read = { key, version, at, from, large, content: { kind: 'reading' } };
+  const next = goesOn(reads.get(tab), read);
+  const place = next ? nextReads : reads;
+  if (!next) nextReads.set(tab, undefined);
+  place.set(tab, read);
+  const here = () => place.get(tab) === read;
   work
-    .whole({ at, version: file.version, path: file.path, large })
+    .whole({ at, version, path, large })
     .then(
       async (text) => {
-        if (reads.get(tab) !== read) return;
+        if (!here()) return;
         if (text.kind !== 'text') {
-          reads.set(tab, { ...read, content: text });
+          place.set(tab, { ...read, content: text });
           return;
         }
         const lines = splitLines(text.text);
-        const shown: Read = { ...read, content: { kind: 'text', lines, tokens: undefined } };
-        reads.set(tab, shown);
+        const was = next ? reads.get(tab)?.content : undefined;
+        if (was?.kind === 'text') {
+          const content = await contentAfter(path.text, was, lines, work);
+          if (here()) place.set(tab, { ...read, content });
+          return;
+        }
+        const content: Content = { kind: 'text', lines, tokens: undefined };
+        place.set(tab, { ...read, content });
         if (lines.length === 0) return;
         // As the view holds the lines: joined with `\n`, whatever ended them.
-        const tokens = await work.highlight(file.path.text, lines.join('\n'));
-        const now = reads.get(tab);
-        if (now !== shown || tokens === undefined || now.content.kind !== 'text') return;
-        reads.set(tab, { ...now, content: { ...now.content, tokens } });
+        const tokens = await work.highlight(path.text, lines.join('\n'));
+        if (tokens === undefined) return;
+        // What's read anew may have taken its place on screen since, or show the same lines.
+        for (const each of [nextReads, reads]) {
+          const now = each.get(tab);
+          if (now?.content === content) each.set(tab, { ...now, content: { ...content, tokens } });
+        }
       },
       (error: unknown) => {
-        if (reads.get(tab) !== read) return;
+        if (!here()) return;
         // Main's own words for what it refused; anything else is logged, and said plainly.
         if (!(error instanceof IpcError)) work.log('Lo couldn’t read a file whole:', error);
         const why = error instanceof IpcError ? error.message : '';
-        reads.set(tab, { ...read, content: { kind: 'failed', why } });
+        place.set(tab, { ...read, content: { kind: 'failed', why } });
       },
     )
     .catch((error: unknown) => work.log('Lo couldn’t highlight a file:', error));
+}
+
+/** A whole file's lines, as the view shows them. */
+type Lines = Extract<Content, { kind: 'text' }>;
+
+/**
+ * What the file at `path`, shown as `was`, shows with the lines `lines`: the same, where a push left
+ * it alone.
+ */
+async function contentAfter(
+  path: string,
+  was: Lines,
+  lines: readonly string[],
+  work: WholeWork,
+): Promise<Lines> {
+  const last = was.lines.length;
+  if (lines.length === last && lines.every((line, index) => line === was.lines[index])) return was;
+  try {
+    const { changes, tokens } = await work.compare(path, was.lines, lines);
+    return { kind: 'text', lines, tokens, changes };
+  } catch (error) {
+    work.log('Lo couldn’t compare a file with a newer push’s:', error);
+    return { kind: 'text', lines, tokens: undefined, changes: roughly(was.lines, lines) };
+  }
+}
+
+/** What turns the lines `was` into `lines`, as one change: all but what both start and end with. */
+export function roughly(was: readonly string[], lines: readonly string[]): LineChange[] {
+  const most = Math.min(was.length, lines.length);
+  let first = 0;
+  while (first < most && was[first] === lines[first]) first += 1;
+  let last = 0;
+  while (last < most - first && was.at(-1 - last) === lines.at(-1 - last)) last += 1;
+  const run = (count: number) => ({ start: first + 1, end: count - last + 1 });
+  return [{ old: run(was.length), new: run(lines.length) }];
 }
 
 /**
@@ -356,6 +446,21 @@ export function wholeWork(tab: string): WholeWork {
       const [tokens] = await diffJobs().highlight({ files: [{ path, old: null, new: text }] });
       return tokens?.new;
     },
+    async compare(path, was, lines) {
+      const [result] = await diffJobs().files({
+        files: [{ kind: 'texts', path, old: textOf(was), new: textOf(lines) }],
+        whitespace: true,
+        highlight: true,
+        budget: defaultBudget,
+      });
+      if (!result?.ok) throw new Error(result?.why ?? 'Nothing came back.');
+      return { changes: result.diff.changes, tokens: result.tokens.new };
+    },
     log: (message, error) => console.error(message, error),
   };
+}
+
+/** A file of `lines` as its text, each ended with a line break, so each is one of its lines. */
+function textOf(lines: readonly string[]): string {
+  return lines.map((line) => `${line}\n`).join('');
 }

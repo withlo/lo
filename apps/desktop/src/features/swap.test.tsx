@@ -27,12 +27,19 @@ import { comment, keptAway } from './comments/window/boxes.ts';
 import comments from './comments/window/index.ts';
 import type * as CommentsMain from './comments/window/main.ts';
 import { shownAt } from './comments/window/threads.ts';
-import { contract, type DiffState, type FileText, type FileVersions } from './diff/contract.ts';
+import {
+  contract,
+  type DiffState,
+  type FileText,
+  type FileVersions,
+  type WholeText,
+} from './diff/contract.ts';
 import type { FileJob, FileResult } from './diff/jobs.ts';
 import { Diff } from './diff/window/Diff.tsx';
 import diff from './diff/window/index.ts';
 import type * as DiffMain from './diff/window/main.ts';
 import {
+  codeViews,
   onDiffDrawn,
   onDiffShown,
   showPlace,
@@ -41,12 +48,15 @@ import {
 } from './diff/window/shared.ts';
 import { drawnFor, onDrawn } from './diff/window/tabs.ts';
 import { drawnName, wantPlace } from './diff/window/wanted.ts';
-import { DIFF_VIEW } from './diff/window/whole.ts';
+import { openWhole } from './diff/window/places.ts';
+import { DIFF_VIEW, opened as wholeOpened, WHOLE_VIEW, wholeDrawn } from './diff/window/whole.ts';
+import { WholeFile } from './diff/window/WholeFile.tsx';
 import revisions from './revisions/window/index.ts';
 import { headOnScreen, showRevision } from './revisions/window/shared.ts';
 import { refresh } from './tab/window/refresh.ts';
 import { type PullTab, setViewsShown } from './tab/window/shared.ts';
 import { showPull, showTabs } from './tab/window/store.ts';
+import { fileKey } from './tree/contract.ts';
 import tree from './tree/window/index.ts';
 
 const R4 = 'a'.repeat(40);
@@ -70,6 +80,8 @@ const work = vi.hoisted(() => ({
   texts: undefined as ((files: readonly number[]) => Promise<void>) | undefined,
   /** Whether the push leaves `src/a.ts` as it was too. */
   leaves: false,
+  /** What a file read whole at a push waits for. */
+  whole: undefined as Promise<void> | undefined,
 }));
 
 vi.mock('./diff/window/main.ts', async (original) => ({
@@ -121,6 +133,13 @@ const answers: Record<string, (input: unknown) => unknown> = {
       const lines = at !== R4 && nth === 0 && !work.leaves ? pushed : AT_R4;
       return { kind: 'texts', old: OLD.join('\n'), new: lines.join('\n') };
     });
+  },
+  async 'diff.whole'(input): Promise<WholeText> {
+    const { at } = contract.requests.whole.input.parse(input);
+    if (at === R4) return { kind: 'text', text: AT_R4.join('\n') };
+    await work.whole;
+    if (work.leaves) return { kind: 'text', text: AT_R4.join('\n') };
+    return { kind: 'text', text: (at === R7 ? AT_R7 : AT_R5).join('\n') };
   },
   'comments.current': () => ({}),
   'comments.currentDrafts': () => undefined,
@@ -332,6 +351,7 @@ beforeEach(() => {
   TAB = { kind: 'pull', id: `t${number}`, owner: 'rozed-dev', repo: 'e2e', number };
   work.texts = undefined;
   work.leaves = false;
+  work.whole = undefined;
   bridge.calls.length = 0;
 });
 
@@ -1210,4 +1230,128 @@ test.each([
   await settled();
   expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
   expect(keptAway.get(TAB.id)).toHaveLength(1);
+});
+
+/** `src/a.ts` whole at r4, on screen, the cursor on line 20 of it. */
+async function openedWhole() {
+  const path = { text: 'src/a.ts' };
+  showTabs({ tabs: [TAB], active: TAB.id });
+  act(() => mainAt(R4, FILES));
+  openWhole(TAB.id, {
+    key: fileKey(path),
+    path,
+    version: 'new',
+    at: undefined,
+    marked: { from: 20, to: 20 },
+    focus: true,
+  });
+  setViewsShown(TAB.id, [WHOLE_VIEW]);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  act(() => root.render(<Slots views={featureViews()}>{<WholeFile tab={TAB} shown />}</Slots>));
+  onTestFinished(() => {
+    act(() => root.unmount());
+    host.remove();
+  });
+  await settled();
+  wholeAt(20);
+  return host;
+}
+
+/** The whole file on screen, as its view has it. */
+function whole() {
+  return wholeDrawn(TAB.id)!.view()!;
+}
+
+/** Puts the cursor on line `line` of the file shown whole. */
+function wholeAt(line: number): void {
+  const { id } = wholeOpened.get(TAB.id)!;
+  act(() => {
+    whole().reveal({ kind: 'line', at: { file: id, side: 'new', line } });
+    whole().focus();
+  });
+}
+
+/** What's on screen of the file shown whole at `host`. */
+function wholeOnScreen(host: HTMLElement) {
+  const { target } = whole().keyState();
+  const line = target.kind !== 'line' ? 1 : 'line' in target.at ? target.at.line : target.at.to;
+  const at = { file: wholeOpened.get(TAB.id)!.id, side: 'new', line } as const;
+  const marked = [...host.querySelectorAll('.lo-line-marked')];
+  return {
+    commit: /at (\w{7})/.exec(host.textContent)?.[1],
+    line,
+    asks: codeViews(TAB.id).fileAt(at)?.commit,
+    marked: marked.map((each) => each.textContent),
+    note: host.querySelector('[role="status"]')?.textContent || undefined,
+  };
+}
+
+test('a file shown whole goes on while it’s read at a push, and changes in place, where the reader is by then', async () => {
+  const host = await openedWhole();
+  const { promise, resolve } = Promise.withResolvers<void>();
+  work.whole = promise;
+  const code = document.activeElement;
+  expect(code?.closest('.lo-fileview')).not.toBeNull();
+  act(() => mainAt(R5, null));
+  act(() => mainAt(R5, FILES));
+  await settled();
+  const r4 = { commit: R4.slice(0, 7), asks: R4, marked: ['line 20, changed'], note: undefined };
+  expect(wholeOnScreen(host)).toEqual({ ...r4, line: 20 });
+  // The reader goes on in it.
+  wholeAt(30);
+  pressIn(code, { key: '2' });
+  resolve();
+  await settled();
+  const r5 = { ...r4, commit: R5.slice(0, 7), asks: R5 };
+  expect(wholeOnScreen(host)).toEqual({ ...r5, line: 33 });
+  expect(wholeOpened.get(TAB.id)?.marked).toEqual({ from: 23, to: 23 });
+  // The same editor, its focus never lost.
+  expect(document.activeElement).toBe(code);
+});
+
+test('what the reader has selected in a file shown whole, or a peek there, holds the push back only where that changes the file', async () => {
+  const host = await openedWhole();
+  wholeAt(30);
+  pressIn(document.activeElement, { key: 'ArrowDown', shiftKey: true });
+  act(() => mainAt(R7, FILES));
+  await noteSaysIn(host, 'r7 waits for your selection');
+  expect(wholeOnScreen(host).commit).toBe(R4.slice(0, 7));
+  await act(() => refresh());
+  await settled();
+  expect(wholeOnScreen(host)).toMatchObject({ commit: R7.slice(0, 7), note: undefined });
+
+  const { id } = wholeOpened.get(TAB.id)!;
+  const peek = {
+    label: 'Definitions of line',
+    answers: [{ path: 'src/b.ts', line: 1, source: 'syntax' as const }],
+    shown: 0,
+    code: { first: 1, lines: ['line 1'] },
+  };
+  act(() => void whole().peek({ file: id, side: 'new', line: 8 }, peek));
+  act(() => mainAt(R5, FILES));
+  await noteSaysIn(host, 'r5 is ready');
+  act(() => void whole().peek({ file: id, side: 'new', line: 8 }, undefined));
+  pressIn(document.activeElement, { key: 'Escape' });
+  await settled();
+  expect(wholeOnScreen(host)).toMatchObject({ commit: R5.slice(0, 7), note: undefined });
+});
+
+/** Once the bar over the whole file at `host` says `text`. */
+async function noteSaysIn(host: HTMLElement, text: string): Promise<void> {
+  for (let turn = 0; turn < 20 && wholeOnScreen(host).note !== text; turn++) await settled();
+  expect(wholeOnScreen(host).note).toBe(text);
+}
+
+test('a push that leaves a file shown whole alone is at once what it’s at, whatever the reader has selected', async () => {
+  const host = await openedWhole();
+  pressIn(document.activeElement, { key: 'ArrowDown', shiftKey: true });
+  const { target } = whole().keyState();
+  expect(target).toMatchObject({ at: { from: 20 } });
+  work.leaves = true;
+  act(() => mainAt(R6, FILES));
+  await settled();
+  expect(wholeOnScreen(host)).toMatchObject({ commit: R6.slice(0, 7), asks: R6 });
+  expect(whole().keyState().target).toEqual(target);
 });

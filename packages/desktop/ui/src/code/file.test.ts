@@ -5,7 +5,17 @@ import tokenNames from '@lo/design/syntax.json' with { type: 'json' };
 import { afterEach, beforeAll, describe, expect, type Mock, test, vi } from 'vitest';
 
 import { findScope, isKeySource, KEY_EVENT } from '../commands/index.ts';
-import type { FileEvents, FileInit, FileView, Mark, PeekView, Place, Spot, VimKey } from './api.ts';
+import type {
+  FileEvents,
+  FileInit,
+  FileView,
+  LineChange,
+  Mark,
+  PeekView,
+  Place,
+  Spot,
+  VimKey,
+} from './api.ts';
 import { createFileView } from './file.ts';
 import { setVim } from './keys.ts';
 
@@ -548,6 +558,109 @@ function peekedUnder(): string | undefined {
   const block = parent!.querySelector('.lo-diffpeek')?.closest('.cm-content > *');
   return block?.previousElementSibling?.textContent ?? undefined;
 }
+
+/** `lines` with line 5 out, two lines in before line 12, and line 30 rewritten, and what does it. */
+const pushed = lines.flatMap((line, index) => {
+  if (index === 4) return [];
+  if (index === 11) return ['one more', 'and another', line];
+  return index === 29 ? ['line 30, rewritten'] : [line];
+});
+const changes: LineChange[] = [
+  { old: { start: 5, end: 6 }, new: { start: 5, end: 5 } },
+  { old: { start: 12, end: 12 }, new: { start: 11, end: 13 } },
+  { old: { start: 30, end: 31 }, new: { start: 31, end: 32 } },
+];
+
+describe('a push', () => {
+  test('its lines go in in place: the cursor stays on its line, or in the place of one that’s gone, in the middle of a command too', () => {
+    for (const [line, column, now] of [
+      [3, 2, { line: 3, column: 2 }],
+      [5, 4, { line: 5, column: 4 }],
+      [12, 0, { line: 13, column: 0 }],
+      [30, 6, { line: 31, column: 6 }],
+      [40, 1, { line: 41, column: 1 }],
+    ] as const) {
+      const on = events();
+      const shown = open(on);
+      shown.focus();
+      shown.reveal(onLine(line, column));
+      const { content, keys } = vim();
+      keys('2');
+      shown.setFile({
+        lines: pushed,
+        changes,
+        marks: [{ kind: 'lines', at: { ...at(1), from: 12, to: 12 } }],
+      });
+      expect(vim().text).toBe(pushed.join('\n'));
+      expect(cursorAt(shown)).toEqual({ kind: 'line', at: { ...at(1), ...now } });
+      expect(on.cursor).toHaveBeenLastCalledWith({ kind: 'line', at: { ...at(1), ...now } });
+      // The same editor, with focus, and what was typed of a command.
+      expect(document.activeElement).toBe(content);
+      expect(shown.keyState()).toMatchObject({ pending: true, count: 2 });
+      const marked = [...parent!.querySelectorAll('.lo-line-marked')];
+      expect(marked.map((each) => each.textContent)).toEqual(['and another']);
+      expect(on.jumped).not.toHaveBeenCalled();
+      shown.destroy();
+    }
+  });
+
+  test('what’s selected goes on on its lines, and ends where one of them changes, or another comes among them', () => {
+    const shown = open();
+    shown.focus();
+    const { keys } = vim();
+    expect(shown.keepsSelected(changes)).toBe(true);
+    shown.reveal(onLine(13));
+    keys('V', '1', '4', 'G');
+    expect(shown.keepsSelected(changes)).toBe(true);
+    shown.setFile({ lines: pushed, changes, marks: [] });
+    expect(shown.keyState()).toMatchObject({
+      mode: 'visual',
+      target: { kind: 'line', at: { file: 'a', side: 'new', from: 14, to: 15 } },
+    });
+    keys('1', '6', 'G');
+    expect(shown.keyState().target).toMatchObject({ at: { from: 14, to: 16 } });
+    for (const [from, to, stays] of [
+      [4, 5, false],
+      [6, 11, true],
+      [11, 12, false],
+      [30, 31, false],
+      [31, 33, true],
+    ] as const) {
+      const again = open();
+      again.reveal(onLine(from));
+      vim().keys('V', ...String(to), 'G');
+      expect(again.keepsSelected(changes), `${from} to ${to}`).toBe(stays);
+      // The caller may have it change even so.
+      again.setFile({ lines: pushed, changes, marks: [] });
+      expect(again.keyState().mode).toBe(stays ? 'visual' : 'normal');
+      again.destroy();
+    }
+  });
+
+  test('a peek open closes, and focus in it goes to the code', () => {
+    const shown = open();
+    shown.focus();
+    const frame = { update: vi.fn<() => void>(), destroy: vi.fn<() => void>() };
+    shown.peek(at(8), definition(), () => frame);
+    expect(shown.isPeeking()).toBe(true);
+    shown.setFile({ lines: pushed, changes, marks: [] });
+    expect(shown.isPeeking()).toBe(false);
+    expect(frame.destroy).toHaveBeenCalledOnce();
+    expect(parent!.querySelector('.lo-diffpeek')).toBeNull();
+    expect(document.activeElement).toBe(vim().content);
+  });
+
+  test('a file goes to no lines and back', () => {
+    const shown = open();
+    const all = { old: { start: 1, end: 41 }, new: { start: 1, end: 1 } };
+    shown.setFile({ lines: [], changes: [all], marks: [] });
+    expect(vim().text).toBe('');
+    expect(cursorAt(shown)).toEqual({ kind: 'header', file: 'a', side: 'new' });
+    shown.setFile({ lines, changes: [{ old: all.new, new: all.old }], marks: [] });
+    expect(vim().text).toBe(lines.join('\n'));
+    expect(cursorAt(shown)).toEqual({ kind: 'line', at: { ...at(1), column: 0 } });
+  });
+});
 
 describe('peeks', () => {
   test('a peek opens under its line, and closes, saying whether there was one', () => {

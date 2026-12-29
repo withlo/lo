@@ -225,7 +225,7 @@ function lineOf(target: LineTarget | HeaderTarget) {
 
 /**
  * GitHub's link to the whole file on screen, at `line` if given: in the pull request's changes for
- * a file it changes, else in the file at the head on screen.
+ * a file it changes, else in the file at the push it's shown at.
  */
 async function wholeLink(whole: WholeOn, line: number | undefined): Promise<string | undefined> {
   const pull = { owner: whole.tab.owner, repo: whole.tab.repo, number: whole.tab.number };
@@ -233,7 +233,8 @@ async function wholeLink(whole: WholeOn, line: number | undefined): Promise<stri
     const at = line === undefined ? undefined : { side: whole.open.version, line };
     return changesLink(pull, whole.change.path, at);
   }
-  return whole.head === undefined ? undefined : fileLink(pull, whole.head, whole.path, line);
+  const at = whole.read?.at ?? whole.head;
+  return at === undefined ? undefined : fileLink(pull, at, whole.path, line);
 }
 
 /** Whether `zo` and kin have lines to show or hide around the target, or why not. */
