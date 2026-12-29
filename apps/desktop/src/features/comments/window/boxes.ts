@@ -1630,6 +1630,7 @@ function drew(box: Box, composer: Composer, where: 'diff' | 'block', block?: Wri
   box.kept = undefined;
   box.wasOpen = false;
   unsay(box);
+  marksSoon(box.view);
   cameBack(box);
 }
 
