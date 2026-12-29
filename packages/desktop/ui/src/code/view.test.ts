@@ -4029,6 +4029,36 @@ describe('files on their way', () => {
     }
   });
 
+  test.each([
+    ['a key', KEY_EVENT],
+    ['a click', 'pointerdown'],
+    ['VoiceOver', 'mousedown'],
+  ])('a popover opened by %s while a jump waits stays open, with focus', async (_by, input) => {
+    const jumps: ((shown: DiffView) => void)[] = [
+      (shown) => shown.reveal(onLine('a', 'new', 22)),
+      (shown) => shown.showThread('one'),
+      (shown) => {
+        shown.reveal(onHeader('a', 'new'));
+        pressJump(shown, 'thread', 1);
+      },
+    ];
+    for (const jump of jumps) {
+      const shown = open(events(), { files: [onItsWay(a), b], threads: 'beside' });
+      const threads = [thread('one', at('a', 'new', 22)), thread('two', at('b', 'new', 4))];
+      shown.setThreads(threads, plain().render, { popover: popped().render });
+      jump(shown);
+      expect(shown.probe.cursor()?.at).toEqual(onHeader('a', 'new'));
+      document.body.dispatchEvent(new Event(input, { bubbles: true }));
+      shown.pinThread('two', true);
+      shown.setLines([brought(a)]);
+      await Promise.resolve();
+      expect(shown.pinned()).toEqual(['two']);
+      expect(focusedOn()).toMatchObject({ kind: 'thread', thread: 'two' });
+      expect(shown.probe.cursor()?.at).toMatchObject(onLine('b', 'new', 4));
+      closeView(shown);
+    }
+  });
+
   test('a jump that waits goes past a file with none of its stops, but stays at one that couldn’t be read', async () => {
     const ends: readonly [(shown: DiffView) => void, Spot][] = [
       // Changed in whitespace alone, which isn't shown.

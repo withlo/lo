@@ -1065,7 +1065,8 @@ class View implements DiffView {
     // Anywhere in the window: a jump that goes on moves more than this view, as the threads panel,
     // whose keys act on the thread the reader went to there since.
     const moves = { passive: true, capture: true, signal: this.#gone.signal } as const;
-    for (const type of INPUT) win?.addEventListener(type, this.#moveOn, moves);
+    // VoiceOver's press makes a mouse down, and no pointer down.
+    for (const type of [...INPUT, 'mousedown']) win?.addEventListener(type, this.#moveOn, moves);
     this.#stops.push(tips(this.dom, (control) => this.#tipOf(control)));
     this.dom.addEventListener('keydown', this.#escape, { capture: true });
     this.dom.addEventListener('scroll', this.#letNotesGo, scrolls);
