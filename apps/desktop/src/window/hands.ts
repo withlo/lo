@@ -58,6 +58,12 @@ function rest(): void {
   set({ moves: false });
 }
 
+/** A word is written: another may go on from it. */
+function writes(): void {
+  clearTimeout(written);
+  written = setTimeout(() => set({ word: false }), WRITTEN);
+}
+
 /** Calls `listener` as `type` starts anywhere on the page, before what it happens to hears of it. */
 function on<Type extends keyof WindowEventMap>(
   type: Type,
@@ -88,10 +94,7 @@ function hear(): void {
     clearTimeout(written);
     set({ word: true });
   });
-  on('compositionend', () => {
-    clearTimeout(written);
-    written = setTimeout(() => set({ word: false }), WRITTEN);
-  });
+  on('compositionend', writes);
   on('wheel', () => {
     clearTimeout(still);
     still = setTimeout(rest, SCROLLED);
@@ -109,13 +112,14 @@ function hear(): void {
   // Any key let go ends it: a Mac tells of none that is while ⌘ is held.
   on('keyup', rest);
   on('blur', ({ target }) => {
-    clearTimeout(written);
     // Focus leaves something in the window, as for what a press lands on. A word being written there
-    // ends with that, which nothing else says of a field that's gone from the page.
+    // ends with that, which nothing else says of a field that's gone from the page: once focus is
+    // where it goes, though, as a field that takes the place of another gets it a moment later.
     if (target instanceof Node) {
-      set({ word: false });
+      writes();
       return;
     }
+    clearTimeout(written);
     clearTimeout(still);
     clearTimeout(clicked);
     window.removeEventListener('pointermove', noticeLetGo, true);

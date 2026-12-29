@@ -77,8 +77,10 @@ test('a word goes with the field it was half written in, as focus leaves that, a
   field.focus();
   field.dispatchEvent(new Event('compositionstart', { bubbles: true }));
   expect(handsFull()).toBe(true);
-  // Off the page, it says no more of the word.
+  // Off the page, it says no more of the word. It's over once focus is where it goes, not before.
   field.blur();
+  expect(handsFull()).toBe(true);
+  vi.advanceTimersByTime(WRITTEN);
   expect(handsFull()).toBe(false);
 });
 
