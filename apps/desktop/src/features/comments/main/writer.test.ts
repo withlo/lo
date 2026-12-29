@@ -2934,7 +2934,10 @@ describe('a lost answer', () => {
   test('one kept before Lo said what each was pressed to go in is looked for, and counts as in the review', async () => {
     vi.useFakeTimers();
     const database = openDatabase(':memory:');
-    migrate(database, Object.fromEntries(Object.entries(migrations).toSorted().slice(0, 8)));
+    const before = Object.entries(migrations).filter(
+      ([path]) => path < '/src/features/comments/migrations/009',
+    );
+    migrate(database, Object.fromEntries(before));
     const at = Date.now();
     const keep = (place: DraftPlaceRow, text: string, sent = false, waits?: 'review') =>
       database

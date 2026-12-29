@@ -1103,11 +1103,21 @@ it('holds a press to approve first made while Lo still reads where it sits, once
   expect(problems()).toEqual(['#137 would merge too']);
 });
 
+/** One in the merge queue, where your approval is all there is to give. */
+function queuedOf(): MergeState {
+  const { offers, ...owed } = owedOf();
+  if (offers.ship.kind !== 'goes') throw new Error('It has nothing to approve.');
+  const approval = { ...APPROVAL, alone: true };
+  const offer = { ...offers.ship.offer, kind: 'enqueue' as const, approval };
+  return stateOf({ ...owed, offers: { ...offers, ship: { kind: 'goes', offer } } });
+}
+
 describe('left with `Esc` before main has answered, it’s cancelled', () => {
   const MERGE = 'Cancelled the merge of #138';
   const MOVED = '#138’s base branch is now main.';
   const HAD = 'Your approval had already gone.';
-  it.each<[what: 'merge' | 'ship' | 'autoMerge', TakenBack['went'], moved: boolean, string[]]>([
+  const STATES = { merge: stateOf, ship: owedOf, autoMerge: waitingOf, approval: queuedOf };
+  it.each<[what: keyof typeof STATES, TakenBack['went'], moved: boolean, string[]]>([
     ['merge', 'all', false, [MERGE, '']],
     ['ship', 'all', false, ['Cancelled your approval', '']],
     ['autoMerge', 'all', false, ['Didn’t turn on auto-merge for #138', '']],
@@ -1115,15 +1125,16 @@ describe('left with `Esc` before main has answered, it’s cancelled', () => {
     ['merge', 'all', true, [MERGE, MOVED]],
     ['ship', 'rest', true, [MERGE, `${HAD} ${MOVED}`]],
     ['merge', 'left', false, ['Couldn’t cancel the merge of #138', 'It had already gone.']],
+    ['approval', 'left', false, ['Couldn’t cancel the approval of #138', 'It had already gone.']],
   ])(
     '%s, where main says %s and that its base branch moved is %s',
     async (what, went, moved, said) => {
       letsGo = { went, moved: moved ? { pr: 138, to: 'main', sure: true } : null };
       const answer = Promise.withResolvers<Confirmed>();
       confirming = () => answer.promise;
-      const states = { merge: stateOf(), ship: owedOf(), autoMerge: waitingOf() };
-      await opened(states[what]);
-      if (what === 'ship') act(() => ship());
+      await opened(STATES[what]());
+      const approves = what === 'ship' || what === 'approval';
+      if (approves) act(() => ship());
       await later();
       expect(button('Cancel')).toBeDefined();
       send();
@@ -1133,7 +1144,7 @@ describe('left with `Esc` before main has answered, it’s cancelled', () => {
       await act(async () => answer.resolve({ kind: 'sent' }));
       await until(() => notices().length > 0);
       expect(asked('merge.confirm')).toHaveLength(1);
-      expect(asked('merge.letGo')).toEqual([{ key: KEYS[what] }]);
+      expect(asked('merge.letGo')).toEqual([{ key: approves ? KEYS.ship : KEYS[what] }]);
       expect(saying()).toEqual([said]);
     },
   );
