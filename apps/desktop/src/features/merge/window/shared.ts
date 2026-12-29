@@ -10,10 +10,10 @@ import { useStore } from 'zustand';
 
 import { remark } from '../../../window/commands/notices.tsx';
 import { activeTab, namedIn, pullOf, withoutBidi, type PullTab } from '../../tab/window/shared.ts';
-import type { MergeView, YourVerdict } from '../contract.ts';
+import type { MergeView, QueuePlace, YourVerdict } from '../contract.ts';
 import { closePanel as closeView, openPanel, panelTrouble } from './actions.ts';
 import { CHECKING } from './lit.ts';
-import { queueOf } from './queued.ts';
+import { queueOf, queues } from './queued.ts';
 import { sentOf } from './sent.ts';
 import { approving, shipSays, shownState, workingOf } from './standing.ts';
 import { jobOf, merging, pullKey, statuses } from './store.ts';
@@ -191,19 +191,30 @@ export type MergesItself = 'queue' | 'autoMerge' | 'autoMergeKept';
 
 /**
  * What still merges a pull request that stands as `now` once you request changes on it, if anything
- * does. Its queue does whatever the rules ask for, since GitHub looks at reviews only as it joins.
+ * does. Its queue does whatever the rules ask for, since GitHub looks at reviews only as it joins,
+ * unless its `place` there says that it's leaving, or left.
  */
-export function mergesPast(now: MergeView | undefined): MergesItself | undefined {
+export function mergesPast(
+  now: MergeView | undefined,
+  place: QueuePlace | null | undefined,
+): MergesItself | undefined {
   if (now?.kind !== 'known') return undefined;
   const { verdict, autoMerge, auto, pastChanges } = now.state;
-  if (verdict === 'queued') return 'queue';
-  if (!autoMerge || !pastChanges) return undefined;
+  if (verdict === 'queued') return leaves(place) ? undefined : 'queue';
+  if (verdict === 'merged' || verdict === 'closed' || !autoMerge || !pastChanges) return undefined;
   return auto.kind === 'off' ? 'autoMerge' : 'autoMergeKept';
+}
+
+/** Whether `place` says its pull request is leaving its merge queue, or left it. */
+function leaves(place: QueuePlace | null | undefined): boolean {
+  return place?.kind === 'listed' ? place.state === 'UNMERGEABLE' : place?.partial === false;
 }
 
 /** {@link mergesPast}, for view `view`'s pull request. */
 export function useMergesPast(view: string): MergesItself | undefined {
-  return mergesPast(useStore(statuses, ({ views }) => views.get(view)));
+  const now = useStore(statuses, ({ views }) => views.get(view));
+  const place = useStore(queues, ({ views }) => views.get(view)?.place);
+  return mergesPast(now, place);
 }
 
 function verdictIn(now: MergeView | undefined): VerdictRead | undefined {

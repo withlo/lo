@@ -76,9 +76,12 @@ function reads(view: MergeView): void {
   statuses.setState({ views: new Map([[TAB.id, view]]) });
 }
 
-/** What merges a pull request past changes requested, with `change`, where no rule stops it. */
-function past(change: Partial<MergeState>): MergesItself | undefined {
-  return mergesPast({ kind: 'known', state: state({ pastChanges: true, ...change }) });
+/**
+ * What merges a pull request past changes requested, with `change` and at `place` in its queue, where
+ * no rule stops it.
+ */
+function past(change: Partial<MergeState>, place?: QueuePlace): MergesItself | undefined {
+  return mergesPast({ kind: 'known', state: state({ pastChanges: true, ...change }) }, place);
 }
 
 describe('what merges a pull request past changes requested', () => {
@@ -95,7 +98,27 @@ describe('what merges a pull request past changes requested', () => {
     const queued = { verdict: 'queued', position: 3 } as const;
     expect(past({ ...auto, ...queued })).toBe('queue');
     expect(past({ ...queued, pastChanges: false })).toBe('queue');
-    expect(mergesPast({ kind: 'loading' })).toBeUndefined();
+    // Merged or closed, GitHub may still name it.
+    expect(past({ ...auto, verdict: 'merged' })).toBeUndefined();
+    expect(past({ ...auto, verdict: 'closed' })).toBeUndefined();
+    expect(mergesPast({ kind: 'loading' }, undefined)).toBeUndefined();
+  });
+
+  it('is no queue that it’s leaving, or left', () => {
+    const queued = { verdict: 'queued', position: 3 } as const;
+    const place = {
+      kind: 'listed',
+      position: 3,
+      state: 'AWAITING_CHECKS',
+      timeToMerge: null,
+      failed: [],
+      partial: false,
+    } satisfies QueuePlace;
+    expect(past(queued, place)).toBe('queue');
+    expect(past(queued, { ...place, state: 'UNMERGEABLE' })).toBeUndefined();
+    expect(past(queued, { kind: 'unlisted', partial: false })).toBeUndefined();
+    // Where Lo can't see all of the queue, it may be in it.
+    expect(past(queued, { kind: 'unlisted', partial: true })).toBe('queue');
   });
 });
 

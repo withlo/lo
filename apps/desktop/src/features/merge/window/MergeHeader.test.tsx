@@ -31,7 +31,7 @@ import feature from './index.ts';
 import { LeftBanner } from './LeftBanner.tsx';
 import { MergeHeader } from './MergeHeader.tsx';
 import { autoMergeFromPanel, canAutoMerge, turnOffAutoMerge } from './merging.ts';
-import { useReadsVerdict } from './shared.ts';
+import { useMergesPast, useReadsVerdict } from './shared.ts';
 import { merging, panels } from './store.ts';
 import { HEAD, NOW, stateOf } from './test/states.ts';
 
@@ -454,6 +454,20 @@ it('has your verdict still to be read until the first read says, or fails', () =
     expect(says(view)).toBe('false');
     says({ kind: 'loading' });
   }
+});
+
+function Past() {
+  return useMergesPast('t53') ?? 'nothing';
+}
+
+it('has a queue merge past your request until it says the pull request is leaving', () => {
+  const page = draw(<Past />);
+  expect(page.textContent).toBe('nothing');
+  act(() => bridge.push('merge.status', { id: 't53', view: queued() }));
+  expect(page.textContent).toBe('queue');
+  const place = { kind: 'unlisted', partial: false } as const;
+  act(() => bridge.push('merge.queued', { id: 't53', queue: { place, left: null } }));
+  expect(page.textContent).toBe('nothing');
 });
 
 it('says in its line what a read may be missing, and nothing of it on hover', async () => {
