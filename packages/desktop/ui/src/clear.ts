@@ -58,19 +58,25 @@ export function clearOf(corner: Box, box: Box, pane: Box, was: Shift): Shift {
   return { left: 0, up: Math.min(up, corner.top - GAP) };
 }
 
-/** The comment box focus is in, if it's in one that's seen. */
+/** The comment box focus is in. */
 function boxWithFocus(): HTMLElement | undefined {
-  const box = document.activeElement?.closest<HTMLElement>(`[${SCOPE_ATTRIBUTE}="box"]`);
-  const seen = box?.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) ?? true;
-  return box && seen ? box : undefined;
+  return document.activeElement?.closest<HTMLElement>(`[${SCOPE_ATTRIBUTE}="box"]`) ?? undefined;
+}
+
+/** Whether `box` is seen: one can have focus before it shows. */
+function isSeen(box: HTMLElement): boolean {
+  return box.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) ?? true;
 }
 
 /** The window's toasts, each stack of them kept clear of the comment box that's written in. */
 const stacks = new Set<Clear>();
 
-/** Has toasts look where they go again, as a comment box shows that had focus before it did. */
+/**
+ * Has toasts look where they go again, as a comment box shows that had focus before it did: in the
+ * frame it starts to fade in too.
+ */
 export function keepToastsClear(): void {
-  for (const stack of stacks) stack.look();
+  for (const stack of stacks) stack.look(boxWithFocus());
 }
 
 /** Keeps `region`, a stack of toasts, clear of the comment box being written in: {@link clearOf}. */
@@ -84,11 +90,16 @@ class Clear {
   constructor(region: HTMLElement) {
     this.#region = region;
     stacks.add(this);
-    window.addEventListener('focusin', this.look);
+    window.addEventListener('focusin', this.#again);
   }
 
-  /** Looks where they go now. None moves while the pointer is on it or focus is in it. */
-  readonly look = (): void => {
+  readonly #again = (): void => this.look();
+
+  /**
+   * Looks where they go now, clear of the box with focus once it's seen, or of `showing`, one that's
+   * about to be. None moves while the pointer is on it or focus is in it.
+   */
+  look(showing?: HTMLElement): void {
     const region = this.#region;
     const toasts = [...region.querySelectorAll<HTMLElement>('[data-lo-toast]')];
     if (
@@ -100,7 +111,9 @@ class Clear {
     const { left: aside, up: over } = this.#shift;
     const gone = this.#box?.getClientRects().length === 0;
     if (gone || toasts.length === 0) this.#shift = IN_CORNER;
-    const box = toasts.length > 0 ? (boxWithFocus() ?? (gone ? undefined : this.#box)) : undefined;
+    const focused = boxWithFocus();
+    const seen = showing ?? (focused && isSeen(focused) ? focused : undefined);
+    const box = toasts.length > 0 ? (seen ?? (gone ? undefined : this.#box)) : undefined;
     if (box !== this.#box) this.#watch(box);
     if (box) {
       // As tall as they'll be once each has come, with the room between them.
@@ -123,7 +136,7 @@ class Clear {
     const { left, up } = this.#shift;
     region.style.marginRight = left > 0 ? `${left}px` : '';
     region.style.marginBottom = up > 0 ? `${up}px` : '';
-  };
+  }
 
   /** Looks again as `box`, or any of what it's in, moves or changes size. */
   #watch(box: HTMLElement | undefined): void {
@@ -135,7 +148,7 @@ class Clear {
       this.look();
       // And in the next frame, once what else heard of it has moved the box.
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(this.look);
+      frame = requestAnimationFrame(this.#again);
     };
     const sizes = new ResizeObserver(moved);
     for (const each of [box, box.offsetParent, this.#region]) if (each) sizes.observe(each);
@@ -152,7 +165,7 @@ class Clear {
 
   stop(): void {
     this.#watch(undefined);
-    window.removeEventListener('focusin', this.look);
+    window.removeEventListener('focusin', this.#again);
     stacks.delete(this);
   }
 }

@@ -954,32 +954,33 @@ A repo's or a user's instructions can drop, add or reorder everything except the
   the block shows, and where the comment goes follows them. Beside lines, Reply and Edit in a
   block's popover, by key, button or menu, write there too, in its thread, with the same held send,
   and a box closed with words in it is a mark beside its lines, or the dot on its thread's, as in
-  the diff (section 10). A box opened on a block is the block's: one open for the same comment in
-  the diff comes to the block, and while it's in the diff, the block's popover still offers Reply
-  and shows the comment. Between lines, or where the block can't draw the box, Reply and Edit from a
-  block write in the diff while it's on screen, as with the code beside, and otherwise say to go to
-  the diff first and open nothing. An edit opens nothing if the reader moved on while its text was
-  read, and keeps no draft. A new comment is an ordinary review comment on those lines at the head,
-  where they're there unchanged and in the diff. Otherwise it goes on the file when the PR changes
-  or deletes it, and on the PR itself when it doesn't touch the file. The box says where the comment
-  goes and why: GitHub takes line comments only in the diff, the lines changed after the overview's
-  revision, or Lo can't tell where they are now. It goes where the box said as it was sent: where Lo
-  finds only then that it would go elsewhere, nothing is sent, and the box says where it goes now.
-  Once sent, a comment that won't show under the block says where it went. A comment on the PR
-  itself is posted at once, since it joins no review. A draft keeps the block it was written from,
-  and is there after a restart too, while the overview still has that block; otherwise it opens
-  where it would have without one, in the diff for lines and files, and in the timeline's box for
-  the PR. A draft opens in one box only, and an open box keeps its draft, whatever the overview
-  does. When the diff is drawn again without your asking, as once the local copy's files replace
-  GitHub's, a box open there comes back as it was, in the same mode with the same caret and undo
-  history, on its line. Where the diff drawn anew doesn't show that line, as in a file closed as
-  viewed, it goes under its file's header, still a comment on the line; only where the diff has
-  neither does the draft open under its block, if the overview has it. Until one of them is shown,
-  as while the diff is drawn anew, the draft is in no box, and the status bar counts it as a kept
-  draft: one item for all such drafts ("2 kept drafts"), which opens their list, where each is
-  ("retry.ts · line 41 · r2"). Focus comes back only to a box that had it, and only if you've done
-  nothing since. Threads that arrive, grow or go while a block is on screen move nothing you're
-  reading.
+  the diff (section 10), between lines too. A box opened on a block is the block's: one open for the
+  same comment in the diff comes to the block, and while it's in the diff, the block's popover still
+  offers Reply and shows the comment. Between lines, or where the block can't draw the box, Reply
+  and Edit from a block write in the diff while it's on screen, as with the code beside, and
+  otherwise say to go to the diff first and open nothing. An edit opens nothing if the reader moved
+  on while its text was read, and keeps no draft. A new comment is an ordinary review comment on
+  those lines at the head, where they're there unchanged and in the diff. Otherwise it goes on the
+  file when the PR changes or deletes it, and on the PR itself when it doesn't touch the file. The
+  box says where the comment goes and why: GitHub takes line comments only in the diff, the lines
+  changed after the overview's revision, or Lo can't tell where they are now. It goes where the box
+  said as it was sent: where Lo finds only then that it would go elsewhere, nothing is sent, and the
+  box says where it goes now. Once sent, a comment that won't show under the block says where it
+  went. A comment on the PR itself is posted at once, since it joins no review. A draft keeps the
+  block it was written from, and is there after a restart too, while the overview still has that
+  block; otherwise it opens where it would have without one, in the diff for lines and files, and in
+  the timeline's box for the PR. A draft opens in one box only, and an open box keeps its draft,
+  whatever the overview does. When the diff is drawn again without your asking, as once the local
+  copy's files replace GitHub's, a box open there comes back as it was, in the same mode with the
+  same caret and undo history, on its line. Where the diff drawn anew doesn't show that line, as in
+  a file closed as viewed, it goes under its file's header, still a comment on the line; only where
+  the diff has neither does the draft open under its block, if the overview has it. A draft of yours
+  that the diff on screen has no place for, whether its box was open or not, is a kept draft: the
+  status bar counts them ("2 kept drafts"), and opens their list, where each is ("retry.ts · line 41
+  · r2"). A row opens its draft there, on the revision it was written on, with `⌃o` to come back.
+  Once its line is in the diff again, it's on it, and out of the count. Focus comes back only to a
+  box that had it, and only if you've done nothing since. Threads that arrive, grow or go while a
+  block is on screen move nothing you're reading.
 - **From the block to the code.** Following a block jumps to the diff at that spot, or to the
   whole-file view when the code is outside the diff. `⌃o` returns to the same place in the overview.
   With code beside, the diff on the right goes there and the line Lands, nothing switches, and
@@ -2202,15 +2203,14 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
   second of being typed, and at once as its box, its tab or the window closes, so none of them loses
   it, nor a restart. The box that was open is open again, unfocused, wherever a tab comes back to
   your place in it, as after a restart or with "Reopen closed tab". Other drafts are marks on their
-  lines. With threads between the lines, where there are no marks, their boxes open too. A box says
-  when its draft was saved, with a button to discard it. When a tab closes with drafts in it, a
-  toast says they're saved ("Saved draft on #41", "Saved 2 drafts on #41"), or that Lo couldn't save
-  one, and its "Open draft" opens the PR again as the same account, with the draft that was open on
-  screen and focused. A file still uploading as the tab closes goes into the draft as it stands once
-  it's uploaded, in the PR's next tab too. Only the tab a draft was last written in changes it, so
-  an older one never brings back what was sent or discarded. A comment sent just before its tab
-  closes, or before another comes on screen, still goes. If it fails, doesn't go in time or can't be
-  confirmed after that, the toast names the PR.
+  lines. A box says when its draft was saved, with a button to discard it. When a tab closes with
+  drafts in it, a toast says they're saved ("Saved draft on #41", "Saved 2 drafts on #41"), or that
+  Lo couldn't save one, and its "Open draft" opens the PR again as the same account, with the draft
+  that was open on screen and focused. A file still uploading as the tab closes goes into the draft
+  as it stands once it's uploaded, in the PR's next tab too. Only the tab a draft was last written
+  in changes it, so an older one never brings back what was sent or discarded. A comment sent just
+  before its tab closes, or before another comes on screen, still goes. If it fails, doesn't go in
+  time or can't be confirmed after that, the toast names the PR.
 - **Rate limit used up.** The header says so, and its details say when it resets. Polling pauses
   until then, and so does writing, as it does for a minute when GitHub turns a comment away as sent
   too fast. A comment, review or merge asked for meanwhile isn't sent, and says when it can be. A

@@ -146,7 +146,6 @@ import {
   type FileNote,
   fileBlocks,
   fileMarks,
-  type HeaderThreads,
   inlineBlocks,
   type ViewFile,
   type ViewThread,
@@ -4668,7 +4667,7 @@ class View implements DiffView {
     }
     const line: LineTarget = { kind: 'line', at: this.#outward(at, column) };
     if (thread !== undefined) line.thread = thread;
-    // A draft's mark on it, beside lines: what `⏎` there, and a click on the mark, open.
+    // A draft's mark on it: what `⏎` there, and a click on the mark, open.
     else if (this.#beside.draftOn(at)) line.draft = true;
     // An overview note over it, which `⏎` opens where neither takes it.
     else if (this.#noteKeys(this.#outward(at)).length > 0) line.note = true;
@@ -7144,19 +7143,8 @@ class View implements DiffView {
       headers: this.#headers,
       problem: this.#problemOf(file),
       tones: this.#beside.tones,
-      fileThreads: this.#headerThreads(file),
+      fileThreads: this.#beside.headerThreads(file),
     };
-  }
-
-  /**
-   * File `file`'s own threads, which its header's bubble draws, if it has any; beside lines, or a
-   * draft on the file, whose bubble it is where the file has no thread of its own.
-   */
-  #headerThreads(file: number): HeaderThreads | undefined {
-    const threads = this.#threads[file]!.get('new:0') ?? [];
-    if (this.#mode === 'beside') return this.#beside.headerThreads(file);
-    if (threads.length === 0) return undefined;
-    return { threads, open: this.#hosts.get(threads[0]!.id)?.open ?? false, beside: false };
   }
 
   /**
