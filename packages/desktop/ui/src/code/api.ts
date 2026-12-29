@@ -819,6 +819,17 @@ export interface DiffView extends KeySource {
     diff: FileDiff,
   ): boolean;
   /**
+   * Gives the view a shown file's whole lines and their diff, which wait for `setLines` to bring
+   * them, so nothing on screen moves. Until then the file stays as it is, but what it has only as
+   * placeholders is copied from them, and its folds say they open. `canFold` goes by them, for a
+   * caller that brings them before `fold`.
+   */
+  setWaiting(
+    file: string,
+    lines: { old: readonly string[]; new: readonly string[] },
+    diff: FileDiff,
+  ): void;
+  /**
    * Says a file on its way, or asked for with `load`, couldn't be loaded, and why, as `failure` has
    * it: its `Problem` says so under its header, and `za` asks again.
    */

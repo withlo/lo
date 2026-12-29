@@ -124,6 +124,8 @@ export interface Common {
   open: Open;
   /** Lines the file holds only as placeholders, until the whole file comes. */
   gaps: readonly Gap[];
+  /** Whether what they stand for has come ({@link DiffView.setWaiting}), so their folds open. */
+  filled: boolean;
   /** Why the file's lines aren't drawn as a diff, when they aren't. */
   note?: FileNote | undefined;
   /** What every header reads as it's drawn. */
@@ -229,7 +231,8 @@ export function fileBlocks(
 
   for (const run of shownRuns(diff, keep, open, gaps)) {
     const { first, last } = run[side];
-    const widget = collapsed(index, run, diff, inGap(run, gaps), signOf(input, run), quiet);
+    const missing = !input.filled && inGap(run, gaps);
+    const widget = collapsed(index, run, diff, missing, signOf(input, run), quiet);
     out.push(
       Decoration.replace({ widget, block: true, ...tag }).range(line(first).from, line(last).to),
     );
@@ -280,7 +283,8 @@ export function inlineBlocks(
 
   for (const run of shownRuns(diff, keep, open, gaps)) {
     // An unchanged run's lines are both sides' lines at once.
-    const widget = collapsed(index, run, diff, inGap(run, gaps), signOf(input, run));
+    const missing = !input.filled && inGap(run, gaps);
+    const widget = collapsed(index, run, diff, missing, signOf(input, run));
     out.push(
       Decoration.replace({ widget, block: true, ...tag }).range(
         at('new', run.new.first).from,

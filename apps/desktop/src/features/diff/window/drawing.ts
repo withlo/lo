@@ -647,6 +647,8 @@ export function draw(options: DrawOptions): Drawing {
         // has, so nothing on screen moves.
         if (looked.has(id) && !view.keepsShape(id, shown.lines, shown.diff)) {
           held.add(id);
+          // Its folds copy and open as they will, though they stay as they are for now.
+          if (shown.gaps.length === 0) view.setWaiting(id, shown.lines, shown.diff);
           continue;
         }
       }

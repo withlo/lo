@@ -1636,9 +1636,13 @@ test.describe('when the local copy comes after GitHub’s diff', () => {
       return timed;
     });
     const { tasks, layouts } = await traced();
-    // src/parser.ts, on screen, keeps GitHub's lines.
+    // src/parser.ts, on screen, keeps GitHub's rows, with none for the lines past its last hunk.
     await expect(formatNote).toHaveCount(0);
-    await expect(page.locator('.lo-diffview .lo-collapsed.is-missing').first()).toBeAttached();
+    const folds = page.locator(
+      '.lo-diffview .cm-content[aria-label="Before"] .lo-collapsed[data-row^="c:5:"]',
+    );
+    await expect(folds).toHaveCount(1);
+    await expect(folds).toHaveAttribute('data-row', 'c:5:1');
     // Each frame ends with the task that ran its animation callbacks, which lays out and paints
     // what changed since the frame before. So from one such task's end to the next's, a frame
     // holds the pacer's share, which runs once the frame before is painted, and its own layout.
@@ -1719,6 +1723,15 @@ test.describe('when the local copy comes after GitHub’s diff', () => {
     expect(await page.evaluate(() => window.loDiff?.draws)).toBe(1);
     expect(tops.length).toBeGreaterThan(0);
     expect(Math.min(...tops)).toBeGreaterThan(0);
+
+    // Its lines are the local copy's by now, so its fold opens with a click.
+    await folds.click();
+    await expect(
+      page.getByText('/** A line of input: its number, from 1, and its text. */').first(),
+    ).toBeVisible();
+    // The one left holds those past its last hunk.
+    await expect(folds).toHaveCount(1);
+    await expect(folds).not.toHaveAttribute('data-row', 'c:5:1');
   });
 });
 

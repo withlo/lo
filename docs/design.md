@@ -730,8 +730,9 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   click, or the one the cursor is nearer, or all of it. The code at that end stays where it is on
   screen. From a change, the keys act on the unchanged code around it. One key shows the whole file.
   Collapsed code opens only when you ask: a line at the top of the screen that a new push or the
-  local copy's diff would collapse stays drawn, that line alone. Selecting from or to collapsed code
-  takes all its lines.
+  local copy's diff would collapse stays drawn, that line alone. In a file on screen that still
+  shows GitHub's diff, it opens and copies as soon as the local copy's diff has come. Selecting from
+  or to collapsed code takes all its lines.
 - **Selecting and copying.** One selection shows at a time, in the code or the comment box used
   last, so it's clear what `⌘C` takes: it ends as you go to the diff's other side, another code
   block or a comment box, or press on other text, as a thread's. Find, the command palette and menus

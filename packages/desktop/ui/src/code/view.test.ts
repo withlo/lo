@@ -4387,6 +4387,72 @@ describe('gaps', () => {
     }
   });
 
+  test('once their lines come, though the file stays as it is, they open as the file is given them, and copy', () => {
+    const shown = gappedView();
+    const fold = onLine('e', 'new', 12);
+    expect(shown.canFold(fold, 'open')).toBe(false);
+    shown.setWaiting('e', { old: eOld, new: eNew }, diffOf({ old: eOld, new: eNew }));
+    expect(shown.canFold(fold, 'open')).toBe(true);
+    // With more lines after the last hunk, so the file wouldn't draw in the rows it has.
+    const more = numbered(30, 'x');
+    const whole = { old: [...eOld, ...more], new: [...eNew, ...more] };
+    const drawn = parent!.textContent;
+    shown.setWaiting('e', whole, diffOf(whole));
+    for (const label of ['Before', 'After']) {
+      expect(runs(label)).toHaveLength(1);
+      const row = parent!.querySelector<HTMLElement>(
+        `.cm-content[aria-label="${label}"] .lo-collapsed`,
+      );
+      expect(row?.classList.contains('is-missing')).toBe(false);
+      expect(row?.dataset['command']).toBe(viewControls.open);
+      expect(row?.dataset['tip']).toBeUndefined();
+    }
+    // Every row stays, with what it says.
+    expect(parent!.textContent).toBe(drawn);
+    shown.setLayout('inline');
+    expect(runs('Changes')).toEqual(['18 unchanged lines']);
+    shown.setLayout('split');
+    expect(shown.canFold(fold, 'open')).toBe(true);
+    expect(shown.canFold(fold, 'close')).toBe(false);
+    // The lines a copy takes, though none of them shows.
+    expect(shown.loaded([{ file: 'e', side: 'old', from: 6, to: 8 }])).toEqual({
+      lines: eOld.slice(5, 8),
+      without: 0,
+    });
+    select('After', 'e 5', 'e 26');
+    expect(copiedFrom('After')).toBe(`${eNew.slice(4, 25).join('\n')}\n`);
+    shown.reveal(fold);
+    expect(copiedFrom('After')).toBe(eNew.slice(6, 24).join('\n'));
+    // Nothing opens over the placeholders themselves.
+    shown.fold(fold, 'open');
+    expect(runs()).toEqual(['18 unchanged lines']);
+    shown.setLines([{ id: 'e', lines: whole, diff: diffOf(whole) }]);
+    shown.fold(fold, 'open');
+    expect(runs()).toEqual(['29 unchanged lines']);
+  });
+
+  test('lines past the last hunk open once they come, though no fold says they’re there', () => {
+    const lines = { old: eOld.slice(0, 6), new: eNew.slice(0, 6) };
+    const whole = { old: eOld, new: eNew };
+    const shown = open(events(), {
+      files: [{ id: 'e', path: 'src/e.ts', change: 'modified', lines, header: gapped.header }],
+    });
+    shown.setDiff('e', diffOf(lines));
+    const last = onLine('e', 'new', 6);
+    const folds = () => (['open', 'close', 'file'] as const).map((how) => shown.canFold(last, how));
+    expect(folds()).toEqual([false, false, false]);
+    shown.setWaiting('e', whole, diffOf(whole));
+    expect(runs()).toEqual([]);
+    expect(folds()).toEqual([true, false, true]);
+    shown.setLines([{ id: 'e', lines: whole, diff: diffOf(whole) }]);
+    shown.fold(last, 'open');
+    expect(runs()).toEqual([]);
+    expect(folds()).toEqual([false, true, false]);
+    // What waited is gone once the file has other lines.
+    shown.setLines([{ id: 'e', lines, diff: diffOf(lines) }]);
+    expect(folds()).toEqual([false, false, false]);
+  });
+
   test('a gap of one line, or one next to a change, collapses on both sides', () => {
     // Lines 4 and 8 changed, with the context around them reaching lines 1 and 9 to 11.
     const fOld = numbered(12, 'f');

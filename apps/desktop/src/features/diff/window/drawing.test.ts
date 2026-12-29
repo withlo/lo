@@ -16,6 +16,8 @@ import { wantedIn, wantThread } from './wanted.ts';
 /** What the stand-in view was told, in order, and the files it says are on screen. */
 const told: string[] = [];
 let onScreen: string[] = [];
+/** The whole lines the stand-in view was told wait for files that stay as they are. */
+const waits: string[] = [];
 /** Where the stand-in view's cursor went and what it scrolled to, and its headers, in order. */
 const moved: string[] = [];
 const headers: string[] = [];
@@ -83,6 +85,8 @@ vi.mock('@lo/ui/code', () => ({
       keysFile: () => onScreen[0] ?? 'd0',
       // As a swap that adds a row would, unless the test says otherwise.
       keepsShape: () => keeps,
+      setWaiting: (id, lines, diff) =>
+        void waits.push(`${id} ${lines.new.join(' ')} ${names.get(diff) ?? ''}`),
       keyState: () => ({ mode: 'normal', pending: false, target: { kind: 'none' } }),
       setLines: (files) => {
         for (const { id, lines, diff, tokens } of files) {
@@ -330,6 +334,7 @@ function byFrame(): { stop: () => Promise<string[][]> } {
 
 beforeEach(() => {
   told.length = 0;
+  waits.length = 0;
   moved.length = 0;
   focused.length = 0;
   headers.length = 0;
@@ -700,6 +705,33 @@ describe('a file under the reader that starts out otherwise in the local copy', 
     drawnFor(TAB.id)?.acted('d0');
     await frames();
     expect(told[0]).toBe('lines d0 local hidden');
+  });
+
+  it('gives the view the lines its folds open to, but not a patch that leaves some out as well', async () => {
+    const patched: LoaderWork = {
+      ...work,
+      files: async (input, signal) => {
+        const gaps = [{ side: 'new' as const, from: 1, to: 1 }];
+        const files = await work.files(input, signal);
+        const local = input.files.some((file) => file.kind === 'texts' && file.new === 'local\n');
+        return local ? files : files.map((file) => ({ ...file, gaps }));
+      },
+    };
+    const loader = await drawnGithub(patched, ['src/a.ts']);
+    told.length = 0;
+    // GitHub's list again, from where the reader left off, with another patch of the file.
+    const files = [{ ...versions('shown'), additions: 2 }];
+    loader.take({ ...state('shown', 'github'), files, since: 'since:1' });
+    await waitFor(() => loader.shown('d0')?.versions.additions === 2);
+    expect(loader.shown('d0')).toMatchObject({ versions: { additions: 2 }, gaps: [{ to: 1 }] });
+    await frames();
+    expect(waits).toEqual([]);
+
+    loader.take(state('shown', 'local'));
+    await waitFor(() => waits.length > 0);
+    expect(waits).toEqual(['d0 local shown']);
+    // They're all it's given: the file stays as it was.
+    expect(told).toEqual([]);
   });
 
   it('is numbered as GitHub’s patch has it until the local copy’s lines are drawn', async () => {
