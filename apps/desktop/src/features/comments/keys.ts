@@ -320,6 +320,16 @@ export default defineCommands(
       when: { scope: ['thread', 'threads'] },
       menu: { on: 'thread', order: 60 },
     },
+    /** Copies the link to the comment `openOnGithub` opens. In the diff, `yl` is the line's link. */
+    copyLink: {
+      label: 'Copy link',
+      description: 'To the comment the keyboard is on, or the thread.',
+      group: 'Tabs',
+      keys: ['y l'],
+      targets: ['thread'],
+      when: { scope: ['thread', 'threads'] },
+      menu: { on: 'thread', order: 55 },
+    },
     /** Drops the box's draft, and the box, as its "Discard draft" does. */
     discard: {
       label: 'Discard draft',
