@@ -1464,6 +1464,9 @@ trust.
   switched with GitHub's answer lost, a toast says how it went. If the window closes while a review
   is on its way, the next one shows it so, and says if it didn't go, or if Lo can't tell: in the
   header, or in a toast where that isn't on screen.
+- **What stands after a comment.** It gives no verdict and takes none back, so "You commented on r5"
+  makes way after 4 seconds for what a restart would show: your verdict on that revision, or
+  "Approve…". Requested changes count from GitHub's answer on, as an approval does (section 11).
 - **A comment Lo still looks for.** A review goes with no comment its dialog didn't count, and the
   dialog counts none that wasn't sent, or that Lo can't tell of. It says so under its list: "1
   comment wasn't sent, so it's left out.", and of an edit, "1 edit wasn't saved, so the old text

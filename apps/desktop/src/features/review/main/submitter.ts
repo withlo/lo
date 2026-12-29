@@ -67,6 +67,7 @@ import type {
   ReviewsService,
   WriteTurn,
 } from '../../comments/service.ts';
+import type { YourVerdict } from '../../merge/contract.ts';
 import type { PullTabInfo, Written } from '../../tab/service.ts';
 import {
   APPROVED,
@@ -227,6 +228,12 @@ const STATES: Readonly<Record<ReviewEvent, string>> = {
 /** The verdict a submitted review's state says, if it says one. */
 function eventOf(state: string): ReviewEvent | null {
   return REVIEW_EVENTS.find((event) => STATES[event] === state) ?? null;
+}
+
+/** The verdict `taken` gives, if it's one Lo knows. */
+function verdictOf({ state }: Taken): YourVerdict['event'] | undefined {
+  if (state === STATES.APPROVE) return 'APPROVE';
+  return state === STATES.REQUEST_CHANGES ? 'REQUEST_CHANGES' : undefined;
 }
 
 /**
@@ -956,24 +963,34 @@ export class Submitter {
   }
 
   /**
-   * Whether GitHub took an approval of `pull`'s head from `login` that `read` may be from before of. A
-   * review of yours that `read` has of it, other than one from before, came after. One that has none
-   * says nothing of the approval however late it's sent: GitHub doesn't show it yet, or it was
-   * dismissed. Sent late, it has Lo ask which, and the approval counts until GitHub says it was.
+   * The verdict of `login`'s on `pull`'s head that GitHub took and `read` may be from before of. A review
+   * of yours that `read` has of it, other than one from before, came after. One that has none says
+   * nothing of the verdict however late it's sent: GitHub doesn't show it yet, or it was dismissed. Sent
+   * late, it has Lo ask which, and the verdict counts until GitHub says it was.
    */
-  given(login: string, pull: PullRef, { value, fetchedAt }: Cached<MergeFacts>): boolean {
+  verdict(
+    login: string,
+    pull: PullRef,
+    { value, fetchedAt }: Cached<MergeFacts>,
+  ): YourVerdict['event'] | undefined {
     const target = { login, pull };
     const taken = this.#taken.get(keyOf(target));
-    if (taken?.state !== STATES.APPROVE) return false;
-    if (!sameCommit(value.pullRequest.head, taken.head)) return false;
+    if (!taken || !sameCommit(value.pullRequest.head, taken.head)) return undefined;
     const shown = yoursOn(value, login);
-    if (shown !== undefined) return mayPredate(shown, fetchedAt, taken);
-    if (fetchedAt > taken.at + CATCHES_UP) this.#lookDismissed(target, taken, fetchedAt);
-    return true;
+    if (shown !== undefined && !mayPredate(shown, fetchedAt, taken)) return undefined;
+    if (shown === undefined && fetchedAt > taken.at + CATCHES_UP) {
+      this.#lookDismissed(target, taken, fetchedAt);
+    }
+    return verdictOf(taken);
+  }
+
+  /** Whether that {@link Submitter.verdict} is an approval. */
+  given(login: string, pull: PullRef, read: Cached<MergeFacts>): boolean {
+    return this.verdict(login, pull, read) === 'APPROVE';
   }
 
   /**
-   * Asks GitHub whether `taken`, `target`'s approval, was dismissed, or a later verdict took its place,
+   * Asks GitHub whether `taken`, `target`'s verdict, was dismissed, or a later one took its place,
    * once for each read of what the merge needs that shows none, sent at `readAt`, and one at a time:
    * then it counts no more.
    */
@@ -991,7 +1008,7 @@ export class Submitter {
         this.#safely(() => this.#options.taken.drop(target.login, target.pull));
         this.#options.approvalChanged(target.pull, target.login);
       } catch (error) {
-        this.#options.log(`looking whether an approval was dismissed: ${describe(error)}`);
+        this.#options.log(`looking whether a verdict was dismissed: ${describe(error)}`);
       }
     };
     this.#looks.set(key, { readAt, over: look() });
