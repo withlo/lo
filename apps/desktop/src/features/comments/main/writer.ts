@@ -1473,7 +1473,7 @@ export class Writer {
       } else if (onOldSide(place) && now) {
         const found = now.unsure ? undefined : await this.#numbered(id, place, old, now);
         if (typeof found === 'object') renumbered.push({ from: place, to: found, old });
-        moves = found !== undefined;
+        moves = found === undefined ? undefined : true;
       } else continue;
       if (moves === undefined && this.#shown.get(id) === shown) this.#shown.delete(id);
     }

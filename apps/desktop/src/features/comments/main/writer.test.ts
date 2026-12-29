@@ -1675,6 +1675,18 @@ describe('sending', () => {
       expect(last()).toMatchObject([{ place: removed, text: 'And this?', old: { at: STARTS[1] } }]);
     });
 
+    test('one whose line couldn’t be looked for stays as it was, until it can be', async () => {
+      const { drawn, made, last } = based(poller([]));
+      made.save('t1', 'rozed-bot', removed, 'Why?');
+      drawn.from = STARTS[1];
+      drawn.look = () => Promise.reject(new Error('git is gone'));
+      await made.headShown('t1');
+      expect(last()).toMatchObject([{ place: removed, old: { at: STARTS[0] } }]);
+      drawn.look = foundAtOnce;
+      await made.headShown('t1');
+      expect(last()).toMatchObject([{ place: at(7), old: { at: STARTS[1] } }]);
+    });
+
     test('a draft whose line is where another’s was is a comment of its own there', async () => {
       const { drawn, made, last } = based(poller([]));
       made.save('t1', 'rozed-bot', at(5), 'Five.');
