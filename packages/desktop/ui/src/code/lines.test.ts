@@ -2,7 +2,7 @@ import { EditorState } from '@codemirror/state';
 import { diffText } from '@lo/diff';
 import { describe, expect, test } from 'vitest';
 
-import { lineAfter, type LineChange, linesStay } from './after.ts';
+import { lineAfter, linesStay } from './after.ts';
 import { editsOf } from './lines.ts';
 
 /** A file's text, its last line with a line break too, as the diff takes it. */
