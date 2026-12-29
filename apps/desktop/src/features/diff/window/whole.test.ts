@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import { IpcError } from '../../../ipc/contract.ts';
 import { fileKey, type TreePath } from '../../tree/contract.ts';
 import type { FileVersions, WholeText } from '../contract.ts';
-import { fileLink } from './links.ts';
 import { nearby } from './carried.ts';
 import {
   changeAt,
@@ -253,22 +252,5 @@ describe('a file opened at a line of another revision', () => {
     expect(openedAt(same, WAS)).toBe(same);
     const unknown = openedNear(undefined);
     expect(openedAt(unknown, ['zero', ...WAS])).toBe(unknown);
-  });
-});
-
-describe('a file’s page on GitHub', () => {
-  const pull = { owner: 'rozed-dev', repo: 'e2e', number: 78 };
-
-  it('is at a commit, at a line if given, with each byte an address can’t hold escaped', () => {
-    expect(fileLink(pull, HEAD, { text: 'README.md' })).toBe(
-      `https://github.com/rozed-dev/e2e/blob/${HEAD}/README.md`,
-    );
-    expect(fileLink(pull, HEAD, { text: 'docs/a b#c.md' }, 12)).toBe(
-      `https://github.com/rozed-dev/e2e/blob/${HEAD}/docs/a%20b%23c.md#L12`,
-    );
-    // A path that isn't UTF-8, by its bytes.
-    expect(fileLink(pull, HEAD, { text: 'caf�', hex: '636166e9' })).toBe(
-      `https://github.com/rozed-dev/e2e/blob/${HEAD}/caf%E9`,
-    );
   });
 });

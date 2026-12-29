@@ -369,6 +369,11 @@ describe('RevisionsTab', { timeout: 60_000 }, () => {
       conflicted: 0,
       uncertain: false,
     });
+    // The first push as replayed is no commit's, and the base it's compared with is one.
+    expect(view.start).toBeUndefined();
+    made.tab.compare(null, APP_PULL.firstHead);
+    const whole = await made.settled((sent) => sent.comparison?.to === APP_PULL.firstHead);
+    expect(whole.start).toBe(APP_PULL.firstBase);
   });
 
   it('opens on what changed since the reader last looked here, and draws nothing before', async () => {

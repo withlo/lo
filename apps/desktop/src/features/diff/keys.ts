@@ -338,8 +338,8 @@ export default defineCommands('diff', {
     menu: { on: 'line', order: 10 },
   },
   /**
-   * GitHub's link to the cursor's line: in the pull request's changes, or for a file it leaves
-   * alone, in the file at the head.
+   * GitHub's link to the cursor's line, in the revision on screen: in the pull request's changes, or
+   * where GitHub shows none that have it, in the file itself.
    */
   copyLink: {
     label: 'Copy link to line',
@@ -361,8 +361,8 @@ export default defineCommands('diff', {
     menu: { on: 'header', order: 20 },
   },
   /**
-   * The cursor's line, or the file, on GitHub: in the pull request's changes, or for a file it
-   * leaves alone, at the head.
+   * The cursor's line, or the file, on GitHub, in the revision on screen: in the pull request's
+   * changes, or where GitHub shows none that have it, the file itself.
    */
   openOnGithub: {
     label: 'Open on GitHub',

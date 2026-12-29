@@ -828,6 +828,10 @@ for the latest, where GitHub's own diff starts, so both number the old side's li
 - **Tree.** When comparing two revisions, the tree highlights only the files that changed between
   them.
 - **Overview.** The picker marks the revision the overview was written for.
+- **Links to a line or a file** (`yl`, `gx`) go to the revision on screen, which numbers them as you
+  see them: the PR's changes on GitHub, up to that revision or between the two compared. GitHub
+  shows those only while the PR has their commits, so after a force-push the link is to the file at
+  its commit. A line of an older revision replayed onto a newer base is no commit's, so it has none.
 
 ### Rebase-aware comparison
 
