@@ -5,7 +5,7 @@ import { cassette, type Interaction } from '@lo/testing';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import { POSTS_23 } from './scenarios/posts.ts';
-import { hold, outcome, Polling, useFakeClock } from './support/polling.ts';
+import { Polling, READS, hold, outcome, useFakeClock } from './support/polling.ts';
 import { PullRef } from '../src/refs.ts';
 
 beforeEach(useFakeClock);
@@ -35,7 +35,7 @@ test('posts html is read again each time', async () => {
 
 test('a read of posts given up while it waits for its turn is never sent', async () => {
   const t = await Polling.start('bodies_given_up', bodies(), { delay: 1000 });
-  const release = await hold(t.poller, 7);
+  const release = await hold(t.poller, READS);
   const giving = new AbortController();
   const read = outcome(t.poller.renderedBodies(E2E_23, IDS, { signal: giving.signal }));
   await t.run();

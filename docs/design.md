@@ -269,25 +269,38 @@ and the whole-file view.
 - **Client.** Lo makes both through its own small client on `fetch`, typed from GitHub's published
   REST description and GraphQL schema, with one client per account.
 - **Requests at once.** What the reader waits on goes first, and at once. Each account has a queue
-  that keeps up to eight requests under way: one write, and seven reads. Writes go one at a time, at
-  least a second apart, as GitHub asks, and never wait for a read. Of the reads, those the reader is
-  looking for go first, among them the check of the PR on screen and what their own comment or merge
-  changed; then the rest of what the tab on screen shows, which leaves three places free for the
-  first kind; then, one at a time, what nobody waits for, such as the other tabs' polls and stacks.
-  A stack that a merge or a change to it needs is one the reader waits for, and one the tab on
-  screen doesn't know yet, or refreshes, comes with the rest of the tab. A read moves up or down as
-  its tab is shown or hidden, but one a press waits for, such as a merge's, keeps its place wherever
-  the reader goes. One several parts of Lo ask for at once is asked once, and a closed tab's are
-  cancelled. Review threads, which GitHub takes longest over, come 50 a page where Lo knows there
-  are more, several pages at once. A read that has waited half a minute goes next, whatever else
-  waits, once GraphQL's time allows it.
+  that keeps up to 16 requests under way: one write, and 15 reads. That's room for all that a PR of
+  a few hundred files asks for as it opens or refreshes, so no page of its files waits a round trip
+  for the stack or the threads. GraphQL answers seven of the reads at most, as GitHub limits its
+  servers' time. Writes go one at a time, at least a second apart, as GitHub asks, and never wait
+  for a read. Of the reads, those the reader is looking for go first, among them the check of the PR
+  on screen and what their own comment or merge changed; then the rest of what the tab on screen
+  shows, while fewer than four are under way; then, one at a time, what nobody waits for, such as
+  the other tabs' polls and stacks. So ten tabs that refresh together ask for no more at once than
+  one does. A stack that a merge or a change to it needs is one the reader waits for, and one the
+  tab on screen doesn't know yet, or refreshes, comes with the rest of the tab. A read moves up or
+  down as its tab is shown or hidden, but one a press waits for, such as a merge's, keeps its place
+  wherever the reader goes. One several parts of Lo ask for at once is asked once, and a closed
+  tab's are cancelled. Review threads, which GitHub takes longest over, come 50 a page where Lo
+  knows there are more, several pages at once. A read that has waited half a minute goes next,
+  whatever else waits, once GraphQL's time allows it.
 - **A new PR's files.** The first time you open a PR on its diff, Lo asks for the first 100 of its
   files beside the PR itself, and uses them where they're of the head GitHub then gives: the diff
   comes a round trip sooner. Where they aren't, that request was for nothing, and Lo asks again:
   after a push in between, and for a PR that only deletes files or changes none, whose files name no
   head. It's for nothing too where the PR isn't there or you leave it meanwhile, and for a layer
   whose diff starts at the layer below. So it isn't done without an account, for a PR Lo has saved,
-  or while GitHub has Lo wait.
+  or while GitHub has Lo wait or go slowly.
+- **A push's files.** `⌘R` on a diff asks for all the PR's files again beside the PR itself, by the
+  ETags GitHub gave them, where Lo has read them from GitHub since it started. With no push, GitHub
+  answers that they're as they were, and none of it counts against the rate limit. With one, the
+  diff comes a round trip sooner, unless the push adds a page. It takes the requests it would have
+  taken anyway, and a few for nothing where the push takes pages away, or only the base changed. A
+  push can land between any two answers, so Lo uses only the pages whose files name the head GitHub
+  gives, and asks for the others again. A page with only deleted files names none, so once it's in
+  Lo asks GitHub which head the PR is at, and drops the list if that's another. While GitHub has a
+  newer head than the diff's, the diff waits for the local copy, or for you to load the push. Past
+  ten pages, 1,000 files, Lo waits for the head first.
 - **GitHub's limits.** The queue keeps to them: 100 requests at once, and 60 seconds of GraphQL's
   own time in a minute. Once GraphQL has taken 20 seconds of the last minute, its reads that nobody
   waits for hold off, at 40 so do those of the rest of the tab, and at 60 its reads go one at a

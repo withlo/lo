@@ -21,6 +21,7 @@ import {
 } from '@lo/git';
 import {
   type GithubClient,
+  GithubError,
   MAX_FILES,
   MAX_PAGES,
   type PullFile,
@@ -62,6 +63,13 @@ export const KEEP_REQUESTS = 100;
 /** The same, without an account. */
 export const KEEP_ANONYMOUS = 10;
 
+/**
+ * How long after GitHub listed the files of a newer head the diff asks for its own head's again, if
+ * the tab still has that as the newest, which its reads say sooner while it's on screen. Twice as
+ * long each time after.
+ */
+export const HEAD_WAIT = 5000;
+
 /** The most bytes one `texts` reads, both sides of every file it's asked for together. */
 export const TEXTS_BYTES = 2 * MAX_SHOWN_BYTES + 16 * 1024 * 1024;
 
@@ -86,12 +94,14 @@ export interface DiffReads {
   /**
    * Asks for the first page of the pull request's files as `login`, before the head it's at is
    * known, for {@link DiffReads.pullFiles} to begin with: only while it's `wanted` as its turn comes.
+   * With `again`, for every page GitHub has given Lo before, which is free where none has changed.
    */
   beginPullFiles(
     login: string,
     pull: PullRef,
     limits: ReadFiles,
     wanted: () => boolean,
+    again: boolean,
   ): Promise<void>;
 }
 
@@ -143,6 +153,8 @@ interface At {
   since: string | undefined;
   /** Counts the times the files are worked out from {@link At.listed}, so a late one is dropped. */
   narrowing: number;
+  /** How long it waits before it asks GitHub again, once that listed a newer head's files. */
+  headWait: number;
 }
 
 const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
@@ -361,17 +373,37 @@ export class DiffTab {
     const info = this.#info;
     if (this.#begun || !info?.fresh || info.compareFrom !== undefined) return;
     if (info.acting?.kind !== 'account') return;
-    const { login } = info.acting;
     this.#begun = true;
-    // Until the head is known, and never as an account the tab has left since.
+    this.#askAhead(info, info.acting.login, false);
+  }
+
+  /**
+   * The reader asks to read the tab again, with the diff on screen. Its files are asked for while the
+   * tab asks whether there's been a push, so one shows as soon as Lo knows of it: where the diff is
+   * the whole pull request's, and Lo knows of no push yet, whose files it would ask for already.
+   */
+  beginAgain(): void {
+    const info = this.#info;
+    const at = this.#at;
+    if (!info || !at || at.comparing || at.compareFrom !== undefined) return;
+    if (info.latest !== at.head || info.acting?.kind !== 'account') return;
+    this.#askAhead(info, info.acting.login, true);
+  }
+
+  /**
+   * Asks for the files as `login` before the head they're wanted at is known, `again` where Lo has read
+   * them before: until it is, and never as an account the tab has left since.
+   */
+  #askAhead(info: PullTabInfo, login: string, again: boolean): void {
+    const at = this.#at;
     const wanted = () => {
       const acting = this.#info?.acting;
       const same = acting?.kind === 'account' && acting.login === login;
-      return same && !this.#closed && this.#at === undefined;
+      return same && !this.#closed && this.#at === at;
     };
     const pull = PullRef.of(repositoryOf(info), info.number);
     this.#options.reads
-      .beginPullFiles(login, pull, limitsAs(info.acting), wanted)
+      .beginPullFiles(login, pull, limitsAs({ kind: 'account', login }), wanted, again)
       .catch((error: unknown) =>
         this.#options.log(`asking GitHub for the changed files: ${describe(error)}`),
       );
@@ -399,6 +431,7 @@ export class DiffTab {
       wanted: undefined,
       since: undefined,
       narrowing: 0,
+      headWait: HEAD_WAIT,
     };
     this.#at = at;
     this.#publish();
@@ -821,7 +854,7 @@ export class DiffTab {
       // The local copy's say wins, and a list of a newer head than the one on screen isn't its.
       if (!listed || !this.#current(at) || at.from !== undefined) return;
       if (listed.head !== undefined && listed.head !== at.head) {
-        this.#options.log('GitHub listed the files of a newer head; waiting for the local copy');
+        this.#waitForHead(at);
         return;
       }
       at.files = listed.files.map(githubVersions);
@@ -832,9 +865,38 @@ export class DiffTab {
     } catch (error) {
       if (!this.#current(at)) return;
       this.#options.log(`reading the changed files from GitHub: ${describe(error)}`);
+      // A push landed between two of their pages, which only an account's tab hears of.
+      const moved = error instanceof GithubError && error.detail.kind === 'inconsistent';
+      if (moved && acting.kind === 'account') {
+        this.#waitForHead(at);
+        return;
+      }
       at.problem ??= { kind: 'github' };
     }
     this.#publish();
+  }
+
+  /**
+   * GitHub has a newer head than `at`'s, and lists that one's files. The tab offers it at its next
+   * read, and until the reader loads it, `at`'s files come from the local copy. Should GitHub be at
+   * `at`'s head after all, as once a push is taken back, it's asked for them again.
+   */
+  #waitForHead(at: At): void {
+    this.#options.log('GitHub listed the files of a newer head; waiting for the local copy');
+    // Without an account nothing reads the pull request again, and GitHub allows few requests.
+    if (this.#info?.acting?.kind !== 'account') return;
+    const wait = at.headWait;
+    at.headWait *= 2;
+    const look = () => {
+      if (!this.#current(at) || at.from !== undefined) return;
+      if (this.#info?.latest === at.head) {
+        at.started.delete('github');
+        this.#fallBackToGithub(at);
+      } else {
+        setTimeout(look, wait);
+      }
+    };
+    setTimeout(look, wait);
   }
 
   /**

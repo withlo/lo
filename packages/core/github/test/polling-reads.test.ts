@@ -6,6 +6,8 @@ import { cassette, type Interaction, type Json } from '@lo/testing';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import {
+  Polling,
+  READS,
   answer,
   array,
   at,
@@ -13,23 +15,22 @@ import {
   commentOn,
   hold,
   living,
-  object,
   log,
-  Polling,
+  object,
   postComment,
   postCommentOn,
   pr,
   recorded,
   repoAnswers,
+  type Logged,
+  type PullThere,
   useFakeClock,
   wall,
   withBody,
-  type Logged,
-  type PullThere,
 } from './support/polling.ts';
 import type { GithubClient } from '../src/client.ts';
 import { GithubError } from '../src/errors.ts';
-import { MAX_PAGES } from '../src/files.ts';
+import { filesHead, MAX_PAGES, readDiffEntries } from '../src/files.ts';
 import type { ReadPriority } from '../src/poll/queue.ts';
 import { PUSH_HISTORY_WATCHED } from '../src/push-history.ts';
 import { readPullSummary, type PullSummary } from '../src/pulls.ts';
@@ -1289,19 +1290,20 @@ test('nothing goes beside the check of a pr github won’t answer for once that 
  */
 test('a pull requests files are read once for everyone who asks', async () => {
   const files = cassette('rest_pull_files').interactions.map(({ interaction }) => interaction);
+  const head = String(filesHead(readDiffEntries(files[0]?.response.body)));
   const t = await Polling.start('pull_files_shared', [...recorded(), ...files], { delay: 1000 });
   const limits = { maxPages: MAX_PAGES, keepRequests: 0 };
   const asker = { wanted: () => true };
   const listed = Promise.all([
-    t.poller.pullFiles(pr(2), 'head', limits, asker),
-    t.poller.pullFiles(pr(2), 'head', limits, asker),
+    t.poller.pullFiles(pr(2), head, limits, asker),
+    t.poller.pullFiles(pr(2), head, limits, asker),
   ]);
   await t.run();
   await t.runUntil(3);
   const [diff, tree] = await listed;
   expect(diff.files.length).toBeGreaterThan(0);
   expect(tree).toBe(diff);
-  const later = t.poller.pullFiles(pr(2), 'head', limits, asker);
+  const later = t.poller.pullFiles(pr(2), head, limits, asker);
   await t.run();
   expect(await later).toBe(diff);
   expect(t.requests().filter(([, what]) => what.includes('/files'))).toHaveLength(1);
@@ -1403,11 +1405,21 @@ test('a prs first page of files is asked for before its head is known, and used 
   }
 });
 
+/** What GitHub says of its rate limit with `left` requests left this hour. */
+function requestsLeft(left: number): [string, string][] {
+  return [
+    ['x-ratelimit-resource', 'core'],
+    ['x-ratelimit-limit', '5000'],
+    ['x-ratelimit-remaining', String(left)],
+    ['x-ratelimit-reset', String(wall(3600) / 1000)],
+  ];
+}
+
 /**
- * The links of a deleted file name its base, so a list of nothing else says no head. After a push,
- * it's of another than the one asked for.
+ * The links of a deleted file name its base, so a page of nothing else says no head. After a push,
+ * it's of another than the one asked for, and than the pages that came before it.
  */
-test('a prs files that name no head are of the head its at once theyre read', async () => {
+test('a prs files are of the head its at once theyre read where a page names none', async () => {
   const r = recorded();
   const pull = at(r, 0);
   const summary = readPullSummary(pull.response.body);
@@ -1419,37 +1431,43 @@ test('a prs files that name no head are of the head its at once theyre read', as
   const contents = 'https://api.github.com/repos/octo/repo/contents/gone.txt?ref=';
   const removed = { ...file, status: 'removed', contents_url: `${contents}base` };
   const changed = { ...file, status: 'modified', contents_url: `${contents}${sha}` };
-  const few: [string, string][] = [
-    ['x-ratelimit-resource', 'core'],
-    ['x-ratelimit-limit', '5000'],
-    ['x-ratelimit-remaining', '100'],
-    ['x-ratelimit-reset', String(wall(3600) / 1000)],
-  ];
   const limits = { maxPages: MAX_PAGES, keepRequests: 100 };
   const asker: FilesAsker = { wanted: () => true, priority: () => 'foreground' };
-  for (const [name, files, now, asked, head] of [
-    ['the same', [removed], answer(pull, 304, [], ''), true, sha],
-    ['none', [], answer(pull, 304, [], ''), true, sha],
-    ['pushed', [removed], moved, true, 'the next head'],
-    ['named', [removed, changed], moved, false, sha],
-    ['no requests to spare', [removed], moved, false, undefined],
+  const next = `<${pr(1).restPath()}/files?per_page=100&page=2>; rel="next"`;
+  for (const [name, pages, now, asked, head] of [
+    ['the same', [[removed]], answer(pull, 304, [], ''), true, sha],
+    ['none', [[]], answer(pull, 304, [], ''), true, sha],
+    ['pushed', [[removed]], moved, true, 'the next head'],
+    ['named', [[removed, changed]], moved, false, sha],
+    ['named by each', [[changed], [changed]], moved, false, sha],
+    ['pushed before the second', [[changed], [removed]], moved, true, 'the next head'],
+    ['pushed, and shorter now', [[changed], []], moved, true, 'the next head'],
+    ['the second as it was', [[changed], [removed]], answer(pull, 304, [], ''), true, sha],
+    ['no requests to spare', [[removed]], moved, false, undefined],
+    ['none to spare after the second', [[changed], [removed]], moved, false, sha],
   ] as const) {
-    const left = name === 'no requests to spare' ? few : [];
+    const spare = name.includes('to spare') ? pages.length - 1 : 1000;
+    const page = (what: string) => {
+      const nth = what.includes('&page=2') ? 1 : 0;
+      const headers = requestsLeft(100 + spare - nth);
+      if (nth + 1 < pages.length) headers.push(['link', next]);
+      return answer(pull, 200, headers, JSON.stringify(pages[nth]));
+    };
     const t = await Polling.start(`pull_files_${name}`, r, {
       delay: 1000,
-      there: (what) =>
-        what.includes('/files') ? answer(pull, 200, left, JSON.stringify(files)) : now,
+      there: (what) => (what.includes('/files') ? page(what) : now),
     });
     void t.poller.setOpen(pr(1), Promise.resolve(summary));
     const read = t.poller.pullFiles(pr(1), sha, limits, asker);
-    await t.runUntil(2);
+    await t.runUntil(3);
     const asks = t.requests().filter(([, what]) => what.startsWith('GET /pulls/1'));
     expect({ name, head: (await read).head, asks }).toEqual({
       name,
       head,
       asks: [
         [0, 'GET /pulls/1/files?per_page=100'],
-        ...(asked ? [[1, 'GET /pulls/1 (since)']] : []),
+        ...(pages.length > 1 ? [[1, 'GET /pulls/1/files?per_page=100&page=2']] : []),
+        ...(asked ? [[pages.length, 'GET /pulls/1 (since)']] : []),
       ],
     });
   }
@@ -1458,13 +1476,7 @@ test('a prs files that name no head are of the head its at once theyre read', as
 /** Nobody needs it yet, so it goes only as the account's queue and GitHub's limits let it. */
 test('a prs first page of files asked for early waits its turn, and isnt asked for with none to spare', async () => {
   const r = recorded();
-  const left: [string, string][] = [
-    ['x-ratelimit-resource', 'core'],
-    ['x-ratelimit-limit', '5000'],
-    ['x-ratelimit-remaining', '4000'],
-    ['x-ratelimit-reset', String(wall(3600) / 1000)],
-  ];
-  const listed = answer(at(r, 0), 200, left, '[]');
+  const listed = answer(at(r, 0), 200, requestsLeft(4000), '[]');
   const message = '{"message":"You have exceeded a secondary rate limit."}';
   const refused = answer(at(r, 0), 403, [['retry-after', '60']], message);
   let refuses = false;
@@ -1479,7 +1491,7 @@ test('a prs first page of files asked for early waits its turn, and isnt asked f
   const limits = { maxPages: MAX_PAGES, keepRequests: 0 };
   const asker: FilesAsker = { wanted: () => true, priority: () => 'foreground' };
   // All the places reads have are taken: it waits for one, and takes one the rest of a tab can't.
-  const release = await hold(t.poller, 7);
+  const release = await hold(t.poller, READS);
   t.poller.beginPullFiles(pr(1), limits, asker);
   await t.run();
   expect(files()).toEqual([]);
@@ -1505,6 +1517,35 @@ test('a prs first page of files asked for early waits its turn, and isnt asked f
   t.poller.beginPullFiles(pr(5), limits, asker);
   await t.run();
   expect(files()).toEqual([]);
+  // Nor for the ten minutes after, when requests go one at a time.
+  await t.runUntil(600);
+  expect(t.status().rateLimit.kind).toBe('normal');
+  t.poller.beginPullFiles(pr(5), limits, asker);
+  await t.run();
+  expect(files()).toEqual([]);
+  await t.runUntil(700);
+  t.poller.beginPullFiles(pr(5), limits, asker);
+  await t.run();
+  expect(files()).toHaveLength(1);
+});
+
+test('a prs files are asked for again by the ETag GitHub gave them, once Lo has read them', async () => {
+  const r = recorded();
+  const listed = answer(at(r, 0), 200, [['etag', '"files"']], '[]');
+  const t = await Polling.start('pull_files_again', r, {
+    there: (what) => (what.includes('/files') ? listed : undefined),
+  });
+  const files = () => t.requests().filter(([, what]) => what.includes('/files'));
+  const limits = { maxPages: MAX_PAGES, keepRequests: 0 };
+  const asker: FilesAsker = { wanted: () => true, priority: () => 'foreground' };
+  t.poller.beginPullFiles(pr(1), limits, asker, true);
+  await t.run();
+  expect(files()).toEqual([]);
+  await t.finish(t.poller.pullFiles(pr(1), 'a', limits, asker));
+  expect(files()).toHaveLength(1);
+  t.poller.beginPullFiles(pr(1), limits, asker, true);
+  await t.run();
+  expect(files()).toEqual([[0, 'GET /pulls/1/files?per_page=100 (etag)']]);
 });
 
 /** A made-up read named as a timeline is: a newest page, then `older` more, a request each. */
@@ -1552,7 +1593,7 @@ test('a read let go of, or whose pull request is closed, stops where it is', asy
     expect(t.events().filter((event) => event.includes('Timeline'))).toEqual([]);
     expect(t.logs.filter((line) => line.includes('Timeline'))).toEqual([]);
     // The places it had are free.
-    const release = await hold(t.poller, 7);
+    const release = await hold(t.poller, READS);
     release();
   }
 });
@@ -1955,7 +1996,7 @@ test('what a press waits on goes as soon, and once, though its tab is hidden', a
   pull.title = 'Another';
   await t.runUntil(25);
   // Hidden while it waits for its place.
-  const rest = await hold(t.poller, 3);
+  const rest = await hold(t.poller, READS - 4);
   t.poller.readAfresh(pr(1), WAITING);
   await t.run();
   void t.poller.setOpen(undefined);

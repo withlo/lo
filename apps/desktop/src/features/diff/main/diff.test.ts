@@ -3,17 +3,25 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { parseOid, type Repo } from '@lo/git';
-import { FilesUnwanted, GithubClient, type PullFile, readPullFiles, Token } from '@lo/github';
+import {
+  FilesUnwanted,
+  GithubClient,
+  GithubError,
+  type PullFile,
+  type PullFiles,
+  readPullFiles,
+  Token,
+} from '@lo/github';
 import { fileFolders, replayFetch } from '@lo/testing';
 import { APP_PULL, gitProgram, RepoServer, writeAppRemote } from '@lo/testing/git';
-import { describe, expect, it, onTestFinished } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { createGit } from '../../../main/git.ts';
 import type { Comparing, Side, Since } from '../../revisions/service.ts';
 import type { LocalState } from '../../tab/contract.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
 import type { DiffState, FileVersions, Listed } from '../contract.ts';
-import { DiffTab, type DiffReads } from './diff.ts';
+import { DiffTab, HEAD_WAIT, type DiffReads } from './diff.ts';
 
 function folder(prefix = 'lo-diff-'): string {
   const path = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
@@ -319,6 +327,46 @@ describe('a pull request’s diff', { timeout: 60_000 }, () => {
     expect(asked.map((wanted) => wanted())).toEqual([false]);
   });
 
+  it('asks for the files again as the reader refreshes the whole pull request, with no push known', () => {
+    const asked: { again: boolean; wanted: () => boolean }[] = [];
+    const { diff } = diffTab({
+      beginPullFiles: (_login, _pull, _limits, wanted, again) => {
+        asked.push({ again, wanted });
+        return Promise.resolve();
+      },
+      github: () => new Promise(() => {}),
+    });
+    const known = e2eInfo();
+    const pushed = '1'.repeat(40);
+    // Nothing's on screen yet, there's a push already, nobody's signed in, or it starts at a layer.
+    for (const info of [
+      { ...known, shown: undefined, latest: undefined },
+      { ...known, latest: pushed },
+      { ...known, acting: { kind: 'anonymous' as const } },
+      { ...known, compareFrom: APP_PULL.firstBase },
+    ]) {
+      diff.update(info);
+      diff.beginAgain();
+    }
+    // Or it's two revisions.
+    const between = {
+      key: 'two',
+      old: side(APP_PULL.firstHead, APP_PULL.firstBase),
+      new: side(APP_PULL.head, APP_PULL.base),
+      compared: () => new Promise<never>(() => {}),
+    };
+    diff.update(known, { kind: 'revisions', comparing: between });
+    diff.beginAgain();
+    expect(asked).toEqual([]);
+    diff.update(known);
+    diff.beginAgain();
+    expect(asked).toMatchObject([{ again: true }]);
+    expect(asked[0]?.wanted()).toBe(true);
+    // The push is on screen: whoever reads the files at it wants them.
+    diff.update({ ...known, shown: pushed, latest: pushed });
+    expect(asked[0]?.wanted()).toBe(false);
+  });
+
   it('never takes GitHub’s list of another head’s files', async () => {
     const client = replayClient();
     const { diff, sent } = diffTab({ github: (_acting, request) => request(client) });
@@ -333,13 +381,73 @@ describe('a pull request’s diff', { timeout: 60_000 }, () => {
     const files: PullFile[] = [{ filename: 'gone.ts', status: 'removed', ...counts }];
     for (const head of [APP_PULL.head, undefined, APP_PULL.firstHead]) {
       const { diff, sent } = diffTab({
-        pullFiles: () => Promise.resolve({ files, head, cutShort: undefined }),
+        pullFiles: () =>
+          Promise.resolve({ files, head, named: false, cutShort: undefined, etags: [] }),
       });
       diff.update(e2eInfo());
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(sent.at(-1)?.files?.map((file) => file.path.text)).toEqual(
         head === APP_PULL.firstHead ? undefined : ['gone.ts'],
       );
+    }
+  });
+
+  it('waits while GitHub has a newer head, and asks again once it’s back at this one', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => void vi.useRealTimers());
+    const pushed = '1'.repeat(40);
+    const files: PullFile[] = [
+      { filename: 'a.ts', status: 'added', additions: 1, deletions: 0, changes: 1 },
+    ];
+    const listed = (head: string): Promise<PullFiles> =>
+      Promise.resolve({ files, head, named: true, cutShort: undefined, etags: [] });
+    const between = new GithubError({ kind: 'inconsistent', message: 'it moved' });
+    let asked = 0;
+    const answers = [
+      () => Promise.reject<PullFiles>(between),
+      () => listed(pushed),
+      () => listed(APP_PULL.head),
+    ];
+    const { diff, sent } = diffTab({ pullFiles: () => answers[asked++]!() });
+    const waiting = async (times: number) => {
+      await vi.advanceTimersByTimeAsync(HEAD_WAIT);
+      expect(asked).toBe(times);
+      expect(sent.at(-1)).toMatchObject({ files: null, problem: null });
+    };
+    diff.update(e2eInfo());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent.at(-1)).toMatchObject({ files: null, problem: null });
+    // The tab has yet to hear of the push: GitHub is asked again, and later each time.
+    await waiting(2);
+    await waiting(2);
+    // The push is offered, and nobody has loaded it.
+    diff.update({ ...e2eInfo(), latest: pushed });
+    for (let n = 0; n < 4; n += 1) await waiting(2);
+    // It's taken back.
+    diff.update(e2eInfo());
+    await vi.advanceTimersByTimeAsync(2 * HEAD_WAIT);
+    expect([asked, sent.at(-1)?.files?.length]).toEqual([3, 1]);
+  });
+
+  it('asks no more after a push without an account, whose tab hears of none', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => void vi.useRealTimers());
+    const between = new GithubError({ kind: 'inconsistent', message: 'it moved' });
+    const newer = { files: [], head: '1'.repeat(40), named: true, cutShort: undefined, etags: [] };
+    for (const [answer, problem] of [
+      [() => Promise.reject(between), { kind: 'github' }],
+      [() => Promise.resolve(newer), null],
+    ] as const) {
+      let asked = 0;
+      const { diff, sent } = diffTab({
+        pullFiles: () => {
+          asked += 1;
+          return answer();
+        },
+      });
+      diff.update({ ...e2eInfo(), acting: { kind: 'anonymous' } });
+      await vi.advanceTimersByTimeAsync(2 * HEAD_WAIT);
+      expect([asked, sent.at(-1)?.problem]).toEqual([1, problem]);
     }
   });
 

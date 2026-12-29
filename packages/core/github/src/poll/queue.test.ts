@@ -49,19 +49,41 @@ function starts(log: Log): Record<string, number> {
   );
 }
 
-test('what the screen waits on goes at once, seven reads and a write together', async () => {
+/** `count` names, `name` and a number from 1, each with when it started. */
+function numbered(name: string, count: number, at: number): Record<string, number> {
+  return Object.fromEntries(Array.from({ length: count }, (_, i) => [`${name} ${i + 1}`, at]));
+}
+
+test('what the screen waits on goes at once, 15 reads and a write together', async () => {
   const queue = new RequestQueue(1000);
   const log: Log = [];
   const start = performance.now();
-  for (let made = 1; made <= 8; made++) {
+  for (let made = 1; made <= 16; made++) {
     void read(queue, request(`read ${made}`, 300, log, start));
   }
   void queue.write(request('write', 300, log, start));
   await advanceTo(start, 1000);
+  expect(starts(log)).toEqual({ ...numbered('read', 15, 0), write: 0, 'read 16': 300 });
+});
+
+test('GraphQL is asked seven things at once at most, and holds nothing else up', async () => {
+  const queue = new RequestQueue(1000);
+  const log: Log = [];
+  const start = performance.now();
+  // A write has GraphQL's time too, but isn't one of the seven.
+  void queue.write(request('write', 300, log, start));
+  for (let made = 1; made <= 8; made++) {
+    void read(queue, request(`query ${made}`, 300, log, start), 'foreground', { graphql: true });
+  }
+  for (let page = 1; page <= 5; page++) {
+    void read(queue, request(`page ${page}`, 300, log, start));
+  }
+  await advanceTo(start, 1000);
   expect(starts(log)).toEqual({
-    ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map((made) => [`read ${made}`, 0])),
+    ...numbered('query', 7, 0),
+    ...numbered('page', 5, 0),
     write: 0,
-    'read 8': 300,
+    'query 8': 300,
   });
 });
 
@@ -126,7 +148,7 @@ test('what nobody waits on yet leaves places for what the screen waits on', asyn
     'next 2': 0,
     'next 3': 0,
     'next 4': 0,
-    // Three places are free all along, and go to what the screen waits on.
+    // The other places are free all along, and go to what the screen waits on.
     'front a': 500,
     'front b': 500,
     'front c': 500,

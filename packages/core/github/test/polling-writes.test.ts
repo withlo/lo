@@ -5,6 +5,10 @@ import { cassette, type Interaction, type Json } from '@lo/testing';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import {
+  PLAYGROUND,
+  Polling,
+  QUIET,
+  READS,
   answer,
   at,
   comment,
@@ -14,13 +18,10 @@ import {
   log,
   object,
   outcome,
-  PLAYGROUND,
-  Polling,
   postComment,
   pr,
-  type PollingOptions,
-  QUIET,
   recorded,
+  type PollingOptions,
   useFakeClock,
   wall,
   withBody,
@@ -90,7 +91,7 @@ test('a write waits for no poll, only for the previous write and the second afte
   const r = recorded();
   const t = await Polling.start('write', [...recorded(), comment(r)], { delay: 1000 });
   void t.poller.setOpen(pr(1));
-  const release = await hold(t.poller, 5);
+  const release = await hold(t.poller, READS - 2);
   await t.runUntil(0.5);
   const first = postComment(t.poller);
   const second = postComment(t.poller);
@@ -240,7 +241,7 @@ test('what a write reads before it goes waits for no place, and is as of then', 
   await t.runUntil(1);
   pull.title = 'after';
   // Every place a read may have is taken, one by the same read from before.
-  const release = await hold(t.poller, 6);
+  const release = await hold(t.poller, READS - 1);
   const write = t.poller.writeChanging([pr(1)], readPull, { changes: [] });
   await t.runUntil(1.5);
   expect(t.requests()).toEqual(log([0, 'GET /pulls/1'], [1, 'GET /pulls/1']));
@@ -385,7 +386,7 @@ test('a read that waits for its place as writes end is none the later for them',
   const release = await hold(t.poller, 4);
   pull.head = 'two';
   await t.runUntil(21);
-  const rest = await hold(t.poller, 3);
+  const rest = await hold(t.poller, READS - 4);
   await t.runUntil(22);
   await write();
   expect(ran).toEqual([0]);
@@ -504,7 +505,7 @@ test('a tab’s read of a pr from before a write leaves the poll after it to rea
   });
   const before = readPullSummary(object(at(r, 0).response.body));
   // The poll has no place until the write has gone.
-  const release = await hold(t.poller, 7);
+  const release = await hold(t.poller, READS);
   const reading = new Promise<PullSummary>((resolve) =>
     setTimeout(() => resolve({ ...before, title: 'before' }), 2000),
   );

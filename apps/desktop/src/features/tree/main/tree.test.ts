@@ -679,7 +679,8 @@ describe('TreeTab', () => {
     const files: PullFile[] = [{ filename: 'gone.ts', status: 'removed', ...counts }];
     for (const head of [APP_PULL.head, undefined, APP_PULL.firstHead]) {
       const { tree, sent } = treeTab({
-        pullFiles: () => Promise.resolve({ files, head, cutShort: undefined }),
+        pullFiles: () =>
+          Promise.resolve({ files, head, named: false, cutShort: undefined, etags: [] }),
       });
       tree.update(e2eInfo());
       await new Promise((resolve) => setTimeout(resolve, 50));

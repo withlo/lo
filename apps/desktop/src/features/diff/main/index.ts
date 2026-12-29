@@ -74,9 +74,9 @@ function follow(context: FeatureContext<typeof contract>, id: string): void {
           const poller = await access.poller(acting.login);
           return poller.pullFiles(pull, head, limits, asker);
         },
-        async beginPullFiles(login, pull, limits, wanted) {
+        async beginPullFiles(login, pull, limits, wanted, again) {
           const poller = await access.poller(login);
-          poller.beginPullFiles(pull, limits, { wanted, priority });
+          poller.beginPullFiles(pull, limits, { wanted, priority }, again);
         },
       },
       publish: (state) => context.publish('state', state),
@@ -116,6 +116,14 @@ export default defineFeature(contract, {
     unfollow.push(
       service.onPull((id) => follow(context, id)),
       context.use(comparisons).onChange((id) => follow(context, id)),
+      // The tab itself reads whether there's been a push.
+      service.onRefresh(
+        (id, front) => {
+          if (front.includes('diff')) diffs.get(id)?.beginAgain();
+          return undefined;
+        },
+        ['diff'],
+      ),
     );
     for (const tab of service.list().tabs) if (tab.kind === 'pull') follow(context, tab.id);
   },

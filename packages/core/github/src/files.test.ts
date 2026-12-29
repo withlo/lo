@@ -5,9 +5,9 @@ import { GithubClient } from './client.ts';
 import { GithubError } from './errors.ts';
 import {
   ALL_PAGES,
+  earlyFilesPage,
   fileHead,
   filesHead,
-  firstFilesPage,
   MAX_PAGES,
   nextLink,
   parsedPatch,
@@ -222,7 +222,9 @@ test.for<[string, number, number[][]]>([
 
 test('a first page asked for before isnt asked for again, and holds no other page up', async () => {
   const early = listing(3);
-  const begun = firstFilesPage(new GithubClient({ fetch: early.fetch }), PULL, ALL_PAGES);
+  const begun = [
+    earlyFilesPage(new GithubClient({ fetch: early.fetch }), PULL, ALL_PAGES, 1, undefined),
+  ];
   // Of the requests it may take, that page's is taken already.
   const github = listing(3, 63);
   const client = new GithubClient({ fetch: github.fetch });
@@ -236,9 +238,90 @@ test('a first page asked for before isnt asked for again, and holds no other pag
   const none = await readPullFiles(client, PULL, { ...ALL_PAGES, keepRequests: 5000 }, 50, begun);
   expect(none.files.map(({ filename }) => filename)).toEqual(['1.ts']);
   await expect(
-    firstFilesPage(client, PULL, { ...ALL_PAGES, keepRequests: 5000 }),
+    earlyFilesPage(client, PULL, { ...ALL_PAGES, keepRequests: 5000 }, 1, undefined),
   ).resolves.toBeUndefined();
   expect(github.asked).toEqual([2, 3]);
+});
+
+test('a page asked for by its ETag is nothing where it’s as it was, and the page where it isn’t', async () => {
+  const etag = '"now"';
+  const fetch: typeof globalThis.fetch = (input, init) => {
+    const { headers } = new Request(input, init);
+    return Promise.resolve(
+      headers.get('if-none-match') === etag
+        ? new Response(null, { status: 304, headers: { etag } })
+        : Response.json([], { headers: { etag } }),
+    );
+  };
+  const client = new GithubClient({ fetch });
+  const given = { files: [], next: undefined, last: undefined, etag };
+  await expect(earlyFilesPage(client, PULL, ALL_PAGES, 1, '"before"')).resolves.toEqual(given);
+  await expect(earlyFilesPage(client, PULL, ALL_PAGES, 1, undefined)).resolves.toEqual(given);
+  await expect(earlyFilesPage(client, PULL, ALL_PAGES, 1, etag)).resolves.toBeUndefined();
+});
+
+test('all the pages asked for before are used at once, though nothing says how many there are', async () => {
+  const github = listing(3);
+  const client = new GithubClient({ fetch: github.fetch });
+  const begun = [1, 2, 3].map((at) => earlyFilesPage(client, PULL, ALL_PAGES, at, '"before"'));
+  await vi.waitFor(() => expect(github.asked).toEqual([1, 2, 3]));
+  const reading = readPullFiles(client, PULL, ALL_PAGES, undefined, begun);
+  for (const at of [1, 2, 3]) github.answer(at);
+  const { files } = await reading;
+  expect(files.map(({ filename }) => filename)).toEqual(['1.ts', '2.ts', '3.ts']);
+  expect(github.asked).toEqual([1, 2, 3]);
+});
+
+test('pages asked for before that came to nothing are asked for while requests are left', async () => {
+  const github = listing(3, 63);
+  const client = new GithubClient({ fetch: github.fetch });
+  // GitHub says how many are left once it's asked anything.
+  const first = readPullFiles(client, PULL, { ...ALL_PAGES, maxPages: 1 });
+  await vi.waitFor(() => expect(github.asked).toEqual([1]));
+  github.answer(1);
+  await first;
+  const nothing = [1, 2, 3].map(() => Promise.resolve(undefined));
+  const reading = readPullFiles(client, PULL, { ...ALL_PAGES, keepRequests: 61 }, 250, nothing);
+  await vi.waitFor(() => expect(github.asked).toEqual([1, 1, 2]));
+  for (const at of [1, 2]) github.answer(at);
+  const { files, cutShort } = await reading;
+  expect(files.map(({ filename }) => filename)).toEqual(['1.ts', '2.ts']);
+  expect(cutShort).toBe('rateLimit');
+  // With none left, none is, also where a push took pages away.
+  for (const count of [250, 50]) {
+    const none = await readPullFiles(
+      client,
+      PULL,
+      { ...ALL_PAGES, keepRequests: 61 },
+      count,
+      nothing,
+    );
+    expect(none).toEqual({
+      files: [],
+      head: undefined,
+      named: false,
+      cutShort: 'rateLimit',
+      etags: [],
+    });
+  }
+  // The list ends at the first page there's none of, whatever came after.
+  const others = [1, 2, 3].map(async (at) => {
+    const early = listing(3);
+    const begun = earlyFilesPage(
+      new GithubClient({ fetch: early.fetch }),
+      PULL,
+      ALL_PAGES,
+      at,
+      undefined,
+    );
+    await vi.waitFor(() => expect(early.asked).toEqual([at]));
+    early.answer(at);
+    return at === 2 ? undefined : begun;
+  });
+  const cut = await readPullFiles(client, PULL, { ...ALL_PAGES, keepRequests: 61 }, 250, others);
+  expect(cut.files.map(({ filename }) => filename)).toEqual(['1.ts']);
+  expect(cut.cutShort).toBe('rateLimit');
+  expect(github.asked).toEqual([1, 1, 2]);
 });
 
 test('reading stops after the pages asked for', async () => {
