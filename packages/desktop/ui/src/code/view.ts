@@ -3745,6 +3745,9 @@ class View implements DiffView {
     this.#lastSide = place.side;
     this.#aligner.follow(pane === 'inline' ? undefined : pane);
     view.dispatch({ selection: { anchor: line.from + Math.min(column, line.length) } });
+    // With focus in the popover, the editor says nothing of it, and a cursor off the popover's lines
+    // takes focus with it.
+    if (this.#beside.hasFocus()) this.#tell(pane);
     if (how !== 'still') this.#bring(pane, line.number, how);
     // The ring goes onto a header the cursor moves to, or off one, with focus here or elsewhere.
     this.#markKeyed(place);
@@ -5350,6 +5353,8 @@ class View implements DiffView {
     const head = view.state.selection.main.head;
     const line = view.state.doc.lineAt(head);
     const at = this.#placeAt(pane, line.number);
+    // First: focus may come here from the popover with the cursor, and what's marked goes by focus.
+    if (this.#mode === 'beside') this.#beside.cursorMoved(pane, line.number, at);
     const landed = this.#landed;
     if (landed && (landed.file !== at.file || landed.side !== at.side || landed.line !== at.line)) {
       this.#land(undefined);
@@ -5363,7 +5368,6 @@ class View implements DiffView {
     this.#cursorIn = at.file;
     const waited = off && short.target === 'thread' && this.#walk === undefined;
     if (waited || (was !== undefined && was !== at.file)) this.#stray('moved');
-    if (this.#mode === 'beside') this.#beside.cursorMoved(pane, line.number, at);
     this.#keepKeyLit(pane, line.number);
     this.#markKeyed(at);
     this.#watchFile();
@@ -7429,6 +7433,9 @@ class View implements DiffView {
     }
     // Its lines may have changed under what's lit, whose rows are lit again where they are now.
     this.#relight();
+    // Closed over the cursor, or opened again, its header is where the cursor shows, or no longer. With
+    // focus in the popover, that's said once it's back in the code.
+    if (files.includes(this.#cursorAt().file) && !this.#beside.hasFocus()) this.#markKeyed();
     this.#findAgain();
     this.#aligner.schedule();
   }
@@ -7950,20 +7957,23 @@ class View implements DiffView {
   /** The thread whose card shows the keyboard is on it. */
   #keyed: string | undefined;
 
+  /** Where the cursor is, in the editor the keys go to. */
+  #cursorAt(): At {
+    const pane = this.#activePane();
+    const { doc, selection } = this.#viewOf(pane).state;
+    return this.#placeAt(pane, doc.lineAt(selection.main.head).number);
+  }
+
   /**
    * Shows which thread a key on the cursor's line `at` acts on, if any (`#threadAt`), on its card:
    * the card's keys show there, wherever the cursor came from.
    */
   #markKeyed(at?: At): void {
-    let place = at;
-    if (!place) {
-      const pane = this.#activePane();
-      const view = this.#viewOf(pane);
-      place = this.#placeAt(pane, view.state.doc.lineAt(view.state.selection.main.head).number);
-    }
+    const place = at ?? this.#cursorAt();
     // Only while the keys are the code's: with focus elsewhere, as in a box, no card's keys work.
     const focused = this.#panes().some((pane) => this.#viewOf(pane).hasFocus);
-    if (!focused) this.#byKey = false;
+    // In the popover they go on from the code's, and may take the cursor to a header.
+    if (!focused && !this.#beside.hasFocus()) this.#byKey = false;
     // On a file's header, or the row under it, the header's band is marked, and stays so while focus
     // is elsewhere, as in the tree, as where the keys go back to.
     const header = place.line === 0 || this.#noteOf(place.file) !== undefined;
