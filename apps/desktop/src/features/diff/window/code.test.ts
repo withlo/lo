@@ -9,6 +9,7 @@ import type { DiffState, FileVersions } from '../contract.ts';
 import { codeViewsOf, hintsShown } from './code.ts';
 import { keyOf, Loader } from './loader.ts';
 import type * as Tabs from './tabs.ts';
+import { opened, reads } from './whole.ts';
 
 const seen = vi.hoisted(() => ({
   loader: undefined as unknown,
@@ -16,6 +17,8 @@ const seen = vi.hoisted(() => ({
   held: undefined as unknown,
   recorded: [] as unknown[],
   revealed: [] as unknown[],
+  /** What the diff's file on screen is drawn from. */
+  lines: undefined as unknown,
   compared: undefined as { from: string | null; to: string } | undefined,
 }));
 
@@ -40,6 +43,7 @@ vi.mock('./tabs.ts', async (original) => ({
   filesOn: () => seen.held ?? seen.loader,
   drawnFor: () => ({
     loader: seen.loader,
+    linesOf: () => seen.lines,
     view: {
       reveal: (at: unknown) => {
         seen.revealed.push(at);
@@ -111,6 +115,17 @@ function loader(): Loader {
 const renamed = changed('src/parser.ts', { change: 'renamed', previous: { text: 'src/parse.ts' } });
 const added = changed('src/text/wrap.ts', { change: 'added' });
 const deleted = changed('src/legacy.ts', { change: 'deleted' });
+
+/** Line `line` of the file `t3` has open whole. */
+function lineOf(line: number) {
+  return { file: 'f', side: 'new', line, column: 2 } as const;
+}
+
+/** Has `t3`'s whole file show `lines`, read at `at`. */
+function shows(at: string, lines: string[]): void {
+  const content = { kind: 'text', lines, tokens: undefined } as const;
+  reads.set('t3', { key: 'k', version: 'new', at, from: null, large: false, content });
+}
 
 beforeEach(() => {
   seen.recorded.length = 0;
@@ -187,6 +202,35 @@ describe('codeViewsOf', () => {
     expect(codeViewsOf('t1').go('diff', { file, side: 'new', line: 9 })).toBe(true);
     expect(seen.recorded).toEqual([{ view: 'diff', at: { kind: 'none' } }]);
     expect(seen.revealed).toEqual([{ kind: 'line', at: { file, side: 'new', line: 9 } }]);
+  });
+
+  it('tracks a line of a file shown whole to where it is in a newer push’s', () => {
+    const file = { key: 'k', id: 'f', path: { text: 'src/a.ts' }, version: 'new' } as const;
+    opened.set('t3', { ...file, ask: { at: undefined, focus: false, count: 1 } });
+    loader().take(state([renamed], { at: OLDER }));
+    shows(OLDER, ['one', 'two', 'three']);
+    const views = codeViewsOf('t3');
+    const [one, two] = [views.track('file', lineOf(1)), views.track('file', lineOf(2))];
+    expect(two()).toEqual(lineOf(2));
+    loader().take(state([renamed]));
+    shows(HEAD, ['before', 'one', 'changed', 'three']);
+    expect(one()).toEqual(lineOf(2));
+    expect(two()).toBeUndefined();
+    // Another file in its place has none of its lines, though they say the same.
+    opened.set('t3', { ...file, id: 'g', ask: { at: undefined, focus: false, count: 2 } });
+    expect(one()).toBeUndefined();
+  });
+
+  it('tracks no line of GitHub’s patch, which leaves some out, past its own commit', () => {
+    const diff = loader();
+    diff.take(state([renamed], { from: 'github' }));
+    const at = { file: 'f', side: 'new', line: 3 } as const;
+    seen.lines = { gaps: [{}], lines: { old: [], new: ['', '', 'one'] } };
+    const now = codeViewsOf('t1').track('diff', at);
+    seen.lines = { gaps: [], lines: { old: [], new: ['one', 'two', 'one'] } };
+    expect(now()).toEqual(at);
+    diff.take(state([renamed], { at: OLDER }));
+    expect(now()).toBeUndefined();
   });
 
   it('keeps each view’s hints apart', () => {

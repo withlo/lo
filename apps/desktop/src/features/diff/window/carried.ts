@@ -158,7 +158,7 @@ export function onTopOf(place: Place): Place {
 }
 
 /** The lines of a diff's files, by file and side, for those it has. */
-type LinesOf = (file: string, side: Side) => readonly string[] | undefined;
+export type LinesOf = (file: string, side: Side) => readonly string[] | undefined;
 
 /**
  * `place`, where the reader was in a diff, in the diff of a newer revision, whose files' lines

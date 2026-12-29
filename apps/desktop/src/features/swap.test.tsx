@@ -12,11 +12,15 @@ import { beforeAll, beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 
 import { startCommands } from '../window/commands/index.ts';
 import { Menus, openMenu } from '../window/commands/menus.tsx';
+import { notice, withdraw } from '../window/commands/notices.tsx';
 import { openPalette, Overlays } from '../window/commands/overlays.tsx';
 import { featureViews } from '../window/features.ts';
 import { SCROLLED } from '../window/hands.ts';
 import { Slots } from '../window/slots.tsx';
 import { installBridge } from '../window/test/bridge.ts';
+import type { Definitions } from './code/port.ts';
+import type * as CodeMain from './code/window/main.ts';
+import { definition, peekIn } from './code/window/navigate.ts';
 import {
   contract as commentsContract,
   type DraftPlaceRow,
@@ -37,6 +41,7 @@ import { Diff } from './diff/window/Diff.tsx';
 import diff from './diff/window/index.ts';
 import type * as DiffMain from './diff/window/main.ts';
 import {
+  codeViews,
   onDiffDrawn,
   onDiffShown,
   showPlace,
@@ -52,7 +57,7 @@ import { headOnScreen, showRevision } from './revisions/window/shared.ts';
 import { run } from './tab/window/Notes.tsx';
 import { refresh } from './tab/window/refresh.ts';
 import { asksForDiff, type PullTab, setViewsShown } from './tab/window/shared.ts';
-import { showFiles, showPull, showTabs } from './tab/window/store.ts';
+import { showFiles, showLocal, showPull, showTabs } from './tab/window/store.ts';
 import tree from './tree/window/index.ts';
 
 const R4 = 'a'.repeat(40);
@@ -92,6 +97,8 @@ const work = vi.hoisted(() => ({
   says: undefined as Readonly<Record<string, readonly string[]>> | undefined,
   /** What main does as it's asked for another diff. */
   asked: undefined as (() => string) | undefined,
+  /** What the code port says of a name, once it does. */
+  found: undefined as Promise<unknown> | undefined,
 }));
 
 vi.mock('./diff/window/main.ts', async (original) => ({
@@ -114,6 +121,11 @@ vi.mock('./diff/window/main.ts', async (original) => ({
     moves: () => Promise.resolve([]),
     highlight: ({ files }: { files: unknown[] }) => Promise.resolve(files.map(() => ({}))),
   }),
+}));
+
+vi.mock('./code/window/main.ts', async (original) => ({
+  ...(await original<typeof CodeMain>()),
+  port: () => ({ definitions: () => work.found, hover: () => work.found }),
 }));
 
 vi.mock('./comments/window/main.ts', async (original) => {
@@ -393,6 +405,7 @@ beforeEach(() => {
   work.github = false;
   work.says = undefined;
   work.asked = undefined;
+  work.found = undefined;
   bridge.calls.length = 0;
 });
 
@@ -1722,6 +1735,107 @@ test('a peek holds the push back until it closes, or the reader asks for the pus
   await act(() => refresh());
   await settled();
   expect(onScreen(host)).toMatchObject({ held: false, head: R6 });
+});
+
+/** `g d` on line `line`, answered once what's returned is called. */
+function defines(line: number): (found: Definitions) => Promise<void> {
+  showLocal({
+    id: TAB.id,
+    state: {
+      kind: 'ready',
+      head: R4,
+      base: START,
+      mergeBase: START,
+      offline: false,
+      folder: '/lo',
+    },
+  });
+  const { promise, resolve } = Promise.withResolvers<unknown>();
+  work.found = promise;
+  goTo(line);
+  void definition({ kind: 'line', at: lineOn(line) });
+  return async (found) => {
+    resolve(found);
+    await settled();
+  };
+}
+
+const DEFINED: Definitions = {
+  name: 'line',
+  answers: [
+    {
+      key: R4,
+      side: 'new',
+      path: 'src/b.ts',
+      line: 1,
+      column: 0,
+      name: 'line',
+      kind: 'function',
+      source: 'syntax',
+      label: 'Code index',
+      changed: false,
+      lines: { from: 1, text: ['line 1'] },
+    },
+  ],
+  more: false,
+};
+
+test('`g d` answered after a push opens under its line, where that is now', async () => {
+  const { host } = await opened();
+  const answer = defines(21);
+  act(() => mainAt(R5, FILES));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5, line: 24 });
+  await answer(DEFINED);
+  expect(peekIn(TAB.id)?.at).toMatchObject(lineOn(24));
+  expect(host.querySelectorAll('.lo-diffpeek')).toHaveLength(1);
+});
+
+test.each([
+  ['its line, which the push rewrote', 22, FILES],
+  ['a line of a file the push leaves out', 21, FILES.slice(1)],
+])('`g d` answered after a push opens nothing under %s, and says so', async (_, line, files) => {
+  const { host } = await opened();
+  onTestFinished(() => withdraw('That line isn’t in view', ''));
+  const answer = defines(line);
+  act(() => mainAt(R7, files));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R7 });
+  await answer(DEFINED);
+  expect(peekIn(TAB.id)).toBeUndefined();
+  expect(notice()?.title).toBe('That line isn’t in view');
+});
+
+/** A type hint at the start of line `line` of the newer side of `src/a.ts`. */
+function hintOn(line: number) {
+  return { kind: 'hint', at: lineOn(line), label: ': number' } as const;
+}
+
+/** The diff at r4 with a type hint on lines 21 and 22, and the lines that show one. */
+async function hinted() {
+  const { host, draw } = await opened();
+  act(() => codeViews(TAB.id).setHints('diff', [hintOn(21), hintOn(22)]));
+  const hints = () =>
+    [...host.querySelectorAll('.lo-inlay')].map((each) => each.closest('.cm-line')?.textContent);
+  expect(hints()).toEqual(['line 21: number', 'line 22: number']);
+  return { draw, hints };
+}
+
+test('type hints go with their lines as a push comes in, until it has its own', async () => {
+  const { hints } = await hinted();
+  act(() => mainAt(R7, FILES));
+  await settled();
+  expect(hints()).toEqual(['line 21: number']);
+});
+
+test('type hints of a diff another took the place of while it was away aren’t on its lines', async () => {
+  const { draw, hints } = await hinted();
+  draw('gone');
+  act(() => mainAt(R7, FILES));
+  await settled();
+  draw();
+  await settled();
+  expect(hints()).toEqual([]);
 });
 
 test('the push waits for the lines of the file the reader has gone to', async () => {

@@ -58,6 +58,7 @@ import type { DiffProblem } from '../contract.ts';
 import { AllViewed } from './AllViewed.tsx';
 import { whitespace as whitespaceSetting } from '../settings.ts';
 import { carried, onTopOf } from './carried.ts';
+import { moveHints } from './code.ts';
 import { comparisonOf, goesOnFrom } from './compares.ts';
 import { diffOf, draw, type DrawOptions, type Drawing, type Place } from './drawing.ts';
 import { drawsView, inOrder, keepsBox, keptOrder, type KeptOrder, viewKey } from './files.ts';
@@ -260,10 +261,8 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
       (follows ? has(file) || has(top) : written.some((path) => fileAt(path, entries) === file));
     const lines = (from: Pick<Loader, 'shown'>) => (id: string, side: 'old' | 'new') =>
       from.shown(id)?.lines[side];
-    const before =
-      goesOn && was
-        ? carried(was, lines(source), now && lines({ shown: (id) => now.linesOf(id) }))
-        : was;
+    const linesWere = now && lines({ shown: (id) => now.linesOf(id) });
+    const before = goesOn && was ? carried(was, lines(source), linesWere) : was;
     const made = drawIn(parent, {
       tab,
       loader: source,
@@ -286,6 +285,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
       left: follows ? left : undefined,
     });
     if (now) stop(now);
+    if (another) moveHints(tab.id, linesWere, lines(source));
     // Another came before the last was seen, which goes with nothing drawn of it.
     dropComing(coming);
     const under = view.current;

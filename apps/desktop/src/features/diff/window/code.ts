@@ -11,7 +11,9 @@ import { comparedHere } from '../../revisions/window/shared.ts';
 import { tabState } from '../../tab/window/shared.ts';
 import { pathOf } from '../../tree/window/shared.ts';
 import type { FileVersions } from '../contract.ts';
+import type { LinesOf } from './carried.ts';
 import type { Loader } from './loader.ts';
+import { linesNow } from './same.ts';
 import { drawnFor, filesOn } from './tabs.ts';
 import { changeAt, changedIn, known, opened, pathIn, reads, wholeDrawn } from './whole.ts';
 
@@ -80,6 +82,46 @@ function viewOf(tab: string, kind: CodeViewKind) {
   return drawnFor(tab)?.view;
 }
 
+/** Where `at`, a place in the lines `was`, is in `now`: nowhere unless its line is there as it was. */
+function placeIn<At extends { readonly line: number }>(
+  at: At,
+  was: readonly string[] | undefined,
+  now: readonly string[] | undefined,
+): At | undefined {
+  const line = was && now && linesNow(was, now, at.line);
+  return line === undefined ? undefined : { ...at, line };
+}
+
+/**
+ * Has the hints of tab `tab`'s diff go with their lines into another, which has them until its own
+ * come: from the lines `was` gives, where they're known, to those `now` does.
+ */
+export function moveHints(tab: string, was: LinesOf | undefined, now: LinesOf): void {
+  hintsShown.update(tab, (shown) => {
+    if (shown.diff.length === 0) return shown;
+    const diff = shown.diff.flatMap((hint) => {
+      const { file, side } = hint.at;
+      const at = placeIn(hint.at, was?.(file, side), now(file, side));
+      return at ? [{ ...hint, at }] : [];
+    });
+    return { ...shown, diff };
+  });
+}
+
+/**
+ * The lines of `at`'s side of its file, as `kind` of tab `tab` shows them, if it has them all: among
+ * some of them, as GitHub's patch has, one could be taken for another that says the same.
+ */
+function linesAt(tab: string, kind: CodeViewKind, at: Place): readonly string[] | undefined {
+  if (kind === 'diff') {
+    const shown = drawnFor(tab)?.linesOf?.(at.file);
+    return shown?.gaps.length === 0 ? shown.lines[at.side] : undefined;
+  }
+  const [open, content] = [opened.get(tab), reads.get(tab)?.content];
+  const shows = open?.id === at.file && open.version === at.side;
+  return shows && content?.kind === 'text' ? content.lines : undefined;
+}
+
 /** A pull request's tab's code views, as code features reach them. */
 export interface CodeViews {
   /** The code view keys act on: the file whole while it's on screen, else the diff, if drawn. */
@@ -93,6 +135,12 @@ export interface CodeViews {
   inDiff(path: string, side: Side): boolean;
   /** The ids of the files on screen in `view`, first to last, with their lines on the head's side. */
   newOnScreen(view: CodeViewKind): readonly { readonly file: string; readonly lines: number }[];
+  /**
+   * Keeps hold of the line at `at` in `view`, for an answer that takes a while: what it gives says
+   * where the line is by then, whatever pushes came in between, or nothing where it isn't there as
+   * it was.
+   */
+  track(view: CodeViewKind, at: Place): () => Place | undefined;
   /** Shows `peek` under the line at `at` in `view`, or closes it: the view's `peek`. */
   peek(view: CodeViewKind, at: Place, peek: PeekView | undefined, frame?: PeekFrame): boolean;
   /** Where the word at `at` is drawn in `view`, for a card over it. */
@@ -141,6 +189,12 @@ export function codeViewsOf(tab: string): CodeViews {
         const lines = drawn.loader.shown(file)?.lines.new.length ?? 0;
         return lines > 0 ? [{ file, lines }] : [];
       });
+    },
+    track(view, at) {
+      const [commit, was] = [commitOf(tab, at.side), linesAt(tab, view, at)];
+      // A line's number stays while its commit does.
+      return () =>
+        commitOf(tab, at.side) === commit ? at : placeIn(at, was, linesAt(tab, view, at));
     },
     peek: (view, at, peek, frame) => viewOf(tab, view)?.peek(at, peek, frame) ?? false,
     anchor: (view, at) => viewOf(tab, view)?.anchor(at),

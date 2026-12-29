@@ -96,7 +96,7 @@ export function watchRests(
   dom.addEventListener('pointerleave', leave, { passive: true });
   dom.addEventListener('scroll', leave, { passive: true });
   return () => {
-    clearTimeout(timer);
+    leave();
     dom.removeEventListener('pointermove', moved);
     dom.removeEventListener('pointerleave', leave);
     dom.removeEventListener('scroll', leave);

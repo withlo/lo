@@ -60,3 +60,13 @@ test('leaving the box, or a scroll, takes the word away; a touch rests nowhere',
   vi.advanceTimersByTime(REST);
   expect(tell).toHaveBeenCalledTimes(2);
 });
+
+test('a word rested on is left as its view goes', () => {
+  vi.useFakeTimers();
+  const { tell, move, stop } = watched();
+  move();
+  vi.advanceTimersByTime(REST);
+  stop();
+  expect(tell).toHaveBeenLastCalledWith(undefined);
+  expect(tell).toHaveBeenCalledTimes(2);
+});

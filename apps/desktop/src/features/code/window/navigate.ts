@@ -60,6 +60,8 @@ interface Asked {
   readonly tab: string;
   readonly view: CodeViewKind;
   readonly at: Place;
+  /** Where that is by now, for an answer to go to: nowhere once its line is gone. */
+  readonly now: () => Place | undefined;
   readonly file: CodeFile & { readonly commit: string };
   readonly input: {
     view: string;
@@ -117,10 +119,14 @@ function ask(target: LineTarget | HeaderTarget): Asked | undefined {
     tab,
     view,
     at,
+    now: codeViews(tab).track(view, at),
     file: { ...file, commit },
     input: { view: tab, key: commit, path: file.path, line: at.line, column: at.column ?? 0 },
   };
 }
+
+/** Why an answer isn't shown: its line isn't there to show it at. */
+const NOT_IN_VIEW = 'That line isn’t in view';
 
 /** Says `why` a key did nothing in view `tab`, while it's still on screen. */
 function say(tab: string, why: string): void {
@@ -268,7 +274,7 @@ export async function definition(target: LineTarget): Promise<void> {
 async function define(target: LineTarget): Promise<void> {
   const asked = ask(target);
   if (!asked) return;
-  const { tab, view, at, file } = asked;
+  const { tab, view, file } = asked;
   const signal = fresh('definitions', tab);
   let found: Definitions;
   try {
@@ -285,6 +291,11 @@ async function define(target: LineTarget): Promise<void> {
   }
   if (found.answers.length === 0) {
     say(tab, noDefinition(name));
+    return;
+  }
+  const at = asked.now();
+  if (!at) {
+    say(tab, NOT_IN_VIEW);
     return;
   }
   const views = codeViews(tab);
@@ -312,7 +323,7 @@ async function define(target: LineTarget): Promise<void> {
   setPeek(tab, open);
   if (!draw(open)) {
     setPeek(tab, undefined);
-    say(tab, 'That line isn’t in view');
+    say(tab, NOT_IN_VIEW);
     return;
   }
   readCode(open, 0, signal).catch((error: unknown) => failed(tab, error));
@@ -576,10 +587,11 @@ export function closeHover(): void {
  * The reader's input while it asks, which would take the card away, stops it coming.
  */
 async function showHover(asked: Asked, byKey: boolean): Promise<void> {
-  const { tab, view, at } = asked;
-  const signal = fresh('hover', tab);
+  const { tab, view } = asked;
+  const question = byKey ? 'hover' : 'rest';
+  const signal = fresh(question, tab);
   const stop = (): void => {
-    const controller = asking.get(`hover:${tab}`);
+    const controller = asking.get(`${question}:${tab}`);
     if (controller?.signal === signal) controller.abort();
   };
   for (const kind of INPUT) window.addEventListener(kind, stop, true);
@@ -598,8 +610,12 @@ async function showHover(asked: Asked, byKey: boolean): Promise<void> {
     if (byKey) say(tab, NO_TYPE);
     return;
   }
-  const anchor = codeViews(tab).anchor(view, at);
-  if (!anchor) return;
+  const at = asked.now();
+  const anchor = at && codeViews(tab).anchor(view, at);
+  if (!anchor) {
+    if (byKey) say(tab, NOT_IN_VIEW);
+    return;
+  }
   closeHover();
   hovers.setState(
     { tab, view, at, anchor, hover, revision: revisionLabel(revisionsOf(tab), asked.file.commit) },
@@ -618,7 +634,7 @@ export async function typeOf(target: LineTarget): Promise<void> {
 /** The pointer rested on a word in a tab's code view, or left it. */
 export function rested(tab: string, view: CodeViewKind, at: Place | undefined): void {
   if (at === undefined) {
-    asking.get(`hover:${tab}`)?.abort();
+    asking.get(`rest:${tab}`)?.abort();
     const shown = hovers.getState();
     if (shown?.tab === tab) closeHover();
     return;
@@ -633,6 +649,7 @@ export function rested(tab: string, view: CodeViewKind, at: Place | undefined): 
     tab,
     view,
     at,
+    now: codeViews(tab).track(view, at),
     file: { ...file, commit: file.commit },
     input: { view: tab, key: file.commit, path: file.path, line: at.line, column: at.column ?? 0 },
   };

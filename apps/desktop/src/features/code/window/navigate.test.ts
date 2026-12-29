@@ -64,6 +64,8 @@ const seen = vi.hoisted(() => ({
   hints: [] as { tab: string; view: string; hints: unknown }[],
   /** The view on screen: a pull request's tab, or one of its layers. */
   active: 't1',
+  /** Where the line asked about is as the answer comes, or nothing once it's gone. */
+  now: (at: Place): Place | undefined => at,
   /** What `code.hints` was saved as, in order. */
   saved: [] as unknown[],
 }));
@@ -96,6 +98,7 @@ vi.mock('../../diff/window/shared.ts', () => ({
     fileAt: (at: Place) => ({ path: 'src/format.ts', commit: seen.commit, change: 'modified', at }),
     inDiff: () => true,
     newOnScreen: () => [{ file: 'f1', lines: 9 }],
+    track: (_view: string, at: Place) => () => seen.now(at),
     peek(
       _view: string,
       at: Place,
@@ -206,6 +209,7 @@ beforeEach(() => {
   seen.middle = 0;
   seen.hints.length = 0;
   seen.active = 't1';
+  seen.now = (at) => at;
   seen.saved.length = 0;
   closePeek(peekIn('t1') ?? '');
   unsay();
@@ -314,6 +318,26 @@ describe('gd', () => {
     expect(seen.peeks.some((each) => each.waiting)).toBe(false);
     await settle();
     expect(seen.asked.map((each) => each.job)).toEqual(['definitions']);
+  });
+
+  it('opens the peek where the line is as the answer comes, or says it’s gone', async () => {
+    seen.answers.set('definitions', (): Definitions => ({
+      name: 'Line',
+      answers: [answer({ lines: { from: 1, text: ['export interface Line {'] } })],
+      more: false,
+    }));
+    const now = { ...PLACE, line: 4 };
+    seen.now = () => now;
+    await definition(AT);
+    expect(seen.peeks.at(-1)).toMatchObject({ at: now, shown: 0 });
+    closePeek();
+    expect(seen.peeks.at(-1)).toMatchObject({ at: now, shown: undefined });
+    seen.peeks.length = 0;
+    seen.now = () => undefined;
+    await definition(AT);
+    expect(seen.peeks).toEqual([]);
+    expect(peekIn('t1')).toBeUndefined();
+    expect(notice()?.title).toBe('That line isn’t in view');
   });
 
   it('says only that nothing was found when a language server didn’t answer, which its own item says', async () => {
@@ -666,6 +690,33 @@ describe('K and the pointer resting', () => {
     rested('t1', 'diff', PLACE);
     await settle();
     expect(notice()).toBeUndefined();
+  });
+
+  it('shows the card where the word is as the answer comes, and says so when K’s is gone', async () => {
+    seen.answers.set('hover', () => hover);
+    const now = { ...PLACE, line: 4 };
+    seen.now = () => now;
+    await typeOf(AT);
+    expect(hovers.getState()?.at).toEqual(now);
+    window.dispatchEvent(new Event(KEY_EVENT));
+    seen.now = () => undefined;
+    rested('t1', 'diff', PLACE);
+    await settle();
+    expect(hovers.getState()).toBeUndefined();
+    expect(notice()).toBeUndefined();
+    await typeOf(AT);
+    expect(hovers.getState()).toBeUndefined();
+    expect(notice()?.title).toBe('That line isn’t in view');
+  });
+
+  it('answers K though the pointer leaves a word it rested on meanwhile', async () => {
+    rested('t1', 'diff', PLACE);
+    seen.answers.set('hover', () => hover);
+    const asked = typeOf(AT);
+    rested('t1', 'diff', undefined);
+    await asked;
+    expect(hovers.getState()?.hover).toBe(hover);
+    window.dispatchEvent(new Event(KEY_EVENT));
   });
 
   it('shows no card when the reader presses a key while K asks', async () => {

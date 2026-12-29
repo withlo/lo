@@ -709,8 +709,11 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   selected is selected in it, and what you opened and closed is as you left it: files, unchanged
   lines, threads between lines, and a thread's popover, focus and all. A definition or a reference
   found in the code on screen opens there, and the next goes on waiting; one found in another
-  revision opens at the same code. Code beside a reading view follows to the same code where the
-  diff on screen has it, stays where it is otherwise, and brings the next one in no sooner.
+  revision opens at the same code. What `gd` or `K` asked of a line before the next one came is
+  shown at that line, where it is by then, and "That line isn’t in view" is said where it's gone.
+  Type hints go with their lines until the next one has its own. Code beside a reading view follows
+  to the same code where the diff on screen has it, stays where it is otherwise, and brings the next
+  one in no sooner.
 - **What the next one waits for.** Nothing you're at is taken from under you. What you selected goes
   on in the next one where that has the same lines, as the file's changes say, never on others that
   only say the same, and otherwise the next one waits. A comment you're writing on lines it doesn't
