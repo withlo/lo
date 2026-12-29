@@ -6,7 +6,7 @@
 import type { Cached, MergeFacts, PullRef } from '@lo/github';
 
 import { defineService } from '../../main/services.ts';
-import type { ShownComments } from './contract.ts';
+import type { ReviewEventRow, ShownComments } from './contract.ts';
 
 /** How an approval was pressed, for {@link Submissions.approve}. */
 export interface Approving {
@@ -53,8 +53,8 @@ export interface Submissions {
    */
   uploading(id: string): string | undefined;
   /**
-   * Calls `heard` as that, what's {@link Submissions.given} or whether one is {@link Submissions.unsure}
-   * changes for `login` on `pull`, until the returned function is called.
+   * Calls `heard` as that, what's {@link Submissions.given}, {@link Submissions.onItsWay} or
+   * {@link Submissions.unsure} changes for `login` on `pull`, until the returned function is called.
    */
   onChange(heard: (pull: PullRef, login: string) => void): () => void;
   /**
@@ -63,6 +63,8 @@ export interface Submissions {
    * took before Lo last quit counts from its start.
    */
   given(login: string, pull: PullRef, read: Cached<MergeFacts>): boolean;
+  /** The verdict of the review `login` pressed for `pull` that isn't in yet: none goes beside it. */
+  onItsWay(login: string, pull: PullRef): ReviewEventRow | undefined;
   /** Whether Lo can't tell yet whether GitHub took the last review `login` sent to `pull`. */
   unsure(login: string, pull: PullRef): boolean;
   /**

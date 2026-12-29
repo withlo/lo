@@ -779,6 +779,7 @@ function Body({
   rows,
   revision,
   why,
+  tried,
   title,
   titled,
   list,
@@ -796,6 +797,8 @@ function Body({
   revision: string;
   /** Why the main button can't go, where nothing else in the panel says so. */
   why: string | undefined;
+  /** The main button was pressed since it can't. */
+  tried: boolean;
   /** The pull request's title. */
   title: string;
   /** What the panel's title is of. */
@@ -821,7 +824,8 @@ function Body({
         titled={titled}
       />
       {why !== undefined && (
-        <p role="status" className="m-0 text-warning text-small">
+        // A new line as it's pressed: a screen reader says it then, though it was on screen before.
+        <p key={String(tried)} role="status" className="m-0 text-warning text-small">
           {why}.
         </p>
       )}
@@ -900,6 +904,13 @@ function saysWhy({ ship, place }: MergeState, asked: Asked, rows: readonly Row[]
   if (asked !== 'ship') return refused || rows.some((row) => row.inTheWay);
   if (ship.kind === 'where') return refused;
   return ship.kind === 'notPossible' && (ship.reason === 'blocked' || ship.reason === 'draft');
+}
+
+/** Whether how the last press ended, `sent`, says `why` already. */
+function endedFor(sent: Sent | undefined, why: string): boolean {
+  if (!sent?.needs) return false;
+  const { state } = sent.job;
+  return state.kind === 'notSent' && state.why === why;
 }
 
 /** Why a press of the main button did nothing, once one was `tried`, as its tooltip says it. */
@@ -1135,10 +1146,14 @@ export function MergePanel({
           rows={rows}
           revision={namedAt(shown.head)}
           why={
-            nothing !== undefined && (tried || dimmedShip) && !(listed && lights === 'off')
+            nothing !== undefined &&
+            (tried || dimmedShip) &&
+            !(listed && lights === 'off') &&
+            !endedFor(sent, nothing)
               ? withoutBidi(nothing)
               : undefined
           }
+          tried={tried}
           title={title}
           titled={titled}
           list={list}
