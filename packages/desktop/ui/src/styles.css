@@ -824,15 +824,18 @@
     flex-wrap: wrap;
     height: 1lh;
     overflow: hidden;
-    & > :first-child {
-      flex: 1 0 0;
-      width: 0;
-      min-width: 0;
-      overflow: hidden;
-    }
-    & > :last-child {
-      flex: none;
-    }
+  }
+  /* The two forms, by `*` and never by what the last child has in it: with such a rule, whatever
+     comes to be last anywhere, or no longer is, has the style of all that's in it worked out
+     again. That's the whole window each time a tooltip comes after it, or goes. */
+  & > * > :first-child {
+    flex: 1 0 0;
+    width: 0;
+    min-width: 0;
+    overflow: hidden;
+  }
+  & > * > :last-child {
+    flex: none;
   }
 }
 
