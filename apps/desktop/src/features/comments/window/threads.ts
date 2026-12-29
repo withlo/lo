@@ -5,14 +5,13 @@
 // view's diff and counts them for its tree, as the diff and the tree ask.
 
 import { sameLogin } from '@lo/github';
-import type { LineRef } from '@lo/review';
+import { type LineRef, lineRefText } from '@lo/review';
 import type { Place, ThreadView } from '@lo/ui/code';
-import { useMemo } from 'react';
+import { useSyncExternalStore } from 'react';
 
-import { tabState, useTabState } from '../../tab/window/shared.ts';
-import { codeOnScreen, type DrawnDiff, useCodeOnScreen } from '../../diff/window/shared.ts';
+import { onViewsShown, tabState } from '../../tab/window/shared.ts';
+import { codeOnScreen, type DrawnDiff } from '../../diff/window/shared.ts';
 import {
-  type ComparisonView,
   headOnScreen,
   revisionLabel,
   revisionsOf,
@@ -23,8 +22,9 @@ import type { Compared, ReviewView, ThreadRow, ThreadsSent, ThreadsView } from '
 import { viewOf } from '../sendings.ts';
 import { type Act, acting, changedWith, reviewWithout } from './asked.ts';
 import { excerpts } from './excerpts.ts';
+import { lastMade } from './last.ts';
 import { main } from './main.ts';
-import { type RefOf, refOf } from './marks.ts';
+import { type RefOf, refOf, type RevisionLabel } from './marks.ts';
 import {
   forget,
   type Going,
@@ -162,7 +162,11 @@ interface Refs {
   readonly refs: ReadonlyMap<string, LineRef>;
 }
 
-/** What each view's threads are on in its diff as last placed, until that changes: none before. */
+/**
+ * What each view's threads are on in its diff as last placed, until that changes: nothing where the
+ * diff says of each what GitHub does, as it nearly always does, so what names them isn't drawn again
+ * as the diff comes on screen or goes.
+ */
 const named = tabState<Refs | undefined>(() => undefined);
 
 /** The Markdown of each thread's first comment in `view`: what its panel row shows words of. */
@@ -416,15 +420,51 @@ export function placedIn(view: string, drawn: DrawnDiff): Placed {
   const placed = placeIn(view, drawn);
   counted.set(view, placed.byKey);
   shown.set(view, new Map(placed.threads.map((thread) => [thread.id, thread.at])));
-  const now = { head: drawn.at, refs: placed.refs };
+  const refs = { head: drawn.at, refs: placed.refs };
+  const now = saysOther(rowsIn(view), refs, labelsIn(view)) ? refs : undefined;
   if (!sameRefs(named.get(view), now)) named.set(view, now);
   return placed;
 }
 
+/** Names every revision, by its head, whether or not its label is known yet. */
+const byHead: RevisionLabel = (head) => head;
+
+/** Whether `a` and `b` read alike. */
+function alike(a: LineRef, b: LineRef): boolean {
+  return lineRefText(a) === lineRefText(b);
+}
+
+/** Whether a diff says other lines of any of `rows`, by its `refs`, than GitHub does, or names more. */
+function saysOther(
+  rows: readonly ThreadRow[],
+  { head, refs }: Refs,
+  label: RevisionLabel,
+): boolean {
+  return rows.some((row) => {
+    const ref = refs.get(row.id);
+    return ref
+      ? !alike(ref, refOf(row, label))
+      : !alike(refOf(row, byHead, head), refOf(row, byHead));
+  });
+}
+
 /** Whether `a` and `b` say the same of the same threads. */
-function sameRefs(a: Refs | undefined, b: Refs): boolean {
+function sameRefs(a: Refs | undefined, b: Refs | undefined): boolean {
+  if (!a || !b) return a === b;
   const text = ({ refs }: Refs) => JSON.stringify([...refs]);
-  return a?.head === b.head && a.refs.size === b.refs.size && text(a) === text(b);
+  return a.head === b.head && a.refs.size === b.refs.size && text(a) === text(b);
+}
+
+/** View `view`'s threads as they're placed: none for a run of layers. */
+function rowsIn(view: string): readonly ThreadRow[] {
+  const { threads } = held.get(view);
+  return threads?.status === 'run' ? [] : (threads?.threads ?? []);
+}
+
+/** The labels of view `view`'s revisions, as they're known now. */
+function labelsIn(view: string): RevisionLabel {
+  const known = revisionsOf(view);
+  return (head) => revisionLabel(known, head);
 }
 
 /**
@@ -432,14 +472,11 @@ function sameRefs(a: Refs | undefined, b: Refs): boolean {
  * head, though a push has moved them on since.
  */
 export function placeIn(view: string, drawn: DrawnDiff): Placed {
-  const { threads } = held.get(view);
-  const known = revisionsOf(view);
-  const rows = threads?.status === 'run' ? [] : (threads?.threads ?? []);
   return placeThreads(
-    rows.map((row) => asOn(view, row, drawn.at)),
+    rowsIn(view).map((row) => asOn(view, row, drawn.at)),
     drawn,
     comparedBy(view, drawn),
-    (head) => revisionLabel(known, head),
+    labelsIn(view),
   );
 }
 
@@ -449,37 +486,48 @@ export function shownAt(view: string, id: string): ThreadView['at'] | undefined 
 }
 
 /**
- * What thread `id` is on in view `view`'s diff as last placed, its lines as that diff numbers them:
- * nothing when it isn't there.
+ * What thread `row` is on in view `view`'s diff as last placed, which has it: its lines as that diff
+ * numbers them.
  */
-export function namedAt(view: string, id: string): LineRef | undefined {
-  return named.get(view)?.refs.get(id);
+export function namedAt(view: string, row: ThreadRow): LineRef {
+  return named.get(view)?.refs.get(row.id) ?? refOf(row, labelsIn(view));
 }
 
-/**
- * What a view's threads are on, by its revisions, `known`, beside its diff, which says `shows` of
- * them, or with no code on screen.
- */
-function refsBy(known: ComparisonView | undefined, shows: Refs | undefined): RefOf {
-  const label = (head: string) => revisionLabel(known, head);
-  return (row) => shows?.refs.get(row.id) ?? refOf(row, label, shows?.head);
+/** What the diff says of view `view`'s threads that GitHub doesn't, while code is on screen. */
+function namedNow(view: string): Refs | undefined {
+  return codeOnScreen(view) ? named.get(view) : undefined;
 }
+
+/** What says what each view's threads are on, the same one while it says the same. */
+const refsMade = lastMade<RefOf>();
 
 /**
  * What each of view `view`'s threads is on, for whatever names it away from its lines, as the threads
  * panel does: as the diff on screen numbers them, or the file shown whole from it; or, for a thread
- * that diff doesn't have, and with no code on screen, as GitHub does.
+ * that diff doesn't have, and with no code on screen, as GitHub does. It's the same function while it
+ * says the same.
  */
 export function refsIn(view: string): RefOf {
-  return refsBy(revisionsOf(view), codeOnScreen(view) ? named.get(view) : undefined);
+  const shows = namedNow(view);
+  return refsMade(view, [revisionsOf(view), shows], () => {
+    const label = labelsIn(view);
+    return (row) => shows?.refs.get(row.id) ?? refOf(row, label, shows?.head);
+  });
+}
+
+/** Calls `listener` as what the diff says of any view's threads may change, or code comes or goes. */
+function onNamed(listener: () => void): () => void {
+  const stops = [named.subscribe(listener), onViewsShown(listener)];
+  return () => {
+    for (const stop of stops) stop();
+  };
 }
 
 /** {@link refsIn}, re-rendering as it changes. */
 export function useRefsIn(view: string): RefOf {
-  const known = useRevisions(view);
-  const last = useTabState(named, view);
-  const shows = useCodeOnScreen(view) ? last : undefined;
-  return useMemo(() => refsBy(known, shows), [known, shows]);
+  useRevisions(view);
+  useSyncExternalStore(onNamed, () => namedNow(view));
+  return refsIn(view);
 }
 
 /**

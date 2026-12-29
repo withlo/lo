@@ -12,6 +12,7 @@ import { orderByName, useOrderMode } from '../../tree/window/shared.ts';
 import type { ThreadCommentRow, ThreadRow } from '../contract.ts';
 import { excerptOf, useExcerpts } from './excerpts.ts';
 import { byFile } from './list.ts';
+import { lastMade } from './last.ts';
 import type { RefOf } from './marks.ts';
 import { catchUp, listed, useRefsIn } from './threads.ts';
 
@@ -155,6 +156,9 @@ const NONE: Omit<ReviewThreads, 'status'> = {
   replies: new Map(),
 };
 
+/** What each view's timeline last listed: it asks each time it comes on screen. */
+const listedLast = lastMade<ReviewThreads>();
+
 /**
  * The threads view `view`'s reviews left comments in, again as they change. They're those the
  * threads panel would list, once their openings are read, so a line comes with its words.
@@ -174,7 +178,8 @@ export function useReviewThreads(view: string): ReviewThreads {
     [threads],
   );
   const read = useExcerpts(bodies);
-  return useMemo<ReviewThreads>(() => {
+  // `read` says when the openings are to be read again.
+  return listedLast(view, [threads, mode, on, read], () => {
     if (threads === undefined || threads.status === 'loading')
       return { status: 'reading', ...NONE };
     if (threads.status === 'failed') return { status: 'failed', ...NONE };
@@ -188,6 +193,5 @@ export function useReviewThreads(view: string): ReviewThreads {
       replies: repliesIn(threads.threads),
       amends: threads.amends,
     };
-    // `read` says when the openings are to be read again.
-  }, [threads, mode, on, read]);
+  });
 }

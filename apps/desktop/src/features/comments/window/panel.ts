@@ -51,10 +51,11 @@ import {
   useTabState,
   type PullTab,
 } from '../../tab/window/shared.ts';
-import { orderFor } from '../../tree/window/shared.ts';
+import { fileOrder, orderFor, orderModeOf } from '../../tree/window/shared.ts';
 import type { FileVersions } from '../../diff/contract.ts';
 import type { ThreadRow, ThreadsView } from '../contract.ts';
-import { excerptOf } from './excerpts.ts';
+import { excerptOf, excerpts } from './excerpts.ts';
+import { lastMade } from './last.ts';
 import { FILTERS, focusedIn, nextFilter, rowKeys, stepRow, threadGroups } from './list.ts';
 import { refOf } from './marks.ts';
 import { isGoing, threadNamed } from './outbox.ts';
@@ -268,24 +269,39 @@ export function viewerOf(view: string): string | undefined {
   return acting?.kind === 'account' ? acting.login : undefined;
 }
 
+const NONE: readonly ThreadRow[] = [];
+
 /**
  * The threads a view's panel can list: none until they're read, and none in a run. `threads` are
  * those the panel lists (`listed`): main's, once their openings are read.
  */
 export function listable(threads: ThreadsView | undefined): readonly ThreadRow[] {
-  return threads?.status === 'ready' ? threads.threads : [];
+  return threads?.status === 'ready' ? threads.threads : NONE;
 }
+
+/** The groups each filter last listed in each view. */
+const grouped = {
+  unresolved: lastMade<ThreadListGroup[]>(),
+  all: lastMade<ThreadListGroup[]>(),
+  yours: lastMade<ThreadListGroup[]>(),
+} satisfies Record<PanelFilter, unknown>;
 
 /** The groups of view `view`'s threads `filter` lists now, with the one that `stays` there. */
 export function groupsIn(view: string, filter: PanelFilter, stays?: string): ThreadListGroup[] {
-  return threadGroups(listable(listed.get(view)), {
-    filter,
-    viewer: viewerOf(view),
-    order: (paths) => orderFor(view, paths),
-    on: refsIn(view),
-    excerpt: excerptOf,
-    stays,
-  });
+  const rows = listable(listed.get(view));
+  const viewer = viewerOf(view);
+  const on = refsIn(view);
+  const ordered = [fileOrder(view), orderModeOf()];
+  return grouped[filter](view, [rows, viewer, on, stays, excerpts.version, ...ordered], () =>
+    threadGroups(rows, {
+      filter,
+      viewer,
+      order: (paths) => orderFor(view, paths),
+      on,
+      excerpt: excerptOf,
+      stays,
+    }),
+  );
 }
 
 /** What a view's panel lists. */
@@ -897,8 +913,7 @@ function onScreenNow(view: string, row: ThreadRow): boolean | undefined {
  */
 function refNow(view: string, row: ThreadRow): LineRef | false | undefined {
   // Drawn in it now, while another is on its way.
-  const drawnAs = diffDrawn(view) ? namedAt(view, row.id) : undefined;
-  if (drawnAs) return drawnAs;
+  if (diffDrawn(view) && shownAt(view, row.id) !== undefined) return namedAt(view, row);
   const state = diffStateOf(view);
   if (state?.at === null || state?.at === undefined) return undefined;
   const { at, comparison, compareFrom, start } = state;

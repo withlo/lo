@@ -21,6 +21,7 @@ import {
 } from '@lo/ui';
 import { keyLabels, setScopeSource, type Target } from '@lo/ui/commands';
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -252,8 +253,11 @@ function staysIn(list: HTMLElement, next: Element | null): boolean {
   return back.some((each) => list.contains(each ?? null));
 }
 
-/** The threads panel of view `tab`, the view on screen. */
-export function ThreadsPanel({ tab }: { tab: PullTab }): ReactNode {
+/**
+ * The threads panel of view `tab`, the view on screen. It's drawn again as what it reads changes, not
+ * each time its tab is, as another middle view comes on screen.
+ */
+export const ThreadsPanel = memo(function ThreadsPanel({ tab }: { tab: PullTab }): ReactNode {
   useKeys();
   const view = tab.id;
   // What it lists is main's threads once their openings are read, so no row draws without one.
@@ -393,4 +397,4 @@ export function ThreadsPanel({ tab }: { tab: PullTab }): ReactNode {
       {(reading || keys.length > 0) && <Foot target={target} resolved={onResolved} list={list} />}
     </div>
   );
-}
+});
