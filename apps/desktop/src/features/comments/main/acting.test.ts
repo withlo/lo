@@ -606,7 +606,7 @@ describe('editing', () => {
     const fake = poller([undefined]);
     const { made, drafts } = writer(fake);
     await made.editing('t1', EDIT, 'Start higher?');
-    made.save('t1', 'rozed-bot', EDIT, 'With a file', undefined, undefined, 'alone');
+    made.save('t1', 'rozed-bot', EDIT, 'With a file', undefined, undefined, { waits: 'alone' });
     expect(drafts.get('rozed-bot', PULL, EDIT)).toMatchObject({ waits: 'alone' });
     fake.comments.set(MINE, { body: 'Start higher?' });
     const saved = made.edit('t1', EDIT, 'With its file');
@@ -646,7 +646,9 @@ describe('editing', () => {
       kind: 'refused',
       refusal: { kind: 'changed' },
     });
-    expect(last()).toMatchObject([{ text: 'Mine.', base: 'Start higher?', sending: null }]);
+    expect(last()).toMatchObject([
+      { text: 'Mine.', base: 'Start higher?', sending: null, pressed: 'alone' },
+    ]);
     expect(fake.afresh).toEqual(['ReviewThreads']);
     fake.comments.delete(MINE);
     expect(await made.edit('t1', EDIT, 'Mine.')).toEqual({
@@ -713,6 +715,12 @@ describe('editing', () => {
     fake.reads(saying('Start higher?'));
     await vi.advanceTimersByTimeAsync(0);
     expect(last()).toMatchObject([{ sending: 'unknown' }]);
+    // Discarded, and brought back, it's the same.
+    made.discard('t1', 'rozed-bot', EDIT);
+    expect(last()).toEqual([]);
+    const back = { lost: 'alone', base: 'Start higher?' } as const;
+    made.save('t1', 'rozed-bot', EDIT, 'Mine.', null, undefined, back);
+    expect(last()).toMatchObject([{ sending: 'unknown', sent: 'Mine.', base: 'Start higher?' }]);
     fake.reads(saying('Mine.'));
     await vi.advanceTimersByTimeAsync(0);
     expect(last()).toEqual([]);

@@ -34,7 +34,7 @@ import {
 } from '../contract.ts';
 import type { GoesWith } from '../service.ts';
 import { holdsPullComment } from './conversation.ts';
-import { DraftStore } from './drafts.ts';
+import { DraftStore, placeJson } from './drafts.ts';
 import { PressedStore } from './pressed.ts';
 import { threadRows as threadRowsOf } from './threads.ts';
 import { holdsComment, Writer, type WriterOptions, type WriterPoller } from './writer.ts';
@@ -716,7 +716,9 @@ describe('sending', () => {
 
   test('one that waited for its file waits for nothing from the moment it’s sent', async () => {
     const { made, drafts } = writer(poller([{ review: 'PRR_1', comment: 'C_1' }]));
-    made.save('t1', 'rozed-bot', onLine(), 'With a file', undefined, undefined, 'review');
+    made.save('t1', 'rozed-bot', onLine(), 'With a file', undefined, undefined, {
+      waits: 'review',
+    });
     expect(drafts.reviewWaits('rozed-bot', PULL)).toBe(true);
     const sent = made.send('t1', onLine(), 'With its file', 'review');
     // A review may go after it, and nothing says later that it didn't.
@@ -726,6 +728,45 @@ describe('sending', () => {
     });
     await sent;
   });
+
+  test('one that waited for its file as its window went says so once, and its draft that it didn’t go', () => {
+    const before = writer(poller([]));
+    before.made.save('t1', 'rozed-bot', onLine(), 'With a file', undefined, undefined, {
+      waits: 'review',
+      pressed: 'review',
+    });
+    expect(before.last()).toMatchObject([{ text: 'With a file' }]);
+    expect(before.last()[0]).not.toHaveProperty('pressed');
+    const { made, last } = writer(poller([]), info(), before.database);
+    const pull = { kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 94 };
+    expect(made.unsaid()).toEqual([{ pull, as: 'rozed-bot', place: onLine() }]);
+    expect(last()).toMatchObject([{ text: 'With a file', pressed: 'review' }]);
+    expect(made.unsaid()).toEqual([]);
+  });
+
+  test.each([
+    ['review', 'review', undefined],
+    // It joined the pending review, or there was none for it to join.
+    ['now', 'review', 'review'],
+    ['now', 'alone', undefined],
+  ] as const)(
+    'one sent to go %s that GitHub refuses is a draft that was to go in %s, through a restart, until that’s taken back',
+    async (how, pressed, given) => {
+      const fake = poller([{ refusal: 'other', message: 'No.' }]);
+      const { made, last, published, database } = writer(fake);
+      const sent = made.send('t1', onLine(), 'Refused.', how, given && { goes: given });
+      expect(published.at(-1)?.drafts).toMatchObject([{ sending: 'sending', pressed }]);
+      expect(await sent).toMatchObject({ kind: 'refused' });
+      expect(last()).toMatchObject([{ sending: null, pressed }]);
+      const again = writer(poller([]), info(), database);
+      expect(again.made.draftsOf('t1').drafts).toMatchObject([{ text: 'Refused.', pressed }]);
+      again.made.save('t1', 'rozed-bot', onLine(), 'Refused. Again?');
+      expect(again.last()).toMatchObject([{ text: 'Refused. Again?', pressed }]);
+      const back = { pressed: null };
+      again.made.save('t1', 'rozed-bot', onLine(), 'Refused.', undefined, undefined, back);
+      expect(again.last()[0]).not.toHaveProperty('pressed');
+    },
+  );
 
   test('⌥⏎ posts at once, or with a pending review adds to it and says so', async () => {
     const now = poller([{ review: 'PRR_2', comment: 'C_2' }]);
@@ -1168,6 +1209,26 @@ describe('sending', () => {
     expect(await sent).toMatchObject({ kind: 'refused' });
     const there = { ...old, commit: HEAD };
     await vi.waitFor(() => expect(last()).toMatchObject([{ place: there, sending: null }]));
+  });
+
+  test('moved by a newer push the window has yet to hear of, it’s kept there, as typed or as its send never began', async () => {
+    const old = { ...onLine(), commit: OLDER };
+    const views = new Map([['t1', info({ shown: OLDER })]]);
+    const { made, published, last } = writer(poller([]), views, fresh(), () =>
+      Promise.resolve(true),
+    );
+    made.save('t1', 'rozed-bot', old, 'Here.');
+    const heard = published.at(-1)!.moves ?? 0;
+    views.set('t1', info());
+    await made.headShown('t1');
+    const there = { ...old, commit: HEAD };
+    made.save('t1', 'rozed-bot', old, 'Here, too.', null, undefined, { heard, pressed: 'review' });
+    expect(last()).toMatchObject([{ place: there, text: 'Here, too.', pressed: 'review' }]);
+    const closed = new IpcError('missing', 'Its tab has closed.');
+    const send = () => Promise.reject(closed);
+    const kept = made.keeping('t1', 'rozed-bot', old, 'And here.', 'alone', send, { heard });
+    await expect(kept).rejects.toBe(closed);
+    expect(last()).toMatchObject([{ place: there, text: 'And here.', pressed: 'alone' }]);
   });
 
   test('with a newer push out that isn’t on screen, it goes on the revision it was written on', async () => {
@@ -1867,26 +1928,32 @@ describe('sending', () => {
     );
     const changed = new IpcError('account', ACCOUNT_CHANGED);
     const send = () => Promise.reject(changed);
-    await expect(made.keeping('t1', 'rozed-bot', onLine(), 'Typed.', send)).rejects.toBe(changed);
+    await expect(made.keeping('t1', 'rozed-bot', onLine(), 'Typed.', 'review', send)).rejects.toBe(
+      changed,
+    );
     expect(drafts.of('rozed-bot', PULL).map(({ text }) => text)).toEqual(['Typed.']);
     expect(drafts.of('elle-kzn', PULL)).toEqual([]);
     // Any other failure is the send's own to keep it after.
     const failed = new Error('failed');
     await expect(
-      made.keeping('t1', 'rozed-bot', ON_FILE, 'x', () => Promise.reject(failed)),
+      made.keeping('t1', 'rozed-bot', ON_FILE, 'x', 'review', () => Promise.reject(failed)),
     ).rejects.toBe(failed);
     expect(drafts.of('rozed-bot', PULL)).toHaveLength(1);
   });
 
   test('keeps what comes to be sent once its tab has closed, as it was to go, waiting for nothing', async () => {
     const { made, drafts, close } = writer(poller([]));
-    made.save('t1', 'rozed-bot', onLine(), 'With a file', undefined, undefined, 'review');
+    made.save('t1', 'rozed-bot', onLine(), 'With a file', undefined, undefined, {
+      waits: 'review',
+    });
     close();
     const send = () => made.send('t1', onLine(), 'With its file', 'review');
     await expect(
-      made.keeping('t1', 'rozed-bot', onLine(), 'With its file', send),
+      made.keeping('t1', 'rozed-bot', onLine(), 'With its file', 'review', send),
     ).rejects.toMatchObject({ code: 'missing' });
-    expect(drafts.of('rozed-bot', PULL)).toMatchObject([{ text: 'With its file', waits: null }]);
+    expect(drafts.of('rozed-bot', PULL)).toMatchObject([
+      { text: 'With its file', waits: null, pressed: 'review' },
+    ]);
   });
 
   test('nobody, and a run of layers, are refused before anything is sent', async () => {
@@ -2608,6 +2675,11 @@ async function untold(how: 'once' | 'again' | 'after a restart') {
 }
 const UNTOLD = [{ sending: 'unknown', sent: 'Lost?' }];
 
+/** Has the draft of such a comment, discarded, come back with `text`, as "Undo" does. */
+function comesBack(made: Writer, text = 'Lost?'): void {
+  made.save('t1', 'rozed-bot', onLine(), text, null, undefined, { lost: 'review' });
+}
+
 describe('a lost answer', () => {
   test('is looked for with a read made the wait after it was sent, which finds what came late', async () => {
     vi.useFakeTimers();
@@ -2777,6 +2849,74 @@ describe('a lost answer', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(last()).toEqual([]);
     expect(fake.sent).toHaveLength(1);
+  });
+
+  test('found though words were added to it since leaves those a draft that was never pressed', async () => {
+    const { made, fake, last, there } = await untold('once');
+    const text = 'Lost? And found.';
+    const pressed = 'review';
+    made.save('t1', 'rozed-bot', onLine(), text, undefined, undefined, { pressed });
+    expect(last()).toMatchObject([{ sending: 'unknown', text, pressed }]);
+    fake.threadsRead(there);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(last()).toMatchObject([{ sending: null, sent: null, text }]);
+    expect(last()[0]).not.toHaveProperty('pressed');
+  });
+
+  describe('nobody could tell of, discarded', () => {
+    test('is looked for again once it’s back, as it was', async () => {
+      const { made, fake, last, there } = await untold('once');
+      made.discard('t1', 'rozed-bot', onLine());
+      expect(last()).toEqual([]);
+      comesBack(made, 'Lost? Now.');
+      const stands = [{ ...UNTOLD[0], text: 'Lost? Now.', pressed: 'review' }];
+      expect(last()).toMatchObject(stands);
+      // The threads kept may be from before it, and GitHub can't be read yet.
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(last()).toMatchObject(stands);
+      fake.threads.now = there;
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(last()).toMatchObject([{ text: 'Lost? Now.', sending: null, sent: null }]);
+      expect(last()[0]).not.toHaveProperty('pressed');
+      expect(fake.sent).toHaveLength(1);
+    });
+
+    test('and back, is one that wasn’t sent once a read says so', async () => {
+      const { made, fake, last } = await untold('once');
+      made.discard('t1', 'rozed-bot', onLine());
+      comesBack(made);
+      fake.threads.now = { nodes: [], missing: 0 };
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(last()).toMatchObject([{ sending: 'notPosted', sent: null, pressed: 'review' }]);
+    });
+
+    test('and back, isn’t said not to have been sent where Lo looks for it no more', async () => {
+      const found = await untold('once');
+      found.fake.threadsRead(found.there);
+      await vi.advanceTimersByTimeAsync(0);
+      const other = await untold('once');
+      other.made.save('t1', 'rozed-bot', ON_FILE, 'Another.');
+      const removed = await untold('once');
+      for (const { made } of [found, other, removed]) made.discard('t1', 'rozed-bot', onLine());
+      other.made.discard('t1', 'rozed-bot', ON_FILE);
+      removed.made.forget('Rozed-Bot');
+      for (const { made, last } of [found, other, removed]) {
+        comesBack(made);
+        expect(last()).toMatchObject([{ text: 'Lost?', sending: null, sent: null }]);
+        expect(last()[0]).not.toHaveProperty('pressed');
+      }
+    });
+
+    test('is looked for nowhere else, nor where another was sent since', async () => {
+      const { made, drafts, last } = await untold('once');
+      made.discard('t1', 'rozed-bot', onLine());
+      made.save('t1', 'rozed-bot', ON_FILE, 'Lost?', null, undefined, { lost: 'review' });
+      expect(last()).toMatchObject([{ place: ON_FILE, sending: null, sent: null }]);
+      made.save('t1', 'rozed-bot', onLine(), 'New.');
+      drafts.markSent('rozed-bot', PULL, onLine(), 'New.');
+      comesBack(made, 'New. Lost?');
+      expect(drafts.get('rozed-bot', PULL, onLine())).toMatchObject({ sent: 'New.' });
+    });
   });
 
   test.each(['again', 'after a restart'] as const)(
@@ -2983,6 +3123,57 @@ describe('a lost answer', () => {
     expect(fake.readAt.at(-1)).toBe(sentAt + 31_000);
     expect(drafts.get('rozed-bot', PULL, onLine())).toMatchObject({ text: 'Lost?', sent: null });
     expect(last()).toMatchObject([{ sending: 'notPosted' }]);
+  });
+
+  test('one kept before Lo said what each was pressed to go in is looked for, and counts as in the review', async () => {
+    vi.useFakeTimers();
+    const database = openDatabase(':memory:');
+    const before = Object.entries(migrations).filter(
+      ([path]) => path < '/src/features/comments/migrations/009',
+    );
+    migrate(database, Object.fromEntries(before));
+    const at = Date.now();
+    const keep = (place: DraftPlaceRow, text: string, sent = false, waits?: 'review') =>
+      database
+        .prepare(
+          `INSERT INTO comments_drafts
+             (account, owner, repo, number, place, body, sent, sent_at, saved_at, waits)
+           VALUES ('rozed-bot', 'rozed-dev', 'e2e', 94, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(placeJson(place), text, sent ? text : null, sent ? at : null, at, waits ?? null);
+    keep({ kind: 'conversation' }, 'On the pull request.', true);
+    keep({ kind: 'edit', thread: 'PRRT_1', comment: 'PRRC_1' }, 'Edited.', true);
+    keep({ kind: 'reply', thread: 'PRRT_1' }, 'A reply.', true);
+    keep(onLine(), 'Posted.', true);
+    keep(onLine(OLDER), 'With a file.', false, 'review');
+    // One whose place can't be read, as in a damaged file, is left as it is, and Lo starts.
+    keep(ON_FILE, 'Damaged.', true);
+    const damaged = database.prepare("UPDATE comments_drafts SET place = '{' WHERE body = ?");
+    damaged.run('Damaged.');
+    keep(ON_FILE, 'Only typed.');
+    migrate(database, migrations);
+
+    const fake = poller([]);
+    fake.threads.now = { nodes: [node('src/backoff.ts', 'Posted.')], missing: 0 };
+    const { made, last } = writer(fake, info(), database);
+    expect(last().map(({ text, sending, pressed }) => [text, sending, pressed])).toEqual([
+      ['On the pull request.', 'checking', 'alone'],
+      ['Edited.', 'checking', 'alone'],
+      ['A reply.', 'checking', 'review'],
+      ['Only typed.', null, undefined],
+      ['Posted.', 'checking', 'review'],
+      ['With a file.', null, undefined],
+    ]);
+    expect(made.unsaid()).toMatchObject([{ place: onLine(OLDER) }]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(last().map(({ text, pressed }) => [text, pressed])).toEqual([
+      ['On the pull request.', 'alone'],
+      ['Edited.', 'alone'],
+      ['A reply.', 'review'],
+      ['Only typed.', undefined],
+      ['With a file.', 'review'],
+    ]);
+    expect(fake.sent).toEqual([]);
   });
 
   test('on the pull request, is looked for in a read of its timeline made after the wait, never one kept from before', async () => {

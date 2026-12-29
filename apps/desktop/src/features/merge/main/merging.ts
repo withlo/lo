@@ -261,7 +261,7 @@ export interface MergingOptions {
   /** The merges confirmed whose end the window hasn't heard, for a Lo started again. */
   readonly pressed: Pick<
     PressedStore,
-    'list' | 'keep' | 'approved' | 'unsent' | 'taken' | 'refused' | 'progress' | 'drop'
+    'list' | 'keep' | 'goesOn' | 'unsent' | 'taken' | 'refused' | 'progress' | 'drop'
   >;
   /** Sends a merge to the window, each time it changes. */
   readonly publish: (job: JobView) => void;
@@ -947,9 +947,16 @@ export class Merging {
     // Another merge of it was confirmed meanwhile, which holds it.
     if (this.#stopped || this.#sent.has(pull.key)) return;
     const { together } = plan;
+    const approval = this.#approvalOf(kept, pull);
+    if (plan.approval?.alone && (approval === undefined || approval === 'done')) {
+      // It asked for nothing but that approval. GitHub took it, which counts by now, or its answer was
+      // lost: the review feature says how it went then.
+      this.#record(() => this.#options.pressed.drop(plan.key));
+      return;
+    }
     const resumed: Sent = {
       ...begun(plan, pull, poller, undefined),
-      approval: this.#approvalOf(kept, pull),
+      approval,
       earlier: true,
       looking: true,
     };
@@ -1493,7 +1500,7 @@ export class Merging {
       sent.end({ kind: 'notSent', why: '' });
       return 'all';
     }
-    const { approval, takenBack } = sent;
+    const { approval, plan, takenBack } = sent;
     if (!view.stoppable) {
       if (takenBack.signal.aborted || NEVER_LEFT.has(view.state.kind)) return 'over';
       // Nor does a merge go in the place of auto-merge GitHub won't turn on.
@@ -1501,8 +1508,13 @@ export class Merging {
       return 'left';
     }
     const given = approval === 'now' && sent.approvalGone === true;
-    if (!given) sent.unsent = '';
-    if (approval === 'now' && !given) sent.approval = 'waits';
+    if (given) {
+      // Quit before GitHub answers that, a Lo started again has only how it went to count, or to say.
+      this.#record(() => this.#options.pressed.goesOn(onlyApproval(plan)));
+    } else {
+      sent.unsent = '';
+      if (approval === 'now') sent.approval = 'waits';
+    }
     takenBack.abort(new GithubError({ kind: 'notSent', message: TAKEN_BACK }));
     // Its approval on its way, GitHub's answer to that says how it went.
     this.#publish(sent);
@@ -1751,7 +1763,7 @@ export class Merging {
   /** `sent`'s approval stands as `answer` says: taken, the rest of `kept` goes; else it ends there. */
   #answeredFirst(kept: Kept, sent: Sent, answer: Approved): void {
     const { plan, pull } = kept;
-    if (answer.kind === 'approved') this.#keepApproved(kept);
+    if (answer.kind === 'approved') this.#keepApproved(kept, sent);
     if (this.#stopped || this.#sent.get(sent.pull.key) !== sent) return;
     sent.turn?.give();
     sent.turn = undefined;
@@ -1815,7 +1827,7 @@ export class Merging {
       this.#answeredFirst(kept, sent, answer);
       return;
     }
-    this.#keepApproved(kept);
+    this.#keepApproved(kept, sent);
     if (this.#stopped || this.#sent.get(sent.pull.key) !== sent) return;
     sent.approval = 'done';
     sent.own = sent.takenBack.signal.aborted
@@ -1824,13 +1836,16 @@ export class Merging {
     this.#publish(sent);
   }
 
-  /** Keeps that GitHub took the approval that goes first, for a Lo started again before the rest has. */
-  #keepApproved({ plan, at }: Kept): void {
+  /**
+   * Keeps that GitHub took the approval that goes first, for a Lo started again before the rest has, or
+   * once `sent`, taken back, has no rest.
+   */
+  #keepApproved({ plan, at }: Kept, { takenBack }: Sent): void {
     const { pressed } = this.#options;
     this.#record(() => {
       // Nothing follows from here.
       if (plan.approval?.alone) pressed.drop(plan.key);
-      else pressed.approved(plan, at);
+      else pressed.goesOn(takenBack.signal.aborted ? onlyApproval(plan) : plan, at);
     });
   }
 
@@ -3002,6 +3017,11 @@ function requestOf(plan: MergePlan, into: Into): MergeRequest | MergeRefusal {
     return { refusal: 'other', message: 'Only a GitHub stack’s bottom layer can bypass rules' };
   }
   return layered;
+}
+
+/** What's left of `plan` once it's taken back with its approval gone: that alone. */
+function onlyApproval(plan: SentPlan): SentPlan {
+  return { ...plan, ...(plan.approval && { approval: { ...plan.approval, alone: true } }) };
 }
 
 /** The merge of `plan`'s pull request alone. */

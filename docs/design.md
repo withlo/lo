@@ -1424,7 +1424,8 @@ trust.
 - **A comment Lo still looks for.** A review goes with no comment its dialog didn't count, and the
   dialog counts none that wasn't sent, or that Lo can't tell of. It says so under its list: "1
   comment wasn't sent, so it's left out.", and of an edit, "1 edit wasn't saved, so the old text
-  goes." One Lo couldn't tell of is in it again once a read shows it there. While Lo looks for a
+  goes." Either is said until it's sent or discarded, after a restart too. One Lo couldn't tell of
+  is in it again once a read shows it there, whatever you've added to it since. While Lo looks for a
   comment in it whose answer was lost, or an edit of one, the review waits. The dialog says that
   before you press: the comment's row ends in "Checking…", and under the list is "1 comment isn't
   confirmed yet. The review waits for it." After the press the header says "Checking… then approves
@@ -1733,7 +1734,8 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   press. The status bar says "Cancelled the merge of #4821", or "Didn't turn on auto-merge for
   #4821". Where a chain's bottom layer had moved onto the base first, that stays, and a toast says
   both: "#4821's base branch is now main." A Cancel pressed just as the merge leaves comes too late:
-  "Couldn't cancel the merge of #4821". Turning auto-merge off merges nothing, so nothing stops it.
+  "Couldn't cancel the merge of #4821". Where Lo can't tell whether it did, the toast adds "It may
+  still go." Turning auto-merge off merges nothing, so nothing stops it.
 - **Whose commits it takes.** GitHub can take seconds to say which other PRs hold a commit, so the
   panel and its button don't wait for that, and only the press does, held the same way. What Lo knew
   before a push, to the PR or to a layer below that merges with it, says nothing of the new commits,
@@ -1824,7 +1826,8 @@ plain one.
   then Close. Cancel works as well while Lo has yet to read the PR, and while it looks for an
   approval whose answer was lost. Once the approval has left, nothing follows it, however GitHub
   answers: no merge, no queue entry, no auto-merge and no merge in its place. One toast says both,
-  "Cancelled the merge of #4821", with "Your approval had already gone."
+  "Cancelled the merge of #4821", with "Your approval had already gone." If Lo quits before GitHub
+  answers, its next start says nothing of the merge, and only how the approval went, once it knows.
 - **Never twice.** From the moment GitHub has taken your approval, Lo counts it, though what it
   reads may not show it for a while: the panel offers what's left, a merge or auto-merge. Nothing
   approves that revision again until GitHub says your approval was dismissed, not even a Lo quit
