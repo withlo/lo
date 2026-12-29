@@ -2591,12 +2591,10 @@ function takeRow(box: Box, row: DraftRow): void {
   // What was typed or moved since is the window's to say.
   if (!box.unsaved) box.numbered = row.old;
   box.sentMark = row.sent !== null;
-  // Main says how it was pressed, but one it sent before it heard of the last press doesn't: on its
-  // way, only one that names its send has. One it says nothing of any more is on GitHub, or was taken
-  // back: what's typed in it since is a draft like any other.
-  const namesIt = row.send !== undefined && row.send === box.send;
-  if (namesIt || (box.untold === undefined && !box.state.busy)) {
-    box.untold = undefined;
+  // Main says how it was pressed, but not in a row from before it heard of the last press, as any may
+  // be while it's on its way. One it says nothing of any more is on GitHub, or was taken back: what's
+  // typed in it since is a draft like any other.
+  if (box.untold === undefined && !box.state.busy) {
     box.pressed = row.pressed !== undefined;
     if (row.pressed !== undefined) box.joins = row.pressed === 'review';
   }
