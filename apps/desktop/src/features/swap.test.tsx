@@ -1055,18 +1055,16 @@ function selectsWords(id: string): void {
 }
 
 const escapes = () => pressIn(document.activeElement, { key: 'Escape' });
+const presses = () =>
+  act(() => {
+    for (const each of ['pointerdown', 'pointerup'])
+      document.body.dispatchEvent(new PointerEvent(each, { bubbles: true }));
+  });
 
 test.each([
   ['beside', 'nothing is', escapes],
   ['between', 'nothing is', escapes],
-  [
-    'beside',
-    'a press elsewhere closes its popover',
-    () =>
-      act(
-        () => void document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })),
-      ),
-  ],
+  ['beside', 'a press elsewhere closes its popover', presses],
 ])(
   'words selected in a thread %s the lines hold a push back, though it has the thread, until %s',
   async (how, _, ends) => {
