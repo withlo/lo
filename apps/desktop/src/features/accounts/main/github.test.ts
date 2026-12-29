@@ -31,9 +31,9 @@ const START = 1_794_100_000;
 const LOGIN = 'rozed-bot';
 const pr = (number: number) => new PullRef('rozed-dev', 'playground', number);
 
-function user(): AuthenticatedUser {
+function user(login = LOGIN): AuthenticatedUser {
   return {
-    user: { login: LOGIN, id: 353226052, name: null, avatar_url: null },
+    user: { login, id: 353226052, name: null, avatar_url: null },
     scopes: ['read:org', 'repo', 'workflow'],
   };
 }
@@ -169,6 +169,11 @@ function rows(database: Database, sql: string): unknown[] {
   return database.prepare(sql).all();
 }
 
+/** The accounts' logins, in the order they're listed. */
+async function listed(github: Github): Promise<string[]> {
+  return (await github.accounts()).map(({ account }) => account.login);
+}
+
 /** Lo's database, with rozed-bot's playground#1 opened lately, how it stood read an hour ago. */
 async function openedLately(): Promise<Pick<Started, 'database' | 'storage'>> {
   const { github, database, storage } = start();
@@ -261,6 +266,29 @@ describe('accounts', () => {
     expect(await again.github.accounts()).toMatchObject([
       { account: { login: LOGIN }, signedOut: 'refused' },
     ]);
+  });
+
+  it('leaves an account where it is as it signs in or is imported again', async () => {
+    const { github, database } = start({ fetch: refusing });
+    const imported = ['carol', 'Bob', 'alice'];
+    for (const login of imported) await github.add(user(login), { token: new Token(TOKEN) }, 'gh');
+    expect(await listed(github)).toEqual(imported);
+
+    // Signed out, as its token ran out, then in again.
+    await expect((await github.client('Bob')).user()).rejects.toBeInstanceOf(GithubError);
+    vi.setSystemTime((START + 3600) * 1000);
+    await github.add(user('Bob'), { token: new Token(TOKEN) }, 'deviceFlow');
+    expect(await listed(github)).toEqual(imported);
+    // Imported while it's there already.
+    await github.add(user('carol'), { token: new Token(TOKEN) }, 'gh');
+    expect(await listed(github)).toEqual(imported);
+    expect(await listed(start({ database }).github)).toEqual(imported);
+
+    // Removed, then added again, it's the newest.
+    await github.remove('carol');
+    await github.add(user('carol'), { token: new Token(TOKEN) }, 'gh');
+    expect(await listed(github)).toEqual(['Bob', 'alice', 'carol']);
+    expect(await listed(start({ database }).github)).toEqual(['Bob', 'alice', 'carol']);
   });
 
   it('says when an account needs a keyring to read its token, and when it no longer does', async () => {

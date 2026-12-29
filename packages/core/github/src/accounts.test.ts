@@ -383,9 +383,22 @@ test('a case only rename keeps one token', async () => {
   expect(store.logins()).toEqual([]);
 });
 
-test('accounts added in the same second keep their order after a restart', async () => {
+test.each([
+  ['within one second', 0],
+  ['with the second changing after the first', 1],
+  ['with the clock set back after the first', -3600],
+])('accounts go in the order they were added, %s', async (_when, seconds) => {
+  const { accounts, store, rows, github } = await setup();
+  await add(accounts, 'carol', 'gho_FAKE', 'gh');
+  vi.setSystemTime(Date.now() + seconds * 1000);
+  for (const login of ['Bob', 'alice']) await add(accounts, login, 'gho_FAKE', 'gh');
+  expect(logins(accounts)).toEqual(['carol', 'Bob', 'alice']);
+  expect(logins(await load({ github, store, rows }))).toEqual(['carol', 'Bob', 'alice']);
+});
+
+test('accounts kept with the same second, as they were, keep their order after a restart', async () => {
   const { store, rows, github } = await setup();
-  // Two accounts added in the same second, whose logins differ in case.
+  // Two accounts with one second, whose logins differ in case.
   for (const login of ['B', 'a']) {
     await rows.save({ login, userId: 1, scopes: ['repo'], source: 'deviceFlow', addedAt: 1 });
   }

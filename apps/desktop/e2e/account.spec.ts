@@ -33,8 +33,11 @@ import { serveBodies } from './bodies.ts';
 /** The cassette of #94's reads, which answers for either account. */
 const CASSETTE = 'app_comments';
 
-/** The accounts the stand-in gh has, each with a stand-in token that says whose it is. */
-const ACCOUNTS = ['rozed-bot', 'elle-kzn', 'mira-chen'] as const;
+/**
+ * The accounts the stand-in gh has, in the order they're imported, each with a stand-in token that
+ * says whose it is.
+ */
+const ACCOUNTS = ['elle-kzn', 'rozed-bot', 'mira-chen'] as const;
 type Account = (typeof ACCOUNTS)[number];
 
 const tokenOf = (login: Account): string => `gho_FAKE_${login.replace('-', '_')}`;
@@ -257,9 +260,10 @@ test('`ga` switches the repo’s account in the header’s menu, keeping its dra
   await expect(boxes(page)).toHaveCount(0);
   const before = await place(page);
 
-  await test.step('the menu lists every account, and why one can’t be switched to', async () => {
+  await test.step('the menu lists every account in the order they were added, and why one can’t be switched to', async () => {
     for (const key of ['g', 'a']) await page.keyboard.press(key);
     await expect(menu(page)).toContainText('Account for rozed-dev/e2e');
+    await expect(menu(page).getByRole('menuitemradio')).toContainText([...ACCOUNTS]);
     await expect(button(page)).toHaveAttribute('aria-expanded', 'true');
     await expect(row(page, 'rozed-bot')).toBeChecked();
     await expect(row(page, 'mira-chen')).toContainText('Can’t see rozed-dev/e2e');
