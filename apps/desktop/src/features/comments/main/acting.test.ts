@@ -715,6 +715,12 @@ describe('editing', () => {
     fake.reads(saying('Start higher?'));
     await vi.advanceTimersByTimeAsync(0);
     expect(last()).toMatchObject([{ sending: 'unknown' }]);
+    // Discarded, and brought back, it's the same.
+    made.discard('t1', 'rozed-bot', EDIT);
+    expect(last()).toEqual([]);
+    const back = { lost: 'alone', base: 'Start higher?' } as const;
+    made.save('t1', 'rozed-bot', EDIT, 'Mine.', null, undefined, back);
+    expect(last()).toMatchObject([{ sending: 'unknown', sent: 'Mine.', base: 'Start higher?' }]);
     fake.reads(saying('Mine.'));
     await vi.advanceTimersByTimeAsync(0);
     expect(last()).toEqual([]);
