@@ -1104,8 +1104,8 @@ export function draw(options: DrawOptions): Drawing {
     view.reveal(before.cursor);
     // The line of the comment box being written in where it was on the page, or the cursor's, as when
     // the reader changes the files' order; or what was at the top of the screen.
-    const held = before.written ?? before.cursorAt;
-    if (!(held && view.scrollTo(held))) view.scrollTo(before.viewport);
+    const stays = before.written ?? before.cursorAt;
+    if (!(stays && view.scrollTo(stays))) view.scrollTo(before.viewport);
   }
   setShown(options.shown);
   // The diff at this head is on screen: it stays, until the reader loads a newer push, and so does
