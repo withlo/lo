@@ -881,6 +881,11 @@ export const job = z.strictObject({
    * goes, and `state` is the approval's.
    */
   approval: z.enum(['waits', 'now', 'done', 'failed', 'unknown']).optional(),
+  /**
+   * Something of the press hasn't left yet, which {@link contract} `letGo` still stops: all of it, or
+   * what follows an approval. Main alone knows when each part leaves.
+   */
+  stoppable: z.literal(true).optional(),
 });
 export type JobView = z.output<typeof job>;
 
@@ -910,6 +915,23 @@ export const watchedOver = z.strictObject({ owner: text, repo: text, number });
 export type WatchedOver = z.output<typeof watchedOver>;
 
 const byKey = z.strictObject({ key: planKey });
+
+/**
+ * How much of a press the reader took back never goes: `all` of it; the `rest`, what follows an
+ * approval that had left by then; or nothing, as what it sends last had `left` too, or as it was
+ * `over`, in a way that needs no taking back.
+ */
+export type LetGo = 'all' | 'rest' | 'left' | 'over';
+
+/**
+ * A press the reader took back, `went` as {@link LetGo} says, and `moved`, the pull request whose base
+ * branch it had moved onto `to` before then, which stays: Lo can't tell whether it did where that
+ * isn't `sure`.
+ */
+export interface TakenBack {
+  went: LetGo;
+  moved: { pr: number; to: string; sure: boolean } | null;
+}
 
 export const contract = defineContract('merge', {
   requests: {
@@ -977,8 +999,11 @@ export const contract = defineContract('merge', {
       }),
       reply: reply<Extract<Confirmed, { kind: 'held' | 'refused' }>>(),
     },
-    /** Takes back the held press named `key`, which then never goes: nothing once it's sent. */
-    letGo: { input: byKey, reply: reply<void>() },
+    /**
+     * Takes back the press named `key`: none of it that hasn't left goes. Replies how much that was, and
+     * what of it stays, once GitHub has answered a base branch move on its way.
+     */
+    letGo: { input: byKey, reply: reply<TakenBack>() },
     /**
      * The squash commit's title and message typed for view `id`'s pull request and not merged with yet,
      * as they were last kept, or nothing.

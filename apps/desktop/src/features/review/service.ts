@@ -16,6 +16,8 @@ export interface Approving {
   readonly shown: ShownComments;
   /** Called right before it goes: where it throws, nothing's sent, with its message as why. */
   readonly going: () => void;
+  /** Taken back through it before it goes, it never does. */
+  readonly signal: AbortSignal;
 }
 
 /** What came of approving. */

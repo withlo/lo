@@ -325,9 +325,15 @@ and the whole-file view.
   only edited, or a file marked viewed on github.com, moves nothing GitHub says of the PR, so the
   details are read again as Lo comes back in front after a minute or more away, and every 5 minutes:
   each shows then. Nor does GitHub say when it has gone over your marks for a push, so they're read
-  once more about 20 seconds after one. A PR in another tab is asked about every 30 seconds. A merge
-  GitHub is running for you is asked about after half a second, then each time a quarter as long
-  again has gone by, half a second at least and 10 at most, for 10 minutes. A repo's stacks are
+  once more about 20 seconds after one. A PR in another tab is asked about every 30 seconds. Once
+  that finds a change, Lo reads again what the change touched, so the PR is up to date when you come
+  back to it, if it has been on screen since Lo started. It does that 5 seconds later, since not all
+  of GitHub's servers have a change at once, one request at a time over all the tabs, and only while
+  nothing on screen waits. A read that fails there isn't tried again until the PR changes again or
+  you come back to it. While less than half of the hour's limit is left, or once Lo has been out of
+  front for 3 minutes, tabs behind are only asked about, and what changed is read after that. A
+  merge GitHub is running for you is asked about after half a second, then each time a quarter as
+  long again has gone by, half a second at least and 10 at most, for 10 minutes. A repo's stacks are
   checked every 2 minutes while one of its PRs is on screen and for 10 minutes after, and otherwise
   once one is shown again. Everything slows to every 5 minutes while Lo is off screen: minimized,
   hidden or behind a locked screen.
@@ -1282,9 +1288,11 @@ trust.
   comment's first line that isn't a quote, whether it leaves your pending review and whether its
   thread goes with it: `⌘⏎` deletes it and `Esc` leaves it. Lo changes only your own comments, even
   where GitHub would let you change someone else's: theirs are for GitHub's page, which `gx` in the
-  popover opens at the comment you're on. `c` there comments on the thread's line again. Between
-  lines, a reply box and a comment box on the same line can both be open; beside lines the popover
-  holds one box at a time, and the one open closes as another opens, keeping its draft.
+  popover opens at the comment you're on. On a comment that isn't yours, or a thread with none of
+  yours, the menu dims Edit and Delete, with why, and the keys say the same. `c` there comments on
+  the thread's line again. Between lines, a reply box and a comment box on the same line can both be
+  open; beside lines the popover holds one box at a time, and the one open closes as another opens,
+  keeping its draft.
 - **Edits and deletes.** An edit keeps the text it started from with its draft, through a restart.
   GitHub's edit doesn't check what it replaces, so before saving Lo reads the comment again, and
   saves only if GitHub's text is still the one the edit started from. If it was edited elsewhere
@@ -1402,13 +1410,14 @@ trust.
   holds a review the same way, so one you deleted is never published unseen: "1 delete isn't
   confirmed yet", and if it didn't go, "1 comment you deleted is still in your pending review."
   `Esc` in the dialog, opened again, or its Cancel, takes any review back until the moment it
-  leaves, and if it had left, a toast says so; a click outside leaves it be. Deleting or editing a
-  comment in one that waits takes it back too: that goes at once, the header says "Couldn't approve
-  r5", and its tooltip and the dialog say why: "You deleted a comment in it." What you write
-  meanwhile goes after it, and says "After your review". The repo's account can't be switched until
-  it has gone. It has 30 seconds from the answer it waited for, and two minutes in all. Quitting
-  takes it back too, and Lo says so when it next starts. Approve and merge doesn't wait: it's dimmed
-  meanwhile, with "1 comment isn't confirmed yet".
+  leaves. The header has "Approve…" again, and the status bar says "Cancelled your approval"; if it
+  had left, a toast says so. A click outside leaves it be. Deleting or editing a comment in one that
+  waits takes it back too: that goes at once, the header says "Couldn't approve r5", and its tooltip
+  and the dialog say why: "You deleted a comment in it." What you write meanwhile goes after it, and
+  says "After your review". The repo's account can't be switched until it has gone. It has 30
+  seconds from the answer it waited for, and two minutes in all. Quitting takes it back too, and Lo
+  says so when it next starts. Approve and merge doesn't wait: it's dimmed meanwhile, with "1
+  comment isn't confirmed yet".
 - **Shown everywhere.** From the press the review's comments are posted, nothing counts them as
   pending, and the review is in the timeline, with a ring where its time goes while GitHub takes
   more than a moment. What goes with it is what was pending at the press: a comment sent since is on
@@ -1685,10 +1694,16 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   waits on. Once Lo has read the rest, the merge goes if that's all there is to it. If there's more,
   such as a layer that would move, or another account, branch, revision or method, nothing goes: the
   header says "Not merged" and why, and the panel waits for another press. After 15 seconds nothing
-  goes either: "Couldn't check it in time." `Esc` in the panel, or its Cancel, takes the press back
-  until it's sent; closing the panel by a click elsewhere, or switching tabs, doesn't, and the panel
-  opened again still can. A PR has one press held at a time, and a merge past the rules is never
-  held.
+  goes either: "Couldn't check it in time." A PR has one press held at a time, and a merge past the
+  rules is never held.
+- **Taking it back.** For as long as something of a press hasn't left, held or on its way, the panel
+  says Cancel, and that, or `Esc`, stops it. Closing the panel by a click elsewhere, or switching
+  tabs, doesn't, and the panel opened again still can. From the moment the last of it has left, the
+  button says Close. Only main knows when that is, so the window goes by what main says of each
+  press. The status bar says "Cancelled the merge of #4821", or "Didn't turn on auto-merge for
+  #4821". Where a chain's bottom layer had moved onto the base first, that stays, and a toast says
+  both: "#4821's base branch is now main." A Cancel pressed just as the merge leaves comes too late:
+  "Couldn't cancel the merge of #4821". Turning auto-merge off merges nothing, so nothing stops it.
 - **Whose commits it takes.** GitHub can take seconds to say which other PRs hold a commit, so the
   panel and its button don't wait for that, and only the press does, held the same way. What Lo knew
   before a push, to the PR or to a layer below that merges with it, says nothing of the new commits,
@@ -1773,6 +1788,13 @@ plain one.
 - **How long the rest has.** The approval and the rest share the press's 30 seconds. Past that the
   header says "Not merged", with "Approved. It took too long.", and the merge waits for a press of
   its own.
+- **Taking it back.** Cancel stops it as it does any press, from the merge panel and from the review
+  dialog. Opened on it, that says what it's at, "Approving…", then "Approved. Merging…", and stays
+  past GitHub's answer to the approval until the rest is over: with Cancel until that has left, and
+  then Close. Cancel works as well while Lo has yet to read the PR, and while it looks for an
+  approval whose answer was lost. Once the approval has left, nothing follows it, however GitHub
+  answers: no merge, no queue entry, no auto-merge and no merge in its place. One toast says both,
+  "Cancelled the merge of #4821", with "Your approval had already gone."
 - **Never twice.** From the moment GitHub has taken your approval, Lo counts it, though what it
   reads may not show it for a while: the panel offers what's left, a merge or auto-merge. Nothing
   approves that revision again until GitHub says your approval was dismissed, not even a Lo quit

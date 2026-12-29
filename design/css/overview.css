@@ -326,14 +326,19 @@
    Walkthrough: numbered steps, a code view that follows the current one
    -------------------------------------------------------------------------- */
 .lo-walk { border-radius: var(--lo-r-md); box-shadow: 0 0 0 1px var(--lo-border); overflow: hidden; background: var(--lo-bg-chrome); }
+/* Its title, whole, then the step it's on and its buttons, on one line. Where they don't fit beside
+   the title they go under it, and a title longer than the line wraps. */
 .lo-walk__head {
-  display: flex; align-items: center; gap: 10px;
-  height: 38px; padding: 0 6px 0 14px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px;
+  min-height: 38px; padding: 7px 6px 7px 14px;
   border-bottom: 1px solid var(--lo-border-subtle);
   font: var(--lo-text-small); color: var(--lo-fg-muted);
 }
-.lo-walk__title { font: 600 13px/1 var(--lo-font-ui); color: var(--lo-fg); }
-.lo-walk__nav { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+.lo-walk__title { font: 600 13px/18px var(--lo-font-ui); color: var(--lo-fg); }
+.lo-walk__nav { flex: 1 0 auto; display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+.lo-walk__count { margin-right: auto; }
+/* As wide at every step as at the last, so the title beside it wraps the same at each. */
+.lo-walk__count::after { content: attr(data-pad); visibility: hidden; }
 .lo-walk__body { display: grid; grid-template-columns: minmax(0, 290px) minmax(0, 1fr); }
 .lo-walk__steps { list-style: none; margin: 0; padding: 8px; counter-reset: step; border-right: 1px solid var(--lo-border-subtle); }
 .lo-walk__step {
@@ -381,11 +386,12 @@
    Tabs and folds
    -------------------------------------------------------------------------- */
 .lo-tabs { border-radius: var(--lo-r-md); box-shadow: 0 0 0 1px var(--lo-border); overflow: hidden; }
-.lo-tabs__list { display: flex; gap: 4px; padding: 0 8px; background: var(--lo-bg-chrome); border-bottom: 1px solid var(--lo-border-subtle); }
+/* Tabs that don't fit on one line go on to the next, and a title longer than a line wraps. */
+.lo-tabs__list { display: flex; flex-wrap: wrap; gap: 0 4px; padding: 0 8px; background: var(--lo-bg-chrome); border-bottom: 1px solid var(--lo-border-subtle); }
 .lo-tabs__tab {
   position: relative;
-  height: 36px; padding: 0 10px;
-  font: 500 13px/36px var(--lo-font-ui);
+  min-height: 36px; padding: 8px 10px;
+  font: 500 13px/20px var(--lo-font-ui); text-align: start;
   color: var(--lo-fg-muted);
 }
 .lo-tabs__tab:hover { color: var(--lo-fg); }

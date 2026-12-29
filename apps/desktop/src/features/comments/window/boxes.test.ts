@@ -6760,7 +6760,7 @@ describe('acting on a thread', () => {
     expect(shownRows()[0]?.comments.map(({ body }) => body)).toEqual(['Older.', 'Mine, edited.']);
     // Someone else's is refused in Lo's words.
     await acts.edit(tab(), ON_FIVE);
-    expect(notice()?.title).toBe('None of these comments are yours');
+    expect(notice()?.title).toBe('This comment isn’t yours');
     await acts.edit(tab(), { kind: 'thread', thread: 'T5' }, 'C_theirs');
     expect(notice()?.title).toBe('This comment isn’t yours');
   });

@@ -224,7 +224,8 @@ function free(target: ThreadKeyTarget): true | string {
 
 /**
  * Whether `change` can be made on `target`, as `check` says, and to the comment it names, where a
- * right-click on one or its `⋯` named it: one that isn't yours is dimmed in its menu, with why.
+ * right-click on one or its `⋯` named it, or to your newest in the thread it names: where that isn't
+ * yours, or none there is, it's dimmed in the menu, with why.
  */
 function onComment(change: 'edit' | 'delete', check: (target: ThreadKeyTarget) => true | string) {
   return (target: ThreadKeyTarget): true | string => {

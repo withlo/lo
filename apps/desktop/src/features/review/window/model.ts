@@ -13,6 +13,7 @@ import type { VerdictRead } from '../../merge/window/shared.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
 import {
   APPROVED,
+  CANCELLED_APPROVAL,
   CANT_READ,
   CATCHES_UP,
   holdsUnseen,
@@ -429,7 +430,12 @@ export function couldntSubmit(event: ReviewEventRow | undefined, pull: string): 
   return event === undefined ? `Couldn’t submit the review of ${pull}` : `${DIDNT[event]} ${pull}`;
 }
 
-/** What a review of `pull` that had left by the time it was canceled is titled. */
+/** What's said of a review the reader took back before it left. */
+export function cancelled(event: ReviewEventRow | undefined): string {
+  return event === 'APPROVE' ? CANCELLED_APPROVAL : 'Cancelled your review';
+}
+
+/** What a review of `pull` that had left by the time it was cancelled is titled. */
 export function couldntCancel(event: ReviewEventRow | undefined, pull: string): string {
   return `Couldn’t cancel the ${event === 'APPROVE' ? 'approval' : 'review'} of ${pull}`;
 }
@@ -493,6 +499,19 @@ export interface StepInput {
 
 const CHECK = 'Check again';
 const CHECKING = 'Checking…';
+
+/** The dialog's main button while an approve and merge goes: it says what that does, `working`. */
+export function shipStep(working: string): Step {
+  return {
+    label: verdictNames.APPROVE,
+    working,
+    busy: true,
+    does: 'submit',
+    takes: false,
+    off: undefined,
+    problem: undefined,
+  };
+}
 
 /** What the dialog's main button does, and what went wrong. `label` names a revision by its head. */
 export function stepOf(input: StepInput, label: (head: string) => string, now = Date.now()): Step {

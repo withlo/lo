@@ -87,7 +87,6 @@ import {
   type MergePoller as JobsPoller,
   type MergeRefusal,
   type MergeRequest,
-  type MergeSendOptions,
   type Outcome,
   type PollEvent,
   type Poller,
@@ -124,6 +123,7 @@ import type {
   JobState,
   JobView,
   LayerState,
+  LetGo,
   MergePlan,
   Method,
   Named,
@@ -134,6 +134,7 @@ import type {
   Progress,
   Refusal,
   Shown,
+  TakenBack,
   Together,
   Went,
   WriteKind,
@@ -370,6 +371,12 @@ const GOES_IN = 30_000;
 /** Why a press, or what was left of it, never went, once {@link GOES_IN} was over. */
 const TOO_LONG = 'It took too long.';
 
+/** How a press ended that never left, or that nobody can say did: there's nothing to take back. */
+const NEVER_LEFT: ReadonlySet<JobState['kind']> = new Set(['refused', 'notSent', 'unknown']);
+
+/** Why a write of a press the reader took back failed, for the log: the reader isn't told why. */
+const TAKEN_BACK = 'It was taken back.';
+
 /** Why a press doesn't go whose pull request sits where Lo couldn't read, as the panel's title has it. */
 const STACK_UNREAD = 'Couldn’t check the stack.';
 /** Why a press doesn't go that was made before Lo knew this, which the panel says from then on. */
@@ -413,8 +420,13 @@ interface Sent {
    * once {@link GOES_IN} is over. Nothing once its merge went, or for a write that merges nothing.
    */
   at?: number | undefined;
-  /** Its write's turn came too late, so it never went. */
-  late?: boolean;
+  /**
+   * Why its write never goes, or never went: its turn came too late, or, where that's empty, the
+   * reader took it back.
+   */
+  unsent?: string;
+  /** Aborted as the reader takes it back: what hasn't left by then never does. */
+  readonly takenBack: AbortController;
   /** Why GitHub refused the reads that would settle it, once Lo gave up on them. */
   unread: GithubError | undefined;
   /** When it ended, by {@link MergingOptions.now}: what Lo acts on next is read after then. */
@@ -434,6 +446,8 @@ interface Sent {
     | undefined;
   /** How the approval that goes first stands, for approve and ship: until it's taken, `own` is its. */
   approval?: JobView['approval'];
+  /** Whether that approval went, or was about to: from then on it may be on GitHub. */
+  approvalGone?: boolean;
   /** Hears GitHub's answer to a write Lo follows itself, or nothing once that's lost. */
   heard?: ((answer: AutoAnswer) => void) | undefined;
   /** Whether the auto-merge watch sent it, by itself. */
@@ -770,6 +784,7 @@ function begun(
     unread: undefined,
     endedAt: undefined,
     dismissed: false,
+    takenBack: new AbortController(),
     stack:
       plan.together?.kind === 'stack'
         ? { states: new Map(), takenAt: undefined, reading: false, again: false }
@@ -1343,13 +1358,21 @@ export class Merging {
 
   /**
    * Looks at the clock right before a write of `sent` goes, in the write's own turn, and throws where
-   * it's too late for its press, so nothing's sent. All one press sends shares its limit: what follows
-   * an approval, a merge once its chain's bottom layer moved, or in place of auto-merge.
+   * it's too late for its press, or that was taken back, so nothing's sent. All one press sends shares
+   * its limit: what follows an approval, a merge once its chain's bottom layer moved, or in place of
+   * auto-merge.
    */
   #goesInTime(sent: Sent): void {
-    if (!this.#isLate(sent)) return;
-    sent.late = true;
-    throw new GithubError({ kind: 'notSent', message: TOO_LONG });
+    if (sent.unsent === undefined && this.#isLate(sent)) sent.unsent = TOO_LONG;
+    if (sent.unsent !== undefined) {
+      throw new GithubError({ kind: 'notSent', message: sent.unsent || TAKEN_BACK });
+    }
+  }
+
+  /** The merge write of `sent` leaves now, the last of what's pressed: from here nothing stops it. */
+  #leaves(sent: Sent): void {
+    sent.gone = true;
+    this.#publish(sent);
   }
 
   /** Sends what `held` holds, `pressed`, if `found` is all it was shown to be; else says why not. */
@@ -1453,9 +1476,57 @@ export class Merging {
     }
   }
 
-  /** Takes back the held press named `key`, before it goes. Sent, it's too late. */
-  letGo(key: string): void {
-    this.#byKey(key)?.end?.({ kind: 'notSent', why: '' });
+  /**
+   * Takes back the press named `key`, as the reader cancels it: none of it that hasn't left ever goes.
+   * Held, that's all of it. An approval that has left can't be taken back, but what follows it never
+   * goes then, however GitHub answers it.
+   */
+  letGo(key: string): LetGo {
+    const sent = this.#byKey(key);
+    const view = sent && this.#viewOf(sent);
+    if (!sent || !view) return 'over';
+    if (sent.end) {
+      sent.end({ kind: 'notSent', why: '' });
+      return 'all';
+    }
+    const { approval, takenBack } = sent;
+    if (!view.stoppable) {
+      if (takenBack.signal.aborted || NEVER_LEFT.has(view.state.kind)) return 'over';
+      // Nor does a merge go in the place of auto-merge GitHub won't turn on.
+      sent.at = undefined;
+      return 'left';
+    }
+    const given = approval === 'now' && sent.approvalGone === true;
+    if (!given) sent.unsent = '';
+    if (approval === 'now' && !given) sent.approval = 'waits';
+    takenBack.abort(new GithubError({ kind: 'notSent', message: TAKEN_BACK }));
+    // Its approval on its way, GitHub's answer to that says how it went.
+    this.#publish(sent);
+    return given || approval === 'done' ? 'rest' : 'all';
+  }
+
+  /**
+   * Whether something of `sent`, which stands as `state`, hasn't left yet, so the reader can still stop
+   * it: the press, held; its approval, or what follows that; or the merge write itself. The last to
+   * leave is that, but for one whose approval is all there is to it, in the queue, or merging by itself,
+   * already. Turning auto-merge off merges nothing, so it's never stopped.
+   */
+  #isStoppable(sent: Sent, { kind }: JobState): boolean {
+    if (sent.end) return true;
+    const { plan, approval, takenBack } = sent;
+    if (kind !== 'sending' || plan.kind === 'autoMergeOff') return false;
+    if (sent.gone || takenBack.signal.aborted) return false;
+    return !(plan.approval?.alone && approval === 'now' && sent.approvalGone);
+  }
+
+  /**
+   * What stays of the press named `key` once the reader took it back: the base branch its chain's bottom
+   * layer moved onto first, once GitHub has answered that, if it had left.
+   */
+  async movedFirst(key: string): Promise<TakenBack['moved']> {
+    const sent = this.#byKey(key);
+    if (!sent?.takenBack.signal.aborted) return null;
+    return (await sent.chain?.run.movedFirst()) ?? null;
   }
 
   /** Whether a page hears what's published: one that asked for the merges Lo sent, and is there. */
@@ -1652,8 +1723,14 @@ export class Merging {
     this.#publish(sent);
     // What the panel had goes with it; a pending comment added elsewhere since stops it.
     const shown = { count: plan.approval?.comments ?? 0, ids: [...(kept.pending ?? [])] };
+    const going = () => {
+      this.#goesInTime(sent);
+      sent.approvalGone = true;
+      // With nothing after it, there's nothing left to stop.
+      if (plan.approval?.alone) this.#publish(sent);
+    };
     this.#options.approvals
-      .approve(plan.id, plan.head, { at: kept.at, shown, going: () => this.#goesInTime(sent) })
+      .approve(plan.id, plan.head, { at: kept.at, shown, going, signal: sent.takenBack.signal })
       .catch((error: unknown): Approved => ({ kind: 'refused', why: describe(error) }))
       .then((answer) => this.#answeredFirst({ ...kept, pullRequestId }, sent, answer))
       .catch((error: unknown) => this.#options.log(`${pull.toString()}: ${describe(error)}`))
@@ -1676,8 +1753,9 @@ export class Merging {
           sent.own = { kind: plan.kind === 'enqueue' ? 'enqueued' : 'autoMergeOn' };
           break;
         }
-        if (this.#isLate(sent)) {
-          sent.own = { kind: 'notSent', why: TOO_LONG };
+        const back = sent.takenBack.signal.aborted;
+        if (back || this.#isLate(sent)) {
+          sent.own = { kind: 'notSent', why: back ? '' : TOO_LONG };
           break;
         }
         const went = this.#sendOne({ ...kept, approved: true }, sent.poller);
@@ -1687,8 +1765,8 @@ export class Merging {
         break;
       }
       case 'refused': {
-        // Too late by its turn, it never went.
-        sent.approval = sent.late ? 'waits' : 'failed';
+        // Too late by its turn, or taken back before it, it never went.
+        sent.approval = sent.unsent === undefined ? 'failed' : 'waits';
         const head = this.#options.view(plan.id)?.latest;
         const moved = head !== undefined && head !== plan.head;
         sent.own = {
@@ -1730,7 +1808,9 @@ export class Merging {
     this.#keepApproved(kept);
     if (this.#stopped || this.#sent.get(sent.pull.key) !== sent) return;
     sent.approval = 'done';
-    sent.own = { kind: 'refused', refusal: own('approvedLate', APPROVED_LATE) };
+    sent.own = sent.takenBack.signal.aborted
+      ? { kind: 'notSent', why: '' }
+      : { kind: 'refused', refusal: own('approvedLate', APPROVED_LATE) };
     this.#publish(sent);
   }
 
@@ -2080,11 +2160,12 @@ export class Merging {
     const approved = facts !== undefined && this.#approved(pull, poller, facts);
     const counts = plan.approval !== undefined || (approved && plan.kind !== 'override');
     const checks: MergeChecks = {
+      signal: sent.takenBack.signal,
       going: () => {
         this.#goesInTime(sent);
         // The layers a chain moves after it are part of it.
         sent.at = undefined;
-        sent.gone = true;
+        this.#leaves(sent);
       },
       bypass: plan.kind === 'override' ? this.#bypassOf(kept, poller) : undefined,
       counted: counts ? this.#countedOf(kept, poller) : undefined,
@@ -2150,10 +2231,7 @@ export class Merging {
     plan: SentPlan,
     pull: PullRef,
     poller: MergingPoller,
-    write: (
-      pullRequestId: string,
-      options: MergeSendOptions,
-    ) => Promise<AutoMergeState | MergeRefusal>,
+    write: (pullRequestId: string, options: MergeChecks) => Promise<AutoMergeState | MergeRefusal>,
     options: OwnOptions = {},
   ): Went {
     // The control is busy until it's read, and while a merge write to it runs.
@@ -2179,10 +2257,10 @@ export class Merging {
     if (!sent.watch) this.#keepSent(sent);
     this.#publish(sent);
     write(pullRequestId, {
-      signal: this.#leaving.signal,
+      signal: AbortSignal.any([this.#leaving.signal, sent.takenBack.signal]),
       going: () => {
         this.#goesInTime(sent);
-        sent.gone = true;
+        this.#leaves(sent);
       },
     }).then(
       (answer) => this.#answered(sent, answer),
@@ -2637,15 +2715,23 @@ export class Merging {
     return [...this.#sent.values()].find((sent) => sent.plan.key === key);
   }
 
+  /** How `sent` stands, as the window hears it, or nothing while there's nothing to say of it. */
   #viewOf(sent: Sent): JobView | undefined {
+    const view = this.#standing(sent);
+    return view && this.#isStoppable(sent, view.state) ? { ...view, stoppable: true } : view;
+  }
+
+  #standing(sent: Sent): JobView | undefined {
     if (sent.looking || sent.chain?.run.looking) return undefined;
     const job = sent.own ? undefined : this.#options.jobs.job(sent.pull);
     const { plan } = sent;
-    const late: JobState | undefined = sent.late ? { kind: 'notSent', why: TOO_LONG } : undefined;
+    const { unsent } = sent;
+    const never: JobState | undefined =
+      unsent === undefined ? undefined : { kind: 'notSent', why: unsent };
     // Nothing went, nor what would have gone with it.
-    if (late && !job) {
+    if (never && !job) {
       const { approval } = sent;
-      return { ...jobOf(plan, false), state: late, together: null, ...(approval && { approval }) };
+      return { ...jobOf(plan, false), state: never, together: null, ...(approval && { approval }) };
     }
     if (!sent.own && !job) {
       // A chain's bottom layer moving onto the root, before its merge is sent.
@@ -2660,7 +2746,7 @@ export class Merging {
         together: progress,
       };
     }
-    const was = late ?? sent.own ?? (job && stateOf(job, askerOf(plan)));
+    const was = never ?? sent.own ?? (job && stateOf(job, askerOf(plan)));
     if (!was) return undefined;
     let state: JobState = was;
     if (state.kind === 'unknown' && sent.unread) {
