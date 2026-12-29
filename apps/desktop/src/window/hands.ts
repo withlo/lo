@@ -100,7 +100,9 @@ function hear(): void {
   );
   // Any key let go ends it: a Mac tells of none that is while ⌘ is held.
   on('keyup', rest);
-  on('blur', () => {
+  // The window's own, not that of something in it that focus leaves, as for what a press lands on.
+  on('blur', ({ target }) => {
+    if (target instanceof Node) return;
     clearTimeout(written);
     clearTimeout(still);
     window.removeEventListener('pointermove', noticeLetGo, true);

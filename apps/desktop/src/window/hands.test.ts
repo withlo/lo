@@ -48,6 +48,9 @@ test('a press is under way until the click it ends in, or until it’s let go wh
   stop();
   say('pointerdown');
   expect(heard).toHaveBeenCalledTimes(8);
+  // What it lands on takes focus from elsewhere, which ends nothing.
+  say('blur');
+  expect(handsFull()).toBe(true);
 });
 
 test('an input method’s word is half written until it’s in, and so is one that starts as it ends', () => {
