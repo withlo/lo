@@ -1,7 +1,7 @@
-import { handlers, type Entry } from '@lo/ui/commands';
+import { handlers, onCommandsChanged, type Entry } from '@lo/ui/commands';
 import { createElement } from 'react';
 
-import { barItems, focusedTarget, onMenuStale, runFromBar } from '../../../window/commands/bar.ts';
+import { barItems, focusedTarget, runFromBar } from '../../../window/commands/bar.ts';
 import { applyKeymapFile, keymapOpenable, keymapState } from '../../../window/commands/keymap.ts';
 import { currentMenu, openMenuAtFocus } from '../../../window/commands/menus.tsx';
 import { notify, refuse } from '../../../window/commands/notices.tsx';
@@ -51,7 +51,7 @@ function syncMenu(menu: Client<typeof contract>): () => void {
   };
   registry().subscribe(soon);
   registry().onRun(soon);
-  onMenuStale(soon);
+  onCommandsChanged(soon);
   // Back and Forward dim where the tab's history has nowhere to go, and where the cursor is counts:
   // it moves with a key or a click, so the menu looks again after each.
   registry().history.subscribe(soon);

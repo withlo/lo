@@ -3,10 +3,10 @@
 // updates stand changes in status or in how Lo takes the update, or a check starts or ends; and not
 // as a download's bytes come, which would send the menu a dozen times a second.
 
+import { onCommandsChanged } from '@lo/ui/commands';
 import { act } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { onMenuStale } from '../../../window/commands/bar.ts';
 import { createRegistry, registry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
 import { releasePage, type UpdateState } from '../contract.ts';
@@ -34,7 +34,7 @@ beforeAll(() => {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
   createRegistry(feature.commands ?? [], 'mac');
   feature.start?.();
-  onMenuStale(() => {
+  onCommandsChanged(() => {
     told += 1;
   });
 });
