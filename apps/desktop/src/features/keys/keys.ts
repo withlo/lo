@@ -72,6 +72,7 @@ export default defineCommands('keys', {
     when: { except: ['box'] },
     bar: { menu: 'Go', section: 'history', order: 10 },
     menu: { on: 'none', order: 10 },
+    why: 'key',
   },
   forward: {
     label: 'Forward',
@@ -81,6 +82,7 @@ export default defineCommands('keys', {
     when: { except: ['box'] },
     bar: { menu: 'Go', section: 'history', order: 20 },
     menu: { on: 'none', order: 20 },
+    why: 'key',
   },
   /**
    * Opens the keymap file in the system's app for it, making it first if there is none. Not where

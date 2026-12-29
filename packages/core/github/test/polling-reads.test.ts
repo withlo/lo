@@ -1547,6 +1547,39 @@ test('the layers another pr of the stack read since are as good there, whatever 
   expect(t.poller.cachedRead(pr(1), STACK_LAYERS)?.fetchedAt).toBe(wall(25));
 });
 
+test('the layers a tab takes from another’s read are the ones it has after a restart', async () => {
+  const { both, ids } = stackLayersAnswer();
+  let there = 'first';
+  const pull = living(recorded(), { head: 'one', title: 'Title' });
+  const t = await Polling.start('stack_layers_taken', recorded(), {
+    there: (what) =>
+      what === 'StackLayers'
+        ? withBody(both, (body) => {
+            for (const node of array(body, 'data', 'nodes')) object(node)['headRefOid'] = there;
+          })
+        : pull(what),
+  });
+  const show = (shown: PullRef) => {
+    void t.poller.setOpen(shown);
+    return t.poller.stackLayers(shown, ids);
+  };
+  void show(pr(1));
+  await t.runUntil(5);
+  there = 'second';
+  void show(pr(2));
+  await t.runUntil(30);
+  void show(pr(1));
+  // Its own read, five minutes on, finds them as it took them.
+  await t.runUntil(360);
+  const read = stackLayerReads(t.requests()).at(-1) ?? 0;
+  expect(read).toBeGreaterThan(300);
+  await t.restart();
+  const shown = show(pr(1));
+  await t.run();
+  const { value, fetchedAt } = (await shown) ?? {};
+  expect([value?.layers[0]?.headRefOid, fetchedAt]).toEqual(['second', wall(read)]);
+});
+
 test('writes to another layer read the layers again once a burst is over', async () => {
   const r = recorded();
   const { both, ids } = stackLayersAnswer();

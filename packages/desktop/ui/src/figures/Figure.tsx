@@ -8,6 +8,7 @@ import type { FigureState, ImageType } from '@lo/artifact';
 import type { SvgElement } from '@lo/markdown';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
+import { unsearched } from '../find.ts';
 import { Icon } from '../Icon.tsx';
 import { useDetails } from '../Problem.tsx';
 import { Spinner } from '../Spinner.tsx';
@@ -173,7 +174,7 @@ function SvgFigure({
   // With no size of its own, it would be drawn at whatever size its box has, and cut there.
   if (!drawn.box) return <Broken path={path} number={number} caption={caption} why="header" />;
   return (
-    <figure ref={own} className="lo-figure relative">
+    <figure ref={own} className="lo-figure relative" {...unsearched('figure')}>
       <div ref={frame} className="lo-figure__frame" />
       <Caption number={number} caption={caption} />
       {content ? (
@@ -232,7 +233,7 @@ function ImageFigure({
 
   if (failure) return <Broken path={path} number={number} caption={caption} why={failure} />;
   return (
-    <figure className="lo-figure">
+    <figure className="lo-figure" {...unsearched('figure')}>
       <div ref={frame} className="lo-figure__frame">
         <canvas ref={canvas} width={0} height={0} role="img" aria-label={`Figure ${number}`} />
       </div>
@@ -296,7 +297,7 @@ function reason(why: Why, name: string): ReactNode {
 /** A figure whose file is still being read: its frame, saying so, and its caption. */
 function Reading({ number, caption }: { number: number; caption?: ReactNode }) {
   return (
-    <figure className="lo-figure" aria-busy="true">
+    <figure className="lo-figure" aria-busy="true" {...unsearched('figure')}>
       <div className="lo-figure__frame flex items-center gap-8 text-fg-muted">
         <Spinner />
         <p>Reading figure {number}…</p>

@@ -83,6 +83,8 @@ describe('the find bar', () => {
     ).toBe('1 file too large · 1,204 files not read · unchanged code not read');
     expect(missedWords([{ what: 'older', count: 1 }])).toBe('Older events not read');
     expect(missedWords([{ what: 'leftOut', count: 1 }])).toBe('More files still to come');
+    expect(missedWords([{ what: 'figure', count: 1 }])).toBe('1 figure not searched');
+    expect(missedWords([{ what: 'figure', count: 2 }])).toBe('2 figures not searched');
   });
 
   it('says nothing with nothing typed, and what’s collapsed only when there’s some', () => {

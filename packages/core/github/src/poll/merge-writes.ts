@@ -144,7 +144,8 @@ function stackTargets(repo: RepoRef, prs: readonly number[]): Target[] {
  * Asks GitHub to merge `pull` as `request` says, in the background. The answer names the UUID to
  * follow with {@link mergeAsyncResultOf}: only `MergeJobs` sends one, running one merge per pull
  * request and following it. One given up on through `signal` before it goes is never sent; `going`
- * is called right before it does. Never sent again by itself.
+ * is called right before it does. Never sent again by itself. One GitHub took changes nothing yet,
+ * so nothing is read again for it: whoever follows it says when it has ended (`Poller.changed`).
  */
 export function mergeAsyncOn(
   writer: MergeWriter,
@@ -160,7 +161,7 @@ export function mergeAsyncOn(
     counted: counted && counting(writer, pull, counted),
   };
   return writer.writeChanging([pull], (client) => mergeAsync(client, pull, request, checks), {
-    changes: ALL,
+    changes: (answer) => ('refusal' in answer || answer.kind === 'done' ? ALL : 'nothing'),
     whilePaused: paused,
     signal,
   });

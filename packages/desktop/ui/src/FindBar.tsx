@@ -181,6 +181,7 @@ const MISSED: Readonly<Record<Unsearched, readonly [one: string, more: string]>>
   section: ['1 section collapsed', '# sections collapsed'],
   row: ['1 row collapsed', '# rows collapsed'],
   step: ['1 step’s code not searched', '# steps’ code not searched'],
+  figure: ['1 figure not searched', '# figures not searched'],
   comments: ['comments on code not searched', 'comments on code not searched'],
 };
 

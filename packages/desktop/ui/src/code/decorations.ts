@@ -83,8 +83,8 @@ export interface HeaderThreads {
   /** Whether threads show beside lines, where the bubble opens their popover. */
   readonly beside: boolean;
   /**
-   * Beside lines, a draft on the file, or in one of its threads: the dot on their bubble, or the
-   * draft's own where it has none.
+   * A draft on the file, or in one of its threads: the dot on their bubble, or the draft's own where
+   * it has none.
    */
   readonly draft?: { readonly words: string } | undefined;
 }
