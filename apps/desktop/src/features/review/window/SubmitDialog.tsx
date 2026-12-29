@@ -31,6 +31,7 @@ import {
   named,
   runPrimary,
   shipIsOver,
+  showsShip,
   showRevision,
   showsMissing,
   stepNow,
@@ -136,7 +137,7 @@ export function SubmitDialog() {
   useYourVerdict(view);
   usePull(view);
   const now = useReviewNow(view);
-  // Once the approve and merge it opened on is over it isn't drawn again, so it fades as it was.
+  // Once the approve and merge it showed is over it isn't drawn again, so it fades as it was.
   const over = shipIsOver();
   useEffect(() => {
     if (over) closeDialog();
@@ -168,6 +169,10 @@ export function SubmitDialog() {
   useLayoutEffect(() => {
     if (view !== '' && on !== undefined) named(view, on);
   }, [view, on]);
+  const shows = ship?.key;
+  useLayoutEffect(() => {
+    if (shows !== undefined) showsShip(view, shows);
+  }, [view, shows]);
   const event: ReviewEventRow = open?.event ?? 'COMMENT';
   const login = open?.as;
   // Who it's from is worth saying only where it could be someone else.
