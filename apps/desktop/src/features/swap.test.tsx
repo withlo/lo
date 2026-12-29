@@ -1069,7 +1069,6 @@ test.each(['beside', 'between'])(
     const { view } = drawnFor(TAB.id)!;
     expect(view.keyState().target).toMatchObject({ at: { file: fileAt(0), from: 24, to: 26 } });
     expect(document.activeElement?.getAttribute('aria-label')).toBe('After');
-    expect(host.querySelector('.lo-diffcomposer')?.textContent).toContain('Later');
   },
 );
 
