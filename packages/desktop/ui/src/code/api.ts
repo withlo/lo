@@ -19,6 +19,7 @@ import type {
 import type { ViewFinder } from '../find.ts';
 import type { SideRoom } from '../fit.ts';
 import type { IconName } from '../icons.ts';
+import type { Selected } from './selected.ts';
 
 export type {
   Away,
@@ -149,6 +150,8 @@ export interface DiffFile {
   skip?: 'binary' | 'large' | 'generated' | 'empty';
   /** Starts closed into one block, as a viewed or generated file does; `za` opens it. */
   collapsed?: boolean;
+  /** What's open of the unchanged lines its diff collapses, as another view had it (`left`). */
+  opened?: Opened | undefined;
   header: FileHeader;
   /**
    * Lines, first to last, that `lines` holds only as placeholders, as GitHub's diff leaves out the
@@ -160,6 +163,40 @@ export interface DiffFile {
   diff?: FileDiff;
   /** Its highlighting, when it's known as the view is made, as `setTokens` gives it. */
   tokens?: { old?: Uint32Array | undefined; new?: Uint32Array | undefined };
+}
+
+/** The unchanged lines of a file the reader has open, of those its diff collapses. */
+export interface Opened {
+  /** Runs of the older side's lines, first to last, in order. */
+  readonly lines: readonly { readonly first: number; readonly last: number }[];
+  /** Whether it's opened whole, as `zR` does, so what's collapsed later is open too. */
+  readonly whole: boolean;
+}
+
+/** Where the reader is in a thread's popover. */
+export interface Reading {
+  /**
+   * What has focus in it: a comment, by its id, or, as `''`, anything else in it. Nothing while
+   * focus is elsewhere.
+   */
+  readonly focus: string | undefined;
+  /** How far down its comments are scrolled, in pixels. */
+  readonly scrolled: number;
+}
+
+/** The thread whose popover is pinned in a view, by its id, and where the reader is there. */
+export interface PinnedLeft extends Reading {
+  readonly thread: string;
+}
+
+/** What the reader has open in a diff view, for the view that takes its place to have it so too. */
+export interface Left {
+  /** Each file with its lines in: whether it's closed into one block, and what's open of it. */
+  readonly files: ReadonlyMap<string, { readonly closed: boolean; readonly opened: Opened }>;
+  /** The threads between lines they opened or closed since the caller last said, by their ids. */
+  readonly threads: ReadonlyMap<string, boolean>;
+  /** The threads' popover, while one is pinned beside lines. */
+  readonly pinned: PinnedLeft | undefined;
 }
 
 /**
@@ -771,12 +808,17 @@ export interface Probe {
 }
 
 /**
- * What the reader has in hand in a diff: code they selected, and a popover of threads they opened.
- * Each is its number of all there have been in any diff, so the same taken up again is another.
+ * What the reader has in hand in a diff: code they `selected`; `words` they selected in a card, as a
+ * thread's, while some of them can be seen; a popover of `threads` they opened; and a `peek`, or an
+ * overview's `note`, open in it. Each is the number it got as they took it up, which no other has in
+ * any diff, so the same taken up again is another.
  */
 export interface InHand {
   readonly selected?: number | undefined;
+  readonly words?: number | undefined;
   readonly threads?: number | undefined;
+  readonly peek?: number | undefined;
+  readonly note?: number | undefined;
 }
 
 /** A pull request's diff, both sides in one scroll. */
@@ -951,9 +993,14 @@ export interface DiffView extends KeySource {
   popoverPinned(): boolean;
   /** What the reader has in hand in it. */
   inHand(): InHand;
+  /** Goes back to `what` they have in hand, wherever they've scrolled since, with focus there. */
+  backTo(what: keyof InHand): void;
+  /** Ends what they've selected of the words in a card. */
+  endWords(): void;
   /**
    * Closes the popover, as `Esc` does: focus in it goes to its line. A comment box open in it
-   * closes first, keeping its draft. Says whether one was open.
+   * closes first, keeping its draft. With words of it selected, those end, and it stays. Says
+   * whether one was open.
    */
   closePopover(): boolean;
   /**
@@ -1054,6 +1101,24 @@ export interface DiffView extends KeySource {
    * what's at the top. Nothing while focus is in none that's on screen.
    */
   writing(): Viewport | undefined;
+  /** What the reader has open in it now. */
+  left(): Left;
+  /**
+   * Has the threads the reader opened or closed in another view as they were there, and the
+   * popover they had pinned, with focus where it was in it. Nothing on screen moves for it. The
+   * files are a new view's own (`DiffFile.collapsed` and `opened`).
+   */
+  goOn(left: Omit<Left, 'files'>): void;
+  /**
+   * What's selected in the code, if anything is, for `select` in another view (`selectedIn`): the
+   * same object until that changes.
+   */
+  selected(): Selected | undefined;
+  /**
+   * Selects what `selected` has, as it was in another view, and scrolls nothing. Says whether it
+   * could: only where it covers the very lines it says, and the view has the column it's in.
+   */
+  select(selected: Selected): boolean;
   /**
    * Scrolls so `viewport`'s line or header is at the top of the screen as it was, its own top
    * `offset` pixels above the screen's, and holds it there while the editors measure: as a jump the
@@ -1646,7 +1711,7 @@ export interface ExcerptView extends KeySource {
   pinned(): readonly string[];
   /** Whether its popover is pinned. */
   popoverPinned(): boolean;
-  /** Closes its popover, as `Esc` does: focus in it goes to its line. Says whether one was open. */
+  /** Closes its popover, as `Esc` does, and as {@link DiffView.closePopover} does the diff's. */
   closePopover(): boolean;
   /** Whether focus is in it: its code, a comment box under its lines, or its popover. */
   hasFocus(): boolean;

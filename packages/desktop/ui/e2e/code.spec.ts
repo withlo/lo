@@ -335,6 +335,67 @@ for (const layout of ['split', 'inline'] as const) {
       });
     }
 
+    test('a thread above the screen, closed as the view before had it, moves nothing on it, nor as it grows', async () => {
+      const page = await open(layout);
+      const { before, next } = await page.evaluate(async () => {
+        window.harness.threads([{ id: 't1', line: 36, height: 200 }], true);
+        window.harness.cursor(40);
+        window.harness.scrollTo(40, -8);
+        const were = window.harness.onScreen();
+        window.harness.goOnClosed('t1');
+        await window.waits.frames('the frame after the thread closed');
+        // Once it's painted: until then, more of it can still be laid out.
+        await new Promise((painted) => {
+          setTimeout(painted);
+        });
+        return { before: were, next: window.harness.onScreen() };
+      });
+      same(next, before);
+      // Nor does what it shows, which the reader didn't ask for.
+      await page.evaluate(() => window.harness.grow('t1', 90));
+      await frames(page);
+      await still(page, before);
+    });
+
+    test('words selected in a thread under its line are in hand as the threads change, which has each editor take the page’s selection', async () => {
+      const page = await open(layout);
+      const thread = { id: 't1', line: 24, height: 60 };
+      await page.evaluate((one) => window.harness.threads([one], true), thread);
+      await frames(page);
+      const { x, y } = (await page.locator('.card').boundingBox())!;
+      await page.mouse.move(x + 1, y + 10);
+      await page.mouse.down();
+      await page.mouse.move(x + 80, y + 10, { steps: 4 });
+      await page.mouse.up();
+      const words = await page.evaluate(() => window.harness.words());
+      expect(words).toBeDefined();
+      const then = await page.evaluate((one) => {
+        window.harness.threads([one, { id: 't2', line: 30, height: 60 }], true);
+        return window.harness.words();
+      }, thread);
+      expect(then).toBe(words);
+      await frames(page);
+      expect(await page.evaluate(() => getSelection()?.toString())).toBe('t1');
+    });
+
+    test('a peek scrolled off the screen comes back on it, with focus, as it’s gone back to', async () => {
+      const page = await open(layout);
+      expect(await page.evaluate(() => window.harness.peek(24))).toBe(true);
+      await frames(page);
+      await page.evaluate(() => {
+        window.harness.cursor(24);
+        window.harness.scrollTo(250);
+      });
+      await frames(page);
+      expect(await page.evaluate(() => window.harness.focused())).not.toBe('peek');
+      await page.evaluate(() => window.harness.backTo('peek'));
+      await frames(page);
+      expect(await page.evaluate(() => window.harness.focused())).toBe('peek');
+      const height = await screenHeight(page);
+      expect(await page.evaluate(() => window.harness.top('.lo-diffpeek'))).toBeGreaterThan(0);
+      expect(await peekEnd(page)).toBeLessThanOrEqual(height);
+    });
+
     test('a search that finds nothing has the screen as it was before it, whose first letters were far down', async () => {
       const page = await open(layout);
       // Partway down a line, the cursor scrolled off the top.
@@ -2881,6 +2942,25 @@ test('in a whole file, a key on the cursor’s line brings it back first when it
   await page.evaluate(() => window.harness.cover(true));
   expect(await awayIn(page)).toEqual({ line: true, thread: false, file: undefined });
   expect(await bringBack(page, 'line')).toBe(false);
+});
+
+test('a thread’s popover scrolled off the screen comes back on it, with focus, as it’s gone back to', async () => {
+  const page = await open('split');
+  await page.evaluate(() => {
+    window.harness.threadsMode('beside');
+    window.harness.markedThreads([{ id: 't', file: 'a', line: 20 }]);
+  });
+  await frames(page);
+  await page.evaluate(() => window.harness.pin('t'));
+  await frames(page);
+  const popover = page.locator('.lo-threadpop [data-thread-id="t"]');
+  await expect(popover).toBeInViewport();
+  await wheelBy(page, 900);
+  await expect(popover).not.toBeInViewport();
+  await page.evaluate(() => window.harness.backTo('threads'));
+  await frames(page);
+  await expect(popover).toBeInViewport();
+  await expect(page.locator('.lo-threadpop:focus-within')).toBeVisible();
 });
 
 for (const mode of ['beside', 'between'] as const) {

@@ -32,6 +32,7 @@ import type {
   NotesView,
   NoteView,
   OnFile,
+  PinnedLeft,
   Place,
   PopoverContent,
   PopoverView,
@@ -45,6 +46,7 @@ import type {
 import { bubbleOf, rangeTone, Tones } from './bubbles.ts';
 import { CommentBox } from './comments.ts';
 import type { HeaderThreads } from './decorations.ts';
+import { nextInHand } from './hand.ts';
 import { besideMarker, type LaneBubble } from './lanes.ts';
 import type { Popover, PopHost, PopLines, PopRoom } from './popover.ts';
 import {
@@ -55,6 +57,7 @@ import {
   rangeUnder,
   sameRange,
 } from './ranges.ts';
+import { endWords, wordsIn } from './single.ts';
 import { commentIn, rangeNamed } from './threads.ts';
 import { editSlot, HeaderWidget, SpacerWidget } from './widgets.ts';
 
@@ -421,9 +424,6 @@ export interface BesideHost {
   readonly handles?: boolean;
 }
 
-/** Counts the popovers pinned in every view, so each is told from the rest. */
-let pins = 0;
-
 /**
  * A code view's threads beside its lines: their marks, the popover they open, and the comment box
  * open in it. Between lines it draws the lanes' marks alone.
@@ -442,9 +442,12 @@ export class Beside {
   #shownAt: PopPlace | undefined;
   /** Whether it was pinned there as that was last said. */
   #shownPinned = false;
-  /** Which of {@link pins} was its last. */
+  /** The number of the popover last pinned. */
   #lastPin = 0;
-  /** While its comment box's lines change, that the reader's cursor is elsewhere, and stays there. */
+  /**
+   * While its comment box's lines change, or it's opened as it was, that the reader's cursor stays
+   * where it is.
+   */
   #cursorStays = false;
   /** Counts the popovers asked to open once a jump's scroll is done, so only the latest opens. */
   #popping = 0;
@@ -849,6 +852,20 @@ export class Beside {
     return pop.at?.key === at.key;
   }
 
+  /** The thread whose popover is pinned, the first in it, and where the reader is there. */
+  reading(): PinnedLeft | undefined {
+    const [thread] = this.pinned();
+    return thread === undefined ? undefined : { thread, ...this.#popover().reading() };
+  }
+
+  /** Has a popover pinned in another view, as `reading` said, pinned here, with nothing moving. */
+  goOn({ thread, ...reading }: PinnedLeft): void {
+    const at = this.#host.mode() === 'beside' ? this.#popOf(thread) : undefined;
+    if (!at || !this.#popLines(at)) return;
+    const pop = this.#pin(at, false, true);
+    if (pop.at?.key === at.key) pop.goOn(reading);
+  }
+
   /**
    * Pins the popover at `at`, unless not `scroll`ed with the least scroll that shows it whole, and
    * hands it back. `still`, it comes with no move.
@@ -877,9 +894,27 @@ export class Beside {
     return this.#pop?.pinned ?? false;
   }
 
-  /** Which of all popovers pinned so far the one pinned with threads in it is, if there's one. */
+  /**
+   * The number of the popover pinned with threads in it, if there's one: none while a comment box is
+   * open in it, which is what the reader has in hand then, and goes on with the popover around it.
+   */
   pinning(): number | undefined {
+    if (this.#box && this.#box.at.key === this.#pop?.at?.key) return undefined;
     return this.pinned().length > 0 ? this.#lastPin : undefined;
+  }
+
+  /** The same of one pinned with the overview's notes in it. */
+  notesPinned(): number | undefined {
+    return this.#pop?.pinned === true && this.#pop.at?.notes === true ? this.#lastPin : undefined;
+  }
+
+  /** Goes back to the popover pinned, in sight, with focus in it. Says whether one is. */
+  backToPinned(): boolean {
+    if (!this.#pop?.pinned) return false;
+    this.#settleScroll();
+    this.#pop.bring(this.pinned()[0] ?? '');
+    this.#pop.focus();
+    return true;
   }
 
   /** Whether thread `id` can be seen in the popover pinned with it; nothing while none is. */
@@ -898,8 +933,10 @@ export class Beside {
   }
 
   closePopover(): boolean {
-    if (!this.#pop?.open) return false;
-    this.#pop.close();
+    const pop = this.#pop;
+    if (!pop?.open) return false;
+    if (wordsIn(pop.dom)) endWords(pop.dom);
+    else pop.close();
     return true;
   }
 
@@ -1208,10 +1245,7 @@ export class Beside {
     host.marksChanged(files, heads);
     host.relight();
     const moved = !(wasPinned && was?.key === at?.key);
-    if (this.#shownPinned && moved) {
-      pins += 1;
-      this.#lastPin = pins;
-    }
+    if (this.#shownPinned && moved) this.#lastPin = nextInHand();
     if (at && this.#shownPinned && moved && !this.#cursorStays) this.#cursorOnto(at);
   }
 
@@ -1558,11 +1592,19 @@ export class Beside {
     // a draft's can be, comes out of its fold, the line staying where it is.
     host.showLine(place);
     // Opened by the reader, the pane scrolls the least that shows it whole; opened for them, as
-    // one opened as it was, nothing on screen moves, and that one is just there.
+    // one opened as it was, nothing on screen moves, and that one is just there, the cursor where
+    // they have it.
     if (pop.pinned && pop.at?.key === at.key) {
       pop.refresh();
       if (kept) pop.still();
-    } else this.#pin(at, focus && !kept, kept !== undefined);
+    } else {
+      this.#cursorStays = kept !== undefined;
+      try {
+        this.#pin(at, focus && !kept, kept !== undefined);
+      } finally {
+        this.#cursorStays = false;
+      }
+    }
     if (this.#box !== popBox || pop.at?.key !== at.key || !box.dom.isConnected) {
       if (this.#box === popBox) this.#box = undefined;
       box.destroy();

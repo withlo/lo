@@ -1,10 +1,10 @@
 import { diffText, type FileDiff } from '@lo/diff';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { DiffState, FileText, FileVersions, Source, Start } from '../contract.ts';
 import { type FileJob, type FileResult, JOB_LINES, patchReach } from '../jobs.ts';
 import { IpcError } from '../../../ipc/contract.ts';
-import { Loader, problemSays, type LoaderWork, type Sink } from './loader.ts';
+import { COLORS_LATE, Loader, problemSays, type LoaderWork, type Sink } from './loader.ts';
 
 const HEAD = 'a'.repeat(40);
 const NEXT = 'b'.repeat(40);
@@ -843,6 +843,49 @@ describe('a tab’s diff in the window', () => {
     loader.attach(sink(loader).made);
     expect(loader.snapshot().held).toBeUndefined();
     expect(loader.held()).toBeUndefined();
+  });
+
+  it('waits for the colors of the next one’s first files with a view on screen, and not for long', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const files = [versions('a.ts')];
+    const { done, list } = work();
+    list(files);
+    let colors = Promise.withResolvers<void>();
+    const loader = new Loader({
+      ...done,
+      async highlight(input, signal) {
+        await colors.promise;
+        return done.highlight(input, signal);
+      },
+    });
+    loader.setWhitespace(true);
+    loader.take(state(files));
+    await vi.advanceTimersByTimeAsync(0);
+    // With nothing on screen, it's there without them.
+    expect(loader.snapshot().ready?.at).toBe(HEAD);
+    expect(loader.shown('d0')?.tokens.new).toBeUndefined();
+    colors.resolve();
+    loader.attach(sink(loader).made);
+
+    colors = Promise.withResolvers();
+    loader.take(state(files, 'local', NEXT));
+    await vi.advanceTimersByTimeAsync(COLORS_LATE - 1);
+    expect(loader.snapshot().ready).toBeUndefined();
+    colors.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(loader.snapshot().ready?.at).toBe(NEXT);
+    expect(loader.shown('d0')?.tokens.new).toBeDefined();
+    loader.attach(sink(loader).made);
+
+    colors = Promise.withResolvers();
+    loader.take(state(files, 'local', LATER));
+    await vi.advanceTimersByTimeAsync(COLORS_LATE);
+    expect(loader.snapshot().ready?.at).toBe(LATER);
+    expect(loader.shown('d0')?.tokens.new).toBeUndefined();
+    colors.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(loader.shown('d0')?.tokens.new).toBeDefined();
   });
 
   describe('while its view stays on what was', () => {

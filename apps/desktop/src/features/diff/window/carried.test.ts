@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { carried, lineNow, lineStill, nearby } from './carried.ts';
+import { carried, lineNow, lineStill, nearby, nearbyShown } from './carried.ts';
 import type { Place } from './drawing.ts';
 
 const WAS = [
@@ -61,6 +61,21 @@ describe('a line a push may have moved', () => {
     expect(nearby(undefined, 1)).toBeUndefined();
     expect(nearby(WAS, 1)).toMatchObject({ line: 1, at: 0 });
     expect(nearby(WAS, 1)?.lines).toHaveLength(4);
+  });
+
+  it('has nothing around it that GitHub’s diff leaves out, whose text isn’t known', () => {
+    const shown = {
+      lines: { old: WAS, new: ['', '', '', ...WAS.slice(3, 6), ''] },
+      gaps: [
+        { side: 'new', from: 1, to: 3 },
+        { side: 'new', from: 7, to: 7 },
+      ] as const,
+    };
+    expect(nearbyShown(shown, 'new', 4)).toEqual({ ...nearby(WAS.slice(3, 6), 1), line: 4 });
+    expect(nearbyShown(shown, 'new', 6)).toEqual({ ...nearby(WAS.slice(3, 6), 3), line: 6 });
+    expect(nearbyShown(shown, 'new', 2)).toBeUndefined();
+    expect(nearbyShown(shown, 'old', 4)).toEqual(nearby(WAS, 4));
+    expect(nearbyShown(undefined, 'old', 4)).toBeUndefined();
   });
 
   it('is known by none of its text', () => {

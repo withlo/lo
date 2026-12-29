@@ -216,6 +216,26 @@ describe('a code view with Vim keys off', () => {
     expect(await taken(doc.length)).toEqual(whole);
   });
 
+  test.each([
+    ['a word', 'line 3', 'line 3'.length],
+    ['whole lines, upwards, with their last line break', 'line 5', -'line 3\nline 4\n'.length],
+    ['a whole line, upwards from the next', 'line 4', -'line 3\n'.length],
+    ['a part of a line, upwards from the next', 'line 4', -'ne 3\n'.length],
+  ])('%s selected is the same selected again in another view', (_, from, by) => {
+    const { shown, editor, content } = open();
+    content.focus();
+    const anchor = editor.state.doc.toString().indexOf(from);
+    editor.dispatch({ selection: { anchor, head: anchor + by } });
+    const was = { selected: shown.selected()!, copied: copied(content) };
+    expect(was.copied).toHaveLength(Math.abs(by));
+    shown.destroy();
+    parent!.remove();
+    const next = open();
+    expect(next.shown.select(was.selected)).toBe(true);
+    next.shown.focus();
+    expect({ selected: next.shown.selected(), copied: copied(next.content) }).toEqual(was);
+  });
+
   test('takes the keys documented as its own, and leaves Lo’s letters to the registry', () => {
     const { content } = open();
     content.focus();

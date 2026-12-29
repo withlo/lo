@@ -43,6 +43,7 @@ import type {
   DiffLayout,
   DiffView,
   FileProblem,
+  InHand,
   JumpTo,
   Mark,
   OverviewMark,
@@ -55,6 +56,7 @@ import type {
   RenderThread,
   Spot,
   ThreadMark,
+  ThreadsMode,
   ThreadView,
   VimKey,
 } from './api.ts';
@@ -63,7 +65,7 @@ import { Aligner } from './aligner.ts';
 import { createComposer } from './composer.ts';
 import { editsText, setVim } from './keys.ts';
 import { focusedMode } from './mode.ts';
-import { REST, ThreadPop } from './popover.ts';
+import { GOES_BACK, REST, ThreadPop } from './popover.ts';
 import { swapping } from './lines.ts';
 import { TIP_DELAY } from './tip.ts';
 import { createDiffView } from './view.ts';
@@ -81,7 +83,11 @@ beforeAll(() => {
   }
   if (!('getClientRects' in Range.prototype)) {
     Object.defineProperty(Range.prototype, 'getClientRects', { value: noRects });
-    Object.defineProperty(Range.prototype, 'getBoundingClientRect', { value: () => new DOMRect() });
+    Object.defineProperty(Range.prototype, 'getBoundingClientRect', {
+      value: () => new DOMRect(),
+      configurable: true,
+      writable: true,
+    });
   }
   globalThis.ResizeObserver ??= class {
     observe(): void {}
@@ -1332,6 +1338,13 @@ function selectedIn(label: string): string {
   return doc.sliceString(selection.main.from, selection.main.to);
 }
 
+/** The keys that go `by` lines down in the editor labelled `label`, or up. */
+function lineKeys(label: string, by: number): string[] {
+  const { doc, selection } = editorOf(label).state;
+  const to = String(doc.lineAt(selection.main.head).number + by);
+  return [...(to.match(/\d/g) ?? []), 'G'];
+}
+
 /** Selects from `from` up to `to` in the editor labelled `label`, by what's written there. */
 function select(label: string, from: string, to: string): void {
   const editor = editorOf(label);
@@ -1355,6 +1368,13 @@ function copiedFrom(label: string, does: 'copy' | 'cut' = 'copy'): string | unde
   content.dispatchEvent(Object.assign(event, { clipboardData }));
   expect(event.defaultPrevented).toBe(true);
   return copied;
+}
+
+/** What's selected in the newer side of `shown`, how Vim has it, and what `⌘C` takes of it. */
+function pickedIn(shown: DiffView) {
+  shown.focus();
+  const { vim, across } = shown.selected()!;
+  return { state: shown.keyState(), vim, across, copied: copiedFrom('After') };
 }
 
 /** The page's selection as the browser moves it, from `from` to `to` in `node`'s text. */
@@ -1779,6 +1799,117 @@ describe('copying what’s selected', () => {
     vimIn('Changes').keys('V', 'G');
     // Said by itself: what differs would be all 130,000.
     expect(copiedFrom('Changes') === [...long, ...long].join('\n')).toBe(true);
+  });
+
+  test.each([
+    ['by characters', ['3', 'l', 'v'], 2, ['2', 'l']],
+    ['by lines, upwards', ['V'], -2, []],
+    ['as a block', ['<C-v>'], 1, ['2', 'l']],
+    ['into a fold, which goes whole', ['V'], 6, []],
+  ])('is the same selected again in another view, with Vim keys, %s', (_, first, by, last) => {
+    const picked = (shown: DiffView) => {
+      const selected = shown.selected();
+      shown.focus();
+      return {
+        selected,
+        copied: copiedFrom('After'),
+        mode: vimIn('After').mode,
+      };
+    };
+    const shown = open();
+    expect(shown.selected()).toBeUndefined();
+    shown.reveal(onLine('a', 'new', 20));
+    shown.focus();
+    vimIn('After').keys(...first, ...lineKeys('After', by), ...last);
+    const was = picked(shown);
+    expect(was.mode).toBe('visual');
+    // Vim goes on from there.
+    const further = (from: DiffView) => {
+      vimIn('After').keys('1', '2', 'G');
+      return picked(from);
+    };
+    const on = further(shown);
+    closeView(shown);
+    const next = open();
+    expect(next.select(was.selected!)).toBe(true);
+    expect(picked(next)).toEqual(was);
+    expect(further(next)).toEqual(on);
+    vimIn('After').keys('<Esc>');
+    expect(next.selected()).toBeUndefined();
+  });
+
+  test.each([
+    ['a triple click on one', 'line 19', 'line 20'],
+    ['a drag up from the start of one', 'line 20', '9\nline 20'],
+  ])('is the same whole lines again in another view, after %s and `V`', (_, from, to) => {
+    const shown = open();
+    select('After', from, to);
+    vimIn('After').keys('V');
+    const [was, selected] = [pickedIn(shown), shown.selected()!];
+    expect(was.copied).toBe('line 19\nline 20');
+    closeView(shown);
+    const next = open();
+    expect(next.select(selected)).toBe(true);
+    expect(pickedIn(next)).toEqual(was);
+  });
+
+  test('is selected again in another view only in its own column, with no other lines among it', () => {
+    const shown = open(events(), { layout: 'inline' });
+    shown.reveal(onLine('a', 'new', 4));
+    shown.focus();
+    vimIn('Changes').keys('V', ...lineKeys('Changes', 3));
+    const selected = shown.selected()!;
+    expect(copiedFrom('Changes')).toBe('line 4\nline 5\nline 5, changed\nline 6');
+    closeView(shown);
+    const split = open();
+    expect(split.select(selected)).toBe(false);
+    closeView(split);
+    const next = open(events(), { layout: 'inline' });
+    expect(next.select({ ...selected, across: selected.across.slice(1) })).toBe(false);
+    expect(next.selected()).toBeUndefined();
+    expect(next.select(selected)).toBe(true);
+    next.focus();
+    expect(copiedFrom('Changes')).toBe('line 4\nline 5\nline 5, changed\nline 6');
+  });
+
+  test.each([
+    ['from within a line of them', () => select('After', 'ine 9', 'line 19')],
+    ['to within one', () => select('After', 'line 8', 'e 17')],
+    ['within one', () => select('After', 'ine 12', '2\nline 13')],
+    ['some of them, whole', () => vimIn('After').keys('1', '1', 'G', 'V', '1', '4', 'G')],
+  ])(
+    'is the same selected again where its lines are collapsed, or aren’t any more, %s',
+    (_, takes) => {
+      for (const folded of [true, false]) {
+        const was = open();
+        if (!folded) was.fold(onLine('a', 'new', 12), 'open');
+        was.focus();
+        takes();
+        const [copied, selected] = [copiedFrom('After'), was.selected()!];
+        closeView(was);
+        const next = open();
+        if (folded) next.fold(onLine('a', 'new', 12), 'open');
+        expect(next.select(selected)).toBe(true);
+        next.focus();
+        expect(copiedFrom('After')).toBe(copied);
+        closeView(next);
+      }
+    },
+  );
+
+  test('is said as one thing until another is, however it’s selected', () => {
+    const shown = open();
+    shown.reveal(onLine('a', 'new', 8));
+    shown.focus();
+    // Onto the fold of new lines 9 to 17, by one of its lines.
+    vimIn('After').keys('V', '1', '1', 'G');
+    const lines = shown.selected()!;
+    expect(lines.across).toEqual([{ file: 'a', side: 'new', from: 8, to: 17 }]);
+    expect(shown.selected()).toBe(lines);
+    vimIn('After').keys('v');
+    expect(shown.selected()).toMatchObject({ vim: 'characters', across: lines.across });
+    vimIn('After').keys('1', '9', 'G');
+    expect(shown.selected()!.across).toEqual([{ file: 'a', side: 'new', from: 8, to: 18 }]);
   });
 
   test('on a header it’s the file’s path, by the cursor alone or selected', () => {
@@ -5316,6 +5447,230 @@ function newBubble(): HTMLElement {
   const content = parent!.querySelector('.cm-content[aria-label="After"]')!;
   return content.closest('.cm-editor')!.querySelector<HTMLElement>('.lo-threadlane .lo-bubble')!;
 }
+
+/** What `shown` has open, as the caller hands it to another view. */
+function inNext(
+  shown: DiffView,
+  layout: DiffLayout = 'split',
+  threads: ThreadsMode = 'between',
+  as = (file: DiffFile): DiffFile => file,
+) {
+  const { files: has, ...left } = shown.left();
+  closeView(shown);
+  const next = open(events(), {
+    layout,
+    threads,
+    files: files.map((file) => {
+      const was = has.get(file.id);
+      return was ? { ...as(file), collapsed: was.closed, opened: was.opened } : as(file);
+    }),
+  });
+  return { next, left };
+}
+
+describe('what the reader has in hand', () => {
+  test('a peek and an overview note are while their file is open, each told from the one before', () => {
+    const shown = open();
+    const at4 = at('a', 'new', 4);
+    shown.setMarks([overview('new', 4, 6)]);
+    const opens = {
+      peek: () => void shown.peek(at4, definition()),
+      note: () => void shown.openNote(at('a', 'new', 6)),
+    };
+    const closes = { peek: () => void shown.peek(at4, undefined), note: () => shown.closeNote() };
+    for (const what of ['peek', 'note'] as const) {
+      expect(shown.inHand()).toEqual({});
+      opens[what]();
+      const { [what]: first } = shown.inHand();
+      expect(shown.inHand()).toEqual({ [what]: expect.any(Number) });
+      shown.setCollapsed('a', true);
+      expect(shown.inHand()).toEqual({});
+      shown.setCollapsed('a', false);
+      expect(shown.inHand()).toEqual({ [what]: first });
+      closes[what]();
+      opens[what]();
+      expect(shown.inHand()[what]).toBeGreaterThan(first!);
+      closes[what]();
+    }
+  });
+
+  test('an overview note is in a popover too, and any of them is gone back to', () => {
+    const shown = open(events(), { threads: 'beside' });
+    shown.setMarks([overview('new', 4, 6)]);
+    shown.setThreads([thread('one', at('a', 'new', 8))], plain().render, {
+      popover: popped().render,
+    });
+    // As the note over a diff that waits for them does, which a press gives focus.
+    const link = parent!.appendChild(document.createElement('button'));
+    link.setAttribute(GOES_BACK, '');
+    const goesBack = (what: keyof InHand) => {
+      link.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      link.focus();
+      shown.backTo(what);
+    };
+    shown.openNote(at('a', 'new', 6));
+    const { note } = shown.inHand();
+    expect(note).toBeDefined();
+    goesBack('note');
+    expect(layer().contains(document.activeElement)).toBe(true);
+    expect(shown.inHand()).toEqual({ note });
+    shown.pinThread('one');
+    const { threads } = shown.inHand();
+    goesBack('threads');
+    expect(layer().contains(document.activeElement)).toBe(true);
+    expect(shown.inHand()).toEqual({ threads });
+    shown.closePopover();
+    shown.peek(at('a', 'new', 4), definition());
+    shown.reveal(onLine('a', 'new', 20));
+    goesBack('peek');
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 4));
+    expect(document.activeElement).toBe(parent!.querySelector('.lo-diffpeek'));
+  });
+
+  test('words selected in a card are while any of them can be seen', async () => {
+    const shown = open();
+    shown.setThreads([thread('right', at('a', 'new', 10))], plain().render);
+    const text = await pressCard('right', 0);
+    pageSelects(text, 0, 5);
+    document.dispatchEvent(new Event('selectionchange'));
+    const { words } = shown.inHand();
+    expect(words).toBeDefined();
+    document.dispatchEvent(new Event('selectionchange'));
+    expect(shown.inHand()).toEqual({ words });
+    // Laid out as a browser would, the words scroll out over the top.
+    const pane = vi.spyOn(parent!.querySelector('.lo-diffview')!, 'getBoundingClientRect');
+    pane.mockReturnValue(new DOMRect(0, 0, 400, 400));
+    let top = 100;
+    const area = vi.spyOn(Range.prototype, 'getBoundingClientRect');
+    area.mockImplementation(() => new DOMRect(10, top, 80, 20));
+    Object.assign(document, { elementFromPoint: () => text.parentElement });
+    onTestFinished(() => {
+      pane.mockRestore();
+      area.mockRestore();
+      Reflect.deleteProperty(document, 'elementFromPoint');
+    });
+    expect(shown.inHand()).toEqual({ words });
+    top = -30;
+    expect(shown.inHand()).toEqual({});
+    top = 100;
+    // Selected again, they're others.
+    document.getSelection()!.removeAllRanges();
+    document.dispatchEvent(new Event('selectionchange'));
+    expect(shown.inHand()).toEqual({});
+    pageSelects(text, 0, 5);
+    document.dispatchEvent(new Event('selectionchange'));
+    expect(shown.inHand().words).toBeGreaterThan(words!);
+  });
+});
+
+describe('what the reader has open, in another view', () => {
+  test('is its files, and what they opened of the unchanged lines, whichever layout it’s in', () => {
+    const shown = open();
+    shown.fold(onLine('a', 'new', 12), 'open');
+    const were = runs();
+    const { next } = inNext(shown, 'inline');
+    next.setLayout('split');
+    expect(runs()).toEqual(were);
+    // Whole, it's whole however much the file comes to collapse.
+    next.fold(onLine('a', 'new', 1), 'file');
+    const { next: whole } = inNext(next);
+    expect(collapsed()).toBe(0);
+    whole.fold(onLine('a', 'new', 12), 'close');
+    expect(collapsed()).toBe(1);
+    whole.fold(onHeader('a', 'new'), 'toggle');
+    const { next: closed } = inNext(whole);
+    expect(notes()).toEqual(['Expand file']);
+    closed.fold(onHeader('a', 'new'), 'toggle');
+    expect(notes()).toEqual([]);
+    // So it is with lines still on their way.
+    closed.fold(onHeader('a', 'new'), 'toggle');
+    const { next: late } = inNext(closed, 'split', 'between', onItsWay);
+    expect([...late.left().files].slice(0, 2)).toMatchObject([
+      ['a', { closed: true }],
+      ['b', { closed: false }],
+    ]);
+  });
+
+  test('is the threads they opened and closed, and no others', () => {
+    const { render, asked } = plain();
+    const threads = [
+      thread('open', at('a', 'new', 4)),
+      thread('closed', at('a', 'new', 5), false),
+      thread('same', at('a', 'new', 6)),
+    ];
+    const shown = open();
+    shown.setThreads(threads, render);
+    shown.openThread('open', false);
+    shown.openThread('closed', true);
+    const { next, left } = inNext(shown);
+    expect([...left.threads]).toEqual([
+      ['open', false],
+      ['closed', true],
+    ]);
+    next.setThreads(threads, render);
+    asked.length = 0;
+    next.goOn(left);
+    expect(asked).toEqual(['update open', 'update closed']);
+  });
+
+  test('is the thread’s popover they pinned, focus on the comment it was on, with nothing moving', () => {
+    const threads = [
+      ranged('one', at('a', 'new', 8), undefined),
+      ranged('two', at('a', 'new', 8), undefined),
+    ];
+    const shown = open(events(), { threads: 'beside' });
+    shown.setThreads(threads, plain().render, { popover: popped().render });
+    expect(shown.left().pinned).toBeUndefined();
+    shown.pinThread('one');
+    expect(shown.left().pinned).toEqual({ thread: 'one', focus: undefined, scrolled: 0 });
+    layer().querySelector<HTMLElement>('[data-comment="two.1"]')!.focus();
+    const { next, left } = inNext(shown, 'split', 'beside');
+    next.setThreads(threads, plain().render, { popover: popped().render });
+    const top = next.viewport();
+    next.goOn(left);
+    expect(next.pinned()).toEqual(['one', 'two']);
+    expect(document.activeElement?.getAttribute('data-comment')).toBe('two.1');
+    expect(next.viewport()).toEqual(top);
+  });
+});
+
+/** What `selector` finds in the threads' popover. */
+const inPop = (selector: string) => layer().querySelector<HTMLElement>(selector)!;
+
+test.each([
+  ['with focus', false],
+  ['focus left where it has gone meanwhile', true],
+])(
+  'a thread’s popover goes on where it was scrolled to once its comments come, %s',
+  async (_, leaves) => {
+    const threads = [ranged('one', at('a', 'new', 8), undefined)];
+    const hosts: HTMLElement[] = [];
+    const popover: RenderPopover = (host) => {
+      hosts.push(host);
+      return { update: () => undefined, destroy: () => host.replaceChildren() };
+    };
+    /** Draws its comments, as the caller does a moment after. */
+    const draws = () => {
+      hosts.at(-1)!.innerHTML =
+        '<div data-thread-pop><p data-comment="1" tabindex="-1">Why?</p><p data-comment="2" tabindex="-1">So.</p></div>';
+    };
+    const shown = open(events(), { threads: 'beside' });
+    shown.setThreads(threads, plain().render, { popover });
+    shown.pinThread('one');
+    draws();
+    inPop('[data-thread-pop]').scrollTop = 40;
+    inPop('[data-comment="2"]').focus();
+    const { next, left } = inNext(shown, 'split', 'beside');
+    next.setThreads(threads, plain().render, { popover });
+    next.goOn(left);
+    if (leaves) vimIn('After').content.focus();
+    const { activeElement } = document;
+    draws();
+    await Promise.resolve();
+    expect(document.activeElement).toBe(leaves ? activeElement : inPop('[data-comment="2"]'));
+    expect(inPop('[data-thread-pop]').scrollTop).toBe(leaves ? 0 : 40);
+  },
+);
 
 describe('threads beside lines', () => {
   test('the editors draw their files from the first with nothing failing', () => {

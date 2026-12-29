@@ -87,6 +87,11 @@ export interface Drawn {
    * lines from the local copy have come and wait until the reader isn't looking at it.
    */
   readonly shownAs?: ((id: string) => Shown | undefined) | undefined;
+  /**
+   * The lines of file `id`, while it shows them, to find those it shows in another diff by: all of
+   * them once they've come, though they wait and it shows GitHub's patch still, which leaves some out.
+   */
+  readonly linesOf?: ((id: string) => Shown | undefined) | undefined;
   /** Whether file `id`'s lines are on their way: its first, or a large one's asked for. */
   awaits(id: string): boolean;
   /** The reader opened or closed a file: how it starts out is theirs to say now. */

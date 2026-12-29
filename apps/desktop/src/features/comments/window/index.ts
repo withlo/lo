@@ -185,6 +185,7 @@ import {
   hearThreads,
   held,
   placedIn,
+  placeIn,
   rowsSaid,
   sameCounts,
   shownAt,
@@ -633,6 +634,7 @@ export default {
       pathOf: (view, thread) =>
         held.get(view).threads?.threads.find((row) => row.id === thread)?.path,
       has: (view, thread) => shownAt(view, thread) !== undefined,
+      goesOn: (view, next, thread) => placeIn(view, next).threads.some(({ id }) => id === thread),
       on: threadOn,
       sought: fileSought,
       written: filesWritten,

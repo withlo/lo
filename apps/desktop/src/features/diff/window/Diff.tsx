@@ -57,16 +57,19 @@ import { holdTree, orderIn, type OrderMode, useOrderMode } from '../../tree/wind
 import type { DiffProblem } from '../contract.ts';
 import { AllViewed } from './AllViewed.tsx';
 import { whitespace as whitespaceSetting } from '../settings.ts';
-import { carried } from './carried.ts';
+import { carried, onTopOf } from './carried.ts';
+import { comparisonOf, goesOnFrom } from './compares.ts';
 import { diffOf, draw, type DrawOptions, type Drawing, type Place } from './drawing.ts';
 import { drawsView, inOrder, keepsBox, keptOrder, type KeptOrder, viewKey } from './files.ts';
 import type { FileIds } from './ids.ts';
 import { type DiffPlace, places } from './kept.ts';
 import { shownLayout } from './layout.ts';
+import { leftNext } from './left.ts';
 import { type Entry, type Loader, problemSays, type Ready, type Snapshot } from './loader.ts';
 import { main } from './main.ts';
 import { usePage } from './page.ts';
 import { placesFor } from './places.ts';
+import { selectedNext } from './selection.ts';
 import { notes } from './shared.ts';
 import { loaderOf, useSnapshot } from './tabs.ts';
 import { useSaysWaiting, useThreadsSettled } from './settled.ts';
@@ -77,11 +80,6 @@ import { DIFF_VIEW } from './whole.ts';
 
 /** The orders each tab's diffs are drawn in, newest first: the next one's, and that on screen. */
 const orders = tabState<readonly KeptOrder[]>(() => []);
-
-/** What `ready` compares, as {@link DiffPlace.compares} has it. */
-function comparisonOf(ready: Ready): string {
-  return ready.comparison ?? `head:${ready.at}:${ready.first ?? ''}:${ready.compareFrom ?? ''}`;
-}
 
 /** Files ready to draw, as a view of them draws them. */
 interface Listed {
@@ -111,14 +109,6 @@ function listedIn(tab: string, ready: Ready, mode: OrderMode, ids: FileIds): Lis
   const { at, comparison, compareFrom, first } = ready;
   const files = `${at}|${comparison ?? ''}|${compareFrom ?? ''}|${first ?? ''}`;
   return { ready, entries, key: viewKey(files, entries), compares };
-}
-
-/**
- * What `comparison`, as {@link comparisonOf} has it, compares the whole pull request with: its base
- * branch, for none. Nothing for a comparison of revisions.
- */
-function comparedWith(comparison: string): string | undefined {
-  return /^head:[^:]*:[^:]*:(.*)$/.exec(comparison)?.[1];
 }
 
 /**
@@ -243,6 +233,9 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
     // One held has what's drawn now, but not the files the loader may have of the same since.
     if (now?.key === shows && now.nonce === nonceValue && (holds || !now.held)) return;
     const written = threader()?.written?.(tab.id) ?? [];
+    // As the reader has it now, before the view on screen lets go of focus.
+    const selected = now && selectedNext(now, listed.entries, source);
+    const left = now && leftNext(now, listed.entries, source);
     if (now) {
       keepPlace(tab.id, now);
       threader()?.crosses?.(tab.id, diffOf(listed.ready, listed.entries, source));
@@ -250,19 +243,27 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
       now.layer.inert = true;
     }
     const { compares, entries, key } = listed;
-    // Another comparison than the last view's: the cursor's file at the top, if this one has it. A
-    // newer push of the whole pull request, or its base moved, or a comment being written there:
-    // where the reader was, at the lines as it has them.
-    const { place: was, compares: last }: Partial<DiffPlace> = places.get(tab.id) ?? {};
+    // A newer push of what the last view compared, or its base moved: where the reader was, at the
+    // lines as it has them, and in the file at the top of the screen where the cursor's is gone, or
+    // at the next one left where both are.
+    // Another comparison: the cursor's file at the top, if this one has it, unless a comment is
+    // being written there.
+    const { place, compares: last }: Partial<DiffPlace> = places.get(tab.id) ?? {};
     const another = last !== undefined && last !== compares;
-    const file = fileOf(was?.cursor);
-    const against = another ? comparedWith(last) : undefined;
+    const follows = last === undefined || goesOnFrom(last, compares);
+    const has = (file: string | undefined) => entries.some(({ id }) => id === file);
+    const file = fileOf(place?.cursor);
+    const top = place && fileOf(place.viewport.at);
+    const was = place && follows && !has(file) && has(top) ? onTopOf(place) : place;
     const goesOn =
       another &&
-      entries.some((entry) => entry.id === file) &&
-      ((against !== undefined && against === comparedWith(compares)) ||
-        written.some((path) => fileAt(path, entries) === file));
-    const before = goesOn && was ? carried(was, (id, side) => source.shown(id)?.lines[side]) : was;
+      (follows ? has(file) || has(top) : written.some((path) => fileAt(path, entries) === file));
+    const lines = (from: Pick<Loader, 'shown'>) => (id: string, side: 'old' | 'new') =>
+      from.shown(id)?.lines[side];
+    const before =
+      goesOn && was
+        ? carried(was, lines(source), now && lines({ shown: (id) => now.linesOf(id) }))
+        : was;
     const made = drawIn(parent, {
       tab,
       loader: source,
@@ -278,10 +279,12 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
       packaged: drawing.packaged,
       shown: drawing.shown,
       before: another && !goesOn ? undefined : before,
-      onTop: another && !goesOn ? file : undefined,
+      onTop: another && !goesOn ? (follows ? fileLeft(now, top, entries) : file) : undefined,
       marks: drawing.marks,
       held: holds,
       asked: now?.held ? now.asks() : undefined,
+      selected: follows && typeof selected === 'object' ? selected : undefined,
+      left: follows ? left : undefined,
     });
     if (now) stop(now);
     // Another came before the last was seen, which goes with nothing drawn of it.
@@ -422,6 +425,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
               range={rangeOf(snapshot.state?.comparison ?? null, revisionsOf)}
               drawn={again?.ready.at}
               onShow={show}
+              onBack={(what) => view.current?.view.backTo(what)}
             />
           ),
         }}
@@ -482,6 +486,25 @@ const LAYER = 'absolute inset-0 bg-bg';
  * key, since the one under it takes none.
  */
 const UNSEEN = 'opacity-0';
+
+/**
+ * The file of `entries` for who was reading file `id` of `from`, which they don't have: the same file
+ * at its new path, or the next they do have after it, or else the last before.
+ */
+function fileLeft(
+  from: Drawing | undefined,
+  id: string | undefined,
+  entries: readonly Entry[],
+): string | undefined {
+  if (!from || id === undefined) return undefined;
+  const has = (each: string) => entries.some((entry) => entry.id === each);
+  const at = from.order.indexOf(id);
+  return (
+    fileAt(from.entryOf(id)?.versions.path.text, entries) ??
+    from.order.slice(at + 1).find(has) ??
+    from.order.slice(0, at).findLast(has)
+  );
+}
 
 /**
  * Draws a view in a new layer of `parent`, over whatever's there, and keeps where the reader rests in

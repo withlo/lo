@@ -30,6 +30,8 @@ const threadsTold: string[] = [];
 const counted: string[] = [];
 /** The files the stand-in view was made with whose lines were still coming. */
 let madeComing: string[] = [];
+/** The files of the stand-in view last made that are closed in it. */
+let closed = new Set<string>();
 /** How many moves the stand-in view was given each time. */
 const movesTold: number[] = [];
 /** Whether the stand-in view was told that more files are to come than it has, last. */
@@ -62,7 +64,15 @@ vi.mock('@lo/ui/code', () => ({
   } => {
     events = on;
     madeComing = init.files.flatMap(({ id, coming }) => (coming ? [id] : []));
+    closed = new Set(init.files.flatMap(({ id, collapsed }) => (collapsed ? [id] : [])));
+    const opened = { lines: [], whole: false };
     return {
+      left: () => ({
+        files: new Map(init.files.map(({ id }) => [id, { closed: closed.has(id), opened }])),
+        threads: new Map(),
+        pinned: undefined,
+      }),
+      goOn: () => undefined,
       viewport: () => onTop,
       writing: () => written,
       scrollTo: (viewport) => {
@@ -98,7 +108,11 @@ vi.mock('@lo/ui/code', () => ({
       setSkip: (id, skip) => void told.push(`skip ${id} ${skip}`),
       setDiff: (id, diff) => void told.push(`diff ${id} ${names.get(diff) ?? ''}`),
       setTokens: (id, side) => void told.push(`tokens ${id} ${side}`),
-      setCollapsed: (id, collapsed) => void told.push(`collapsed ${id} ${String(collapsed)}`),
+      setCollapsed: (id, collapsed) => {
+        told.push(`collapsed ${id} ${String(collapsed)}`);
+        if (collapsed) closed.add(id);
+        else closed.delete(id);
+      },
       setHeader: (id, header) => {
         headers.push(`${id} ${header.viewed ?? 'none'}`);
         if (header.tags) tagged.push(`${id} ${header.tags.join(', ')}`);
@@ -707,7 +721,7 @@ describe('a file under the reader that starts out otherwise in the local copy', 
     expect(told[0]).toBe('lines d0 local hidden');
   });
 
-  it('gives the view the lines its folds open to, but not a patch that leaves some out as well', async () => {
+  it('gives the view the lines its folds open to, and what’s found by them, but not a patch that leaves some out as well', async () => {
     const patched: LoaderWork = {
       ...work,
       files: async (input, signal) => {
@@ -726,12 +740,23 @@ describe('a file under the reader that starts out otherwise in the local copy', 
     expect(loader.shown('d0')).toMatchObject({ versions: { additions: 2 }, gaps: [{ to: 1 }] });
     await frames();
     expect(waits).toEqual([]);
+    const made = drawing!;
+    expect(made.linesOf('d0')).toBe(made.shownAs('d0'));
 
     loader.take(state('shown', 'local'));
     await waitFor(() => waits.length > 0);
     expect(waits).toEqual(['d0 local shown']);
+    expect(made.shownAs('d0')?.from).toBe('github');
+    expect(made.linesOf('d0')?.from).toBe('local');
     // They're all it's given: the file stays as it was.
     expect(told).toEqual([]);
+
+    // Shown from where the reader left off, its older lines are others.
+    const since = { label: 'r1', why: 'viewed' as const };
+    const again = [{ ...versions('shown'), since }];
+    loader.take({ ...state('shown', 'local'), files: again, since: 'since:1' });
+    await waitFor(() => loader.shown('d0')?.versions.since === since);
+    expect(made.linesOf('d0')).toBe(made.shownAs('d0'));
   });
 
   it('is numbered as GitHub’s patch has it until the local copy’s lines are drawn', async () => {
@@ -1209,6 +1234,34 @@ describe('viewed files', () => {
     expect(headers).toEqual(['d0 viewed', 'd0 unviewed']);
     expect(told).not.toContain('collapsed d0 false');
     expect(moved.filter((each) => each.startsWith('reveal'))).toEqual([]);
+  });
+
+  it('go to the next view as they are: closed by its mark, open once cleared, and opened again', async () => {
+    const loader = new Loader(work);
+    loader.setWhitespace(true);
+    // Generated, they'd all start out closed.
+    const paths = ['src/a.ts', 'src/b.ts', 'src/c.ts'];
+    loader.take(state('collapsed', 'local', paths));
+    await frames();
+    const before = marksOf([
+      ['src/a.ts', 'unviewed'],
+      ['src/b.ts', 'viewed'],
+      ['src/c.ts', 'viewed'],
+    ]);
+    drawing = drawReady(loader, undefined, { marks: before });
+    drawnFor(TAB.id)?.viewedHere('d0', true, 'd1');
+    drawnFor(TAB.id)?.viewedHere('d1', false, undefined);
+    // `za` on the third.
+    closed.delete('d2');
+    const left = drawing.left();
+    drawing.stop();
+    const after = marksOf([
+      ['src/a.ts', 'viewed'],
+      ['src/b.ts', 'unviewed'],
+      ['src/c.ts', 'viewed'],
+    ]);
+    drawing = drawReady(loader, undefined, { marks: after, left });
+    expect([...closed]).toEqual(['d0']);
   });
 
   it('clearing a mark opens the file again in place', async () => {

@@ -21,6 +21,7 @@ import {
   definition,
   followHints,
   goToAnswer,
+  goToReference,
   hints,
   hovers,
   listed,
@@ -360,7 +361,12 @@ describe('gr', () => {
     });
     await settle();
     // Lines that came without theirs are read.
-    expect(listed.get('t1')?.texts.get(0)).toBe('export interface Line {');
+    const read = { from: 1, text: ['a', 'export interface Line {'] };
+    expect(listed.get('t1')?.texts.get(0)).toEqual(read);
+    // The line is found again by those around it, as for one that came with them.
+    goToReference('t1', 0);
+    const of = { commit: HEAD, around: { from: 1, lines: read.text } };
+    expect(seen.places.at(-1)).toEqual(expect.arrayContaining([of]));
 
     closeReferences();
     expect(seen.put).toEqual([{ open: true, right: undefined }]);

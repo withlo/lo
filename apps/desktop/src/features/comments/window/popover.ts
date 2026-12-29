@@ -59,7 +59,7 @@ export function canShowPopover(): true | string {
   return blockHere() || diffDrawn() || !diffOnScreen(tab.id) ? true : '';
 }
 
-/** `Esc` in a thread's popover: it closes, focus going to its line. */
+/** `Esc` in a thread's popover: words of it selected end, and with none it closes, focus going to its line. */
 export function closePopover(): void {
   (blockHere() ?? diffDrawn())?.closePopover();
 }

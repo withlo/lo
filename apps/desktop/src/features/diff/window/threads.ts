@@ -76,6 +76,8 @@ export interface Threader {
   pathOf?(tab: string, thread: string): string | undefined;
   /** Whether tab `tab`'s diff, as last drawn, has thread `thread`. */
   has?(tab: string, thread: string): boolean;
+  /** Whether `next`, the diff ready to take the place of tab `tab`'s on screen, has thread `thread`. */
+  goesOn?(tab: string, next: DrawnDiff, thread: string): boolean;
   /**
    * The thread on the line `at` of tab `tab`'s diff as last drawn, for the file shown whole, which
    * draws none: the first unresolved one, or else the first.

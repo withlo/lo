@@ -14,6 +14,7 @@ import { startCommands } from '../window/commands/index.ts';
 import { Menus, openMenu } from '../window/commands/menus.tsx';
 import { openPalette, Overlays } from '../window/commands/overlays.tsx';
 import { featureViews } from '../window/features.ts';
+import { SCROLLED } from '../window/hands.ts';
 import { Slots } from '../window/slots.tsx';
 import { installBridge } from '../window/test/bridge.ts';
 import {
@@ -29,6 +30,7 @@ import { comment, keptAway, openKeptDraft } from './comments/window/boxes.ts';
 import comments from './comments/window/index.ts';
 import type * as CommentsMain from './comments/window/main.ts';
 import { shownAt } from './comments/window/threads.ts';
+import { patchShown } from './diff/background/patch.ts';
 import { contract, type DiffState, type FileText, type FileVersions } from './diff/contract.ts';
 import type { FileJob, FileResult } from './diff/jobs.ts';
 import { Diff } from './diff/window/Diff.tsx';
@@ -66,12 +68,28 @@ const OLD = Array.from({ length: 40 }, (_, at) => `line ${at + 1}`);
 const AT_R4 = OLD.with(19, 'line 20, changed');
 /** The push adds three lines at the top of `src/a.ts`, and leaves `src/b.ts` as it is. */
 const AT_R5 = ['one more', 'two more', 'three more', ...AT_R4];
+/** GitHub's patch of a file at r4. */
+const PATCH = [
+  '@@ -17,7 +17,7 @@',
+  ...OLD.slice(16, 19).map((line) => ` ${line}`),
+  '-line 20',
+  '+line 20, changed',
+  ...OLD.slice(20, 23).map((line) => ` ${line}`),
+].join('\n');
+/** A later one rewrites a line of it. */
+const AT_R7 = AT_R5.with(24, 'line 22, rewritten');
+
+const NO_CHANGES = { deleted: [], added: [] };
 
 /** What the background process and main do, and what each waits for before it answers. */
 const work = vi.hoisted(() => ({
   texts: undefined as ((files: readonly number[]) => Promise<void>) | undefined,
   /** Whether the push leaves `src/a.ts` as it was too. */
   leaves: false,
+  /** Whether main has only GitHub's diff so far, with the lines around the changes alone. */
+  github: false,
+  /** What the first file's newer side says at a head, in place of what follows. */
+  says: undefined as Readonly<Record<string, readonly string[]>> | undefined,
   /** What main does as it's asked for another diff. */
   asked: undefined as (() => string) | undefined,
 }));
@@ -82,12 +100,14 @@ vi.mock('./diff/window/main.ts', async (original) => ({
     files: ({ files }: { files: FileJob[] }): Promise<FileResult[]> =>
       Promise.resolve(
         files.map((file) => {
-          if (file.kind === 'patch') throw new Error('No patches here.');
+          if (file.kind === 'patch') {
+            return { ok: true, tokens: {}, changes: NO_CHANGES, ...patchShown(file.patch) };
+          }
           return {
             ok: true,
             diff: diffText(file.old ?? '', file.new ?? ''),
             tokens: {},
-            changes: { deleted: [], added: [] },
+            changes: NO_CHANGES,
           };
         }),
       ),
@@ -118,10 +138,13 @@ const answers: Record<string, (input: unknown) => unknown> = {
   'diff.drawn': () => undefined,
   'diff.shown': () => undefined,
   async 'diff.texts'(input): Promise<FileText[]> {
-    const { at, files } = contract.requests.texts.input.parse(input);
+    const { at, files, from } = contract.requests.texts.input.parse(input);
+    if (from === 'github') return files.map(() => ({ kind: 'patch', patch: PATCH }));
     if (at !== R4) await work.texts?.(files);
     return files.map((nth) => {
-      const lines = at !== R4 && nth === 0 && !work.leaves ? AT_R5 : AT_R4;
+      const pushed = at === R7 ? AT_R7 : AT_R5;
+      const own = nth === 0 ? work.says?.[at] : undefined;
+      const lines = own ?? (at !== R4 && nth === 0 && !work.leaves ? pushed : AT_R4);
       return { kind: 'texts', old: OLD.join('\n'), new: lines.join('\n') };
     });
   },
@@ -171,9 +194,13 @@ function filesAt(at: string, files: readonly FileVersions[]): FileVersions[] {
   return [{ ...first, new: { blob: at, size: 20 } }, ...others];
 }
 
+/** What main names the comparison of r2 with `head`. */
+const sinceR2 = (head: string): string => `${START}:${R2}..${START}:${head}`;
+
 /**
  * Main says the diff is at `at`, with its files, or, with none, that it's on its way, or can't be
- * read for `problem`. Its changes start at `start`, and GitHub has push `newer`.
+ * read for `problem`. Its changes start at `start`, and GitHub has push `newer`. It's the whole pull
+ * request's, or, `since` r2, what changed from that.
  */
 function mainAt(
   at: string,
@@ -181,27 +208,39 @@ function mainAt(
   problem: DiffState['problem'] = null,
   start = START,
   newer: string | null = null,
+  since: typeof R2 | null = null,
 ): void {
   const state: DiffState = {
     id: TAB.id,
     at,
-    comparison: null,
+    comparison: since && sinceR2(at),
     compareFrom: null,
     since: null,
     waiting: null,
-    from: files ? 'local' : null,
-    start: files ? start : null,
-    files: files && filesAt(at, files),
+    from: files ? (work.github ? 'github' : 'local') : null,
+    start: files && !work.github ? start : null,
+    files:
+      files &&
+      filesAt(at, files).map((file) => (work.github ? { ...file, old: null, new: null } : file)),
     partial: false,
     uncompared: false,
     problem,
   };
   bridge.push('diff.state', state);
-  loadedAt(at, newer);
+  loadedAt(at, newer, since);
 }
 
-/** Main says the pull request is at `at`, before the diff says it is too, with `newer` on GitHub. */
-function loadedAt(at: string, newer: string | null = null): void {
+/** Main says r2 is compared with `at`, as {@link mainAt}, once the diff on screen is of that. */
+async function compared(at: string, files: readonly FileVersions[] = FILES): Promise<void> {
+  act(() => mainAt(at, files, null, START, null, R2));
+  await settled();
+}
+
+/**
+ * Main says the pull request is at `at`, before the diff says it is too, with `newer` on GitHub, and
+ * compared `since` r2, if it is.
+ */
+function loadedAt(at: string, newer: string | null = null, since: string | null = null): void {
   showPull({
     id: TAB.id,
     loading: false,
@@ -217,6 +256,7 @@ function loadedAt(at: string, newer: string | null = null): void {
     id: TAB.id,
     status: 'ready',
     revisions: [
+      { ...revision, head: R2, number: 2, rebased: false, available: true },
       { ...revision, head: R4, number: 4, rebased: false, available: true },
       { ...revision, head: R5, number: 5, rebased: false, available: true },
       { ...revision, head: R6, number: 6, rebased: false, available: true },
@@ -225,7 +265,7 @@ function loadedAt(at: string, newer: string | null = null): void {
     base: { branch: 'main', commit: START },
     markers: { review: null, lastSeen: null },
     shown: at,
-    comparison: null,
+    comparison: since === null ? null : { from: since, to: at },
     pending: null,
     offered: null,
     waitingFor: null,
@@ -238,15 +278,18 @@ function loadedAt(at: string, newer: string | null = null): void {
   });
 }
 
-/** Main says the pull request's review threads are `threads`, in place of any it said before. */
-function threadsAre(threads: readonly ThreadRow[]): void {
+/**
+ * Main says the pull request's review threads are `threads`, in place of any it said before, where r2
+ * is compared with `head`, if it is.
+ */
+function threadsAre(threads: readonly ThreadRow[], head?: string): void {
   turn += 1;
   bridge.push('comments.threads', {
     id: TAB.id,
     status: 'ready',
     threads,
     missing: 0,
-    compared: null,
+    compared: head === undefined ? null : { key: sinceR2(head), from: R2, replayed: false },
     problem: null,
     turn,
     after: null,
@@ -347,6 +390,8 @@ beforeEach(() => {
   TAB = { kind: 'pull', id: `t${number}`, owner: 'rozed-dev', repo: 'e2e', number };
   work.texts = undefined;
   work.leaves = false;
+  work.github = false;
+  work.says = undefined;
   work.asked = undefined;
   bridge.calls.length = 0;
 });
@@ -426,6 +471,27 @@ function goTo(line: number, place = 0): void {
     const { view } = drawnFor(TAB.id)!;
     view.reveal({ kind: 'line', at: lineOn(line, place) });
     view.focus();
+  });
+}
+
+/** Opens a peek under line `line` of the newer side of `src/a.ts`, or closes it. */
+function peekAt(line: number, open = true): void {
+  const peek = {
+    label: 'Definitions of line',
+    answers: [{ path: 'src/b.ts', line: 1, source: 'syntax' as const }],
+    shown: 0,
+    code: { first: 1, lines: ['line 1'] },
+  };
+  act(() => void drawnFor(TAB.id)!.view.peek(lineOn(line), open ? peek : undefined));
+}
+
+/** Opens an overview's note on line `line` of the newer side of `src/a.ts`. */
+function noteAt(line: number): void {
+  const { view } = drawnFor(TAB.id)!;
+  const at = { file: fileAt(0), side: 'new', from: line, to: line } as const;
+  act(() => {
+    view.setMarks([{ kind: 'overview', at, block: 'B', note: { label: 'Why', text: 'So.' } }]);
+    view.openNote(lineOn(line));
   });
 }
 
@@ -589,10 +655,12 @@ test('the diff on screen goes on while a push loads, and the push comes where th
   expect(document.activeElement?.closest('[inert]')).toBeNull();
   await settled();
   expect(onScreen(host)).toMatchObject({ held: true, head: R4, line: 30 });
+  for (let step = 0; step < 3; step++) pressIn(document.activeElement, { key: 'ArrowRight' });
   come();
   await settled();
-  // The same line, which the push moved down three.
+  // The same letter of the same line, which the push moved down three.
   expect(onScreen(host)).toMatchObject({ held: false, head: R5, line: 33 });
+  expect(drawnFor(TAB.id)!.view.keyState().target).toMatchObject({ at: { column: 3 } });
   expect(host.querySelector('[data-lo-diff]')?.contains(document.activeElement)).toBe(true);
 });
 
@@ -871,78 +939,351 @@ test.each(Object.entries(choices))(
 /** Selects from the start of line `from` of the newer side of `src/a.ts` into the line `to`, by keys. */
 function selects(from: number, to: number): void {
   goTo(from);
-  const { length } = AT_R4.slice(from - 1, to - 1).join('\n');
+  const { lines } = drawnFor(TAB.id)!.shownAs!(fileAt(0))!;
+  const { length } = lines.new.slice(from - 1, to - 1).join('\n');
   // Through the last line's break, and one letter.
   for (let step = 0; step < length + 2; step++)
     pressIn(document.activeElement, { key: 'ArrowRight', shiftKey: true });
 }
 
+test('lines selected are the same lines selected in the push, wherever it has them', async () => {
+  const { host } = await opened();
+  selects(21, 23);
+  const was = drawnFor(TAB.id)!.view.selected()!;
+  loads()();
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+  expect(drawnFor(TAB.id)!.view.selected()).toEqual({
+    ...was,
+    anchor: { ...was.anchor, line: 24 },
+    head: { ...was.head, line: 26 },
+    across: [{ file: fileAt(0), side: 'new', from: 24, to: 26 }],
+  });
+});
+
+test('what’s selected and opened in files that still show GitHub’s diff, though all their lines have come, is so in the push', async () => {
+  work.github = true;
+  const { host } = await opened();
+  const { view, shownAs } = drawnFor(TAB.id)!;
+  vi.spyOn(view, 'filesOnScreen').mockReturnValue([fileAt(0), fileAt(1)]);
+  work.github = false;
+  act(() => mainAt(R4, FILES));
+  await settled();
+  expect([0, 1].map((at) => shownAs!(fileAt(at))?.from)).toEqual(['github', 'github']);
+  act(() => void runControl('diff.openRun', { kind: 'line', at: lineOn(23, 1) }));
+  const left = view.left().files.get(fileAt(1))!;
+  expect(left.opened.lines).toEqual([
+    { first: 1, last: 16 },
+    { first: 24, last: 40 },
+  ]);
+  selects(18, 21);
+  expect(shownAs!(fileAt(0))?.from).toBe('github');
+  act(() => mainAt(R5, FILES));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5, note: undefined });
+  expect(drawnFor(TAB.id)!.view.selected()?.across).toMatchObject([{ from: 21, to: 24 }]);
+  expect(drawnFor(TAB.id)!.view.left().files.get(fileAt(1))).toEqual(left);
+});
+
+/** r4 with three lines in two places, as a guard in two functions, one from line 10, one from 30. */
+const GUARD = ['  if (!ready) {', '    return null;', '  }'];
+const GUARDED = OLD.toSpliced(29, 0, ...GUARD).toSpliced(9, 0, ...GUARD);
+
 test.each([
-  ['by keys', () => selects(18, 20)],
+  ['rewrote', 11, 11, GUARDED.with(10, '    return undefined;'), 11],
+  ['took out, one of them', 11, 11, GUARDED.toSpliced(9, 3), 10],
+  ['took out', 10, 12, GUARDED.toSpliced(9, 3), 10],
+])(
+  'lines the push %s are never taken for others that say the same: selected, they hold it back, and the cursor goes to the line in their place',
+  async (_, from, to, pushed, line) => {
+    work.says = { [R4]: GUARDED, [R5]: pushed };
+    const { host } = await opened();
+    selects(from, to);
+    act(() => mainAt(R5, FILES));
+    await noteSays(host, 'r5 waits for your selection');
+    goTo(from);
+    pressIn(document.activeElement, { key: 'Escape' });
+    await settled();
+    expect(onScreen(host)).toMatchObject({ held: false, head: R5, line });
+    expect(drawnFor(TAB.id)!.view.selected()).toBeUndefined();
+  },
+);
+
+test('comparing two revisions, a push goes on from the one before as it does in the whole pull request', async () => {
+  const { host } = await opened();
+  await compared(R4);
+  await noteSays(host, undefined);
+  selects(21, 23);
+  act(() =>
+    drawnFor(TAB.id)!.view.fold({ kind: 'header', file: fileAt(1), side: 'new' }, 'toggle'),
+  );
+  await compared(R5);
+  const { view } = drawnFor(TAB.id)!;
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+  expect(view.selected()?.across).toEqual([{ file: fileAt(0), side: 'new', from: 24, to: 26 }]);
+  expect(view.left().files.get(fileAt(1))).toMatchObject({ closed: true });
+  // This one rewrites one of them.
+  await compared(R7);
+  await noteSays(host, 'r2 → r7 waits for your selection');
+  expect(onScreen(host)).toMatchObject({ held: true, head: R5 });
+  pressIn(document.activeElement, { key: 'Escape' });
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R7 });
+  expect(drawnFor(TAB.id)!.view.left().files.get(fileAt(1))).toMatchObject({ closed: true });
+});
+
+test('comparing two revisions, a thread’s popover holds a push back until that has the thread, and is open in it', async () => {
+  settingsAre({ 'comments.threads': 'beside' });
+  onTestFinished(() => settingsAre({}));
+  const { host } = await opened();
+  await compared(R4);
+  act(() => threadsAre([thread('T1', 20, R4)], R4));
+  await settled();
+  act(() => void drawnFor(TAB.id)!.view.pinThread('T1', true));
+  await compared(R5);
+  await noteSays(host, 'r2 → r5 waits for the open thread');
+  act(() => threadsAre([{ ...thread('T1', 23, R5, R4), originalLine: 20 }], R5));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+  expect(drawnFor(TAB.id)!.view.pinned()).toEqual(['T1']);
+});
+
+test('another comparison takes nothing on, so what’s in hand holds it back, unless it’s asked for since', async () => {
+  const { host } = await opened();
+  act(() =>
+    drawnFor(TAB.id)!.view.fold({ kind: 'header', file: fileAt(1), side: 'new' }, 'toggle'),
+  );
+  selects(21, 23);
+  await compared(R4);
+  await noteSays(host, 'r2 → r4 waits for your selection');
+  act(() => mainAt(R4, FILES));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R4 });
+  expect(drawnFor(TAB.id)!.view.selected()?.across).toMatchObject([{ from: 21, to: 23 }]);
+  act(() => asksForDiff(TAB.id));
+  await compared(R4);
+  expect(onScreen(host)).toMatchObject({ held: false, note: undefined });
+  const { view } = drawnFor(TAB.id)!;
+  expect(view.selected()).toBeUndefined();
+  expect(view.left().files.get(fileAt(1))).toMatchObject({ closed: false });
+  // So it is where a comment being written has it go on where they were.
+  await commentOn(0, 12);
+  type('Here too');
+  selects(21, 23);
+  act(() => asksForDiff(TAB.id));
+  act(() => mainAt(R4, FILES));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, note: undefined });
+  expect(boxes(host)).toMatchObject([{ text: 'Here too' }]);
+  expect(drawnFor(TAB.id)!.view.selected()).toBeUndefined();
+});
+
+test('files closed stay so in a push that has the file the cursor’s in no more, which goes on where the reader was reading', async () => {
+  const files = ['src/a.ts', 'src/b.ts', 'src/c.ts'].map((path) => versions(path));
+  const { host } = await opened(files);
+  act(() =>
+    drawnFor(TAB.id)!.view.fold({ kind: 'header', file: fileAt(2), side: 'new' }, 'toggle'),
+  );
+  goTo(20);
+  // They've scrolled on to the next file since.
+  const reading = { at: { kind: 'line', at: lineOn(20, 1) }, offset: 0 } as const;
+  vi.spyOn(drawnFor(TAB.id)!.view, 'viewport').mockReturnValue(reading);
+  act(() => mainAt(R5, files.slice(1)));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+  const { view, order } = drawnFor(TAB.id)!;
+  expect(view.keyState().target).toMatchObject({ kind: 'line', at: lineOn(23) });
+  expect(order.map((id) => view.left().files.get(id)?.closed)).toEqual([false, true]);
+});
+
+test.each([
+  ['the next file left', 1, ['src/a.ts', 'src/c.ts', 'src/d.ts'], 'src/c.ts'],
+  ['the last left, with none after it', 3, ['src/a.ts', 'src/b.ts'], 'src/b.ts'],
+  ['it at its new path', 1, ['src/a.ts', 'src/c.ts', 'src/z.ts'], 'src/z.ts'],
+  ['the first, in another comparison', 1, ['src/a.ts', 'src/c.ts', 'src/z.ts'], 'src/a.ts'],
+] as const)(
+  'where the push has the file on screen no more, what’s at the top is %s',
+  async (which, place, paths, to) => {
+    const all = ['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts'];
+    const { host } = await opened(all.map((path) => versions(path)));
+    goTo(20, place);
+    const reading = { at: { kind: 'line', at: lineOn(20, place) }, offset: 0 } as const;
+    vi.spyOn(drawnFor(TAB.id)!.view, 'viewport').mockReturnValue(reading);
+    const renamed = { ...versions('src/z.ts'), previous: { text: 'src/b.ts' } };
+    const files = paths.map((path) => (path === renamed.path.text ? renamed : versions(path)));
+    if (which === 'the first, in another comparison') await compared(R5, files);
+    else act(() => mainAt(R5, files));
+    await settled();
+    expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+    const { view, loader } = drawnFor(TAB.id)!;
+    const { target } = view.keyState();
+    expect(target).toMatchObject({ kind: 'header' });
+    expect(loader.ids.keyOf(target.kind === 'header' ? target.file : '')).toBe(to);
+  },
+);
+
+test.each(['beside', 'between'])(
+  'lines selected are in the push, and the cursor, with a comment open on others, threads %s the lines',
+  async (how) => {
+    settingsAre({ 'comments.threads': how });
+    onTestFinished(() => settingsAre({}));
+    const { host } = await opened();
+    await commentOn(1, 12);
+    type('Later');
+    selects(21, 23);
+    act(() => mainAt(R5, FILES));
+    moves({ 12: 'Later' });
+    await settled();
+    expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+    const { view } = drawnFor(TAB.id)!;
+    expect(view.keyState().target).toMatchObject({ at: { file: fileAt(0), from: 24, to: 26 } });
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('After');
+  },
+);
+
+/** Has the page say its selection changed, as it does itself in a browser. */
+const saysSelection = () => act(() => void document.dispatchEvent(new Event('selectionchange')));
+
+/** Selects the words of thread `id`'s comment in the diff on screen, as a drag over them does. */
+function selectsWords(id: string): void {
+  const words = document.querySelector(`[data-comment="${id}-C"] p`)!;
+  words.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  document.getSelection()!.selectAllChildren(words);
+  saysSelection();
+}
+
+const escapes = () => pressIn(document.activeElement, { key: 'Escape' });
+const presses = () =>
+  act(() => {
+    for (const each of ['pointerdown', 'pointerup'])
+      document.body.dispatchEvent(new PointerEvent(each, { bubbles: true }));
+  });
+
+test.each([
+  ['beside', '`Esc` ends that, its popover still open', escapes, ['T1']],
+  ['between', '`Esc` ends that', escapes, []],
+  ['beside', 'a press elsewhere closes its popover', presses, []],
+])(
+  'words selected in a thread %s the lines hold a push back, though it has the thread, until %s',
+  async (how, _, ends, pinned) => {
+    settingsAre({ 'comments.threads': how });
+    onTestFinished(() => settingsAre({}));
+    const { host } = await opened(FILES, [thread('T1', 20, R4)]);
+    act(() => void drawnFor(TAB.id)!.view.pinThread('T1', true));
+    selectsWords('T1');
+    expect(document.getSelection()!.toString()).toBe('Why?');
+    act(() => {
+      mainAt(R5, FILES);
+      threadsAre([{ ...thread('T1', 23, R5, R4), originalLine: 20 }]);
+    });
+    saysSelection();
+    await noteSays(host, 'r5 waits for your selection');
+    expect(document.getSelection()!.toString()).toBe('Why?');
+    ends();
+    saysSelection();
+    await settled();
+    expect(document.getSelection()!.toString()).toBe('');
+    expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+    expect(drawnFor(TAB.id)!.view.pinned()).toEqual(pinned);
+  },
+);
+
+test('a reply being written in a thread’s popover goes on in the push, focus and all', async () => {
+  settingsAre({ 'comments.threads': 'beside' });
+  onTestFinished(() => settingsAre({}));
+  const { host } = await opened(FILES, [thread('T1', 20, R4)]);
+  act(() => void drawnFor(TAB.id)!.view.pinThread('T1', true));
+  act(() => reply(TAB, { kind: 'thread', thread: 'T1' }));
+  await settled();
+  type('As it');
+  act(() => mainAt(R5, FILES));
+  act(() => threadsAre([{ ...thread('T1', 23, R5, R4), originalLine: 20 }]));
+  await settled();
+  type(' was');
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+  expect(drawnFor(TAB.id)!.view.pinned()).toEqual(['T1']);
+  expect(boxes(host)).toEqual([{ text: 'As it was', focused: true }]);
+});
+
+test.each([
+  ['by keys', () => selects(21, 23)],
   [
     'by a drag',
     () => {
       reader('pointerdown', { buttons: 1 });
-      selects(18, 20);
+      selects(21, 23);
       reader('pointerup');
     },
   ],
 ])(
-  'code selected %s holds the push back, which the note says, until nothing is',
+  'lines selected %s that the push doesn’t have as they are hold it back, which the note says, until nothing is',
   async (_, takes) => {
     const { host } = await opened();
-    const comes = loads();
     takes();
-    comes();
-    await noteSays(host, 'r5 waits for your selection');
+    act(() => mainAt(R7, FILES));
+    await noteSays(host, 'r7 waits for your selection');
     expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
     // `c` comments on all of its lines, and the push waits for that.
     pressIn(document.activeElement, { key: 'c' });
     await settled();
     type('All three');
-    await noteSays(host, 'r5 waits for your comment');
+    await noteSays(host, 'r7 waits for your comment');
     await vi.waitFor(() =>
       expect(bridge.calls.findLast(([name]) => name === 'comments.draft')?.[1]).toMatchObject({
         place: {
           commit: R4,
-          lines: { start: { number: 18 }, end: { number: 20 } },
+          lines: { start: { number: 21 }, end: { number: 23 } },
         },
       }),
     );
     pressIn(document.activeElement, { key: 'Escape' });
     await settled();
-    expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
-    // Or until the reader asks for the push.
-    takes();
-    act(() => mainAt(R6, FILES));
+    expect(onScreen(host)).toMatchObject({ held: false, head: R7 });
+    // Or until the reader asks for the push, which has none of it selected.
+    act(() => mainAt(R4, FILES));
     await settled();
-    expect(onScreen(host)).toMatchObject({ held: true, head: R5 });
+    takes();
+    act(() => mainAt(R7, FILES));
+    await settled();
+    expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
     await act(() => refresh());
     await settled();
-    expect(onScreen(host)).toMatchObject({ held: false, head: R6 });
+    expect(onScreen(host)).toMatchObject({ held: false, head: R7 });
+    expect(drawnFor(TAB.id)!.view.selected()).toBeUndefined();
   },
 );
 
-/** The ways the reader asks for r5. */
+/** The ways the reader asks for r7. */
 const asks: Record<string, () => Promise<unknown>> = {
-  'the banner’s “Show r5”': () => run(TAB.id, { kind: 'reload' }),
+  'the banner’s “Show r7”': () => run(TAB.id, { kind: 'reload' }),
   '`⌘R`': () => refresh(),
   'the revision picker': () => {
     openPicker();
-    setEnd(R5);
+    setEnd(R7);
     return compareEnds();
   },
 };
 
-/** What the reader may have in hand, how they take it up, and what's said as it holds a push. */
+/**
+ * What the reader may have in hand that r7 doesn't have as it is, how they take it up, and what's
+ * said as it holds r7.
+ */
 const hands = {
-  'a part of a line selected': [() => selects(18, 18), 'r5 waits for your selection'],
-  'lines selected': [() => selects(18, 20), 'r5 waits for your selection'],
+  'a part of a line selected': [() => selects(22, 22), 'r7 waits for your selection'],
+  'lines selected': [() => selects(21, 23), 'r7 waits for your selection'],
   'a thread open': [
     () => act(() => void drawnFor(TAB.id)!.view.pinThread('T1', true)),
-    'r5 waits for the open thread',
+    'r7 waits for the open thread',
   ],
+  'a peek open': [() => peekAt(22), 'r7 waits for the open definitions'],
+  'an overview note open': [() => noteAt(22), 'r7 waits for the open overview note'],
 } as const;
+
+/** Lets go of any of {@link hands}. */
+function letsGo(): void {
+  peekAt(22, false);
+  pressIn(document.activeElement, { key: 'Escape' });
+}
 
 test.each(
   Object.entries(asks).flatMap(([how, ask]) =>
@@ -954,16 +1295,16 @@ test.each(
     settingsAre({ 'comments.threads': 'beside' });
     onTestFinished(() => settingsAre({}));
     const { host } = await opened(FILES, [thread('T1', 20, R4)]);
-    /** Asks for r5, whose lines come once what's returned is called. */
+    /** Asks for r7, whose lines come once what's returned is called. */
     const asked = async () => {
       const { promise, resolve } = Promise.withResolvers<void>();
       work.texts = () => promise;
       work.asked = () => {
-        mainAt(R5, null);
-        mainAt(R5, FILES);
-        return R5;
+        mainAt(R7, null);
+        mainAt(R7, FILES);
+        return R7;
       };
-      act(() => mainAt(R4, FILES, null, START, R5));
+      act(() => mainAt(R4, FILES, null, START, R7));
       await act(ask);
       await settled();
       expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
@@ -973,89 +1314,123 @@ test.each(
     const comes = await asked();
     comes();
     await settled();
-    expect(onScreen(host)).toMatchObject({ held: false, head: R5, note: undefined });
+    expect(onScreen(host)).toMatchObject({ held: false, head: R7, note: undefined });
     act(() => mainAt(R4, FILES));
     await settled();
     // Let go of and taken up again, it's another, though it's the same.
     takes();
     const comesAgain = await asked();
-    pressIn(document.activeElement, { key: 'Escape' });
+    letsGo();
     await settled();
     takes();
     comesAgain();
     await noteSays(host, note);
     expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
-    pressIn(document.activeElement, { key: 'Escape' });
+    letsGo();
     await settled();
-    expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+    expect(onScreen(host)).toMatchObject({ held: false, head: R7 });
   },
 );
 
 test('a selection that ends as focus goes elsewhere by itself, or as its file closes, holds the push back no longer', async () => {
   const { host } = await opened();
-  let comes = loads();
-  selects(18, 20);
-  comes();
-  await noteSays(host, 'r5 waits for your selection');
+  selects(21, 23);
+  act(() => mainAt(R7, FILES));
+  await noteSays(host, 'r7 waits for your selection');
   // As a screen reader moves it, with no key or press of the page's.
   const [older] = host.querySelectorAll<HTMLElement>('.cm-content');
   await lively(() => older!.focus());
-  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+  expect(onScreen(host)).toMatchObject({ held: false, head: R7 });
   act(() => mainAt(R4, FILES));
   await settled();
-  comes = loads();
-  selects(18, 18);
-  comes();
-  await noteSays(host, 'r5 waits for your selection');
+  selects(22, 22);
+  act(() => mainAt(R7, FILES));
+  await noteSays(host, 'r7 waits for your selection');
   pressIn(document.activeElement, { key: 'z' });
   pressIn(document.activeElement, { key: 'a' });
   await settled();
-  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+  expect(onScreen(host)).toMatchObject({ held: false, head: R7 });
 });
 
 test('`v`, or a part of a line, holds the push back too, until `Esc`', async () => {
   onTestFinished(() => settingsAre({}));
   const { host } = await opened();
-  const comes = loads();
-  selects(18, 18);
-  comes();
-  await noteSays(host, 'r5 waits for your selection');
+  selects(22, 22);
+  act(() => mainAt(R7, FILES));
+  await noteSays(host, 'r7 waits for your selection');
   pressIn(document.activeElement, { key: 'Escape' });
   await settled();
-  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+  expect(onScreen(host)).toMatchObject({ held: false, head: R7 });
   settingsAre({ 'editor.vim': true });
-  goTo(18);
+  goTo(25);
   pressIn(document.activeElement, { key: 'v' });
-  act(() => mainAt(R6, FILES));
-  await noteSays(host, 'r6 waits for your selection');
+  act(() => mainAt(R4, FILES));
+  await noteSays(host, 'r4 waits for your selection');
   pressIn(document.activeElement, { key: 'Escape' });
   await settled();
-  expect(onScreen(host)).toMatchObject({ held: false, head: R6 });
+  expect(onScreen(host)).toMatchObject({ held: false, head: R4 });
 });
 
-test('a thread opened in its popover holds the push back until it closes, unless it’s being replied to', async () => {
-  settingsAre({ 'comments.threads': 'beside' });
-  onTestFinished(() => settingsAre({}));
-  const { host } = await opened(FILES, [thread('T1', 20, R4)]);
-  const comes = loads();
-  act(() => void drawnFor(TAB.id)!.view.pinThread('T1', true));
-  comes();
-  act(() => threadsAre([{ ...thread('T1', 23, R5, R4), originalLine: 20 }]));
-  await noteSays(host, 'r5 waits for the open thread');
+/**
+ * Scrolls the diff on screen `away` from the line the cursor is on, and `back` to it, as a key or a
+ * press can too: nothing is laid out here, so it's the view that says what's in sight.
+ */
+function scrolling() {
+  const { view } = drawnFor(TAB.id)!;
+  const keyState = view.keyState.bind(view);
+  let away = false;
+  const line = () => {
+    away = false;
+    return true;
+  };
+  vi.spyOn(view, 'keyState').mockImplementation(() => ({
+    ...keyState(),
+    away: away ? { line } : undefined,
+  }));
+  return {
+    isAway: () => away,
+    away: () => {
+      away = true;
+      reader('wheel');
+    },
+    back: line,
+  };
+}
+
+test('a part of a line selected holds the push back only while it can be seen', async () => {
+  const { host } = await opened();
+  selects(22, 22);
+  const scroll = scrolling();
+  scroll.away();
+  act(() => mainAt(R7, null));
+  await settled();
+  scroll.back();
+  act(() => mainAt(R7, FILES));
+  await noteSays(host, 'r7 waits for your selection');
+  scroll.away();
+  await vi.waitFor(() => expect(onScreen(host)).toMatchObject({ held: false, head: R7 }));
+  expect(drawnFor(TAB.id)!.view.selected()).toBeUndefined();
+});
+
+test('lines selected hold it wherever they are, and a press on the note goes back to them', async () => {
+  const { host } = await opened();
+  selects(21, 23);
+  act(() => mainAt(R7, FILES));
+  await noteSays(host, 'r7 waits for your selection');
+  const code = document.activeElement;
+  const scroll = scrolling();
+  scroll.away();
+  await act(() => new Promise((resolve) => setTimeout(resolve, SCROLLED)));
+  await settled();
   expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
-  act(() => reply(TAB, { kind: 'thread', thread: 'T1' }));
-  await settled();
-  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
-  expect(boxes(host)).toEqual([{ text: '', focused: true }]);
-  pressIn(document.activeElement, { key: 'Escape' });
-  await settled();
-  expect(drawnFor(TAB.id)!.view.pinned()).toEqual(['T1']);
-  act(() => mainAt(R6, FILES));
-  await settled();
-  expect(onScreen(host)).toMatchObject({ held: true, head: R5 });
-  pressIn(document.activeElement, { key: 'Escape' });
-  await settled();
-  expect(onScreen(host)).toMatchObject({ held: false, head: R6 });
+  const back = [...host.querySelectorAll('button')].find(
+    ({ textContent }) => textContent === 'your selection',
+  );
+  back?.focus();
+  act(() => back?.click());
+  expect(scroll.isAway()).toBe(false);
+  expect(document.activeElement).toBe(code);
+  expect(onScreen(host)).toMatchObject({ held: true, note: 'r7 waits for your selection' });
 });
 
 /** `src/a.ts` and `src/b.ts`, and a file too large to load until it's asked for. */
@@ -1067,7 +1442,13 @@ const largeLines = () =>
 
 test.each<[what: string, holds: () => Promise<void> | void]>([
   ['your comment', () => commentOn(0, 20).then(() => type('Why?'))],
-  ['your selection', () => selects(18, 20)],
+  [
+    'your selection',
+    () => {
+      work.says = { [R5]: AT_R7 };
+      selects(21, 23);
+    },
+  ],
   ['the open thread', () => act(() => void drawnFor(TAB.id)!.view.pinThread('T1', true))],
 ])(
   'a large file loads in the diff on screen, though the push waits for %s, and in the push',
@@ -1154,8 +1535,7 @@ test('a shortcut’s first key dropped by a click that presses nothing, as Voice
 
 test('a diff off the screen takes nothing from under a selection, a press or a dialog, so its push comes', async () => {
   const { host, draw } = await opened();
-  const comes = loads();
-  selects(18, 20);
+  selects(21, 23);
   const dialog = document.createElement('div');
   dialog.setAttribute('data-lo-over', '');
   document.body.append(dialog);
@@ -1163,10 +1543,10 @@ test('a diff off the screen takes nothing from under a selection, a press or a d
   draw('hidden');
   reader('pointerdown', { buttons: 1 });
   onTestFinished(() => reader('pointerup'));
-  comes();
+  act(() => mainAt(R7, FILES));
   await settled();
   draw();
-  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+  expect(onScreen(host)).toMatchObject({ held: false, head: R7 });
 });
 
 test('a key held down holds the push back for a second at most, and nothing is said of it', async () => {
@@ -1257,6 +1637,61 @@ test('the diff is there again as a push loads after one that couldn’t be read'
   expect(onScreen(host)).toMatchObject({ held: false, head: R6 });
 });
 
+test('what the reader has open is open in the push: a thread’s popover, once it has the thread, and what they opened and closed of the files', async () => {
+  const { host } = await opened(FILES, [thread('T1', 20, R4)]);
+  const comes = loads();
+  act(() => {
+    const { view } = drawnFor(TAB.id)!;
+    view.fold({ kind: 'header', file: fileAt(1), side: 'new' }, 'toggle');
+    view.fold({ kind: 'line', at: lineOn(35) }, 'open');
+    view.pinThread('T1', true);
+  });
+  const { files } = drawnFor(TAB.id)!.view.left();
+  expect(files.get(fileAt(1))).toMatchObject({ closed: true });
+  expect(files.get(fileAt(0))!.opened.lines).toHaveLength(1);
+  const at = document.activeElement?.getAttribute('data-comment');
+  expect(at).toBe('T1-C');
+  comes();
+  // GitHub hasn't said yet where the thread is in it.
+  await noteSays(host, 'r5 waits for the open thread');
+  expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
+  act(() => threadsAre([{ ...thread('T1', 23, R5, R4), originalLine: 20 }]));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+  const { view } = drawnFor(TAB.id)!;
+  expect(view.pinned()).toEqual(['T1']);
+  expect(document.activeElement?.getAttribute('data-comment')).toBe(at);
+  expect(view.left().files).toEqual(files);
+  // Or it comes as the popover closes.
+  act(() => mainAt(R6, FILES));
+  await noteSays(host, 'r6 waits for the open thread');
+  expect(onScreen(host)).toMatchObject({ held: true, head: R5 });
+  pressIn(document.activeElement, { key: 'Escape' });
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R6 });
+});
+
+test('a peek holds the push back until it closes, or the reader asks for the push', async () => {
+  const { host } = await opened();
+  goTo(20);
+  const comes = loads();
+  peekAt(20);
+  comes();
+  await noteSays(host, 'r5 waits for the open definitions');
+  expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
+  peekAt(20, false);
+  pressIn(document.activeElement, { key: 'Escape' });
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+  peekAt(23);
+  act(() => mainAt(R6, FILES));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: true, head: R5 });
+  await act(() => refresh());
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R6 });
+});
+
 test('the push waits for the lines of the file the reader has gone to', async () => {
   const files = Array.from({ length: 14 }, (_, at) => versions(`src/${at + 10}.ts`));
   const { host } = await opened(files);
@@ -1284,6 +1719,34 @@ test('the push waits for the lines of the file the reader has gone to', async ()
     act(() => void refresh());
     expect(onScreen(host)).toMatchObject({ held: false, head: R6 });
   });
+});
+
+test('lines selected over several files go across once the push has the lines of each', async () => {
+  const files = Array.from({ length: 14 }, (_, at) => versions(`src/${at + 10}.ts`));
+  const { host } = await opened(files);
+  const last = Promise.withResolvers<void>();
+  work.texts = (places) => (places.includes(13) ? last.promise : Promise.resolve());
+  goTo(30, 11);
+  const selected = {
+    pane: 'new',
+    // From the last of them up to where the reader is.
+    anchor: { file: fileAt(13), side: 'new', line: 5, column: 2 },
+    head: { file: fileAt(11), side: 'new', line: 30, column: 0 },
+    across: [
+      { file: fileAt(11), side: 'new', from: 30, to: 40 },
+      { file: fileAt(12), side: 'new', from: 1, to: 40 },
+      { file: fileAt(13), side: 'new', from: 1, to: 5 },
+    ],
+  } as const;
+  act(() => expect(drawnFor(TAB.id)!.view.select(selected)).toBe(true));
+  const was = drawnFor(TAB.id)!.view.selected();
+  act(() => mainAt(R5, files));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
+  last.resolve();
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+  expect(drawnFor(TAB.id)!.view.selected()).toEqual(was);
 });
 
 test('two comments between the lines go across as they were, with Vim keys on, each in its mode', async () => {
