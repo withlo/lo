@@ -1680,9 +1680,12 @@ export class Poller {
       this.#pulls.get(pull.key)?.reads.get(kind.name) === read
     ) {
       read.value = layOver(read.writes, entry.value);
-      // Asked to read it again meanwhile, as a refresh does, it's read whatever the stamp says.
-      read.stamp = read.generation === generation ? entry.stamp : undefined;
+      const written = !sameJson(read.value, entry.value);
+      // Asked to read it again meanwhile, as a refresh does, it's read whatever the stamp says, and
+      // so is what a write changed meanwhile ({@link Poller.#lay}).
+      read.stamp = read.generation === generation && !written ? entry.stamp : undefined;
       read.fetchedAt = entry.fetchedAt;
+      if (written) this.#save(pull, read);
       this.#emit({ kind: 'read', pull, name: kind.name });
     }
     this.#wake();
@@ -1936,6 +1939,7 @@ export class Poller {
     own.value = best.value;
     own.fetchedAt = best.fetchedAt;
     own.stamp = seen ? latest : undefined;
+    this.#save(pull, own);
     return this.cachedRead(pull, STACK_LAYERS);
   }
 
@@ -2167,11 +2171,20 @@ export class Poller {
     if (sameJson(read.value, value)) return;
     read.value = value;
     read.stamp = undefined;
-    const entry = { value, fetchedAt: read.fetchedAt };
+    this.#save(pull, read);
+    this.#emit({ kind: 'read', pull, name });
+  }
+
+  /**
+   * Keeps what `read` of `pull` holds, once something other than a run of it changed that. A run that
+   * brings the same only dates what's kept anew, which has to be what it holds.
+   */
+  #save(pull: PullRef, { kind: { name }, value, fetchedAt, stamp: stamped }: ReadState): void {
+    if (fetchedAt === undefined) return;
+    const entry = { value, fetchedAt, stamp: stamped };
     this.#cache.put(this.#login, pull.key, [{ name, entry }]).catch((error: unknown) => {
       this.#log(`writing the cache: ${String(error)}`);
     });
-    this.#emit({ kind: 'read', pull, name });
   }
 
   /**
@@ -4007,7 +4020,7 @@ export class Poller {
             value: rules,
             fetchedAt: tried ? wall : (state.rules?.fetchedAt ?? wall),
           };
-          put(RULES, rules);
+          put(RULES, rules, undefined, state.rules.fetchedAt);
           if (changed) this.#emit({ kind: 'trunkRules', repo: target });
         }
         // A write changed the open pull requests since this poll was chosen, so it may have read
