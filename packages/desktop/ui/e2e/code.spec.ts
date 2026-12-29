@@ -335,6 +335,22 @@ for (const layout of ['split', 'inline'] as const) {
       });
     }
 
+    test('a thread above the screen, closed as the view before had it, moves nothing on it', async () => {
+      const page = await open(layout);
+      await page.evaluate(() => {
+        window.harness.threads([{ id: 't1', line: 36, height: 200 }], true);
+        window.harness.cursor(40);
+        window.harness.scrollTo(40, -8);
+      });
+      await frames(page);
+      const before = await onScreen(page);
+
+      await page.evaluate(() => window.harness.goOnClosed('t1'));
+      await still(page, before);
+      await frames(page);
+      await still(page, before);
+    });
+
     test('a search that finds nothing has the screen as it was before it, whose first letters were far down', async () => {
       const page = await open(layout);
       // Partway down a line, the cursor scrolled off the top.

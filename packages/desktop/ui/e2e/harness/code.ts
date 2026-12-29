@@ -102,7 +102,10 @@ const render: RenderThread = (host, thread) => {
   } else host.append(card);
   cards.set(thread.id, card);
   return {
-    update() {},
+    // Closed, it's its header alone.
+    update({ open }) {
+      card.style.height = `${open ? (heights.get(thread.id) ?? 60) : 30}px`;
+    },
     destroy() {
       card.remove();
       cards.delete(thread.id);
@@ -1223,6 +1226,10 @@ const harness = {
       // Those on lines on screen come at once too, so nothing waits to be measured.
       { popover, now: true },
     );
+  },
+  /** Closes thread `id`, between lines, as the reader had it in the view this one comes in place of. */
+  goOnClosed(id: string): void {
+    view().goOn({ threads: new Map([[id, false]]), pinned: undefined });
   },
   /** Shows threads beside lines or between them, as the setting does. */
   threadsMode(mode: ThreadsMode): void {
