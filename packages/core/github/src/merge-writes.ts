@@ -1134,11 +1134,6 @@ async function mergeMutation<TResult, TVariables>(
   return { data };
 }
 
-/** A mutation that answered nothing, without an error: an answer Lo doesn't understand, so it isn't taken as done or as refused. */
-function unexplained(what: string): GithubError {
-  return new GithubError({ kind: 'decode', message: `GitHub didn't say what it ${what} as` });
-}
-
 type EntryAnswer = NonNullable<
   NonNullable<DequeuePullRequestMutation['dequeuePullRequest']>['mergeQueueEntry']
 >;
@@ -1190,7 +1185,7 @@ async function sendEnqueue(
   });
   if (isRefusal(answer)) return answer;
   const entry = answer.data.enqueuePullRequest?.mergeQueueEntry;
-  if (!entry) throw unexplained('added it to the queue');
+  if (!entry) throw GithubError.saidNothing('added it to the queue');
   return queueEntry(entry);
 }
 
@@ -1359,7 +1354,7 @@ export async function dequeue(
   const answer = await mergeMutation(client, DequeuePullRequestDocument, { id: pullRequestId });
   if (isRefusal(answer)) return answer;
   const payload = answer.data.dequeuePullRequest;
-  if (!payload) throw unexplained('took it out');
+  if (!payload) throw GithubError.saidNothing('took it out of the queue');
   const entry = payload.mergeQueueEntry;
   return { entry: entry ? queueEntry(entry) : undefined };
 }
@@ -1420,7 +1415,7 @@ export async function enableAutoMerge(
   });
   if (isRefusal(answer)) return answer;
   const changed = answer.data.enablePullRequestAutoMerge?.pullRequest;
-  if (!changed) throw unexplained('turned auto-merge on');
+  if (!changed) throw GithubError.saidNothing('turned auto-merge on');
   return autoMergeState(changed);
 }
 
@@ -1434,7 +1429,7 @@ export async function disableAutoMerge(
   });
   if (isRefusal(answer)) return answer;
   const changed = answer.data.disablePullRequestAutoMerge?.pullRequest;
-  if (!changed) throw unexplained('turned auto-merge off');
+  if (!changed) throw GithubError.saidNothing('turned auto-merge off');
   return autoMergeState(changed);
 }
 

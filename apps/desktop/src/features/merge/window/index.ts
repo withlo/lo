@@ -53,12 +53,13 @@ import { forgetQueued, takeQueued } from './queued.ts';
 import { forgetStatus, jobOf, takeStatus } from './store.ts';
 import { heardWatched, watchedOver } from './watched.ts';
 import { WatchedBanner, watchedSwitch } from './WatchedBanner.tsx';
+import { canCheck } from './words.ts';
 
 /** The merge of the pull request on screen whose end Lo can't tell, or why there's none. */
 function unsure(): { key: string } | string {
   const tab = activeTab();
   const job = tab?.kind === 'pull' ? jobOf(tab) : undefined;
-  return job?.state.kind === 'unknown' ? job : 'No merge to check';
+  return job && canCheck(job.state) ? job : 'No merge to check';
 }
 
 export default {

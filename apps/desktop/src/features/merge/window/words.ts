@@ -15,6 +15,7 @@ import type {
   Blocker,
   Check,
   InQueue,
+  JobState,
   JobView,
   MergePlan,
   MergeState,
@@ -1799,6 +1800,14 @@ export function stays({ pr, to, sure }: Moved): string {
 /** What's said of `press`, cancelled once all of it had left. */
 export function couldntCancel(press: Cancelled): string {
   return `Couldn’t cancel ${cancelledOf(press)}`;
+}
+
+/**
+ * Whether Lo can look again how a merge went that ended as `state`: nobody can tell of it, and the
+ * account that sent it is still there to ask as.
+ */
+export function canCheck(state: JobState): state is Extract<JobState, { kind: 'unknown' }> {
+  return state.kind === 'unknown' && state.why !== 'removed';
 }
 
 /** Whether `job` is a press the reader took back before it went. */

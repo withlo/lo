@@ -376,6 +376,9 @@ const TOO_LONG = 'It took too long.';
 /** How a press ended that never left, or that nobody can say did: there's nothing to take back. */
 const NEVER_LEFT: ReadonlySet<JobState['kind']> = new Set(['refused', 'notSent', 'unknown']);
 
+/** Why nobody can say how a press went whose account was removed. */
+const REMOVED = 'The account was removed.';
+
 /** Why a write of a press the reader took back failed, for the log: the reader isn't told why. */
 const TAKEN_BACK = 'It was taken back.';
 
@@ -431,6 +434,8 @@ interface Sent {
   readonly takenBack: AbortController;
   /** Why GitHub refused the reads that would settle it, once Lo gave up on them. */
   unread: GithubError | undefined;
+  /** The account that sent it was removed since: what Lo can't tell of it by then, it never can. */
+  removed?: boolean;
   /** When it ended, by {@link MergingOptions.now}: what Lo acts on next is read after then. */
   endedAt: number | undefined;
   /** The reader dismissed it while Lo couldn't tell yet: forgotten once a read settles it. */
@@ -1802,6 +1807,8 @@ export class Merging {
           askAgain: true,
           shows: null,
         };
+        // Nothing looks for one whose account was removed.
+        if (sent.removed) break;
         void this.#options.approvals
           .settled(plan.login, pull)
           .then((late) => this.#answeredLate(kept, sent, late));
@@ -1840,6 +1847,22 @@ export class Merging {
       if (plan.approval?.alone || takenBack.signal.aborted) pressed.drop(plan.key);
       else pressed.goesOn(plan, at);
     });
+  }
+
+  /**
+   * `login` was removed, so nothing can find out any more how what it sent went. One Lo couldn't tell
+   * the end of says why, with nothing left to check, and lets other merge writes to its pull request
+   * go; one on its way does if that's how it ends.
+   */
+  removed(login: string): void {
+    for (const sent of this.#sent.values()) {
+      if (!sameLogin(sent.plan.login, login)) continue;
+      sent.removed = true;
+      const job = sent.own ? undefined : this.#options.jobs.job(sent.pull);
+      const ended = sent.own?.kind ?? (job && endedWith(job)?.kind);
+      const isSettled = sent.shows !== undefined && sent.shows !== 'open';
+      if (ended === 'unknown' && !isSettled) this.#settle(sent);
+    }
   }
 
   /** Every merge Lo sent that it still has, for `page` to show, which hears the rest. */
@@ -2628,11 +2651,23 @@ export class Merging {
    * account is switched: until a read settles it, no other merge write to it may go. A read that
    * fails is tried again after a wait, unless that account was signed out, or GitHub doesn't show it
    * the pull request any more. Then no read of its can settle it, so Lo asks no more, says why it
-   * can't tell, and lets other merge writes to it go, as the accounts that can see it.
+   * can't tell, and lets other merge writes to it go, as the accounts that can see it: at once where
+   * that account was removed.
    */
   #settle(sent: Sent): void {
     const { poller, pull } = sent;
     sent.unwatch?.();
+    if (sent.removed) {
+      sent.unwatch = undefined;
+      sent.looking = false;
+      sent.lacking = [];
+      sent.turn?.give();
+      sent.turn = undefined;
+      sent.chain?.run.stop();
+      if (sent.dismissed) this.#forget(sent);
+      else this.#publish(sent);
+      return;
+    }
     const given = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const over = () => {
@@ -2799,6 +2834,9 @@ export class Merging {
         default:
           shows satisfies never;
       }
+    }
+    if (state.kind === 'unknown' && sent.removed) {
+      state = { kind: 'unknown', why: 'removed', text: REMOVED, askAgain: false, shows: null };
     }
     return {
       ...jobOf(plan, job?.running !== undefined || plan.approval?.alone === true),
