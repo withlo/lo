@@ -519,6 +519,26 @@ async function stillSees(client: GithubClient, pull: PullRef, login: string): Pr
 }
 
 /**
+ * GitHub's answer to `write`, to `target`'s pull request. Where it says that what the write names is
+ * gone, the pull request is read first: this throws if the account can no longer see it
+ * ({@link stillSees}).
+ */
+async function answerTo<T>(
+  poller: WriterPoller,
+  { login, pull }: Target,
+  write: Promise<T>,
+): Promise<T> {
+  const answer = await write;
+  const isGone =
+    typeof answer === 'object' &&
+    answer !== null &&
+    'refusal' in answer &&
+    answer.refusal === 'gone';
+  if (isGone) await poller.readOnce((client) => stillSees(client, pull, login));
+  return answer;
+}
+
+/**
  * The comment `comment` of `login`'s as GitHub has it now, in the thread `thread` or on the pull
  * request itself: nothing once it's gone. Throws where `login` can no longer see the pull request
  * ({@link stillSees}).
@@ -1198,25 +1218,18 @@ export class Writer {
   /**
    * Resolves the thread `thread` on view `id`, or with `resolved` false unresolves it, once the
    * last write to its pull request has its answer: nothing is sent for a thread Lo last read as it
-   * is already, and one GitHub doesn't let you change is refused. One GitHub can't find is gone only
-   * where the account still sees its pull request. `page` is where it was pressed.
+   * is already, and one GitHub doesn't let you change is refused. `page` is where it was pressed.
    */
   resolve(id: string, thread: string, resolved: boolean, page?: Page): Promise<ActOutcome> {
     const change: Change = resolved ? 'resolve' : 'unresolve';
     return this.#act(id, { thread, comment: null, change }, page, async (target, poller) => {
-      const { login, pull } = target;
+      const { pull } = target;
       const row = threadsOf(poller, pull)?.get(thread);
       if (row?.resolved === resolved) return { kind: 'done' };
       if (row && !(resolved ? row.viewerCanResolve : row.viewerCanUnresolve)) {
         return { kind: 'refused', refusal: { kind: 'cantResolve', resolved } };
       }
-      return async () => {
-        const answer = await poller.resolveThread(pull, thread, resolved);
-        if (answer?.refusal === 'gone') {
-          await poller.readOnce((client) => stillSees(client, pull, login));
-        }
-        return answer;
-      };
+      return () => answerTo(poller, target, poller.resolveThread(pull, thread, resolved));
     });
   }
 
@@ -1852,7 +1865,7 @@ export class Writer {
     const key = keyOf(target);
     const before = this.#unsure.has(key);
     this.#unsure.add(key);
-    const sent = await poller.sendReview(target.pull, write, hooks);
+    const sent = await answerTo(poller, target, poller.sendReview(target.pull, write, hooks));
     // Not sent at all while GitHub asked Lo to hold off: nothing changed.
     const says =
       'refusal' in sent ? sent.refusal === 'paused' && !before : sent.now?.pending !== undefined;
@@ -1997,7 +2010,7 @@ export class Writer {
     this.#changed(target);
     let sent;
     try {
-      sent = await postOnPull(poller, pull, on, text);
+      sent = await answerTo(poller, target, postOnPull(poller, pull, on, text));
     } catch (error) {
       this.#expectLost(error, 'a comment on the pull request');
       this.#lost(target, key, place, text, sentAt);
@@ -2071,7 +2084,8 @@ export class Writer {
     this.#changed(target);
     let answer;
     try {
-      answer = await poller.editComment(pull, commentId(thread, comment), text);
+      const editing = poller.editComment(pull, commentId(thread, comment), text);
+      answer = await answerTo(poller, target, editing);
     } catch (error) {
       this.#expectLost(error, 'an edit');
       this.#lost(target, key, place, text, sentAt);
