@@ -704,41 +704,45 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   comment and approve, and everything goes by the revision you see. Its files still on their way
   come in after the next one's first, and a large one as you ask for it: one Lo can no longer read,
   as after a force-push, says why, with "Show r5" beside "Try again". Then the next takes their
-  place all at once, in its colors, where you are by then. A comment box open goes on in it, with
-  every letter you type, and stays where it is on the screen while you write in it. What you
-  selected is selected in it, and what you opened and closed is as you left it: files, unchanged
-  lines, threads between lines, and a thread's popover, focus and all. A definition or a reference
-  found in the code on screen opens there, and the next goes on waiting; one found in another
-  revision opens at the same code. Code beside a reading view follows to the same code where the
-  diff on screen has it, stays where it is otherwise, and brings the next one in no sooner. A file
-  shown whole goes on too, until it's read at the push, and then changes in place: what you're
-  reading stays where it is on the screen, and the cursor and what you selected are on the same
-  lines. Going to a line of the push shows the same code in the file on screen, where it has that,
-  and once the push is in, the line itself, unless you've pressed a key, clicked or scrolled since.
+  place all at once, in its colors, where you are by then. If the file you're in is gone, that's the
+  file at its new path, or else what's at the top of the screen, or the next file left. The end of
+  the diff comes no higher up the screen than it was: with files gone from under you, what you're at
+  moves down, and the screen is as full as before. A comment box open goes on in it, with every
+  letter you type, and stays where it is on the screen while you write in it. What you selected is
+  selected in it, and what you opened and closed is as you left it: files, unchanged lines, threads
+  between lines, and a thread's popover, focus and all. A definition or a reference found in the
+  code on screen opens there, and the next goes on waiting; one found in another revision opens at
+  the same code. Code beside a reading view follows to the same code where the diff on screen has
+  it, stays where it is otherwise, and brings the next one in no sooner. A file shown whole goes on
+  too, until it's read at the push, and then changes in place: what you're reading stays where it is
+  on the screen, and the cursor and what you selected are on the same lines. Going to a line of the
+  push shows the same code in the file on screen, where it has that, and once the push is in, the
+  line itself, unless you've pressed a key, clicked or scrolled since.
 - **What the next one waits for.** Nothing you're at is taken from under you. What you selected goes
   on in the next one where that has the same lines, as the file's changes say, never on others that
   only say the same, and otherwise the next one waits. A comment you're writing on lines it doesn't
   have holds it until you close the comment, or GitHub has it: one GitHub doesn't take is in its box
-  again, on its lines. Lines you select that aren't all in it as they are hold it until nothing is
-  selected, so `c` and `⌘C` take what you picked, wherever you scroll meanwhile. More than 500 lines
-  always do, and so do lines over several files with the diff inline. A word, or anything within one
-  line, holds it only while you can see it, and so do words you select in a thread. A thread you
-  open in its popover that it doesn't have, definitions and an overview note hold it until you close
-  them, and the lines of the file you're in while they're on their way. What you had selected or
-  open before you asked for the next one doesn't hold it, so it comes as you ask. Comparing two
-  revisions, a push goes on from the one before the same way. Another comparison takes on nothing,
-  so what you select or open meanwhile holds it. The note over the diff says which once it's more
-  than a moment, "r5 waits for your comment", "r5 waits for your selection", "r5 waits for the open
-  thread", "r5 waits for the open definitions", "r5 waits for the open overview note", or, if
-  they're slow, "r5 waits for this file’s lines", with "Show r5", which `⌘R` does too. A click on
-  what you selected or opened, in the note, goes back to it. "Show r5" anywhere else shows it as
-  well, and so does going to a thread or a place that only the next one has: the comment is kept as
-  a draft. A press, a drag, an input method's word half written, a shortcut half typed, and a
-  dialog, a menu or a popover that's open hold it too, always, unless "Show r5" is pressed in that
-  dialog: it comes as they end, and the note says "r5 is ready" meanwhile. What you choose in a menu
-  or the command palette acts on the diff you chose it in. What a key held down or the wheel moves
-  holds it for a second at most. A file shown whole waits only for a selection the push changes,
-  definitions, a press or a drag, and what's open over it, and says so in its bar.
+  again, on its lines. So does an open box with nothing in it yet, once its file has changed at all,
+  on those lines or on others. Lines you select that aren't all in it as they are hold it until
+  nothing is selected, so `c` and `⌘C` take what you picked, wherever you scroll meanwhile. More
+  than 500 lines always do, and so do lines over several files with the diff inline. A word, or
+  anything within one line, holds it only while you can see it, and so do words you select in a
+  thread. A thread you open in its popover that it doesn't have, definitions and an overview note
+  hold it until you close them, and the lines of the file you're in while they're on their way. What
+  you had selected or open before you asked for the next one doesn't hold it, so it comes as you
+  ask. Comparing two revisions, a push goes on from the one before the same way. Another comparison
+  takes on nothing, so what you select or open meanwhile holds it. The note over the diff says which
+  once it's more than a moment, "r5 waits for your comment", "r5 waits for your selection", "r5
+  waits for the open thread", "r5 waits for the open definitions", "r5 waits for the open overview
+  note", or, if they're slow, "r5 waits for this file’s lines", with "Show r5", which `⌘R` does too.
+  A click on what you selected or opened, in the note, goes back to it. "Show r5" anywhere else
+  shows it as well, and so does going to a thread or a place that only the next one has: the comment
+  is kept as a draft. A press, a drag, an input method's word half written, a shortcut half typed,
+  and a dialog, a menu or a popover that's open hold it too, always, unless "Show r5" is pressed in
+  that dialog: it comes as they end, and the note says "r5 is ready" meanwhile. What you choose in a
+  menu or the command palette acts on the diff you chose it in. What a key held down or the wheel
+  moves holds it for a second at most. A file shown whole waits only for a selection the push
+  changes, definitions, a press or a drag, and what's open over it, and says so in its bar.
 - **Going to what's on its way.** A jump to the next change, thread or note stops at the header of a
   file still on its way, so it passes nothing you haven't seen. The same key there waits, and goes
   on to the file's first, or its last going back, once the file is in. A jump to a line or a thread
@@ -833,6 +837,10 @@ for the latest, where GitHub's own diff starts, so both number the old side's li
 - **Tree.** When comparing two revisions, the tree highlights only the files that changed between
   them.
 - **Overview.** The picker marks the revision the overview was written for.
+- **Links to a line or a file** (`yl`, `gx`) go to the revision on screen, which numbers them as you
+  see them: the PR's changes on GitHub, up to that revision or between the two compared. GitHub
+  shows those only while the PR has their commits, so after a force-push the link is to the file at
+  its commit. A line of an older revision replayed onto a newer base is no commit's, so it has none.
 
 ### Rebase-aware comparison
 
@@ -1409,6 +1417,10 @@ trust.
 - **Outdated threads.** A thread whose line has since changed appears where it was written when you
   view that revision, and is labeled outdated elsewhere. A push you haven't loaded moves no thread
   on screen: each stays where it is on the revision you see.
+- **A thread's lines in words.** Its popover, the threads panel, the timeline and the submit dialog
+  number a thread's lines as the diff on screen does. A thread that diff doesn't show, or any thread
+  with no diff on screen, has GitHub's numbers, with the revision they're on where the diff shows
+  another: "Line 4 · r4".
 - **Attachments.** Drag, paste or pick (`⌘⇧A`) files (PNG, JPEG, GIF, WebP, SVG, MP4, MOV or WebM),
   up to 10 on their way into a box at a time, into any comment box, including the review summary.
   Each goes in at the cursor as a placeholder, and Lo uploads it the way `gh --attach` does, one at
@@ -1469,6 +1481,9 @@ trust.
   switched with GitHub's answer lost, a toast says how it went. If the window closes while a review
   is on its way, the next one shows it so, and says if it didn't go, or if Lo can't tell: in the
   header, or in a toast where that isn't on screen.
+- **What stands after a comment.** It gives no verdict and takes none back, so "You commented on r5"
+  makes way after 4 seconds for what a restart would show: your verdict on that revision, or
+  "Approve…". Requested changes count from GitHub's answer on, as an approval does (section 11).
 - **A comment Lo still looks for.** A review goes with no comment its dialog didn't count, and the
   dialog counts none that wasn't sent, or that Lo can't tell of. It says so under its list: "1
   comment wasn't sent, so it's left out.", and of an edit, "1 edit wasn't saved, so the old text
@@ -1886,6 +1901,10 @@ plain one.
   where your approval isn't there 30 seconds on, Lo asks GitHub for your reviews, which say which it
   is. Only an approval with a summary or comments to go with it goes again, and approve and merge
   goes on to the merge.
+- **Beside another review.** While a review you submitted is on its way, or Lo can't tell whether
+  GitHub has it, nothing approves beside it. The button is dimmed with why, "Your approval is still
+  being submitted", and lights up again by itself once that review is in, was refused or was taken
+  back. A press that was held as you submitted it doesn't go: "Not merged", with why, until then.
 - **An approval Lo can't tell of.** Its answer lost, Lo reads your reviews, and sends nothing more
   until it knows. If they don't show it 30 seconds on, GitHub didn't take it: "Couldn't approve".
   Where Lo can't read them for a minute, the header says "Approval not confirmed", and "Check again"

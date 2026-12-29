@@ -21,6 +21,7 @@ import {
 } from '@lo/ui';
 import { keyLabels, setScopeSource, type Target } from '@lo/ui/commands';
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -35,7 +36,7 @@ import { currentMenu, useMenuTarget } from '../../../window/commands/menus.tsx';
 import { overlay } from '../../../window/commands/overlays.tsx';
 import { registry, useKeys } from '../../../window/commands/registry.ts';
 import { useSignedIn } from '../../accounts/window/shared.ts';
-import { catchUpRevisions, useRevisions } from '../../revisions/window/shared.ts';
+import { catchUpRevisions } from '../../revisions/window/shared.ts';
 import { usePull, useRun, useTabState, type PullTab } from '../../tab/window/shared.ts';
 import { useFileOrder } from '../../tree/window/shared.ts';
 import { deleteAsking } from './acts.ts';
@@ -62,7 +63,7 @@ import {
   type PanelEmpty,
 } from './panel.ts';
 import { main } from './main.ts';
-import { catchUp, held, listed } from './threads.ts';
+import { catchUp, held, listed, useRefsIn } from './threads.ts';
 
 /** The first keys `id` has now, as this system shows them, if it has any. */
 function keysOf(id: string): string[] | undefined {
@@ -252,8 +253,11 @@ function staysIn(list: HTMLElement, next: Element | null): boolean {
   return back.some((each) => list.contains(each ?? null));
 }
 
-/** The threads panel of view `tab`, the view on screen. */
-export function ThreadsPanel({ tab }: { tab: PullTab }): ReactNode {
+/**
+ * The threads panel of view `tab`, the view on screen. It's drawn again as what it reads changes, not
+ * each time its tab is, as another middle view comes on screen.
+ */
+export const ThreadsPanel = memo(function ThreadsPanel({ tab }: { tab: PullTab }): ReactNode {
   useKeys();
   const view = tab.id;
   // What it lists is main's threads once their openings are read, so no row draws without one.
@@ -262,7 +266,7 @@ export function ThreadsPanel({ tab }: { tab: PullTab }): ReactNode {
   const run = useRun(view);
   // What the list reads, so it's drawn again when any of them changes.
   useFileOrder(view);
-  useRevisions(view);
+  useRefsIn(view);
   useTabState(focusedRows, view);
   useTabState(leftRows, view);
   const acting = usePull(view)?.acting;
@@ -393,4 +397,4 @@ export function ThreadsPanel({ tab }: { tab: PullTab }): ReactNode {
       {(reading || keys.length > 0) && <Foot target={target} resolved={onResolved} list={list} />}
     </div>
   );
-}
+});

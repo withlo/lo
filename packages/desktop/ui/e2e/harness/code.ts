@@ -86,6 +86,19 @@ const textOf = (lines: readonly string[]): string => lines.map((line) => `${line
 const linesOf = (name: string, count: number): string[] =>
   Array.from({ length: count }, (_, index) => `${name} ${index + 1}`);
 
+/** Files of a diff by their paths: the numbers of the first and the last line of each. */
+type Numbered = Readonly<Record<string, readonly [first: number, last: number]>>;
+
+/** The files `openNumbered` drew last. */
+let numbered: Numbered = {};
+
+/** `at`, a line of a file of `was`, in `files`, which have the file: its line, or the nearest left. */
+function numberedIn(files: Numbered, was: Numbered, at: Place): Place {
+  const [first, last] = files[at.file]!;
+  const number = was[at.file]![0] + at.line - 1;
+  return { ...at, line: Math.min(Math.max(number, first), last) - first + 1 };
+}
+
 /** How tall each thread's card is drawn, by its id. */
 const heights = new Map<string, number>();
 /** The threads whose card is drawn two frames after it's asked for, as a component may be. */
@@ -751,6 +764,90 @@ const harness = {
     const kept = push ? { text: 'words', editor: undefined } : undefined;
     shown.compose({ file: 'b', side: 'new', line: 3 }, 'words', on, undefined, { kept });
     document.querySelector<HTMLElement>('.lo-diffcomposer .cm-content')!.focus();
+  },
+  /**
+   * Draws `files` side by side, all their lines added, each its file's path and its number: `a 1`.
+   * With `push`, that's in place of the last ones drawn, as the app draws a push: the cursor on its
+   * line, and that where it was on the screen, or, with it off the screen, what was at the top.
+   */
+  openNumbered(files: Numbered, push = false): void {
+    const [was, last] = [numbered, shown];
+    const { target } = last?.keyState() ?? {};
+    const cursor = push && target?.kind === 'line' && 'line' in target.at ? target.at : undefined;
+    const top = push ? last?.viewport() : undefined;
+    const empty = last?.emptyUnder();
+    const { top: over, bottom: under } = root().getBoundingClientRect();
+    const drawn = cursor && last?.probe.spotTop({ kind: 'line', at: cursor });
+    const sees = drawn !== undefined && drawn >= over && drawn < under;
+    last?.destroy();
+    numbered = files;
+    const drawing = Object.entries(files).map(([path, [first, end]]) => ({
+      path,
+      text: linesOf(path, end).slice(first - 1),
+    }));
+    shown = createDiffView(
+      root(),
+      {
+        files: drawing.map(({ path, text }) => ({
+          id: path,
+          path,
+          change: 'added',
+          lines: { old: [], new: text },
+          header: { additions: text.length, deletions: 0 },
+        })),
+        layout: 'split',
+        vimKeys: [],
+        nonce: 'harness',
+      },
+      { cursor: ignore, mode: ignore, file: ignore, jumped: ignore, load: ignore, menu: ignore },
+    );
+    for (const { path, text } of drawing) shown.setDiff(path, diffText(undefined, textOf(text)));
+    if (cursor && files[cursor.file]) {
+      const at = { kind: 'line', at: numberedIn(files, was, cursor) } as const;
+      shown.reveal(at);
+      if (sees) {
+        shown.scrollTo({ at, offset: over - drawn }, empty);
+        return;
+      }
+    }
+    if (!top) return;
+    const at = top.at.kind === 'line' ? top.at.at : { ...top.at, line: 0 };
+    if (!files[at.file]) return;
+    const spot =
+      top.at.kind === 'line' ? ({ kind: 'line', at: numberedIn(files, was, at) } as const) : top.at;
+    shown.scrollTo({ at: spot, offset: top.offset }, empty);
+  },
+  /** Puts line `line` of the file `id`, or its header for line 0, `below` pixels under the top of the screen. */
+  putAt(id: string, line: number, below = 0): void {
+    const at =
+      line === 0
+        ? ({ kind: 'header', file: id, side: 'new' } as const)
+        : ({ kind: 'line', at: { file: id, side: 'new', line } } as const);
+    view().reveal(at);
+    view().scrollTo({ at, offset: -below });
+  },
+  /** Scrolls line `line` of the file `id` to the top of the screen, as the reader's wheel does. */
+  wheelTo(id: string, line: number): void {
+    const box = document.querySelector('.lo-diffview')!;
+    const at = { kind: 'line', at: { file: id, side: 'new', line } } as const;
+    for (let turn = 0; turn < 3; turn += 1) {
+      const top = view().probe.spotTop(at);
+      if (top === undefined) throw new Error(`Line ${line} of ${id} isn’t drawn.`);
+      box.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+      box.scrollTop += top - screen().top;
+    }
+  },
+  /** The lines on screen that say something, by what they say, and where each starts on it. */
+  linesSeen(): Record<string, number> {
+    const { top, bottom } = screen();
+    const lines = [...document.querySelectorAll('.cm-content[aria-label="After"] .cm-line')];
+    return Object.fromEntries(
+      lines.flatMap((line) => {
+        const box = line.getBoundingClientRect();
+        const isSeen = box.top < bottom - 1 && box.bottom > top + 1 && line.textContent !== '';
+        return isSeen ? [[line.textContent, box.top - top]] : [];
+      }),
+    );
   },
   /** Makes the note over the view `height` pixels tall, which the view gives room, or takes it back. */
   note(height: number): void {

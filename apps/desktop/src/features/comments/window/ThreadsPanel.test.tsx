@@ -2,7 +2,8 @@
 // The threads panel when its threads couldn't be read: why, and a way to read them again, which
 // waits as the first read did, focus staying in the list, and says it waits so the panel holds it
 // as it holds the first, and says so again if it couldn't even be asked for. And what a key in its
-// list acts on, once the row it's for is scrolled out of sight; and the keys to its ends.
+// list acts on, once the row it's for is scrolled out of sight; and the keys to its ends. And the
+// lines its rows say, and go by, as the diff on screen numbers them.
 
 import { findScope, scopeTarget } from '@lo/ui/commands';
 import { act } from 'react';
@@ -12,10 +13,11 @@ import { beforeAll, expect, onTestFinished, test, vi } from 'vitest';
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
 import { scrollPast } from '../../../window/test/scrolled.ts';
+import { setViewsShown } from '../../tab/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { ThreadRow, ThreadsView } from '../contract.ts';
 import { focusedRows, movePage } from './panel.ts';
-import { held, listed } from './threads.ts';
+import { held, listed, placedIn } from './threads.ts';
 import { Failed, ThreadsPanel } from './ThreadsPanel.tsx';
 
 /** The tab on screen, for the keys that act on it. */
@@ -137,4 +139,54 @@ test('a key on a thread scrolled out of sight is told what brings its row back',
   expect([on(), pane.scrollTop]).toMatchObject([{ kind: 'thread', thread: 'T1' }, 0]);
   act(() => movePage('bottom'));
   expect([on(), pane.scrollTop]).toMatchObject([{ kind: 'thread', thread: 'T2' }, 500]);
+});
+
+test('rows say their threads’ lines as the diff on screen numbers them, in that order, again as it comes and goes', () => {
+  installBridge();
+  createRegistry([], 'mac');
+  const [older, newest] = ['a'.repeat(40), 'b'.repeat(40)];
+  const threads: ThreadsView = {
+    id: 'view-3',
+    status: 'ready',
+    // Written on the diff's revision, and moved by a push that waits to be loaded.
+    threads: [
+      { ...thread('T1', 4), currentOn: newest, originalLine: 9 },
+      { ...thread('T2', 7), currentOn: newest, originalLine: 2 },
+    ],
+    missing: 0,
+    compared: null,
+    problem: null,
+  };
+  held.set('view-3', { threads });
+  listed.set('view-3', threads);
+  const files = [{ id: 'd0', key: 'src/a.ts', path: 'src/a.ts', old: 'src/a.ts', since: false }];
+  const drawnAt = (at: string) =>
+    placedIn('view-3', { at, comparison: null, compareFrom: null, start: null, files });
+  drawnAt(older);
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  onTestFinished(() => {
+    act(() => root.unmount());
+    host.remove();
+  });
+  const tab = { id: 'view-3', kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 94 } as const;
+  act(() => root.render(<ThreadsPanel tab={tab} />));
+  const says = () =>
+    [...host.querySelectorAll<HTMLElement>('[data-key]')].map(({ dataset, textContent }) => [
+      dataset['key'],
+      /Line \d+/.exec(textContent)?.[0],
+    ]);
+  const byGithub = [
+    ['T1', 'Line 4'],
+    ['T2', 'Line 7'],
+  ];
+  expect(says()).toEqual(byGithub);
+  act(() => setViewsShown('view-3', ['diff.view']));
+  expect(says()).toEqual([
+    ['T2', 'Line 2'],
+    ['T1', 'Line 9'],
+  ]);
+  // The push is loaded.
+  act(() => void drawnAt(newest));
+  expect(says()).toEqual(byGithub);
 });

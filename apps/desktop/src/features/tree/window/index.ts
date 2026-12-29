@@ -164,10 +164,14 @@ export default {
     openOnGithub: {
       run: async (target) => {
         const tab = pullOnScreen();
-        if (typeof tab === 'string') return;
-        await tabs().openExternal({ url: await githubPage(tab, target.file) });
+        const link = typeof tab === 'string' ? undefined : githubPage(tab, target.file);
+        if (link) await tabs().openExternal({ url: await link() });
       },
-      enabled: inPull,
+      enabled: (target) => {
+        const tab = pullOnScreen();
+        if (typeof tab === 'string') return tab;
+        return githubPage(tab, target.file) !== undefined || 'No link to this file';
+      },
     },
   }),
   views: [

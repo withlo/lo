@@ -6,16 +6,18 @@ import type { BringBack, Target } from '@lo/ui/commands';
 
 import { refuse } from '../../../window/commands/notices.tsx';
 import {
+  linkTo,
   markedByKey,
   oneTooMany,
   passedOver,
   toggleViewed,
+  unchangedLink,
   viewedMarksOf,
 } from '../../revisions/window/shared.ts';
 import { activeTab, type PullTab } from '../../tab/window/shared.ts';
 import { canShow, focusRow, pathOf, revealFile, showFile } from './shared.ts';
 import { parentRow, rowAt, type Row } from './model.ts';
-import { addressPath, keyOf } from './paths.ts';
+import { keyOf } from './paths.ts';
 import { choices, focus, onScreen, setOpen, shown, stateHere } from './store.ts';
 
 /** The pull request's tab on screen, or why a key for the tree can't run. */
@@ -269,31 +271,16 @@ export function treeShown(): true | string {
 }
 
 /**
- * The page on github.com for `key`: a changed file in the pull request's changes, any other at the
- * head on screen.
+ * What gives the page on github.com for `key`: a changed file in the pull request's changes, or between
+ * the two revisions compared, and any other at the head on screen. None where GitHub has none.
  */
-export async function githubPage(tab: PullTab, key: string): Promise<string> {
-  const base = `https://github.com/${tab.owner}/${tab.repo}`;
-  const path = pathOf(tab.id, key);
+export function githubPage(tab: PullTab, key: string): (() => Promise<string>) | undefined {
+  const state = stateHere(tab.id);
   const change = changeOf(tab.id, key);
-  if (change) {
-    const files = `${base}/pull/${tab.number}/files`;
-    const digest = await sha256(path.hex === undefined ? path.text : undefined);
-    return digest === undefined ? files : `${files}#diff-${digest}`;
+  const at = state?.at ?? undefined;
+  if (at === undefined || !change) {
+    return () => Promise.resolve(unchangedLink(tab, at, pathOf(tab.id, key)));
   }
-  const at = stateHere(tab.id)?.at;
-  return at ? `${base}/blob/${at}/${addressPath(path)}` : `${base}/pull/${tab.number}/files`;
-}
-
-/** The SHA-256 of `text` in hex, as GitHub names a file's place in a pull request's changes. */
-async function sha256(text: string | undefined): Promise<string | undefined> {
-  if (text === undefined || typeof crypto === 'undefined' || !crypto.subtle) return undefined;
-  try {
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-    return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join(
-      '',
-    );
-  } catch {
-    return undefined;
-  }
+  const between = state?.compared?.some((each) => keyOf(each.path) === key) ?? false;
+  return linkTo(tab.id, tab, { at, whole: !between, start: null }, change);
 }

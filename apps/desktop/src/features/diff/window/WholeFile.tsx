@@ -57,6 +57,8 @@ import {
   askedIn,
   changedIn,
   type Content,
+  inPull,
+  inPullNow,
   isIn,
   nextReads,
   opened,
@@ -107,9 +109,6 @@ interface Heard {
   readonly is: 'waits' | 'there' | 'done';
 }
 const heard = tabState<Heard>(() => ({ count: 0, is: 'done' }));
-
-/** What each tab's file is to its pull request, as of the push it's on screen at. */
-const changesShown = tabState<FileVersions | undefined>(() => undefined);
 
 /** Whether the view that has done `is` with what it heard has yet to be done with what `open` asks. */
 function asks({ count, is }: Heard, open: Opened | undefined): open is Opened {
@@ -522,8 +521,8 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
   // read anew.
   const held = shows !== undefined && (shows.at !== head || shows.from !== from);
   useLayoutEffect(() => {
-    if (!held) changesShown.set(tab.id, change);
-  }, [tab.id, held, change]);
+    if (!held && key !== undefined) inPull.set(tab.id, inPullNow(tab.id, key));
+  }, [tab.id, held, key, change, state]);
   const base = local?.kind === 'ready' ? local.mergeBase : null;
   const commit = open?.version === 'old' ? (held ? shows.from : base) : (shows?.at ?? head);
   const loads = useSlow(next !== undefined && !(next.content.kind === 'waiting' && stuck));
@@ -540,7 +539,7 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
         <Bar
           open={open}
           path={path}
-          change={held ? changesShown.get(tab.id) : change}
+          change={held ? inPull.get(tab.id)?.change : change}
           commit={commit}
           end={
             saysWait ? (

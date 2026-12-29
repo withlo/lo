@@ -307,8 +307,17 @@ export class RevisionsTab {
       replay: this.#ready ? (this.#replay ?? null) : null,
       conflicted: this.#ready ? this.#conflicted : 0,
       uncertain: this.#ready ? this.#uncertain : false,
+      start: this.#older(),
       problem: this.#problem ?? null,
     };
+  }
+
+  /** The commit whose lines the comparison made ready has on its older side, if they're one's. */
+  #older(): Oid | undefined {
+    if (!this.#ready) return undefined;
+    const { old, new: now } = this.#ready.comparing;
+    // The heads themselves are compared where the replay conflicted.
+    return old.base === now.base || this.#replay === 'conflicted' ? old.head : undefined;
   }
 
   /** Follows the tab as it is now. */

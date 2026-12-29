@@ -65,7 +65,7 @@ import { Aligner } from './aligner.ts';
 import { createComposer } from './composer.ts';
 import { editsText, setVim } from './keys.ts';
 import { focusedMode } from './mode.ts';
-import { GOES_BACK, REST, ThreadPop } from './popover.ts';
+import { LEAVES_OPEN, REST, ThreadPop } from './popover.ts';
 import { swapping } from './lines.ts';
 import { TIP_DELAY } from './tip.ts';
 import { createDiffView } from './view.ts';
@@ -5507,7 +5507,7 @@ describe('what the reader has in hand', () => {
     });
     // As the note over a diff that waits for them does, which a press gives focus.
     const link = parent!.appendChild(document.createElement('button'));
-    link.setAttribute(GOES_BACK, '');
+    link.setAttribute(LEAVES_OPEN, '');
     const goesBack = (what: keyof InHand) => {
       link.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
       link.focus();

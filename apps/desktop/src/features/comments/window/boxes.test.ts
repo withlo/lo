@@ -285,6 +285,7 @@ vi.mock('../../diff/window/shared.ts', () => ({
   boxesChanged: () => {},
   writingDiff: () => diff.current,
   diffOnScreen: () => diff.current !== undefined,
+  codeOnScreen: () => diff.current !== undefined,
   showDiff: (view: string) => diff.shown.push(view),
   onDiffShown(listener: (view: string) => void) {
     diff.listeners.add(listener);

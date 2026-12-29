@@ -240,6 +240,11 @@ function near(after: (number | undefined)[], before: (number | undefined)[]): vo
   after.forEach((each, index) => expect(Math.abs(each! - before[index]!)).toBeLessThan(1));
 }
 
+/** The lines on screen, by what they say, and how far down it each starts. */
+function seenIn(page: Page): Promise<Record<string, number>> {
+  return page.evaluate(() => window.harness.linesSeen());
+}
+
 /** How tall the screen is: the scrolling box, short of a scrollbar across its foot. */
 function screenHeight(page: Page): Promise<number> {
   return page.evaluate(() => document.querySelector('.lo-diffview, .lo-fileview')!.clientHeight);
@@ -1741,6 +1746,58 @@ for (const [layout, mode] of [
     }
   });
 }
+
+for (const [where, cursor] of [
+  ['the cursor on it', 100],
+  ['the cursor far from it', 1],
+] as const) {
+  test(`a push that drops the last file leaves a line at the top of the screen, ${where}, no emptier a screen under it`, async () => {
+    app = await launch(await harness());
+    const page = await app.firstWindow();
+    await page.waitForFunction(() => 'harness' in window);
+    await page.evaluate((line) => {
+      window.harness.openNumbered({ a: [1, 100], b: [1, 60] });
+      window.harness.putAt('a', line);
+    }, cursor);
+    await frames(page);
+    if (cursor === 1) await page.evaluate(() => window.harness.wheelTo('a', 100));
+    await frames(page);
+    expect(Object.keys(await seenIn(page)).slice(0, 2)).toEqual(['a 100', 'b 1']);
+    await page.evaluate(() => window.harness.openNumbered({ a: [1, 100] }, true));
+    await frames(page);
+    const seen = await seenIn(page);
+    // Full, to its foot, of what's left.
+    expect(seen['a 100']).toBeGreaterThan((await screenHeight(page)) - 40);
+    expect(Object.keys(seen).length).toBeGreaterThan(20);
+  });
+}
+
+test('a push leaves a line where it is on the screen with more over it, near the end of a short diff, and at the top where a jump put it', async () => {
+  app = await launch(await harness());
+  const page = await app.firstWindow();
+  await page.waitForFunction(() => 'harness' in window);
+  // Shorter than the screen.
+  await page.evaluate(() => {
+    window.harness.openNumbered({ a: [11, 20] });
+    window.harness.putAt('a', 5, 150);
+  });
+  await frames(page);
+  const { 'a 15': before } = await seenIn(page);
+  await page.evaluate(() => window.harness.openNumbered({ a: [6, 20] }, true));
+  await frames(page);
+  near([(await seenIn(page))['a 15']], [before]);
+  // The last file's header at the top, with little under it.
+  await page.evaluate(() => {
+    window.harness.openNumbered({ a: [11, 100], b: [1, 5] });
+    window.harness.putAt('b', 0);
+  });
+  await frames(page);
+  const { 'b 1': first } = await seenIn(page);
+  expect(first).toBeLessThan(50);
+  await page.evaluate(() => window.harness.openNumbered({ a: [1, 120], b: [1, 5] }, true));
+  await frames(page);
+  near([(await seenIn(page))['b 1']], [first]);
+});
 
 for (const [layout, mode] of [
   ['split', 'between'],

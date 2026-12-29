@@ -249,7 +249,7 @@ export interface MergingOptions {
   /** Approving, through the review feature, for approve and ship's first step. */
   readonly approvals: Pick<
     Submissions,
-    'summary' | 'uploading' | 'given' | 'unsure' | 'approve' | 'settled' | 'look'
+    'summary' | 'uploading' | 'given' | 'onItsWay' | 'unsure' | 'approve' | 'settled' | 'look'
   >;
   /**
    * Keeps auto-merge about to be turned on for a head you approved for the watch, and returns what
@@ -455,6 +455,8 @@ interface Sent {
   approval?: JobView['approval'];
   /** Whether that approval went, or was about to: from then on it may be on GitHub. */
   approvalGone?: boolean;
+  /** It was held, and didn't go only for a review of yours that's on its way, or that Lo can't tell of. */
+  passes?: boolean;
   /** Hears GitHub's answer to a write Lo follows itself, or nothing once that's lost. */
   heard?: ((answer: AutoAnswer) => void) | undefined;
   /** Whether the auto-merge watch sent it, by itself. */
@@ -624,6 +626,10 @@ const APPROVED_LATE = 'Your approval took too long to confirm.';
 
 /** Why nothing approves while Lo can't tell whether GitHub took your last review. */
 const UNSURE = 'Your last review isn’t confirmed';
+
+/** Why nothing approves while your approval, or another review of yours, is on its way. */
+const APPROVAL_GOES = 'Your approval is still being submitted';
+const REVIEW_GOES = 'Your last review is still being submitted';
 
 /** Why auto-merge isn't turned on for a head you approved, where a later push would merge with that. */
 const UNWATCHED = 'It couldn’t be watched for later pushes.';
@@ -1053,6 +1059,7 @@ export class Merging {
     }
     const merge = offer('merge');
     this.#pushedPast(view, pull, merge);
+    this.#passed(pull);
     return {
       merge,
       autoMerge: offer('autoMerge'),
@@ -1074,6 +1081,26 @@ export class Merging {
     } else if ((this.#options.headOnScreen(view.id) ?? head) !== head) {
       held.end({ kind: 'notSent', why: REVISION_CHANGED });
     }
+  }
+
+  /**
+   * Why nothing approves `pull` as `login` for now: a review of theirs is on its way, or only asking
+   * GitHub again says whether it has one. It passes by itself.
+   */
+  #beside(login: string, pull: PullRef): string | undefined {
+    const { approvals } = this.#options;
+    if (approvals.unsure(login, pull)) return UNSURE;
+    const event = approvals.onItsWay(login, pull);
+    return event && (event === 'APPROVE' ? APPROVAL_GOES : REVIEW_GOES);
+  }
+
+  /** Says no more of a press of `pull` that didn't go for {@link Merging.#beside} once that's over. */
+  #passed(pull: PullRef): void {
+    const sent = this.#sent.get(pull.key);
+    if (!sent?.passes || this.#beside(sent.plan.login, pull) !== undefined) return;
+    sent.passes = false;
+    sent.own = { kind: 'notSent', why: '' };
+    this.#publish(sent);
   }
 
   /**
@@ -1129,8 +1156,8 @@ export class Merging {
     let alone: MergePlan | undefined;
     let kind: PlanKind;
     if (asked === 'ship') {
-      // GitHub may have it: only asking again how it went says.
-      if (this.#options.approvals.unsure(poller.login, pull)) return { kind: 'no', why: UNSURE };
+      const beside = this.#beside(poller.login, pull);
+      if (beside !== undefined) return { kind: 'no', why: beside };
       alone = this.#planOf(asked, view, poller.login, facts, choice, null, approved);
       if (!alone) return { kind: 'status' };
       // The merge queue or auto-merge has it already: nothing it takes is Lo's to work out.
@@ -1408,6 +1435,11 @@ export class Merging {
       return;
     }
     const why = found.kind === 'plan' ? unseen(pressed, found) : whyNot(found);
+    if (found.kind === 'no' && found.why === this.#beside(plan.login, pull)) {
+      // What didn't go is what follows it: that review is said by itself.
+      held.approval = undefined;
+      held.passes = true;
+    }
     if (why !== undefined || found.kind !== 'plan') {
       held.end?.({ kind: 'notSent', why: why ?? STATUS_CHANGED });
       return;

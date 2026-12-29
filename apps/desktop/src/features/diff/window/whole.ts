@@ -155,6 +155,26 @@ export function askedIn(
   return near && lineStill(near, lines) !== undefined ? 'alike' : undefined;
 }
 
+/** What a file shown whole is to its pull request, as the list of files of the push it's at has it. */
+export interface InPull {
+  /** What the pull request changes of it, if it does. */
+  readonly change: FileVersions | undefined;
+  /** Whether the list is of the whole pull request, and not of what changed between two revisions. */
+  readonly whole: boolean;
+  /** Where the whole pull request's changes start, if the list says. */
+  readonly start: string | null;
+}
+
+/** What the file `key` is to tab `tab`'s pull request by the list main sent last. */
+export function inPullNow(tab: string, key: string): InPull {
+  const loader = loaderOf(tab);
+  const { comparison = null, start = null } = loader.snapshot().state ?? {};
+  return { change: changedIn(loader.files(), key), whole: comparison === null, start };
+}
+
+/** The same of each tab's file as its view last had it, which stays as it was while a push waits. */
+export const inPull = tabState<InPull | undefined>(() => undefined);
+
 /** Where the reader was in each tab's whole file, to come back to. */
 export const wholePlaces = tabState<WholePlace | undefined, WholePlace>(() => undefined, {
   part: 'wholeLine',

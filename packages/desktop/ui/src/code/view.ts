@@ -1170,9 +1170,10 @@ class View implements DiffView {
    * the screen's top the jump put it, until the reader moves on. Held, it gets room after the last
    * file when it's too near the end to come there otherwise. As the box moves down, as when a
    * banner comes over it, the line goes down with it, never under the banner; as the box moves
-   * back up, the line stays where it is on the page, as everything does.
+   * back up, the line stays where it is on the page, as everything does. The room is `most` pixels
+   * at most.
    */
-  #jumped: { at: Spot; page: number; offset: number } | undefined;
+  #jumped: { at: Spot; page: number; offset: number; most: number } | undefined;
   /** Whether a jump's line has yet to come on screen, as it does as the editor next measures. */
   #bringing = false;
   /** Counts the lines put back, so only the latest is held. */
@@ -1355,10 +1356,14 @@ class View implements DiffView {
     this.dom.style.paddingBottom = this.#roomHeight > 0 ? `${this.#roomHeight}px` : '';
   }
 
-  /** Makes room after the last file for the scroll to go `by` pixels further down, if it needs it. */
+  /**
+   * Makes room after the last file for the scroll to go `by` pixels further down, if it needs it,
+   * as far as what `#jumped` says allows.
+   */
   #makeRoom(by: number): void {
     const short = this.dom.scrollTop + by - (this.dom.scrollHeight - this.dom.clientHeight);
-    if (short > 0) this.#setRoom(this.#roomHeight + Math.ceil(short));
+    const most = this.#jumped?.most ?? Infinity;
+    if (short > 0) this.#setRoom(Math.min(most, this.#roomHeight + Math.ceil(short)));
   }
 
   /** Takes away the room after the last file that's below the screen, as the reader leaves it. */
@@ -4266,8 +4271,17 @@ class View implements DiffView {
     return block.to === line.to && this.#placeAt(pane, line.number).line === 0;
   }
 
-  scrollTo(viewport: Viewport): boolean {
+  emptyUnder(): number {
+    const ends = this.#panes().map((pane) => this.#viewOf(pane).dom.getBoundingClientRect().bottom);
+    return Math.max(0, this.dom.getBoundingClientRect().bottom - Math.max(...ends));
+  }
+
+  scrollTo(viewport: Viewport, empty = Infinity): boolean {
     if (!this.#hold(viewport, true)) return false;
+    // The scroll goes by whole pixels: a pixel more than there was is no less than there was.
+    const most = Math.ceil(empty) + 1;
+    this.#jumped!.most = most;
+    if (this.#roomHeight > most) this.#setRoom(most);
     // This is what's at the top now. A cursor a key or `reveal` just moved stays where it leaves
     // it: brought back on screen, it would take the line away again each frame the hold puts it
     // back.
@@ -4389,8 +4403,10 @@ class View implements DiffView {
     this.#holding = viewport;
     this.#holdingAt = this.dom.getBoundingClientRect().top - viewport.offset;
     // A change held through keeps a jump's line where the jump put it; another line ends it.
-    if (jump) this.#jumped = { at: viewport.at, page: this.#holdingAt, offset: viewport.offset };
-    else if (this.#jumped && !this.#samePlace(this.#jumped.at, viewport.at)) {
+    if (jump) {
+      const { at, offset } = viewport;
+      this.#jumped = { at, page: this.#holdingAt, offset, most: Infinity };
+    } else if (this.#jumped && !this.#samePlace(this.#jumped.at, viewport.at)) {
       this.#jumped = undefined;
     }
     const roomy = room || this.#jumped !== undefined;
@@ -4418,8 +4434,10 @@ class View implements DiffView {
         this.#heldScroll = this.dom.scrollTop;
         // Room a jump made that the scroll didn't need, below the screen, goes now.
         this.#trimRoom();
-      } else if (frames > 30) this.#holding = undefined;
-      else requestAnimationFrame(check);
+      } else if (frames > 30) {
+        this.#holding = undefined;
+        this.#jumped = undefined;
+      } else requestAnimationFrame(check);
     };
     requestAnimationFrame(check);
     return true;

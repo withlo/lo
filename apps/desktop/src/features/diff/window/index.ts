@@ -13,6 +13,7 @@ import { registry } from '../../../window/commands/registry.ts';
 import { defineView } from '../../../window/slots.tsx';
 import { takeFileOffer } from '../../comments/window/shared.ts';
 import { blockWithFocus, followOverviews } from '../../overview/window/shared.ts';
+import { linkTo, unchangedLink } from '../../revisions/window/shared.ts';
 import { changeSetting, settingNow, settingRow } from '../../settings/window/shared.ts';
 import { viewIds } from '../../tab/contract.ts';
 import {
@@ -25,7 +26,6 @@ import {
   type PullTab,
 } from '../../tab/window/shared.ts';
 import type { TreePath } from '../../tree/contract.ts';
-import type { FileVersions } from '../contract.ts';
 import keys from '../keys.ts';
 import { layout, whitespace } from '../settings.ts';
 import { Diff } from './Diff.tsx';
@@ -35,7 +35,6 @@ import { copy, copyLoaded, copyYank, LINES, PATH, type Said } from './copied.ts'
 import { spotOf } from './drawing.ts';
 import { drawnElsewhere, linesElsewhere } from './elsewhere.ts';
 import { followLayout, setLayout, shownLayout } from './layout.ts';
-import { changesLink, fileLink } from './links.ts';
 import { main, tabs } from './main.ts';
 import { fromMoved, movedNow } from './moved.ts';
 import { keepPlaces, openWhole, showTreeFiles } from './places.ts';
@@ -47,8 +46,10 @@ import { sidesEdge } from './sides.ts';
 import { spansOf } from './spans.ts';
 import { WholeFile } from './WholeFile.tsx';
 import {
-  changedIn,
   DIFF_VIEW,
+  inPull,
+  type InPull,
+  inPullNow,
   opened,
   type Opened,
   pathIn,
@@ -117,11 +118,11 @@ function jumpsNow(target: Target): true | string {
 interface WholeOn {
   readonly tab: PullTab;
   readonly open: Opened;
-  /** The file in the diff, if the pull request changes it. */
-  readonly change: FileVersions | undefined;
+  /** What it is to the pull request, at the push it's on screen at. */
+  readonly inPull: InPull;
   /** The path of the version shown. */
   readonly path: TreePath;
-  /** The head on screen. */
+  /** The head it's read at, or is to be. */
   readonly head: string | undefined;
   /** Where the version shown is read from, as {@link wholeFrom} says. */
   readonly from: string | null;
@@ -134,14 +135,13 @@ function wholeOnScreen(): WholeOn | undefined {
   if (tab?.kind !== 'pull' || !wholeDrawn(tab.id)) return undefined;
   const open = opened.get(tab.id);
   if (!open) return undefined;
-  const loader = loaderOf(tab.id);
-  const { state } = loader.snapshot();
-  const change = changedIn(loader.files(), open.key);
-  const path = pathIn(change, open.version, () => open.path);
+  const { state } = loaderOf(tab.id).snapshot();
+  const there = inPull.get(tab.id) ?? inPullNow(tab.id, open.key);
+  const path = pathIn(there.change, open.version, () => open.path);
   return {
     tab,
     open,
-    change,
+    inPull: there,
     path,
     head: state?.at ?? undefined,
     from: wholeFrom(state, open.version),
@@ -233,18 +233,48 @@ function lineOf(target: LineTarget | HeaderTarget) {
   return { file: at.file, line: { side: at.side, line } };
 }
 
-/**
- * GitHub's link to the whole file on screen, at `line` if given: in the pull request's changes for
- * a file it changes, else in the file at the push it's shown at.
- */
-async function wholeLink(whole: WholeOn, line: number | undefined): Promise<string | undefined> {
-  const pull = { owner: whole.tab.owner, repo: whole.tab.repo, number: whole.tab.number };
-  if (whole.change) {
-    const at = line === undefined ? undefined : { side: whole.open.version, line };
-    return changesLink(pull, whole.change.path, at);
-  }
+/** What gives GitHub's link to `target`, in the code on screen, or nothing where it has none. */
+type Linked = (() => Promise<string>) | undefined;
+
+/** The link to the whole file on screen, at `target`'s line: in the changes, for a changed file. */
+function wholeLink(whole: WholeOn, target: LineTarget | HeaderTarget): Linked {
+  const { tab, open, path } = whole;
+  const { change, ...list } = whole.inPull;
   const at = whole.read?.at ?? whole.head;
-  return at === undefined ? undefined : fileLink(pull, at, whole.path, line);
+  if (at === undefined) return undefined;
+  const line = lineOf(target).line?.line;
+  if (!change) return () => Promise.resolve(unchangedLink(tab, at, path, line));
+  // Its older version is where the comparison starts, though the diff shows it from where it was viewed.
+  const file = { ...change, since: null };
+  return linkTo(tab.id, tab, { at, ...list }, file, { side: open.version, line });
+}
+
+/** The link to `target`'s file in the diff on screen, at its line. */
+function diffLink({ loader, tab, pull }: Drawn, target: LineTarget | HeaderTarget): Linked {
+  const { file, line } = lineOf(target);
+  const { ready } = loader.snapshot();
+  const versions = ready?.entries.find((entry) => entry.id === file)?.versions;
+  if (!ready || !versions) return undefined;
+  const list = { at: ready.at, whole: ready.comparison === null, start: ready.start };
+  return linkTo(tab, pull, list, versions, line);
+}
+
+/** The link to `target` in the code on screen, or why there's none. */
+function linkNow(target: LineTarget | HeaderTarget): NonNullable<Linked> | string {
+  const now = codeNow();
+  if (now !== true) return now;
+  const whole = wholeOnScreen();
+  const drawn = onScreen();
+  let link: Linked;
+  if (whole) link = wholeLink(whole, target);
+  else if (typeof drawn !== 'string') link = diffLink(drawn, target);
+  return link ?? (target.kind === 'header' ? 'No link to this file' : 'No link to this line');
+}
+
+/** Whether there's a link to `target` in the code on screen, or why not. */
+function linked(target: LineTarget | HeaderTarget): true | string {
+  const link = linkNow(target);
+  return typeof link === 'string' ? link : true;
 }
 
 /** Whether `zo` and kin have lines to show or hide around the target, or why not. */
@@ -470,18 +500,11 @@ export default {
       enabled: (target) => drawnElsewhere(target.at.file) || codeNow(),
     },
     copyLink: {
-      run: inCode(
-        async (whole, target) => {
-          const link = await wholeLink(whole, lineOf(target).line?.line);
-          if (link) await copy(link, LINK);
-        },
-        async (drawn, target) => {
-          const { file, line } = lineOf(target);
-          const path = pathOfId(drawn, file);
-          if (path) await copy(await changesLink(drawn.pull, path, line), LINK);
-        },
-      ),
-      enabled: codeNow,
+      run: async (target) => {
+        const link = linkNow(target);
+        if (typeof link !== 'string') await copy(await link(), LINK);
+      },
+      enabled: linked,
     },
     copyPath: {
       run: inCode(
@@ -496,18 +519,11 @@ export default {
       enabled: codeNow,
     },
     openOnGithub: {
-      run: inCode(
-        async (whole, target) => {
-          const link = await wholeLink(whole, lineOf(target).line?.line);
-          if (link) await tabs().openExternal({ url: link });
-        },
-        async (drawn, target) => {
-          const { file, line } = lineOf(target);
-          const path = pathOfId(drawn, file);
-          if (path) await tabs().openExternal({ url: await changesLink(drawn.pull, path, line) });
-        },
-      ),
-      enabled: codeNow,
+      run: async (target) => {
+        const link = linkNow(target);
+        if (typeof link !== 'string') await tabs().openExternal({ url: await link() });
+      },
+      enabled: linked,
     },
   }),
   views: [
