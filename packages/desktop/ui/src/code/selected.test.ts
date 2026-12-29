@@ -106,6 +106,7 @@ test('across files, it’s there with the same files between, each to its end', 
   const others: Record<string, Lines>[] = [
     { c: C, a: A },
     { a: A, b: C, c: C },
+    { a: A, b: { old: ['gone'], new: [] }, c: C },
     { a: { ...A, new: [...A.new, 'f'] }, c: C },
     { a: A, c: { ...C, new: ['w', ...C.new] } },
   ];

@@ -1,9 +1,9 @@
 // What a tab's next diff waits for once it's ready, before it takes the place of the one on screen:
 // nothing the reader is at is taken from under them. That's a comment being written on lines it
 // doesn't have, until GitHub has that, or it's closed; lines they've selected that it doesn't have
-// as they are, until nothing is, or a part of one, as a word, until that's out of sight; a thread
-// open in its popover that it doesn't have, or a peek, until that's closed; the lines of the files
-// they're at; their hands (`hands.ts`), in the middle of a press, a drag, an input method's word or
+// as they are, until nothing is, or a part of one, as a word, or words in a thread, until that's out
+// of sight; a thread open in its popover that it doesn't have, a peek, or an overview's note, until
+// that's closed; the lines of the files they're at; their hands (`hands.ts`), in the middle of a press, a drag, an input method's word or
 // a shortcut of several keys, whose last could be another's alone; a dialog, a menu or a popover
 // that's open, which is about the diff they see, and a command chosen in one, which runs a moment
 // after it closes; and for a second at most, what a key held down or the wheel moves. What they ask
@@ -38,21 +38,21 @@ import { type DrawnDiff, onBoxes, threader } from './threads.ts';
 import { drawnName, onWanted, wantedIn } from './wanted.ts';
 
 /**
- * What the next diff waits for: a `comment` being written on lines it doesn't have; a `selection` of
- * lines it doesn't have as they are; a `thread` open in its popover that it doesn't have; a `peek`
- * open in the code; the `lines` of a file the reader is at, on their way; their `hands`, in the middle
- * of something; what's open `over` the view; or what's on screen `moving` by a key held down or the
- * wheel.
+ * What the next diff waits for: a `comment` being written on lines it doesn't have; what the reader
+ * has in hand that can't go on in it; the `lines` of a file they're at, on their way; their `hands`,
+ * in the middle of something; what's open `over` the view; or what's on screen `moving` by a key held
+ * down or the wheel.
  */
-export type Wait =
-  'comment' | 'selection' | 'thread' | 'peek' | 'lines' | 'hands' | 'over' | 'moving';
+export type Wait = 'comment' | keyof InHand | 'lines' | 'hands' | 'over' | 'moving';
 
 /** What may be waited for as long as the reader likes, so there's a way to have the next at once. */
 export const LASTING: ReadonlySet<Wait> = new Set<Wait>([
   'comment',
-  'selection',
-  'thread',
+  'selected',
+  'words',
+  'threads',
   'peek',
+  'note',
   'lines',
 ]);
 
@@ -147,9 +147,9 @@ function halfTyped(tab: string): boolean {
 
 /**
  * What of what the reader has in hand in tab `tab`'s diff on screen holds the next, `files` in
- * `loader`: lines they selected, a thread open in its popover, or a peek, that can't be there in its
- * place, but nothing they `had` as they asked for it. Lines selected may be on their way there.
- * Another comparison than the one on screen takes on nothing.
+ * `loader`: lines they selected, or a thread open in its popover, that it doesn't have, and what no
+ * other view takes on, but nothing they `had` as they asked for it. Lines selected may be on their
+ * way there. Another comparison than the one on screen takes on nothing.
  */
 function holds(
   tab: string,
@@ -161,15 +161,17 @@ function holds(
   const { held } = loader.snapshot();
   if (!from || !held) return undefined;
   const { view } = from;
-  const { selected, threads, peek } = view.inHand();
+  const hand = view.inHand();
+  const has = (what: keyof InHand) => hand[what] !== undefined && hand[what] !== had?.[what];
   const follows = goesOnFrom(comparisonOf(held), comparisonOf(ready));
   const there = follows ? selectedNext(from, entries, loader) : 'gone';
-  const picks = selected !== undefined && selected !== had?.selected;
-  if (picks && there === 'gone' && inUse(view)) return 'selection';
+  if (has('selected') && there === 'gone' && inUse(view)) return 'selected';
+  if (has('words')) return 'words';
   const next = diffOf(ready, entries, loader);
   const goes = (id: string) => follows && threader()?.goesOn?.(tab, next, id) !== false;
-  if (threads !== had?.threads && !view.pinned().every(goes)) return 'thread';
-  if (peek !== undefined && peek !== had?.peek) return 'peek';
+  if (has('threads') && !view.pinned().every(goes)) return 'threads';
+  if (has('peek')) return 'peek';
+  if (has('note')) return 'note';
   return there === 'coming' ? 'lines' : undefined;
 }
 

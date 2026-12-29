@@ -95,6 +95,7 @@ export { diffMotions, PEEK_LINES, plainKeys } from './api.ts';
 export { createComposer } from './composer.ts';
 export { createExcerptView } from './excerpt.ts';
 export { createFileView } from './file.ts';
+export { GOES_BACK } from './popover.ts';
 export { type Selected, selectedIn, type SelectedIn } from './selected.ts';
 export { createDiffView } from './view.ts';
 export { pageFinder, type PageFind, type PageHost } from './page.ts';

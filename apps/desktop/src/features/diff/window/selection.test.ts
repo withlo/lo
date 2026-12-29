@@ -31,6 +31,28 @@ function lines(from: number, to: number): Selected {
   };
 }
 
+test('what’s selected over more lines, or more files inline, than are looked at again is gone', () => {
+  const many = Array.from({ length: 600 }, (_, at) => `line ${at + 1}`);
+  const { shown } = fileOf(many);
+  const entries = [{ id: 'f' }, { id: 'g' }];
+  const next = (selected: Selected) =>
+    selectedNext(
+      { view: { selected: () => selected }, order: ['f', 'g'], shownAs: () => shown },
+      entries,
+      { shown: () => shown, awaits: () => false },
+    );
+  expect(next(lines(1, 500))).toMatchObject({ across: [{ from: 1, to: 500 }] });
+  expect(next(lines(1, 501))).toBe('gone');
+  const last = lines(599, 600);
+  const over: Selected = {
+    ...last,
+    head: { file: 'g', side: 'new', line: 1, column: 1 },
+    across: [...last.across, { file: 'g', side: 'new', from: 1, to: 1 }],
+  };
+  expect(next(over)).toMatchObject({ across: over.across });
+  expect(next({ ...over, pane: 'inline' })).toBe('gone');
+});
+
 test('looks at the lines again only once something else is selected, or they’re others', () => {
   let selected: Selected | undefined = lines(2, 3);
   const was = fileOf(LINES);

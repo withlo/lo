@@ -700,7 +700,10 @@ export function selectionOf(view: EditorView): Selection | undefined {
 export function selectAgain(view: EditorView, { anchor, head, vim: as }: Selection): void {
   const cm = getCM(view);
   const state = vimOf(view);
-  if (as && cm && state) {
+  // Up to a line's start or from it, as a drag leaves it, Vim has that end before the first letter,
+  // where only the editor can put it: it takes the end after the letter Vim has it on.
+  const before = anchor.column < 0 || head.column < 0;
+  if (as && cm && state && !before) {
     // Vim's own way back to what was selected last, once it has that.
     const marked = ({ line, column }: Selection['head']) => {
       const at = { line: line - 1, ch: column };
@@ -723,7 +726,7 @@ export function selectAgain(view: EditorView, { anchor, head, vim: as }: Selecti
   // A column past a line's end is its line break's, which goes with it.
   const at = ({ line, column }: Selection['head']) => {
     const { from, to } = doc.line(line);
-    return Math.min(from + column, to + 1, doc.length);
+    return Math.min(from + Math.max(column, 0), to + 1, doc.length);
   };
   view.dispatch({ selection: { anchor: at(anchor), head: at(head) } });
 }

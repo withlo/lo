@@ -219,6 +219,8 @@ describe('a code view with Vim keys off', () => {
   test.each([
     ['a word', 'line 3', 'line 3'.length],
     ['whole lines, upwards, with their last line break', 'line 5', -'line 3\nline 4\n'.length],
+    ['a whole line, upwards from the next', 'line 4', -'line 3\n'.length],
+    ['a part of a line, upwards from the next', 'line 4', -'ne 3\n'.length],
   ])('%s selected is the same selected again in another view', (_, from, by) => {
     const { shown, editor, content } = open();
     content.focus();

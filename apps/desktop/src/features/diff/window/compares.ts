@@ -14,11 +14,12 @@ export function comparisonOf({ at, comparison, compareFrom, first }: Compared): 
 
 /**
  * What `comparison`, as {@link comparisonOf} has it, compares with: for the whole pull request its
- * base branch, or the commit a stack's layer starts from, and for two revisions the older of them.
+ * base branch, or the commit a stack's layer starts from, and for two revisions, which the revisions
+ * feature names `base:head..base:head`, the head of the older.
  */
-function comparedWith(comparison: string): string {
+function comparedWith(comparison: string): string | undefined {
   const whole = /^head:[^:]*:[^:]*:(.*)$/.exec(comparison);
-  return whole ? `head:${whole[1]}` : comparison.split('..')[0]!;
+  return whole ? `head:${whole[1]}` : comparison.split('..')[0]!.split(':')[1];
 }
 
 /**

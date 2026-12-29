@@ -258,6 +258,17 @@ describe('the overview’s markers', () => {
     expect(linesAt(R2)).toEqual([]);
   });
 
+  it('go from a diff that waits once there’s another overview, which they aren’t of', async () => {
+    await shown(R1);
+    at(R2);
+    linesAt(R2);
+    await settled();
+    expect(linesAt(R2)).toHaveLength(3);
+    at(R3);
+    await shown(R1);
+    expect(linesAt(R2)).toEqual([]);
+  });
+
   it('draw a note’s words as the overview draws them, a link to code as its words', async () => {
     await shown(R1);
     at(R1);

@@ -808,14 +808,17 @@ export interface Probe {
 }
 
 /**
- * What the reader has in hand in a diff: code they selected, a popover of threads they opened, and a
- * peek, or an overview's note, open in it. Each is the number it got as they took it up, which no
- * other has in any diff, so the same taken up again is another.
+ * What the reader has in hand in a diff: code they `selected`; `words` they selected in a card, as a
+ * thread's, while some of them can be seen; a popover of `threads` they opened; and a `peek`, or an
+ * overview's `note`, open in it. Each is the number it got as they took it up, which no other has in
+ * any diff, so the same taken up again is another.
  */
 export interface InHand {
   readonly selected?: number | undefined;
+  readonly words?: number | undefined;
   readonly threads?: number | undefined;
   readonly peek?: number | undefined;
+  readonly note?: number | undefined;
 }
 
 /** A pull request's diff, both sides in one scroll. */
@@ -977,6 +980,8 @@ export interface DiffView extends KeySource {
   popoverPinned(): boolean;
   /** What the reader has in hand in it. */
   inHand(): InHand;
+  /** Goes back to `what` they have in hand, wherever they've scrolled since, with focus there. */
+  backTo(what: keyof InHand): void;
   /**
    * Closes the popover, as `Esc` does: focus in it goes to its line. A comment box open in it
    * closes first, keeping its draft. Says whether one was open.

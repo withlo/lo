@@ -241,6 +241,7 @@ import { heldByScreenKey } from './screen.ts';
 import { searchesWait, type Waiting } from './search.ts';
 import { sameSpans, type Selected, type SelectedEnd } from './selected.ts';
 import { cursorBox, lineInSight, lineOn, movesLine } from './sight.ts';
+import { type SelectedWords, wordsIn } from './single.ts';
 import { commentIn, named, newNames, rangeNamed, type ThreadHost, Threads } from './threads.ts';
 import { cover, covering, uncover } from './unseen.ts';
 import {
@@ -769,9 +770,10 @@ class View implements DiffView {
   #windowWait: ReturnType<typeof setTimeout> | undefined;
   /** Stops waiting for the edge being dragged to be let go, while more room waits for that. */
   #edgeWait: (() => void) | undefined;
-  /** The numbers of what was last selected in it, and of the peek or note last opened. */
+  /** The numbers of what was last selected in it, and of the peek and the note last opened. */
   #selection = 0;
   #peeked = 0;
+  #opened = 0;
   /** The editor that last had focus, or the cursor was last revealed in. */
   #lastPane: Pane = 'new';
   /** The side that last had the cursor, which a header in the inline layout, on both, keeps. */
@@ -2522,9 +2524,10 @@ class View implements DiffView {
     return true;
   }
 
-  /** Whether a peek or a note is open in the code: one in a closed file is drawn only as it opens. */
-  #peekSeen(): boolean {
-    return (this.#peek && this.#drawable(this.#peek.place)) || this.hasOpenNote();
+  /** Where a peek is open in the code: one in a closed file is drawn only as that opens. */
+  #peekedAt(): At | undefined {
+    const place = this.#peek?.place;
+    return place && this.#drawable(place) ? place : undefined;
   }
 
   hasOpenNote(): boolean {
@@ -2565,7 +2568,7 @@ class View implements DiffView {
       const mark = this.#markKeys.get(key);
       if (!mark || this.#noteFor(key) || !this.#drawable(this.#shownOf(mark))) continue;
       this.#notes.push({ key, shown: this.#shownOf(mark) });
-      this.#peeked = nextInHand();
+      this.#opened = nextInHand();
       this.#noteLines[mark.file]![mark.side].add(this.#shownOf(mark).line);
       files.add(mark.file);
       // Its ball says it's open.
@@ -3507,11 +3510,40 @@ class View implements DiffView {
 
   inHand(): InHand {
     const selects = this.#panes().some((pane) => hasSelected(this.#viewOf(pane)));
+    const words = wordsIn(this.dom);
     return {
       selected: selects ? this.#selection : undefined,
+      words: words && this.#wordsSeen(words) ? words.number : undefined,
       threads: this.#beside.pinning(),
-      peek: this.#peekSeen() ? this.#peeked : this.#beside.notesPinned(),
+      peek: this.#peekedAt() ? this.#peeked : undefined,
+      note: this.hasOpenNote() ? this.#opened : this.#beside.notesPinned(),
     };
+  }
+
+  /** Whether any of the words selected in `own`, a card or a part of one, over `area`, can be seen. */
+  #wordsSeen({ own, area }: SelectedWords): boolean {
+    const pane = this.dom.getBoundingClientRect();
+    const popover = own.closest('.lo-threadpop')?.getBoundingClientRect() ?? pane;
+    const screen = {
+      top: Math.max(pane.top, popover.top),
+      bottom: Math.min(pane.bottom, popover.bottom),
+    };
+    return uncovered(area, own, screen);
+  }
+
+  backTo(what: keyof InHand): void {
+    // Seen while they're in hand, and focus going elsewhere would end them.
+    if (what === 'words') return;
+    if (what === 'selected') this.keyState().away?.line?.();
+    const place =
+      what === 'peek'
+        ? this.#peekedAt()
+        : what === 'note'
+          ? this.#notes.findLast(({ shown }) => this.#drawable(shown))?.shown
+          : undefined;
+    if (place) this.reveal(this.#lineTarget(place, 0));
+    else if (what !== 'selected' && this.#beside.backToPinned()) return;
+    this.focus();
   }
 
   closePopover(): boolean {
@@ -4060,16 +4092,17 @@ class View implements DiffView {
         const at = selection[which];
         const line = lines[which];
         const place = this.#placeAt(pane, line);
-        // Collapsed lines at an end are taken whole, and so is the last line, where the selection
-        // goes on to the start of the next: its line break too.
+        // Collapsed lines at an end are taken whole, whichever of them it's on, and so is the last
+        // line, where the selection goes on to the start of the next: its line break too.
         const up = selection.head.line < selection.anchor.line;
         const top = which === (up ? 'head' : 'anchor');
         const edge = top ? 0 : doc.line(line).length + (at.line > line ? 1 : 0);
+        const cut = line === at.line && !this.#foldOver(pane, line);
         return {
           file: this.#ids[place.file]!,
           side: place.side,
           line: place.line,
-          column: line === at.line ? at.column : edge,
+          column: cut ? at.column : edge,
         };
       };
       const selected: Selected = {
@@ -4094,8 +4127,13 @@ class View implements DiffView {
     const [from, to] = [lineOf(anchor), lineOf(head)];
     if (from === undefined || to === undefined) return false;
     if (!sameSpans(this.#spansIn(pane, from, to), across)) return false;
-    this.#openPicked(across);
-    selectAgain(this.#viewOf(pane), {
+    const view = this.#viewOf(pane);
+    const down = from === to ? head.column >= anchor.column : to > from;
+    const [first, last] = down ? [anchor, head] : [head, anchor];
+    const short = last.column < view.state.doc.line(down ? to : from).length;
+    const cut = [...(first.column > 0 ? [first] : []), ...(short ? [last] : [])];
+    this.#openPicked(across, vim === 'lines' ? [] : cut);
+    selectAgain(view, {
       anchor: { line: from, column: anchor.column },
       head: { line: to, column: head.column },
       vim,
@@ -4104,10 +4142,11 @@ class View implements DiffView {
   }
 
   /**
-   * Opens the lines of `across` that are among collapsed ones it has only some of: to select those
-   * would take the others with them.
+   * Opens the lines of `across` that are among collapsed ones it has only some of, or that one of the
+   * ends `cut` is within a line of: to select those would take the others with them, and the whole of
+   * that line.
    */
-  #openPicked(across: readonly Span[]): void {
+  #openPicked(across: readonly Span[], cut: readonly SelectedEnd[]): void {
     const files = new Set<number>();
     for (const { file: id, side, from, to } of across) {
       const file = this.#fileOf(id);
@@ -4117,7 +4156,11 @@ class View implements DiffView {
       const lines = shownRuns(diff, this.#keep[file], this.#open[file], gaps)
         .filter((run) => !inGap(run, gaps))
         .flatMap(({ old, [side]: { first, last } }) => {
-          const some = first <= to && last >= from && (first < from || last > to);
+          const cuts = cut.some(
+            ({ file: of, side: on, line }) =>
+              of === id && on === side && first <= line && line <= last,
+          );
+          const some = first <= to && last >= from && (first < from || last > to || cuts);
           if (!some) return [];
           const at = old.first - first;
           return [{ first: at + Math.max(first, from), last: at + Math.min(last, to) }];
