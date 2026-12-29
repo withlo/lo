@@ -1543,18 +1543,20 @@ show, such as an outdated one, shows in the whole diff of the revision it's on, 
 first, saying so: "Showing r1 for this thread", with Back. `⌃o` then goes back to the comparison
 before and the place in it, and `⌃i` comes forward again. The last move wins: a comparison still
 coming is called off, with what Lo said of it, when the diff on screen shows the next thread asked
-for, or when `⌃o` or `⌃i` goes elsewhere first. A file-level thread shows its file's header. In the
-diff, `]t` and `[t` jump between the threads the panel lists, as its filter says, a stop for each, a
-file's threads under its header included. The thread landed on is ringed, the panel goes to it, and
-the status bar says which it is: "Unresolved thread 4 of 31". A closed file opens for a thread in
-it. After the diff's last, `]t` goes on to those the diff doesn't show, such as outdated ones, as
-`⏎` on them in the panel does, and `[t` from the first of them comes back to the diff it left. One
-you scrolled away from as its revision loaded is the next. Both go on from the last thread they went
-to, there or still loading, while you stay in its file and revision, so moving about to read one
-doesn't lose the place: by lines, by scrolling, or by `{`, `}`, `%` and the keys for the lines on
-screen. After a click in the code, a search, `G`, going into another file, or another jump, they go
-on from the cursor. Beyond the diff, where they go by the panel's list, only that other jump loses
-the place, so each outdated thread still comes, wherever you click to read one. Another jump is a
+for, or when `⌃o` or `⌃i` goes elsewhere first. Where that revision can't be compared, what Lo said
+goes, and the note over the diff says why it isn't on screen: "Couldn’t compare base → r1". A box
+opened to reply there says the same. A file-level thread shows its file's header. In the diff, `]t`
+and `[t` jump between the threads the panel lists, as its filter says, a stop for each, a file's
+threads under its header included. The thread landed on is ringed, the panel goes to it, and the
+status bar says which it is: "Unresolved thread 4 of 31". A closed file opens for a thread in it.
+After the diff's last, `]t` goes on to those the diff doesn't show, such as outdated ones, as `⏎` on
+them in the panel does, and `[t` from the first of them comes back to the diff it left. One you
+scrolled away from as its revision loaded is the next. Both go on from the last thread they went to,
+there or still loading, while you stay in its file and revision, so moving about to read one doesn't
+lose the place: by lines, by scrolling, or by `{`, `}`, `%` and the keys for the lines on screen.
+After a click in the code, a search, `G`, going into another file, or another jump, they go on from
+the cursor. Beyond the diff, where they go by the panel's list, only that other jump loses the
+place, so each outdated thread still comes, wherever you click to read one. Another jump is a
 change, a file, a note, a definition or a thread from the panel, and `⌃o` and `⌃i`. Where `]t` can't
 get to some, it says how many: "3 more unresolved threads in the panel".
 

@@ -26,7 +26,7 @@ import {
   onDiffState,
   writingDiff,
 } from '../../diff/window/shared.ts';
-import { onRevisions } from '../../revisions/window/shared.ts';
+import { couldntCompare, onRevisions } from '../../revisions/window/shared.ts';
 import { onFront, type PullTab } from '../../tab/window/shared.ts';
 import type { DraftPlaceRow } from '../contract.ts';
 import {
@@ -243,7 +243,7 @@ export function writeFromRow(tab: PullTab, thread: string, writing: Writing): vo
     const never = neverShows(view, thread, drawn);
     if (!never || (never.kind === 'compare' && !compared && show())) return;
     given = true;
-    say(never.kind === 'why' ? never.why : NOT_HERE);
+    say(never.kind === 'why' ? never.why : (couldntCompare(view, never.compared) ?? NOT_HERE));
   };
   // Where focus is once what moves it has: in the box, or what's open over it, or elsewhere.
   const look = () => {
