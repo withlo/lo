@@ -1041,15 +1041,25 @@ test('a merge past the rules reads them with the rest, and goes only while it by
     expect(refusal(stopped).refusal).toBe(why);
     expect(requests(fetch).toSorted()).toEqual(read.length === 0 ? [] : asked.toSorted());
   }
-  // Bypassing something else, it leaves the merge facts kept as it read them, to ask again from.
+  // Bypassing something else, it leaves the merge facts kept as it read them, to ask again from, and
+  // all of the pull request is read again. Taken, it has changed nothing yet.
   for (const same of [false, true]) {
     const { client } = replaying([...reads, takes]);
     const kept: unknown[] = [];
-    const writer = writing(client, (_pull, changes) => {
-      kept.push(...changes.map(({ change }) => change(undefined)));
-    });
+    let changed: unknown;
+    const writer: MergeWriter = {
+      ...writing(client, (_pull, changes) => {
+        kept.push(...changes.map(({ change }) => change(undefined)));
+      }),
+      async writeChanging(_targets, write, { changes }) {
+        const answered = await write(client);
+        changed = typeof changes === 'function' ? changes(answered) : changes;
+        return answered;
+      },
+    };
     await attempt(mergeAsyncOn(writer, pull, request, { bypass: bypassing(same) }));
     expect(kept).toEqual(same ? [] : [named]);
+    expect(changed).toBe(same ? 'nothing' : 'all');
   }
   // Nor does one go over a layer it doesn't name, which it can't.
   const over = stack(48, true, [
