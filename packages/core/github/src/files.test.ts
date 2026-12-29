@@ -307,7 +307,7 @@ test('pages asked for before that came to nothing are asked for while requests a
   // The list ends at the first page there's none of, whatever came after.
   const others = [1, 2, 3].map(async (at) => {
     const early = listing(3);
-    const reading = earlyFilesPage(
+    const begun = earlyFilesPage(
       new GithubClient({ fetch: early.fetch }),
       PULL,
       ALL_PAGES,
@@ -316,7 +316,7 @@ test('pages asked for before that came to nothing are asked for while requests a
     );
     await vi.waitFor(() => expect(early.asked).toEqual([at]));
     early.answer(at);
-    return at === 2 ? undefined : reading;
+    return at === 2 ? undefined : begun;
   });
   const cut = await readPullFiles(client, PULL, { ...ALL_PAGES, keepRequests: 61 }, 250, others);
   expect(cut.files.map(({ filename }) => filename)).toEqual(['1.ts']);
