@@ -4,8 +4,8 @@
 // beside the lines draws it (`lanes.ts`), and a file's header draws a file's own threads' bubble.
 // Words of yours not sent put the dot on a thread's bubble, and a draft on lines with no thread has a
 // bubble of its own, dashed and muted, whose click opens its box again, as one on a thread's does
-// between lines, where its thread is no popover's. A change you
-// asked of a thread that didn't go, or may not have, puts the dot on it too, while its card says so.
+// between lines, where its thread is no popover's. A change you asked of a thread that didn't go, or
+// may not have, puts the dot on it too, while its card says so.
 
 import { iconElement } from '../iconElement.ts';
 import type { IconName } from '../icons.ts';
