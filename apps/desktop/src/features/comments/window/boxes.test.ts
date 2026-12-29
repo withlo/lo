@@ -6556,6 +6556,34 @@ describe('beside lines', () => {
         expect(asked('comments.draft').at(-1)).toMatchObject(now);
       });
 
+      test.each([
+        ['', true],
+        [', though the reader does something else meanwhile', false],
+      ])(
+        'discarded, and brought back while its file’s lines are on their way%s',
+        async (_, focus) => {
+          const { box } = await openedRefused();
+          let coming = true;
+          const { drawn } = fakeDiff(() => coming);
+          act(box, 'discard');
+          undiscard();
+          expect(missed.get(VIEW)).toEqual([NOT_SENT]);
+          expect(drawn).toEqual([]);
+          if (!focus) press('e');
+          coming = false;
+          restore(VIEW);
+          expect(drawn).toMatchObject([
+            { at: { line: 5 }, options: { focus }, composer: { text: 'Ship it?' } },
+          ]);
+          expect(missed.get(VIEW)).toEqual([NOT_SENT]);
+          boxIn(drawn[0]!).saveNow();
+          expect(lastSaved()).toMatchObject({ text: 'Ship it?', pressed: 'review' });
+          // Main has heard of both by now, and says the same.
+          standsOnFive({});
+          expect(missed.get(VIEW)).toEqual([NOT_SENT]);
+        },
+      );
+
       test('on its file, where GitHub takes none on its lines', async () => {
         const { drawn, box } = await openedRefused('notInDiff');
         act(box, 'onFile');
