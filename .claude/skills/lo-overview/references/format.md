@@ -472,8 +472,9 @@ glossary.
 ### When a pull request closes
 
 The repository's workflow (`.github/workflows/lo-overview.yml`, which `install --repo` writes) runs
-as a pull request closes. Where the repository has no `refs/lo/terms`, it does nothing to them: the
-first term someone adds in Lo makes the ref.
+each time something lands on the default branch, and finds the pull requests that closed. Where the
+repository has no `refs/lo/terms`, it does nothing to them: the first term someone adds in Lo makes
+the ref.
 
 When the pull request **merged**, the terms that wait for it are added, under whoever added them,
 from the pull request, with the time they were added, and wait no more:
@@ -487,12 +488,12 @@ from the pull request, with the time they were added, and wait no more:
 When it **closed without merging,** and still is, the terms that wait for it are dropped.
 
 Then, when it merged, the workflow reads its overview from the base repository's
-`refs/lo/pr/<number>`, else its fork's, else the base repository's copy of the fork's, and checks it
-as Lo does. Each term its glossary marks `(changed)` gets a suggestion, written by an agent, by the
-account GitHub maps the overview's commit's author to, or that author's git name when GitHub maps it
-to none, from the pull request, at the time it merged. A fork's commit may give anyone's address, so
-for an overview read from the fork or its copy, the account counts only when it opened the pull
-request: otherwise the suggestion is by the git name.
+`refs/lo/pr/<number>`, else from the base repository's copy of its fork's, and checks it as Lo does.
+Each term its glossary marks `(changed)` gets a suggestion, written by an agent, by the account
+GitHub maps the overview's commit's author to, or that author's git name when GitHub maps it to
+none, from the pull request, at the time it merged. A fork's commit may give anyone's address, so
+for an overview read from the copy, the account counts only when it opened the pull request:
+otherwise the suggestion is by the git name.
 
 - **A term the definitions don't have,** and **a definition they hold already,** but for runs of
   spaces, suggest nothing.
@@ -508,7 +509,7 @@ is none, or the term has a suggestion with the same `from` and `at`, what waited
 some are accepted or dismissed and the workflow runs again, and an overview's isn't suggested.
 
 Nothing else an overview holds changes the definitions. A fork may change its overview up to when
-it's read, and can still only suggest. A stack's overview isn't read.
+it's copied, and can still only suggest. A stack's overview isn't read.
 
 The workflow pushes a new commit, whose parent is the last, without forcing it; when `refs/lo/terms`
 moved meanwhile, it reads it again and makes the change again. When every change each term keeps
