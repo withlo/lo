@@ -36,6 +36,14 @@ type Win = Window & typeof globalThis;
  */
 export const KEY_EVENT = 'lo-key';
 
+/** Whether `event`, a {@link KEY_EVENT}, is of a key that repeats as it's held down. */
+export function isRepeat(event: Event): boolean {
+  return event instanceof CustomEvent && event.detail === REPEAT;
+}
+
+/** What a {@link KEY_EVENT} of a key that repeats carries. */
+const REPEAT = 'repeat';
+
 /** The part of `navigator.keyboard` Lo reads, where Chromium has it. */
 interface Keyboard {
   getLayoutMap?(): Promise<Layout>;
@@ -250,8 +258,11 @@ export function listen(win: Win, registry: Registry, options: ListenOptions = {}
         nowhere: isNowhere(element),
         editable: isEditable(element),
       },
-      () =>
-        (element ?? win.document.body).dispatchEvent(new win.Event(KEY_EVENT, { bubbles: true })),
+      () => {
+        const detail = event.repeat ? REPEAT : undefined;
+        const heard = new win.CustomEvent(KEY_EVENT, { bubbles: true, detail });
+        (element ?? win.document.body).dispatchEvent(heard);
+      },
     );
     if (handled.kind === 'pass') {
       if (chord && toFront(element, event, strokes, false)) return;

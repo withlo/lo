@@ -88,6 +88,7 @@ describe('files with long paths', () => {
       highlight: ({ files: highlighted }) => Promise.resolve(highlighted.map(() => ({}))),
       // A left panel that lists only the short paths: the long ones still show, after them.
       order: () => ['z.ts', 'README.md'],
+      writing: () => false,
       log: () => undefined,
     });
     loader.setWhitespace(true);

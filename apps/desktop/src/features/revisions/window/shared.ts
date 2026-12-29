@@ -12,10 +12,10 @@
 import type { ToastAction } from '@lo/ui';
 
 import { announce, withdraw } from '../../../window/commands/notices.tsx';
-import { inputsSoFar } from '../../../window/inputs.ts';
+import { inputsInViews } from '../../../window/inputs.ts';
 import { client } from '../../../window/ipc.ts';
 import { contract as tabContract } from '../../tab/contract.ts';
-import { pullOf, tabState, usePull, useTabState } from '../../tab/window/shared.ts';
+import { asksForDiff, pullOf, tabState, usePull, useTabState } from '../../tab/window/shared.ts';
 import type { TreePath } from '../../tree/contract.ts';
 import type { Compared, ComparisonView } from '../contract.ts';
 import { compareFailed } from './failed.ts';
@@ -383,6 +383,7 @@ export function compareTo(
     if (view?.problem) return { why: problemWords(view, view.problem).title };
     return { why: 'The revisions aren’t read yet' };
   }
+  asksForDiff(tab);
   const coming = comparisonComing(tab);
   if (sameCompared(coming, compared)) return 'coming';
   const now = sameCompared(comparedIn(view), compared);
@@ -471,23 +472,25 @@ function pushedSince(tab: string, head: string): boolean {
   return at === -1 || at > heads.indexOf(pullOf(tab)?.shown ?? '');
 }
 
-/** The revision the reader last asked for by name in each tab, and how much they'd done by then. */
+/** The revision last asked for by name in each tab, and how much had been done in the views by then. */
 const named = tabState<{ readonly head: string; readonly inputs: number } | undefined>(
   () => undefined,
 );
 
 /**
  * Has tab `tab`'s diff of revision `head`, which main shows, come on screen as soon as it's ready,
- * though a comment is being written in the one there, unless the reader does anything else first.
+ * though a comment is being written in the one there, unless the reader does anything else in a view
+ * first. What they do in the dialog they asked in, such as typing on in a review's summary, is no
+ * other wish.
  */
 export function showNow(tab: string, head: string): void {
-  named.set(tab, { head, inputs: inputsSoFar() });
+  named.set(tab, { head, inputs: inputsInViews() });
 }
 
 /** Whether revision `head` of tab `tab` is to come on screen though it'd wait, as {@link showNow} says. */
 export function showsNow(tab: string, head: string): boolean {
   const last = named.get(tab);
-  return last?.head === head && last.inputs === inputsSoFar();
+  return last?.head === head && last.inputs === inputsInViews();
 }
 
 /** Calls `listener` as {@link showsNow} may say otherwise. Returns a function that stops it. */
@@ -524,7 +527,7 @@ function drawnAfter(tab: string, was: string): Promise<string | undefined> {
  * comparison gives way to it, whole. With `from`, it's compared with that revision, to show what the
  * push changed. One pushed again since gives way to the newest. It comes as soon as it's ready, and
  * a comment being written in the diff on screen that it would wait for is kept as a draft, unless the
- * reader goes on with that, or anything else, first. Says which it shows, once the diff on screen
+ * reader goes on with that, or anything else in a view, first. Says which it shows, once the diff on screen
  * draws it: none if that goes first. Where the diff says there that it can't draw it, it fails with
  * why.
  */
@@ -534,15 +537,16 @@ export async function showRevision(
   from?: string,
 ): Promise<string | undefined> {
   awaited.get(tab)?.();
+  asksForDiff(tab);
   const was = headDrawn(tab);
-  const inputs = was === undefined ? undefined : inputsSoFar();
+  const inputs = was === undefined ? undefined : inputsInViews();
   const shows = await loads(tab, head, from);
   if (was === shows) return shows;
   let now = headDrawn(tab);
   // With no diff on screen, there's none to wait for.
   if (was !== undefined && now === was) {
     const next = drawnAfter(tab, was);
-    if (inputsSoFar() === inputs) showNow(tab, shows);
+    if (inputsInViews() === inputs) showNow(tab, shows);
     now = await next;
   }
   const fails = undrawn.get(tab);

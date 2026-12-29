@@ -50,6 +50,8 @@ export interface LoaderWork {
   ): Promise<{ old?: Uint32Array | undefined; new?: Uint32Array | undefined }[]>;
   /** The order the left panel lists these changed files in, by key, to load them in. */
   order(changes: readonly Changed[]): readonly string[];
+  /** Whether a comment is being written in the diff, on screen or not. */
+  writing(): boolean;
   log(message: string, error: unknown): void;
 }
 
@@ -585,9 +587,12 @@ export class Loader {
         partial: run.partial,
         uncompared: run.uncompared,
       };
-      // The view on screen, drawn of what was, may stay a while yet, as for a comment written in
-      // it.
-      if (this.#before && !this.#sink && !this.#before.copy.#sink) this.#before = undefined;
+      // The view on screen, drawn of what was, may stay a while yet, as for a comment written in it,
+      // and so may one off screen by now.
+      const before = this.#before;
+      if (before && !this.#sink && !before.copy.#sink && !this.#work.writing()) {
+        this.#before = undefined;
+      }
       this.#findsMoves = left.length > 0;
       this.#changed();
       if (left.length === 0) return this.#highlight(run);

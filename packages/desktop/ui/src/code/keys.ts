@@ -554,6 +554,19 @@ export function vimMode(view: EditorView): Mode {
 }
 
 /**
+ * Whether anything is selected in `view`, which has no Vim: a word even, which leaves it in normal
+ * mode to Lo's other keys. With Vim, `Esc` out of visual mode is Vim's anyway.
+ */
+export function plainSelects(view: EditorView): boolean {
+  return !vimOn() && !view.state.selection.main.empty;
+}
+
+/** Whether anything is selected in `view`, by Vim or without it. */
+export function hasSelected(view: EditorView): boolean {
+  return plainSelects(view) || vimMode(view) === 'visual';
+}
+
+/**
  * The first and last of `doc`'s lines that what's selected from `from` to `to` takes. With Vim keys
  * off, a selection that ends at a line's start, as one of whole lines does, ends with the line
  * before, which is the last it covers.

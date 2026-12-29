@@ -469,12 +469,12 @@ their controls, leaves focus in the view.
 
 Vim keys are a setting, `editor.vim`, off as Lo starts. Off, a code view has a plain caret: Lo's
 keys run there as they do anywhere, and of the keys listed as Vim's own the code view runs `j`, `k`,
-`g g`, `G`, `/`, `n` and `N` itself. A comment box is typed in from the moment it has focus, so only
-chords are Lo's there. With Vim keys on, keys in a code view follow Vim's mode. In insert mode, and
-while Vim waits for the rest of a command (after a count or an operator), only chords are Lo's, and
-other keys go to Vim, but for the keys of Lo's commands that take a count, after a count alone in
-normal mode (see [Counts](#counts)). In a text field, typing and moving through the text are the
-field's.
+`g g`, `G`, `/`, `n` and `N` itself. `Esc` first ends what's selected there, a word even. A comment
+box is typed in from the moment it has focus, so only chords are Lo's there. With Vim keys on, keys
+in a code view follow Vim's mode. In insert mode, and while Vim waits for the rest of a command
+(after a count or an operator), only chords are Lo's, and other keys go to Vim, but for the keys of
+Lo's commands that take a count, after a count alone in normal mode (see [Counts](#counts)). In a
+text field, typing and moving through the text are the field's.
 
 In a field that can be edited, a comment box's text among them, so are the keys that edit text,
 chords too, and they run no command there but one that edits that field itself: `⌥⌫`, `⌘⌫`, `⌥⌦`,

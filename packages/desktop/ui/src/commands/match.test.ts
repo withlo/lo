@@ -637,6 +637,13 @@ describe('counts', () => {
     expect(type(['z', 'esc'], tree, { bindings }).said).toEqual(['hold', 'stop']);
   });
 
+  test('Esc is a code view’s own while something is selected there with Vim keys off', () => {
+    const selecting: Focus = { ...plain, view: { ...plain.view!, selects: true } };
+    expect(type(['esc'], selecting, { bindings }).said).toEqual(['pass']);
+    expect(type(['z', 'esc'], selecting, { bindings }).said).toEqual(['hold', 'stop']);
+    expect(type(['esc'], plain, { bindings }).said).toEqual(['run counted.middle']);
+  });
+
   test('is kept only where a command of the scope’s takes one', () => {
     // Nothing of its own takes one in the window: `]s` there is for anywhere.
     expect(type(['3'], anywhere, { bindings }).said).toEqual(['pass']);

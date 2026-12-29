@@ -648,9 +648,10 @@ export class Registry {
           editable,
         };
       const state = source.keyState();
-      const { mode, pending, count, plain } = state;
+      const { mode, pending, count, plain, selects } = state;
       const on = (kind: TargetKind | 'card') => isOn(sighted(state), kind);
-      const view = { mode, pending, count, plain };
+      // With focus on what isn't its text, as the line numbers, `Esc` comes back to that first.
+      const view = { mode, pending, count, plain, selects: selects && place.text === 'editable' };
       return { scope: name, within, text: false, view, on, editable };
     }
     // Asked only of a command that names what it acts on.

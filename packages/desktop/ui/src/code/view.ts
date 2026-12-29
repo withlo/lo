@@ -114,6 +114,7 @@ import type {
   ThreadView,
   Viewport,
   VimKey,
+  InHand,
 } from './api.ts';
 import { viewControls } from './api.ts';
 import {
@@ -162,6 +163,7 @@ import {
   addCodeEditor,
   clearVim,
   type Copied,
+  endSelection,
   handlingKey,
   idle,
   installVim,
@@ -171,12 +173,14 @@ import {
   ownChange,
   passToVim,
   readsAround,
+  hasSelected,
   selectedLines,
   setVimKeys,
   vimCount,
   vimMode,
   vimOn,
   vimPending,
+  plainSelects,
 } from './keys.ts';
 import { laneUpdate, setLane, threadLane } from './lanes.ts';
 import { Layout } from './layout.ts';
@@ -609,6 +613,9 @@ interface OpenNote {
   next?: { key: string; shown: NoteShown } | null;
 }
 
+/** Counts what's been selected in every diff, so each is told from the rest. */
+let selections = 0;
+
 class View implements DiffView {
   readonly dom: HTMLElement;
   readonly views: { old: EditorView; new: EditorView };
@@ -767,6 +774,8 @@ class View implements DiffView {
   #windowWait: ReturnType<typeof setTimeout> | undefined;
   /** Stops waiting for the edge being dragged to be let go, while more room waits for that. */
   #edgeWait: (() => void) | undefined;
+  /** Which of {@link selections} was the last in it. */
+  #selection = 0;
   /** The editor that last had focus, or the cursor was last revealed in. */
   #lastPane: Pane = 'new';
   /** The side that last had the cursor, which a header in the inline layout, on both, keeps. */
@@ -1318,7 +1327,10 @@ class View implements DiffView {
     // Not seen yet, or seen on a box still on the move, it's where it's laid out.
     if (this.#seen !== 'yes') this.#placed = this.#contentTop();
     const moved = this.#contentTop() - this.#placed;
-    const kept = Math.abs(moved) >= 0.5 && !this.#hidesCursor(moved);
+    const follows = this.#hidesCursor(moved);
+    // Gone down with the box, its place is there: the box's next move makes up for its own alone.
+    if (follows) this.#placed = this.#contentTop();
+    const kept = Math.abs(moved) >= 0.5 && !follows;
     // The scroll stops at the top: what it can't take of a move up, the content goes up with.
     if (kept) this.#scrollBy(Math.max(moved, -this.dom.scrollTop));
     // A jump's line goes where it belongs after, as after the browser pulled the scroll back to
@@ -3546,6 +3558,14 @@ class View implements DiffView {
     return this.#beside.popoverPinned();
   }
 
+  inHand(): InHand {
+    const selects = this.#panes().some((pane) => hasSelected(this.#viewOf(pane)));
+    return {
+      selected: selects ? this.#selection : undefined,
+      threads: this.#beside.pinning(),
+    };
+  }
+
   closePopover(): boolean {
     return this.#beside.closePopover();
   }
@@ -3979,7 +3999,7 @@ class View implements DiffView {
     const { skipped } = this.#files[file]!;
     const drawn = this.#loaded.has(file) || this.#coming.has(file);
     if (skipped || !drawn || this.#closed.has(file) === collapsed) return;
-    if (collapsed) this.#closed.add(file);
+    if (collapsed) this.#close(file);
     else this.#closed.delete(file);
     this.#refresh(file, [], { inline: this.#inline && !collapsed ? this.#addInline(file) : [] });
   }
@@ -4637,6 +4657,7 @@ class View implements DiffView {
       target,
       away: this.#away(target),
       plain: !vimOn(),
+      selects: plainSelects(view),
     };
   }
 
@@ -6435,6 +6456,11 @@ class View implements DiffView {
       EditorView.updateListener.of(() => {
         this.#broughtIntoView();
         this.#tookEditorScroll();
+      }),
+      EditorView.updateListener.of(({ selectionSet, startState, state }) => {
+        if (!selectionSet || state.selection.eq(startState.selection)) return;
+        selections += 1;
+        this.#selection = selections;
       }),
       // A click in the code.
       EditorView.updateListener.of((update) => {
@@ -8430,6 +8456,17 @@ class View implements DiffView {
     };
   }
 
+  /** Closes file `file`, and ends what's selected in it alone, which nothing would show. */
+  #close(file: number): void {
+    this.#closed.add(file);
+    for (const pane of this.#panes()) {
+      const view = this.#viewOf(pane);
+      if (!hasSelected(view)) continue;
+      const { anchor, head } = selectedLines(view);
+      if ([anchor, head].every((line) => this.#fileAt(pane, line) === file)) endSelection(view);
+    }
+  }
+
   /** `za`: loads a file kept out, or closes a file into one block, or opens it again. */
   #toggleFile(file: number): void {
     const note = this.#noteOf(file);
@@ -8445,7 +8482,7 @@ class View implements DiffView {
     }
     if (note && note !== 'closed' && !this.#coming.has(file)) return;
     if (this.#closed.has(file)) this.#closed.delete(file);
-    else this.#closed.add(file);
+    else this.#close(file);
     const opened = this.#inline && !this.#closed.has(file);
     this.#refresh(file, [], { inline: opened ? this.#addInline(file) : [] });
   }

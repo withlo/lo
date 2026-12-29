@@ -1437,6 +1437,63 @@ describe('one selection at a time', () => {
     expect(litLines('After')).toEqual([]);
   });
 
+  test('its file closing ends it, unless more of it is in another', () => {
+    const shown = selecting();
+    const after = editorOf('After');
+    const { anchor } = after.state.selection.main;
+    shown.setCollapsed('b', true);
+    expect(shown.inHand().selected).toBeDefined();
+    shown.setCollapsed('a', true);
+    expect(shown.inHand().selected).toBeUndefined();
+    expect(after.state.selection.main.empty).toBe(true);
+    shown.setCollapsed('a', false);
+    after.dispatch({ selection: { anchor, head: after.state.doc.length } });
+    shown.setCollapsed('a', true);
+    expect(shown.inHand().selected).toBeDefined();
+  });
+
+  test('selected again, or its popover opened again, is told from the last, though it’s the same', () => {
+    const shown = open(events(), { threads: 'beside' });
+    shown.setThreads([thread('left', at('a', 'new', 20))], plain().render, {
+      popover: slotted().render,
+    });
+    expect(shown.inHand()).toEqual({});
+    const after = editorOf('After');
+    const picks = (anchor: number, head: number) => after.dispatch({ selection: { anchor, head } });
+    picks(3, 9);
+    const { selected } = shown.inHand();
+    expect(selected).toBeDefined();
+    picks(3, 9);
+    expect(shown.inHand().selected).toBe(selected);
+    picks(3, 3);
+    expect(shown.inHand().selected).toBeUndefined();
+    picks(3, 9);
+    expect(shown.inHand().selected).not.toBe(selected);
+    picks(3, 3);
+    shown.pinThread('left');
+    const { threads } = shown.inHand();
+    expect(threads).toBeDefined();
+    // Drawn again, it's the same.
+    shown.setThreads(
+      [thread('left', at('a', 'new', 20)), thread('late', at('a', 'new', 20))],
+      plain().render,
+      { popover: slotted().render },
+    );
+    expect(shown.inHand().threads).toBe(threads);
+    shown.closePopover();
+    expect(shown.inHand().threads).toBeUndefined();
+    shown.pinThread('left');
+    expect(shown.inHand().threads).not.toBe(threads);
+  });
+
+  test('the first in one diff is told from the first in the next', () => {
+    const first = selecting();
+    const { selected } = first.inHand();
+    first.destroy();
+    expect(selected).toBeDefined();
+    expect(selecting().inHand().selected).not.toBe(selected);
+  });
+
   test('a comment box beside the lines ends it too', () => {
     const shown = selecting(events(), { threads: 'beside' });
     shown.setThreads([], plain().render, { popover: slotted().render });
@@ -7266,6 +7323,17 @@ function boxed(top: number) {
   };
 }
 
+/** Has the editors' text laid out from the top of `page`'s box, less the scroll. */
+function laidOut(page: ReturnType<typeof boxed>): void {
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    if (this.classList.contains('lo-diffview')) return new DOMRect(0, page.box.top, 800, 600);
+    if (this.classList.contains('cm-content')) {
+      return new DOMRect(0, page.box.top - page.dom().scrollTop, 400, 4000);
+    }
+    return new DOMRect();
+  });
+}
+
 describe('its place on the page', () => {
   afterEach(() => {
     for (const undo of restore.splice(0)) undo();
@@ -7313,16 +7381,7 @@ describe('its place on the page', () => {
   test('moves down with a banner coming, rather than put the cursor’s row out of its top', () => {
     const watch = observers();
     const page = boxed(0);
-    // The editors' text is laid out from the box's top, less the scroll.
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
-      this: Element,
-    ) {
-      if (this.classList.contains('lo-diffview')) return new DOMRect(0, page.box.top, 800, 600);
-      if (this.classList.contains('cm-content')) {
-        return new DOMRect(0, page.box.top - page.dom().scrollTop, 400, 4000);
-      }
-      return new DOMRect();
-    });
+    laidOut(page);
     open();
     page.frame();
     page.frame();
@@ -7340,6 +7399,28 @@ describe('its place on the page', () => {
     page.box.top = 34;
     watch.resize(page.dom(), 566, 800);
     expect(page.dom().scrollTop).toBe(234);
+  });
+
+  test('gone down with a banner, stays where it is on the page as the reader goes on and it leaves', () => {
+    const watch = observers();
+    const page = boxed(0);
+    laidOut(page);
+    open();
+    page.frame();
+    page.frame();
+    page.frame();
+    page.box.top = 34;
+    watch.resize(page.dom(), 566, 800);
+    expect(page.dom().scrollTop).toBe(0);
+    page.dom().scrollTop = 200;
+    page.dom().dispatchEvent(new Event('scroll'));
+    // The banner's first frame of going takes no more than that.
+    page.box.top = 33;
+    watch.resize(page.dom(), 567, 800);
+    expect(page.dom().scrollTop).toBe(199);
+    page.box.top = 0;
+    watch.resize(page.dom(), 600, 800);
+    expect(page.dom().scrollTop).toBe(166);
   });
 
   test('first seen under a banner still opening, follows its box until it’s still, with no scroll', () => {

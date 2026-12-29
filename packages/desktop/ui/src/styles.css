@@ -518,10 +518,11 @@
 
 /* Open: something in the flow takes its height and fades in, and what's below it moves once.
    `Collapse` draws it: a one-row grid whose row grows from nothing, around a child that's clipped
-   only while it moves, so a focus ring at its edge shows whole once it rests. */
+   only while it moves, so a focus ring at its edge shows whole once it rests. It's as wide as it
+   would be with no grid, never wider for a line in it that doesn't wrap. */
 @utility move-open {
   display: grid;
-  grid-template-rows: 1fr;
+  grid-template: 1fr / minmax(0, 1fr);
   transition-property: grid-template-rows, opacity;
   transition-duration: var(--lo-dur);
   transition-timing-function: var(--lo-ease-out);

@@ -117,6 +117,7 @@ import {
 import { showNow, showRevision } from '../../revisions/window/shared.ts';
 import {
   activeTab,
+  asksForDiff,
   insteadShown,
   localCopyOf,
   namedIn,
@@ -726,8 +727,6 @@ export class Box {
   saved: Promise<Saved> = Promise.resolve('saved');
   /** Its editor is taking main's text, not the reader's typing, which isn't saved again. */
   taking = false;
-  /** Whether an input method has a word half written in it, which moving its editor would lose. */
-  composing = false;
   /**
    * What takes focus once the box goes while it had it, where the view it's drawn in doesn't take
    * it back itself, as the timeline's list does.
@@ -808,12 +807,6 @@ export class Box {
   get notSent(): { readonly unsure: boolean } | undefined {
     if (!this.pressed || drawing.has(this) || sendingNow(this.#state)) return undefined;
     return { unsure: this.#state.sending === 'unknown' };
-  }
-
-  /** The word an input method was halfway through is in. */
-  composed(): void {
-    this.composing = false;
-    boxesChanged(this.view);
   }
 
   /** Focus left it for `to`, if for anything. */
@@ -2115,7 +2108,7 @@ export function keepsDiff(view: string, next: DrawnDiff): boolean {
   if (sentFromDiff(view).some((box) => !goesThere(box))) return true;
   return inDiffNow(view).some((box) => {
     if (sendingNow(box.state) || !(box.state.focused || !isBlank(box))) return false;
-    if (box.composing || seeksLines(box, next) || numbersElse(box, next)) return true;
+    if (seeksLines(box, next) || numbersElse(box, next)) return true;
     return !goesThere(box, samePlaceIn(box, next));
   });
 }
@@ -2129,18 +2122,30 @@ function sentFromDiff(view: string): Box[] {
 
 /**
  * Where box `box` is in `next`, another revision's diff than the one on screen: with nothing typed
- * in it, so that main has no draft of it to move, on the same lines of that revision, where it
- * leaves the file as it was.
+ * in it, so that main has no draft of it to move, on the same lines of that revision, where the side
+ * they're on is the same file there.
  */
 function samePlaceIn(box: Box, next: DrawnDiff): DraftPlaceRow {
   const { place, text } = box.state;
   if (text.trim() !== '' || place.kind !== 'thread') return place;
   const fileIn = (drawn: DrawnDiff | undefined) =>
-    drawn?.files.find((each) => !each.since && githubPath(each) === place.path)?.blobs;
+    drawn?.files.find((each) => githubPath(each) === place.path);
   const was = fileIn(writingDiff(box.view)?.drawn());
   const now = fileIn(next);
-  const same = was?.new !== undefined && was.new === now?.new && was.old === now.old;
+  if (!was || !now) return place;
+  const ends = place.lines ? [place.lines.start ?? place.lines.end, place.lines.end] : [];
+  const same = ends.every(({ side }) => {
+    // Shown from a revision of its own, its older side is that's.
+    if (side === 'LEFT')
+      return !was.since && !now.since && sameBlob(was.blobs?.old, now.blobs?.old);
+    return sameBlob(was.blobs?.new, now.blobs?.new);
+  });
   return same ? { ...place, commit: next.at } : place;
+}
+
+/** Whether `was` and `now` are known, and are the same file. */
+function sameBlob(was: string | undefined, now: string | undefined): boolean {
+  return was !== undefined && was === now;
 }
 
 /**
@@ -5275,6 +5280,7 @@ export function act(box: Box, offer: Offer): void {
       return;
     case 'loadNewer': {
       const inputs = inputsSoFar();
+      asksForDiff(view);
       tabs()
         .reload({ id: view })
         .then((head) => {
@@ -6137,7 +6143,6 @@ export function claimBriefly(diff: WritingDiff, thread: string, at?: ThreadView[
 export function takenDown(box: Box, composer: Composer): void {
   if (box.composer !== composer) return;
   box.composer = undefined;
-  box.composing = false;
   // A block goes as its overview changes: its boxes open where they open now, once it's gone. One
   // whose comment is on its way says how that went in a toast, unless it's drawn again first.
   if (box.drawnIn === 'block') {
