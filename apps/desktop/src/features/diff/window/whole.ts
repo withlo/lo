@@ -141,17 +141,18 @@ export function openedAt(open: Opened, lines: readonly string[]): Opened {
 }
 
 /**
- * Whether what `open` asks for is in what's `read` of the file, which another is still to take the
- * place of: a line of the one read, or one that surely has the same code there. It isn't looked for by
- * another's number.
+ * How what's `read` of the file has the place `open` asks for, while another is still to take its
+ * place: `itself`, as a line of the revision that's read; `alike`, one with the same code, that may
+ * well be it; or not at all. It isn't looked for by its number in another revision.
  */
-export function hasAsked({ ask: { at, near, of }, version }: Opened, read: Read): boolean {
-  if (at?.kind !== 'line' || of === undefined) return true;
-  if (of === (version === 'old' ? read.from : read.at)) return true;
-  const { content } = read;
-  return (
-    near !== undefined && content.kind === 'text' && lineStill(near, content.lines) !== undefined
-  );
+export function askedIn(
+  { ask: { at, near, of }, version }: Opened,
+  read: Read,
+): 'itself' | 'alike' | undefined {
+  if (at?.kind !== 'line' || of === undefined) return 'itself';
+  if (of === (version === 'old' ? read.from : read.at)) return 'itself';
+  const lines = read.content.kind === 'text' ? read.content.lines : [];
+  return near && lineStill(near, lines) !== undefined ? 'alike' : undefined;
 }
 
 /** Where the reader was in each tab's whole file, to come back to. */

@@ -713,7 +713,8 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   diff on screen has it, stays where it is otherwise, and brings the next one in no sooner. A file
   shown whole goes on too, until it's read at the push, and then changes in place: what you're
   reading stays where it is on the screen, and the cursor and what you selected are on the same
-  lines.
+  lines. Going to a line of the push shows the same code in the file on screen, where it has that,
+  and once the push is in, the line itself, unless you've pressed a key, clicked or scrolled since.
 - **What the next one waits for.** Nothing you're at is taken from under you. What you selected goes
   on in the next one where that has the same lines, as the file's changes say, never on others that
   only say the same, and otherwise the next one waits. A comment you're writing on lines it doesn't

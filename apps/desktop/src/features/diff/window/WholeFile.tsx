@@ -23,7 +23,7 @@ import {
 } from '@lo/ui';
 import { keyLabels, NO_TARGET, setScopeSource, type Target } from '@lo/ui/commands';
 import { createFileView, type FileView, lineAfter, type LineChange, type Mark } from '@lo/ui/code';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { openMenu } from '../../../window/commands/menus.tsx';
 import { inCodeOf, registry, setMiddle, useKeys } from '../../../window/commands/registry.ts';
@@ -52,10 +52,11 @@ import { loaderOf, useSnapshot } from './tabs.ts';
 import { threader } from './threads.ts';
 import { LASTING, useWholeWait } from './waits.ts';
 import { useSaysWait, WaitNote } from './WaitNote.tsx';
+import { onInput } from './wanted.ts';
 import {
+  askedIn,
   changedIn,
   type Content,
-  hasAsked,
   isIn,
   nextReads,
   opened,
@@ -95,15 +96,30 @@ declare global {
 /** How long the reader is still in it before where they are is kept, in milliseconds. */
 const STILL_AFTER = 150;
 
-/** The last ask each tab's view answered, so it answers each once. */
-const answered = tabState<number>(() => 0);
+/**
+ * What each tab's view has done with the last ask it took up, by its count: it gives focus, and goes
+ * to its place, once for each. A place in a push that's still to come is kept until that's in, or
+ * the reader does anything else: the view `waits` for it, or is `there` already, on a line of what's
+ * on screen with the same code, which may turn out to be another.
+ */
+interface Heard {
+  readonly count: number;
+  readonly is: 'waits' | 'there' | 'done';
+}
+const heard = tabState<Heard>(() => ({ count: 0, is: 'done' }));
 
 /** What each tab's file is to its pull request, as of the push it's on screen at. */
 const changesShown = tabState<FileVersions | undefined>(() => undefined);
 
-/** Whether what `open` asks of tab `tab`'s view has yet to be answered. */
-function asks(tab: string, open: Opened | undefined): open is Opened {
-  return open !== undefined && answered.get(tab) !== open.ask.count;
+/** Whether the view that has done `is` with what it heard has yet to be done with what `open` asks. */
+function asks({ count, is }: Heard, open: Opened | undefined): open is Opened {
+  return open !== undefined && (count !== open.ask.count || is !== 'done');
+}
+
+/** Has tab `tab`'s view done with what it was asked, its file as `now` has it from here on. */
+function done(tab: string, now: Opened): void {
+  heard.set(tab, { count: now.ask.count, is: 'done' });
+  opened.set(tab, now);
 }
 
 /**
@@ -147,6 +163,12 @@ function moveMarks(tab: string, changes: readonly LineChange[], becomes: boolean
       return same ? [{ ...hint, at: { ...hint.at, line } }] : [];
     }),
   }));
+}
+
+/** Whether the cursor of `view` is on the line `at` is on. */
+function isOn(view: FileView, at: Target): boolean {
+  const [now, there] = [spotOf(view.keyState().target), spotOf(at)];
+  return now?.kind === 'line' && there?.kind === 'line' && now.at.line === there.at.line;
 }
 
 /** The file's header, which keys act on while it shows no lines. */
@@ -194,16 +216,30 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
   // What's read of the file stays, whatever the head, until it's read at this one.
   const mine = open && read?.key === open.key && read.version === open.version ? read : undefined;
   const stale = mine !== undefined && (mine.at !== head || mine.from !== from);
-  // A place asked for that only the next one has isn't looked for in this. Where the reader goes
-  // there, the next one comes whatever they had in hand here.
-  const seeks = stale && asks(tab.id, open) && !hasAsked(open, mine);
-  const goes = seeks && open.ask.focus;
+  // A place asked for in the next one is kept until that's in, or the reader has moved on. What's on
+  // screen shows it meanwhile where it has the same code, and otherwise isn't searched for it: where
+  // the reader goes there, rather than follows, the next one comes whatever they had in hand here.
+  const asked = asks(useTabState(heard, tab.id), open);
+  const has = useMemo(
+    () => (asked && stale ? askedIn(open, mine) : 'itself'),
+    [asked, stale, open, mine],
+  );
+  const keeps = has !== 'itself';
+  const seeks = has === undefined;
+  const goes = seeks && open?.ask.focus === true;
   // Without the local copy nothing's on its way.
   const stuck = local?.kind === 'failed' || local?.kind === 'noGit';
   const shows = seeks && (!drawn || (goes && stuck)) ? next : mine;
   const content = shows?.content;
   const lines = content?.kind === 'text' ? content.lines : undefined;
   const tokens = content?.kind === 'text' ? content.tokens : undefined;
+  // Asked for by its line in another revision, it's where that is in this one.
+  const here = useMemo(
+    () => (asked && !seeks && lines ? openedAt(open, lines) : open),
+    [asked, seeks, open, lines],
+  );
+  // Those of a place in the next one aren't of the lines on screen.
+  const marked = seeks ? undefined : here?.marked;
 
   const scope = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -211,8 +247,8 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
   /** The lines it shows. */
   const linesDrawn = useRef<readonly string[]>([]);
   // What a new code view is made with, read as it's made.
-  const latest = useRef({ path, lines, tokens, shown });
-  latest.current = { path, lines, tokens, shown };
+  const latest = useRef({ path, lines, tokens, marked, shown });
+  latest.current = { path, lines, tokens, marked, shown };
 
   // The tab's places in the diff and here, for `⌃o` and `⌃i`.
   useEffect(() => placesFor(tab.id), [tab.id]);
@@ -252,10 +288,10 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
     if (!ready || waits !== undefined) return;
     const now = ready.content;
     if (now.kind === 'text' && now !== reads.get(tab.id)?.content) {
-      moveMarks(tab.id, now.changes ?? [], seeks);
+      moveMarks(tab.id, now.changes ?? [], keeps);
     }
     takeNext(tab.id);
-  }, [tab.id, ready, waits, seeks]);
+  }, [tab.id, ready, waits, keeps]);
   const refreshes = shown && waits !== undefined && LASTING.has(waits);
   useEffect(() => {
     if (!refreshes) return undefined;
@@ -309,8 +345,6 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
   // screen.
   const id = open?.id;
   const version = open?.version;
-  // Those of a place in the next one aren't of the lines on screen.
-  const marked = seeks ? undefined : open?.marked;
   const showsLines = lines !== undefined;
   useLayoutEffect(() => {
     const parent = box.current;
@@ -349,7 +383,7 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
         side: version,
         lines: own,
         tokens: latest.current.tokens,
-        marks: marksOf(id, version, opened.get(tab.id)?.marked, hintsShown.get(tab.id).file),
+        marks: marksOf(id, version, latest.current.marked, hintsShown.get(tab.id).file),
         vimKeys: keys.vimKeys(),
         nonce: page.nonce,
       },
@@ -375,8 +409,8 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
     // Shown again without a new ask, as when its tab's back, after a restart or at a newer push: where
     // the reader was.
     const before = wholePlaces.get(tab.id);
-    const asked = opened.get(tab.id)?.ask.count;
-    if (answered.get(tab.id) === asked && before?.key === key && before.version === version) {
+    const wasAsked = asks(heard.get(tab.id), opened.get(tab.id));
+    if (!wasAsked && before?.key === key && before.version === version) {
       const { cursor, top } = wholeNow(before, own);
       made.reveal({ kind: 'line', at: { file: id, side: version, line: cursor } });
       made.scrollTo(top);
@@ -405,9 +439,9 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
       lines,
       changes: changes ?? [],
       tokens,
-      marks: marksOf(id, version, opened.get(tab.id)?.marked, hintsShown.get(tab.id).file),
+      marks: marksOf(id, version, marked, hintsShown.get(tab.id).file),
     });
-  }, [tab.id, lines, changes, tokens, id, version]);
+  }, [tab.id, lines, changes, tokens, marked, id, version]);
 
   useEffect(() => {
     if (tokens) view.current?.setTokens(tokens);
@@ -419,60 +453,52 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
     view.current?.setMarks(marksOf(id, version, marked, hints));
   }, [id, version, marked, hints]);
 
+  // As in the diff, the reader's next key, click or wheel drops a place that's kept, with code on
+  // screen for them to go on in.
+  const drops = keeps && shown && drawn !== undefined;
+  useEffect(() => {
+    if (!drops || !here) return undefined;
+    return onInput(() => {
+      // Not one asked for since.
+      if (opened.get(tab.id) === open) done(tab.id, seeks ? { ...here, marked: undefined } : here);
+    });
+  }, [tab.id, drops, open, here, seeks]);
+
   // Each ask answered once, while the view is on screen: its place, and focus when it asks for it
   // or focus is free. Without code to show, the view's note takes focus in its place. While the
-  // file's still read there's neither, nor while the place is in the next one: focus waits in the
-  // middle of the window, nowhere in particular, so keys typed meanwhile go on in the code once it's
-  // drawn and takes focus. Shown again with nothing new asked, as after `` ` ``, it takes focus
-  // that's free.
+  // file's still read there's neither: focus waits in the middle of the window, nowhere in
+  // particular, so keys typed meanwhile go on in the code once it's drawn and takes focus. Shown
+  // again with nothing new asked, as after `` ` ``, it takes focus that's free.
   const settled = content !== undefined && isIn(content);
-  // Without a local copy, the note that says so takes focus once, and the place asked for is kept
-  // for when there is one.
   const ends = settled || (stuck && content?.kind === 'waiting');
   useEffect(() => {
     if (!shown) return;
-    const fresh = asks(tab.id, open);
+    const { count, is } = heard.get(tab.id);
+    const isNew = asked && open.ask.count !== count;
+    const takes = (isNew && open.ask.focus) || focusIsFree(scope.current);
     const made = view.current;
-    if (made) {
-      if (goes) {
-        focusNowhere();
-        return;
-      }
-      if (seeks) {
-        // Followed there, it stays here for good where the next one waits for what's in hand.
-        if (stuck || (waits !== undefined && LASTING.has(waits))) {
-          answered.set(tab.id, open.ask.count);
-          opened.set(tab.id, { ...open, marked: undefined });
-        }
-        return;
-      }
-      if (!open || !fresh) {
-        if (focusIsFree(scope.current)) made.focus();
-        return;
-      }
-      answered.set(tab.id, open.ask.count);
-      // Asked for by its line in another revision, it's where that is in this one.
-      const now = lines ? openedAt(open, lines) : open;
-      if (now !== open) opened.set(tab.id, now);
-      const { at } = now.ask;
-      if (at) {
-        made.reveal(at);
-        // In the code's place beside a reading view, as a link or a follow brought it.
-        if (besideNow()) made.land(at);
-      }
-      if (open.ask.focus || focusIsFree(scope.current)) made.focus();
+    if (!made) {
+      if (takes && (ends || !open)) scope.current?.focus();
+      else if (takes) focusNowhere();
+      if (asked && settled) done(tab.id, open);
+      else if (isNew) heard.set(tab.id, { count: open.ask.count, is: 'waits' });
       return;
     }
-    if ((fresh && open.ask.focus) || focusIsFree(scope.current)) {
-      if (ends || !open) scope.current?.focus();
-      else focusNowhere();
+    const at = asked && !seeks ? here?.ask.at : undefined;
+    // Gone to already by its code, it's where the reader is, unless this has the line elsewhere.
+    if (at && !(is === 'there' && !isNew && isOn(made, at))) {
+      made.reveal(at);
+      // In the code's place beside a reading view, as a link or a follow brought it.
+      if (besideNow()) made.land(at);
     }
-    if (!fresh) return;
-    if (settled) answered.set(tab.id, open.ask.count);
-    else if (ends && open.ask.focus) {
-      opened.set(tab.id, { ...open, ask: { ...open.ask, focus: false } });
-    }
-  }, [tab.id, open, lines, settled, ends, shown, seeks, goes, stuck, waits]);
+    if (takes) made.focus();
+    if (!asked || !here) return;
+    // Followed there, it stays here for good where the next one waits for what's in hand.
+    const stays = seeks && !goes && (stuck || (waits !== undefined && LASTING.has(waits)));
+    if (stays) done(tab.id, { ...here, marked: undefined });
+    else if (!keeps) done(tab.id, here);
+    else heard.set(tab.id, { count: here.ask.count, is: seeks ? 'waits' : 'there' });
+  }, [tab.id, open, here, asked, settled, ends, shown, seeks, keeps, goes, stuck, waits]);
 
   // Readings for the smoke test, in a build run from source, while it's on screen.
   useEffect(() => {

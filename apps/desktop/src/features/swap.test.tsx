@@ -2184,7 +2184,10 @@ async function openedWhole(file: Partial<Asked> = {}) {
   act(() => mainAt(R4, FILES));
   asksWhole(file);
   setViewsShown(TAB.id, [WHOLE_VIEW]);
-  const host = document.createElement('div');
+  // The middle of the window, where focus waits for a view with nothing to take it yet.
+  const host = document.createElement('main');
+  host.setAttribute('data-lo-middle', '');
+  host.tabIndex = -1;
   document.body.append(host);
   const root = createRoot(host);
   /** Draws it on screen, or behind the diff, or, with another tab on screen, nothing. */
@@ -2563,12 +2566,13 @@ async function noteSaysIn(host: HTMLElement, text: string): Promise<void> {
 /** Asks for line `line` of the file shown whole as `of` has it, marked, by a `go` or a `follow`. */
 function asksLine(line: number, of: string, how: 'go' | 'follow' = 'go'): void {
   const { id, key, path } = wholeOpened.get(TAB.id)!;
+  const lines = work.says?.[of] ?? (of === R4 ? AT_R4 : AT_R7);
   const ask = {
     key,
     path,
     version: 'new',
     at: { kind: 'line', at: { file: id, side: 'new', line } },
-    near: nearby(of === R4 ? AT_R4 : AT_R7, line),
+    near: nearby(lines, line),
     of,
     marked: { from: line, to: line },
     focus: how === 'go',
@@ -2602,11 +2606,204 @@ test.each([
     await settled();
     const before = { commit: R4.slice(0, 7), line: 20, marked: [], note: undefined };
     expect(wholeOnScreen(host)).toMatchObject(before);
+    // The keys are the code's meanwhile too.
+    expect(document.activeElement).toBe(code);
     resolve();
     await settled();
     const there = { commit: R7.slice(0, 7), line: 25, marked: ['line 22, rewritten'] };
     expect(wholeOnScreen(host)).toMatchObject({ ...there, note: undefined });
     expect(document.activeElement).toBe(code);
+  },
+);
+
+/** What the reader may go on with in the file on screen, and where they are in the push then. */
+const goesOn = {
+  'a click': [
+    () => {
+      reader('pointerdown');
+      wholeAt(14);
+      reader('pointerup');
+    },
+    17,
+  ],
+  'a key': [() => pressIn(document.activeElement, { key: 'ArrowRight' }), 23],
+  'the wheel': [() => reader('wheel'), 23],
+} as const;
+
+test.each(Object.entries(goesOn))(
+  'a line only the push has is asked for no more once the reader goes on by %s, and they stay where they are',
+  async (_, [does, line]) => {
+    const { host } = await openedWhole();
+    const { promise, resolve } = Promise.withResolvers<void>();
+    work.whole = promise;
+    act(() => mainAt(R7, FILES));
+    asksLine(25, R7);
+    await settled();
+    does();
+    resolve();
+    await comesTrue(() => expect(wholeOnScreen(host).commit).toBe(R7.slice(0, 7)));
+    expect(wholeOnScreen(host)).toMatchObject({ line, marked: [], note: undefined });
+  },
+);
+
+test('a file asked for whole as the reader goes on from another shows, whatever that waited for', async () => {
+  await openedWhole();
+  work.whole = new Promise(() => {});
+  act(() => mainAt(R7, FILES));
+  asksLine(25, R7);
+  await settled();
+  // Before React has drawn it.
+  act(() => {
+    asksWhole({ text: 'src/b.ts' });
+    reader('wheel');
+  });
+  expect(wholeOpened.get(TAB.id)?.path.text).toBe('src/b.ts');
+});
+
+test('what’s selected once a line only the push has is asked for holds the push back', async () => {
+  const { host } = await openedWhole();
+  const { promise, resolve } = Promise.withResolvers<void>();
+  work.whole = promise;
+  act(() => mainAt(R7, FILES));
+  asksLine(25, R7);
+  await settled();
+  wholeAt(21);
+  pressIn(document.activeElement, { key: 'ArrowDown', shiftKey: true });
+  const { target } = whole().keyState();
+  resolve();
+  await noteSaysIn(host, 'r7 waits for your selection');
+  expect(whole().keyState().target).toEqual(target);
+});
+
+test('what the reader types in a field stays there, whatever comes of a line only the push has', async () => {
+  const { host } = await openedWhole();
+  const { promise, resolve } = Promise.withResolvers<void>();
+  work.whole = promise;
+  act(() => mainAt(R7, FILES));
+  asksLine(25, R7);
+  await settled();
+  const field = document.createElement('input');
+  document.body.append(field);
+  onTestFinished(() => field.remove());
+  const types = (text: string) => {
+    for (const key of text) {
+      pressIn(document.activeElement, { key });
+      if (document.activeElement === field) field.value += key;
+    }
+  };
+  field.focus();
+  types('abc');
+  resolve();
+  await settled();
+  types('def');
+  expect(field.value).toBe('abcdef');
+  expect(wholeOnScreen(host)).toMatchObject({ commit: R7.slice(0, 7), line: 23, marked: [] });
+});
+
+test.each([
+  ['the palette', openPalette],
+  ['a menu', () => openMenu(whole().keyState().target, { x: 1, y: 1 }, true)],
+])(
+  '%s, open as a line only the push has is asked for, has the keys until it closes',
+  async (_, opens) => {
+    const { host } = await openedWhole();
+    over(
+      <>
+        <Menus />
+        <Overlays />
+      </>,
+    );
+    const { promise, resolve } = Promise.withResolvers<void>();
+    work.whole = promise;
+    act(() => mainAt(R7, FILES));
+    asksLine(25, R7);
+    await settled();
+    // As from the app's menu, which no key or click in the window opens.
+    act(() => void opens());
+    await settled();
+    const front = document.activeElement;
+    expect(front?.closest('[data-lo-over]')).not.toBeNull();
+    resolve();
+    await noteSaysIn(host, 'r7 is ready');
+    expect(document.activeElement).toBe(front);
+    pressIn(front, { key: 'Escape' });
+    await comesTrue(() => expect(wholeOnScreen(host).commit).toBe(R7.slice(0, 7)));
+    expect(wholeOnScreen(host).line).toBe(23);
+  },
+);
+
+/** Files where the push adds a line, on `line` of it, with the code of `was`, another, before it. */
+const TWINS = {
+  'a line of a function it adds': {
+    before: ['function one() {', '  return null;', '}', 'function two() {', '  return 2;', '}'],
+    adds: ['function three() {', '  return null;', '}'],
+    was: 2,
+    line: 8,
+  },
+  'a row it adds to a table': {
+    before: ['const rows = [', '  [0, 1],', '  [1, 0],', '  [0, 1],'],
+    adds: ['  [1, 0],'],
+    was: 3,
+    line: 5,
+  },
+};
+
+/** A file whole at r4, asked for at a line r7 adds, with the code of one before it, and r7's way in. */
+async function openedAtTwin({ before, adds, line }: (typeof TWINS)[keyof typeof TWINS]) {
+  work.says = { [R4]: [...before, ...OLD], [R7]: [...before, ...adds, ...OLD] };
+  const { host } = await openedWhole();
+  const { promise, resolve } = Promise.withResolvers<void>();
+  work.whole = promise;
+  act(() => mainAt(R7, FILES));
+  asksLine(line, R7);
+  await settled();
+  return { host, comes: resolve };
+}
+
+test.each(Object.entries(TWINS))(
+  '%s, taken for another that says the same, is gone to itself once the push is in',
+  async (_, twin) => {
+    const { host, comes } = await openedAtTwin(twin);
+    const code = twin.adds[twin.line - twin.before.length - 1];
+    const there = { marked: [code], note: undefined };
+    expect(wholeOnScreen(host)).toMatchObject({
+      ...there,
+      commit: R4.slice(0, 7),
+      line: twin.was,
+    });
+    comes();
+    await settled();
+    expect(wholeOnScreen(host)).toMatchObject({
+      ...there,
+      commit: R7.slice(0, 7),
+      line: twin.line,
+    });
+    expect(whole().keyState().target).toMatchObject({ at: { line: twin.line } });
+  },
+);
+
+test.each([
+  ['the wheel', () => reader('wheel')],
+  [
+    'keys that end where they began',
+    () => {
+      pressIn(document.activeElement, { key: 'ArrowRight' });
+      pressIn(document.activeElement, { key: 'ArrowLeft' });
+    },
+  ],
+])(
+  'a line the reader has gone on from by %s stays the one they’re on, and marked, whichever they asked for',
+  async (_, goes) => {
+    const twin = TWINS['a line of a function it adds'];
+    const { host, comes } = await openedAtTwin(twin);
+    goes();
+    comes();
+    await settled();
+    expect(wholeOnScreen(host)).toMatchObject({
+      commit: R7.slice(0, 7),
+      line: twin.was,
+      marked: ['  return null;'],
+    });
   },
 );
 
@@ -2641,8 +2838,11 @@ test.each([
     asksLine(line, of);
     const there = { marked: ['line 12'], note: undefined };
     expect(wholeOnScreen(host)).toMatchObject({ ...there, commit: R4.slice(0, 7), line: 12 });
+    // The push moves nothing on screen: the reader is at it already.
+    const goes = vi.spyOn(whole(), 'reveal');
     resolve();
     await settled();
+    expect(goes).not.toHaveBeenCalled();
     expect(wholeOnScreen(host)).toMatchObject({ ...there, commit: R7.slice(0, 7), line: 15 });
   },
 );

@@ -18,6 +18,17 @@ import { KEY_EVENT, type Target } from '@lo/ui/commands';
 const INPUT = [KEY_EVENT, 'pointerdown', 'wheel'] as const;
 
 /**
+ * Calls `moved` with each thing the reader does that has them moved on from what they asked for: not
+ * the key or click that asked, which the window has heard already. Returns a function that stops it.
+ */
+export function onInput(moved: (event: Event) => void): () => void {
+  for (const type of INPUT) window.addEventListener(type, moved, true);
+  return () => {
+    for (const type of INPUT) window.removeEventListener(type, moved, true);
+  };
+}
+
+/**
  * What a tab's diff waits to show: a thread, or a place, with the diff it was asked for in front
  * of, which isn't the one to show it in, named as {@link drawnName} names it.
  */
@@ -73,16 +84,14 @@ export function drawnName(
 function want(tab: string, what: Wanted): void {
   wanted.get(tab)?.stop();
   const asked = what.kind === 'thread' ? what.asked : undefined;
-  const moved = ({ target, type }: Event) => {
+  const deaf = onInput(({ target, type }) => {
     if (asked === undefined || (type !== 'wheel' && !asked.ours(target))) stop();
-  };
+  });
   const stop = () => {
-    for (const type of INPUT) window.removeEventListener(type, moved, true);
+    deaf();
     if (wanted.get(tab)?.stop === stop) wanted.delete(tab);
   };
   wanted.set(tab, { wanted: what, stop });
-  // Not the key or click that asked for it: the window has heard that already.
-  for (const type of INPUT) window.addEventListener(type, moved, true);
   for (const listener of listeners) listener(tab);
 }
 
