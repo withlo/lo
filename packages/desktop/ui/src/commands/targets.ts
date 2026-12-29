@@ -103,6 +103,11 @@ export interface NoteTarget {
   kind: 'note';
   at: Place;
   note?: string;
+  /**
+   * From a key in its popover, it's out of sight, and the line it's open at with it: what brings the
+   * popover back is its `line`.
+   */
+  away?: Away;
 }
 
 export interface FileTarget {
@@ -368,13 +373,16 @@ const AT_LINE: readonly TargetKind[] = ['line', 'header', 'thread', 'draft', 'no
 
 /**
  * What brings back what a key acts on at `target`, by its `kind`, while that's out of sight: the
- * thread there, or else the line, header or row itself. Nothing while it's in sight, or for what has
- * no one place on screen, as the file a line is in.
+ * thread there, or else the line, header or row itself, or the popover it was pressed in, for the
+ * file it's open in too. Nothing while it's in sight, or for what has no one place on screen, as the
+ * file a line is in.
  */
 export function hiddenOf(target: Target, kind: TargetKind): BringBack | undefined {
   const away = awayOf(target);
   if (kind === 'thread' && fit(['thread'], target)) return away?.thread;
-  return kind === target.kind || AT_LINE.includes(kind) ? away?.line : undefined;
+  const popover = target.kind === 'thread' || target.kind === 'note';
+  const placed = kind === target.kind || AT_LINE.includes(kind) || (kind === 'file' && popover);
+  return placed ? away?.line : undefined;
 }
 
 function isOneOf<K extends TargetKind>(target: Target, kinds: readonly K[]): target is TargetOf<K> {

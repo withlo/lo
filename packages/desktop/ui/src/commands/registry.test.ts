@@ -211,6 +211,28 @@ describe('a target out of sight', () => {
     expect(ran).toEqual([['sight.resolve', target]]);
   });
 
+  const under = place(4);
+  test.each([
+    { kind: 'thread', thread: 't1', on: under },
+    { kind: 'note', at: { file: 'a.ts', side: 'new', line: 4 } },
+  ] as const)(
+    'is brought back by a key on the line or its file in a $kind’s popover, scrolled away too',
+    (target) => {
+      const { registry, ran, brought } = scrolledAway();
+      const back = () => brought.push('popover') > 0;
+      const away = { thread: back, line: back };
+      for (const id of ['diff.comment', 'sight.fold']) {
+        expect([id, registry.run(id, { ...target, away }, undefined, true)]).toEqual([id, '']);
+        expect([id, registry.run(id, target, undefined, true)]).toEqual([id, true]);
+      }
+      expect(brought).toEqual(['popover', 'popover']);
+      expect(ran).toEqual([
+        ['diff.comment', under],
+        ['sight.fold', under],
+      ]);
+    },
+  );
+
   test('is brought back by the palette and the app menu too', () => {
     const { registry, ran, view, target, brought } = scrolledAway('line');
     const from = { ...target, away: view.away! };

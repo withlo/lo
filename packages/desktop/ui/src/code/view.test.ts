@@ -6,6 +6,7 @@ import { getCM, Vim } from '@replit/codemirror-vim';
 import {
   afterEach,
   beforeAll,
+  beforeEach,
   describe,
   expect,
   type Mock,
@@ -20,6 +21,7 @@ import { plainNotes } from '../../test/notes.ts';
 import {
   defineCommands,
   findScope,
+  hiddenOf,
   holdRegistry,
   isKeySource,
   KEY_EVENT,
@@ -6382,6 +6384,53 @@ describe('finding text', () => {
     expect(shown.finder.found).toBeUndefined();
     expect(shown.keyState().target).toMatchObject({ kind: 'line', at: at('a', 'old', 5) });
   });
+});
+
+describe('a popover scrolled out of sight with focus in it', () => {
+  /** Where the popover and what's in it is down the page: the view shows 600 px of it. */
+  let top = 0;
+
+  beforeEach(() => {
+    top = 100;
+    const rect = function (this: Element): DOMRect {
+      if (this.classList.contains('lo-diffview')) return new DOMRect(0, 0, 800, 600);
+      return this.closest('.lo-threadpop') ? new DOMRect(0, top, 400, 80) : new DOMRect();
+    };
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(rect);
+    const elementFromPoint = (_: number, y: number): Element | null =>
+      y >= top && y < top + 80 ? layer().querySelector('[data-thread-id], [data-note-key]') : null;
+    Object.assign(document, { elementFromPoint });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    Reflect.deleteProperty(document, 'elementFromPoint');
+  });
+
+  test.each(['thread', 'note'] as const)(
+    'is brought back for a %s, and its line with it',
+    (kind) => {
+      const shown = open(events(), { threads: 'beside' });
+      shown.setThreads([ranged('one', at('a', 'new', 8), undefined)], plain().render, {
+        popover: popped().render,
+      });
+      shown.setMarks([overview('new', 4, 6)]);
+      if (kind === 'thread') shown.pinThread('one', true);
+      else shown.openNote(at('a', 'new', 6));
+      expect(focusedOn()).toMatchObject({ kind });
+      expect(focusedOn()).not.toHaveProperty('away');
+      top = 900;
+      const target = focusedOn()!;
+      // What a key on its line does first, and one on what it shows.
+      const back = hiddenOf(target, 'line')!;
+      expect([hiddenOf(target, 'file'), hiddenOf(target, kind)]).toEqual([back, back]);
+      vi.spyOn(ThreadPop.prototype, 'move').mockImplementation(() => {
+        top = 300;
+      });
+      expect(back()).toBe(true);
+      expect(focusedOn()).not.toHaveProperty('away');
+    },
+  );
 });
 
 describe('overview notes beside lines', () => {

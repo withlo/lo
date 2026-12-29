@@ -18,6 +18,7 @@
 // its draft.
 
 import {
+  type BringBack,
   type HeaderTarget,
   KEY_EVENT,
   type LineTarget,
@@ -316,11 +317,11 @@ export interface Popover<At extends PopAt> {
   redraw(): void;
   /** Placed again where it is, by its lines as they are now. */
   place(): void;
-  /** Whether any of thread `id`'s card in it can be seen. */
+  /** Whether any of the card of `id`, a thread or an overview note, in it can be seen. */
   shows(id: string): boolean;
   /**
-   * Brings it back on screen as a key opens it, and thread `id`'s card in it in sight. Says whether
-   * that moved the card, by a pixel at least.
+   * Brings it back on screen as a key opens it, and the card of `id`, a thread or a note, in it in
+   * sight. Says whether that moved the card, by a pixel at least.
    */
   bring(id: string): boolean;
   /**
@@ -649,7 +650,7 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
 
   bring(id: string): boolean {
     if (this.#state === 'closed' || !this.#at) return false;
-    const top = (): number => this.#cardOf(id)?.getBoundingClientRect().top ?? 0;
+    const top = (): number => (this.#cardOf(id) ?? this.dom).getBoundingClientRect().top;
     const from = top();
     this.move(this.#at);
     const card = this.#cardOf(id);
@@ -657,10 +658,15 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
     return Math.abs(top() - from) >= 1;
   }
 
-  /** Thread `id`'s card in it, if it draws one. */
+  /** The card in it of `id`, a thread or an overview note, if it draws one. */
   #cardOf(id: string): HTMLElement | undefined {
-    const cards = this.dom.querySelectorAll<HTMLElement>('[data-thread-id]');
-    return [...cards].find((card) => card.dataset.threadId === id);
+    const cards = this.dom.querySelectorAll<HTMLElement>('[data-thread-id], [data-note-key]');
+    return [...cards].find(({ dataset }) => (dataset.threadId ?? dataset.noteKey) === id);
+  }
+
+  /** What brings the card of `id` in it back in sight, as {@link bring} does, while it's out of it. */
+  #backTo(id: string): BringBack | undefined {
+    return this.open && !this.shows(id) ? () => this.bring(id) : undefined;
   }
 
   move(at: At): void {
@@ -896,13 +902,18 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
   /**
    * What a key in it acts on: the thread focus is in, or its first, and the comment the ring is
    * on, or what its view says it shows instead, as an overview note. The pane scrolls with focus
-   * still in it, so the thread says whether it's out of sight, and the line it's at with it.
+   * still in it, so either says whether it's out of sight, and the line it's at with it.
    */
   #target(): Target {
     const active = document.activeElement;
     const inside = active instanceof Element && this.dom.contains(active) ? active : undefined;
     const other =
       this.#at && this.#state !== 'closed' ? this.#host.target?.(this.#at, inside) : undefined;
+    if (other?.kind === 'note') {
+      const first = this.dom.querySelector<HTMLElement>('[data-note-key]')?.dataset.noteKey;
+      const back = this.#backTo(other.note ?? first ?? '');
+      return back ? { ...other, away: { line: back } } : other;
+    }
     if (other) return other;
     const card = inside?.closest<HTMLElement>('[data-thread-id]');
     const thread =
@@ -914,10 +925,8 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
     if (comment !== undefined) target.comment = comment;
     const on = this.#at && this.#host.on?.(this.#at);
     if (on) target.on = on;
-    if (this.open && !this.shows(thread)) {
-      const back = (): boolean => this.bring(thread);
-      target.away = on ? { thread: back, line: back } : { thread: back };
-    }
+    const back = this.#backTo(thread);
+    if (back) target.away = on ? { thread: back, line: back } : { thread: back };
     return target;
   }
 }
