@@ -12,7 +12,7 @@ import { tabState } from '../../tab/window/shared.ts';
 import { pathOf } from '../../tree/window/shared.ts';
 import type { FileVersions } from '../contract.ts';
 import type { Loader } from './loader.ts';
-import { drawnFor, filesOn } from './tabs.ts';
+import { drawnFor, filesOn, loaderOf } from './tabs.ts';
 import { changeAt, changedIn, known, opened, pathIn, reads, wholeDrawn } from './whole.ts';
 
 /** Which of a tab's code views: the diff, or the file whole. */
@@ -74,6 +74,21 @@ export function commitOf(
   return state.start ?? undefined;
 }
 
+/**
+ * The commit side `side` of file `id` shows in tab `tab`, in the view on screen: a whole file's is
+ * what it was read at, which stays on screen until it's read at a newer push, whatever the diff
+ * shows by then.
+ */
+function commitShown(tab: string, id: string, side: Side): string | undefined {
+  const open = wholeDrawn(tab) ? opened.get(tab) : undefined;
+  const read = reads.get(tab);
+  if (open?.id === id && open.version === side && read?.key === open.key) {
+    if (side === 'new') return read.at;
+    if (read.at !== loaderOf(tab).snapshot().state?.at) return read.from ?? undefined;
+  }
+  return commitOf(tab, side);
+}
+
 /** The view of `kind` in tab `tab`, as the keys act on it, if it's drawn. */
 function viewOf(tab: string, kind: CodeViewKind) {
   if (kind === 'file') return wholeDrawn(tab)?.view();
@@ -121,7 +136,8 @@ export function codeViewsOf(tab: string): CodeViews {
       const path = pathIn(change, at.side, () => known.get(tab).get(key) ?? pathOf(tab, key));
       // The code port takes a path as text: one whose bytes aren't UTF-8 it can't name.
       if (path.hex !== undefined) return undefined;
-      return { path: path.text, commit: commitOf(tab, at.side), change: change?.change };
+      const commit = commitShown(tab, at.file, at.side);
+      return { path: path.text, commit, change: change?.change };
     },
     inDiff(path, side) {
       const change = changeAt(filesOn(tab).snapshot().state?.files, path, side);

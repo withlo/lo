@@ -143,6 +143,7 @@ import {
   splitKey,
   waitKey,
 } from './beside.ts';
+import { BoxPlace, hidesCursor } from './boxplace.ts';
 import { CommentBox, placeKey } from './comments.ts';
 import {
   coveredBy,
@@ -1040,11 +1041,9 @@ class View implements DiffView {
     // put: the scroll takes the move, as far as it can. At the very top it can't, and the first
     // file follows the box: it takes the room a banner leaves. That's from the first frame it's
     // seen in: until then, its place is wherever it's laid out.
-    this.#placed = this.#contentTop();
-    this.#scrolled = this.dom.scrollTop;
-    this.#boxHeight = this.dom.clientHeight;
+    this.#place = new BoxPlace(this.dom);
     if (!init.hidden) this.#holdFirst();
-    this.dom.addEventListener('scroll', this.#placeChosen, scrolls);
+    this.dom.addEventListener('scroll', this.#place.scrolled, scrolls);
     this.dom.addEventListener('scroll', this.#trimRoom, scrolls);
     for (const type of INPUT) {
       this.dom.addEventListener(type, this.#letGo, { passive: true, capture: true });
@@ -1216,7 +1215,7 @@ class View implements DiffView {
     // What they act on is where it is now, wherever its box was going.
     if (this.#seen === 'next' || this.#seen === 'settling') {
       this.#seen = 'yes';
-      this.#takePlace();
+      this.#place.take();
     }
     this.#holding = undefined;
     this.#jumped = undefined;
@@ -1249,12 +1248,8 @@ class View implements DiffView {
    * nothing on it. Padding, not an element, so the editors stay the box's last children.
    */
   #roomHeight = 0;
-  /** Where the content's top was on the page when the reader last put it there. */
-  #placed = 0;
-  /** The scroll `#placed` counts, to take only what the scroll moved since. */
-  #scrolled = 0;
-  /** The box's height when its place was last kept, to tell a box that grew. */
-  #boxHeight = 0;
+  /** Where the box has the content on the page. */
+  readonly #place: BoxPlace;
   readonly #boxWatch: ResizeObserver;
 
   /**
@@ -1282,16 +1277,9 @@ class View implements DiffView {
     this.#seenFrame = requestAnimationFrame(() => {
       if (this.#seen !== 'next') return;
       this.#seen = 'settling';
-      this.#takePlace();
+      this.#place.take();
       this.#followBox(this.dom.getBoundingClientRect(), 0);
     });
-  }
-
-  /** The content's place is where it is now. */
-  #takePlace(): void {
-    this.#placed = this.#contentTop();
-    this.#scrolled = this.dom.scrollTop;
-    this.#boxHeight = this.dom.clientHeight;
   }
 
   /**
@@ -1305,33 +1293,11 @@ class View implements DiffView {
       const same =
         Math.abs(now.top - last.top) < STILL_WITHIN &&
         Math.abs(now.height - last.height) < STILL_WITHIN;
-      this.#takePlace();
+      this.#place.take();
       if (same && still + 1 >= STILL_FRAMES) this.#seen = 'yes';
       else this.#followBox(now, same ? still + 1 : 0);
     });
   }
-
-  /** Where the content's top is on the page now. */
-  #contentTop(): number {
-    return this.dom.getBoundingClientRect().top - this.dom.scrollTop;
-  }
-
-  /**
-   * The scroll moved, by the reader or the view: the content is meant to be as far from where it
-   * was. Only the scroll counts, not where the box is: a box that moved in the same frame, before
-   * it could be made up for, would otherwise be taken as where the content belongs.
-   */
-  readonly #placeChosen = (): void => {
-    const now = this.dom.scrollTop;
-    const end = this.dom.scrollHeight - this.dom.clientHeight;
-    // Pulled back to the end as the box grew and left less to scroll: the browser's doing, which
-    // the content's place doesn't follow, so the box's move puts it back if there's room. A pull
-    // as the content shrank, as files above close, is where the content is now, as any scroll.
-    const pulled =
-      this.dom.clientHeight > this.#boxHeight + 0.5 && now < this.#scrolled && now >= end - 0.5;
-    if (!pulled) this.#placed -= now - this.#scrolled;
-    this.#scrolled = now;
-  };
 
   /**
    * The box moved or changed size, as when a banner over it comes or goes: the content goes back
@@ -1345,15 +1311,13 @@ class View implements DiffView {
     this.#fitLayout(false, () => this.#refitLayout());
     this.#reach();
     this.#drawSeam();
-    // A scroll whose event hasn't come yet is the reader's, or the view's, not the box's.
-    this.#placeChosen();
-    this.#boxHeight = this.dom.clientHeight;
     // Not seen yet, or seen on a box still on the move, it's where it's laid out.
-    if (this.#seen !== 'yes') this.#placed = this.#contentTop();
-    const moved = this.#contentTop() - this.#placed;
-    const follows = this.#hidesCursor(moved);
+    if (this.#seen !== 'yes') this.#place.take();
+    const moved = this.#place.moved();
+    const pane = this.#panes().includes(this.#lastPane) ? this.#lastPane : this.#activePane();
+    const follows = hidesCursor(this.#viewOf(pane), this.dom, moved);
     // Gone down with the box, its place is there: the box's next move makes up for its own alone.
-    if (follows) this.#placed = this.#contentTop();
+    if (follows) this.#place.take();
     const kept = Math.abs(moved) >= 0.5 && !follows;
     // The scroll stops at the top: what it can't take of a move up, the content goes up with.
     if (kept) this.#scrollBy(Math.max(moved, -this.dom.scrollTop));
@@ -1363,28 +1327,11 @@ class View implements DiffView {
     // Inline, a box that changed width has wrapped the lines anew: the line at the top goes back.
     this.#noteInlineTop();
     if (!jumped && !kept) return;
-    this.#scrolled = this.dom.scrollTop;
-    // The scroll goes by whole pixels, or halves, which can leave the content a fraction from where
-    // it's meant to be: that place stays, so the next move makes up for it rather than adding to
-    // it. A scroll that couldn't go as far, at either end, leaves the content where it is now.
-    if (Math.abs(this.#contentTop() - this.#placed) >= 1) this.#placed = this.#contentTop();
+    this.#place.madeUp();
     // What's on screen is where it is now, for the pass that lines the columns up.
     this.#aligner.anchorHere();
     this.#trimRoom();
   };
-
-  /**
-   * Whether scrolling down by `by` pixels would take the cursor's row, on screen now, up out of the
-   * box's top.
-   */
-  #hidesCursor(by: number): boolean {
-    if (by <= 0) return false;
-    const pane = this.#panes().includes(this.#lastPane) ? this.#lastPane : this.#activePane();
-    const view = this.#viewOf(pane);
-    const top = view.documentTop + view.lineBlockAt(view.state.selection.main.head).top;
-    const box = this.dom.getBoundingClientRect();
-    return top >= box.top && top < box.bottom && top - by < box.top;
-  }
 
   /** Scrolls the box by `by` pixels, a scroll of the view's own. */
   #scrollBy(by: number): void {

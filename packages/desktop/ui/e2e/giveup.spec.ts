@@ -340,3 +340,31 @@ test('narrowed from 640 to 160 px, a diff’s note gives up its control, then it
   // Each fact went, down to what it compares.
   expect(before).toBe(3);
 });
+
+test('narrowed from 960 to 400 px, the bar over a file shown whole cuts its folders short before they go, and then its buttons, each only once it doesn’t fit', async () => {
+  const page = await open();
+  const widths = Array.from({ length: 36 }, (_, step) => 960 - step * 16);
+  const seen = await page.evaluate(async (each) => {
+    const frame = document.getElementById('file')!;
+    const row = frame.querySelector<HTMLElement>('.give-up')!;
+    const folders = row.querySelector<HTMLElement>('[data-cuts="folders"]')!;
+    const found: { steps: string; folders: number; spare: number }[] = [];
+    for (const width of each) {
+      frame.style.width = `${width}px`;
+      // One frame: the row fits itself in its own resize observer, made before this one.
+      await window.waits.resized(`the bar laid out ${width} px wide`, frame);
+      const steps = row.getAttribute('data-gave-up') ?? '';
+      const spare = row.querySelector<HTMLElement>('.flex-1')!.offsetWidth;
+      found.push({ steps, folders: folders.offsetWidth, spare });
+    }
+    return found;
+  }, widths);
+  const cut = seen.filter(({ steps }) => steps.endsWith('folders'));
+  // Down to the least of them, a step of 16 px at a time, with no room left beside them meanwhile.
+  expect(Math.min(...cut.map(({ folders }) => folders))).toBeLessThan(48 + 16);
+  expect(cut.map(({ spare }) => spare)).toEqual(cut.map(() => 8));
+  // Then they go, and each button after them, and never one that a wider bar did without.
+  const gone = seen.map(({ steps }) => steps.split(' ').length);
+  expect(gone).toEqual(gone.toSorted((a, b) => a - b));
+  expect(seen.at(-1)!.steps).toContain('drop3');
+});

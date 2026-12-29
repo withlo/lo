@@ -2,7 +2,8 @@
 // and a merge status in a row that gives up its detail, in a frame the spec narrows and widens
 // without drawing either again; a pull request's header whose first row holds the merge status
 // and "Submit review…", in a frame of its own; and a note over a diff, as the comparison's is,
-// whose facts after the first go one at a time, still heard, in a third; and pull requests' tabs.
+// whose facts after the first go one at a time, still heard, in a third; the bar over a file shown
+// whole, whose folders are cut short, in a fourth; and pull requests' tabs.
 
 import { useRef } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -92,6 +93,51 @@ function NoteRow() {
   );
 }
 
+const BAR_STEPS = ['tags', 'folders', 'drop1', 'drop2', 'drop3', 'drop4', 'cut'];
+
+/** The bar over a file shown whole, while a push waits: its path, its commit, and its buttons. */
+function FileBar() {
+  return (
+    <HintRow
+      className="h-file-header-h items-center gap-8 px-8 text-fg-muted text-small"
+      more={BAR_STEPS}
+    >
+      <span data-fit className="lo-path flex min-w-cut">
+        <span data-cuts="folders" data-gives="drop1" data-heard className="min-w-cut truncate">
+          packages/desktop/ui/src/code/
+        </span>
+        <b data-cuts className="min-w-cut truncate">
+          popover.test.ts
+        </b>
+      </span>
+      <span data-gives="drop4" data-heard className="flex-none">
+        at 1f2e3d4
+      </span>
+      <span data-gives="tags" data-heard className="flex flex-none">
+        Changed
+      </span>
+      <span className="min-w-8 flex-1" />
+      <span data-cuts className="flex min-w-0">
+        <span data-fit className="truncate">
+          r5 waits for your selection
+        </span>
+      </span>
+      <span data-gives="drop3" className="flex flex-none">
+        <Button>
+          Copy path
+          <Key keys={['y', 'p']} decorative />
+        </Button>
+      </span>
+      <span data-gives="drop2" className="flex flex-none">
+        <Button>
+          Open on GitHub
+          <Key keys={['g', 'x']} decorative />
+        </Button>
+      </span>
+    </HintRow>
+  );
+}
+
 function Scene() {
   return (
     <>
@@ -170,6 +216,9 @@ function Scene() {
         <Collapse open>
           <NoteRow />
         </Collapse>
+      </div>
+      <div id="file" style={{ width: '1440px' }}>
+        <FileBar />
       </div>
     </>
   );

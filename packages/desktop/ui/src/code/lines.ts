@@ -1,8 +1,9 @@
 // Putting a file's new lines in place of those an editor shows, changing as little as it can so
 // what's on screen keeps its place.
 
-import type { EditorState, Transaction } from '@codemirror/state';
+import type { ChangeSpec, EditorState, Text, Transaction } from '@codemirror/state';
 
+import type { LineChange } from './after.ts';
 import { ownChange } from './keys.ts';
 
 /**
@@ -72,4 +73,30 @@ function nearestLine(lines: readonly string[], text: string, index: number): num
     if (lines[index + distance] === text) return index + distance;
   }
   return Math.min(index, lines.length - 1);
+}
+
+/**
+ * The changes to `doc`, a document of a file's `count` lines and nothing else, that make them `lines`,
+ * which `changes` say: one for each run of lines that differ. A run added goes in after the line
+ * before it, so a cursor at the start of the line after goes with its line.
+ */
+export function editsOf(
+  doc: Text,
+  count: number,
+  changes: readonly LineChange[],
+  lines: readonly string[],
+): ChangeSpec[] {
+  return changes.map(({ old, new: now }) => {
+    const text = lines.slice(now.start - 1, now.end - 1).join('\n');
+    const added = now.end > now.start;
+    const first = old.start === 1;
+    const from = first ? 0 : doc.line(old.start - 1).to;
+    if (old.start === old.end) {
+      if (!first) return { from, insert: `\n${text}` };
+      return { from, insert: count === 0 ? text : `${text}\n` };
+    }
+    const to = doc.line(old.end - 1).to;
+    if (added) return { from: doc.line(old.start).from, to, insert: text };
+    return { from, to: first && old.end <= count ? doc.line(old.end).from : to };
+  });
 }

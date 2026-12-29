@@ -64,23 +64,27 @@ let changed: string[] = [];
 /**
  * The file's lines: `line 1` to `line 300`, the first `wrapped` of them with words after that wrap,
  * onto more rows the narrower the view; and `added` lines that wrap the same, `added 1` and on,
- * only on the new side, before line 20.
+ * only on the new side, before line `before`. With `mixed`, every third of all of them wraps, each
+ * onto another number of rows.
  */
-function setLines(wrapped: number, added = 0): void {
-  const more = ' and more words'.repeat(20);
+function setLines(wrapped: number, added = 0, before = 20, mixed = false): void {
+  const more = (nth: number) => {
+    const words = nth % 3 === 0 ? 20 + ((nth * 7) % 30) : 0;
+    return ' and more words'.repeat(mixed ? words : 20);
+  };
   old = Array.from({ length: 300 }, (_, index) =>
-    index < wrapped ? `line ${index + 1}${more}` : `line ${index + 1}`,
+    mixed || index < wrapped ? `line ${index + 1}${more(index + 1)}` : `line ${index + 1}`,
   );
   // Lines 1, 5, 9 and on: three unchanged lines between changes, which none collapse.
   changed = old.map((text, index) => (index % 4 === 0 ? `${text}, changed` : text));
   changed.splice(
-    19,
+    before - 1,
     0,
-    ...Array.from({ length: added }, (_, index) => `added ${index + 1}${more}`),
+    ...Array.from({ length: added }, (_, index) => `added ${index + 1}${more(index + 1)}`),
   );
 }
 
-const textOf = (lines: readonly string[]): string => `${lines.join('\n')}\n`;
+const textOf = (lines: readonly string[]): string => lines.map((line) => `${line}\n`).join('');
 
 /** `count` lines: `name` and the line's number on each. */
 const linesOf = (name: string, count: number): string[] =>
@@ -306,8 +310,15 @@ function file(): FileView {
   return whole;
 }
 
-/** Draws the file's new version whole. */
+/** Has the whole file, whose lines were `was`, take those a push has it with. */
+function pushedFrom(was: readonly string[]): void {
+  const { changes } = diffText(textOf(was), textOf(changed));
+  file().setFile({ lines: changed, changes, marks: [] });
+}
+
+/** Draws the file's new version whole, in place of any drawn before. */
 function drawFile(): void {
+  whole?.destroy();
   whole = createFileView(
     root(),
     { id: 'a', path: 'src/a.ts', lines: changed, vimKeys: [], nonce: 'harness' },
@@ -1092,18 +1103,35 @@ const harness = {
     const head = pin.querySelector<HTMLElement>('[data-path]');
     return { path: head?.dataset.path, transform: pin.style.transform };
   },
-  /** Draws the file's new version whole, new line `line` at the top of the screen. */
-  openFile(line: number): void {
-    setLines(0);
+  /**
+   * Draws the file's new version whole, new line `line` at the top of the screen, with `mixed`, every
+   * third of its lines long enough to wrap.
+   */
+  openFile(line: number, mixed = false): void {
+    setLines(0, 0, 20, mixed);
     drawFile();
-    harness.fileScrollTo(line);
+    file().scrollTo({ line, offset: 0 });
+  },
+  /**
+   * A push has `added` lines that wrap before line `before` of the whole file, in place of any there:
+   * with `mixed`, every third of them, as of the file's others.
+   */
+  pushFile(added: number, before = 20, mixed = false): void {
+    const was = changed;
+    setLines(0, added, before, mixed);
+    pushedFrom(was);
+  },
+  /** A push leaves the whole file its first `count` lines alone. */
+  cutFile(count: number): void {
+    const was = changed;
+    changed = was.slice(0, count);
+    pushedFrom(was);
   },
   /**
    * Draws a file of `lines` whole, one of them short, and says how many rows each takes, which its
    * words start on, and whether all of it is within the view.
    */
   rowsOf(lines: string[]): { rows: number; from: number; inside: boolean }[] {
-    whole?.destroy();
     changed = lines;
     drawFile();
     const drawn = [...document.querySelectorAll('.cm-line')].map((line) => {
@@ -1137,7 +1165,6 @@ const harness = {
    */
   fileAgain(line: number): void {
     const was = file().viewport();
-    file().destroy();
     drawFile();
     file().reveal({ kind: 'line', at: { file: 'a', side: 'new', line } });
     file().scrollTo(was);
@@ -1275,6 +1302,11 @@ const harness = {
     const { target } = (shown ?? file()).keyState();
     if (target.kind !== 'line') return undefined;
     return 'line' in target.at ? target.at.line : target.at.to;
+  },
+  /** The column the cursor is at. */
+  cursorColumn(): number | undefined {
+    const { target } = (shown ?? file()).keyState();
+    return target.kind === 'line' && 'line' in target.at ? target.at.column : undefined;
   },
   /** The unchanged lines whose text is all on screen, and how far down it each starts. */
   onScreen(): { line: number; top: number }[] {

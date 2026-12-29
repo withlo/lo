@@ -5,7 +5,8 @@
 // holds it back. And what the keys of all of them do in a file that closed around the cursor.
 
 import { diffText } from '@lo/diff';
-import { KEY_EVENT, runControl } from '@lo/ui/commands';
+import { LOADING_DELAY_MS } from '@lo/ui';
+import { KEY_EVENT, type KeySource, runControl } from '@lo/ui/commands';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeAll, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
@@ -31,29 +32,42 @@ import comments from './comments/window/index.ts';
 import type * as CommentsMain from './comments/window/main.ts';
 import { shownAt } from './comments/window/threads.ts';
 import { patchShown } from './diff/background/patch.ts';
-import { contract, type DiffState, type FileText, type FileVersions } from './diff/contract.ts';
+import {
+  contract,
+  type DiffState,
+  type FileText,
+  type FileVersions,
+  type Version,
+  type WholeText,
+} from './diff/contract.ts';
 import type { FileJob, FileResult } from './diff/jobs.ts';
+import { nearby } from './diff/window/carried.ts';
+import { hintsShown } from './diff/window/code.ts';
 import { Diff } from './diff/window/Diff.tsx';
 import diff from './diff/window/index.ts';
 import type * as DiffMain from './diff/window/main.ts';
 import {
+  codeViews,
   onDiffDrawn,
   onDiffShown,
   showPlace,
   showThread,
   writingDiff,
 } from './diff/window/shared.ts';
+import { openWhole } from './diff/window/places.ts';
 import { drawnFor, onDrawn } from './diff/window/tabs.ts';
 import { drawnName, wantPlace } from './diff/window/wanted.ts';
-import { DIFF_VIEW } from './diff/window/whole.ts';
+import { DIFF_VIEW, opened as wholeOpened, WHOLE_VIEW, wholeDrawn } from './diff/window/whole.ts';
+import { WholeFile } from './diff/window/WholeFile.tsx';
 import { compareEnds, openPicker, setEnd } from './revisions/window/actions.ts';
 import revisions from './revisions/window/index.ts';
-import { headOnScreen, showRevision } from './revisions/window/shared.ts';
-import type { PullView } from './tab/contract.ts';
+import { headOnScreen, showNow, showRevision } from './revisions/window/shared.ts';
+import { contract as tabs, type PullView } from './tab/contract.ts';
 import { Banners, run } from './tab/window/Notes.tsx';
 import { refresh } from './tab/window/refresh.ts';
 import { asksForDiff, type PullTab, setViewsShown } from './tab/window/shared.ts';
-import { showFiles, showPull, showTabs } from './tab/window/store.ts';
+import { showFiles, showLocal, showPull, showTabs } from './tab/window/store.ts';
+import { fileKey } from './tree/contract.ts';
 import tree from './tree/window/index.ts';
 
 const R4 = 'a'.repeat(40);
@@ -87,6 +101,11 @@ const work = vi.hoisted(() => ({
   texts: undefined as ((files: readonly number[]) => Promise<void>) | undefined,
   /** Whether the push leaves `src/a.ts` as it was too. */
   leaves: false,
+  /** What a file read whole at a push waits for. */
+  whole: undefined as Promise<void> | undefined,
+  /** Whether that's larger than Lo loads at once, or why there's none of it. */
+  large: false,
+  gone: undefined as 'waiting' | 'failed' | 'missing' | undefined,
   /** Whether main has only GitHub's diff so far, with the lines around the changes alone. */
   github: false,
   /** What the first file's newer side says at a head, in place of what follows. */
@@ -148,6 +167,18 @@ const answers: Record<string, (input: unknown) => unknown> = {
       const lines = own ?? (at !== R4 && nth === 0 && !work.leaves ? pushed : AT_R4);
       return { kind: 'texts', old: OLD.join('\n'), new: lines.join('\n') };
     });
+  },
+  async 'diff.whole'(input): Promise<WholeText> {
+    const { at, version, large } = contract.requests.whole.input.parse(input);
+    if (at !== R4) await work.whole;
+    if (work.gone === 'failed') throw new Error('It can’t be read.');
+    if (work.gone === 'missing') return { kind: 'refused', why: 'missing' };
+    if (work.gone) return { kind: 'waiting' };
+    if (version === 'old') return { kind: 'text', text: OLD.join('\n') };
+    if (work.large && !large) return { kind: 'large', size: 2_000_000 };
+    const pushed = at === R7 ? AT_R7 : AT_R5;
+    const lines = work.says?.[at] ?? (at === R4 || work.leaves ? AT_R4 : pushed);
+    return { kind: 'text', text: lines.join('\n') };
   },
   'comments.current': () => ({}),
   'comments.currentDrafts': () => undefined,
@@ -396,6 +427,9 @@ beforeEach(() => {
   TAB = { kind: 'pull', id: `t${number}`, owner: 'rozed-dev', repo: 'e2e', number };
   work.texts = undefined;
   work.leaves = false;
+  work.whole = undefined;
+  work.large = false;
+  work.gone = undefined;
   work.github = false;
   work.says = undefined;
   work.asked = undefined;
@@ -1489,11 +1523,11 @@ test('`v`, or a part of a line, holds the push back too, until `Esc`', async () 
 });
 
 /**
- * Scrolls the diff on screen `away` from the line the cursor is on, and `back` to it, as a key or a
- * press can too: nothing is laid out here, so it's the view that says what's in sight.
+ * Scrolls `view`, the diff on screen or another, `away` from the line the cursor is on, and `back` to
+ * it, as a key or a press can too: nothing is laid out here, so it's the view that says what's in
+ * sight.
  */
-function scrolling() {
-  const { view } = drawnFor(TAB.id)!;
+function scrolling(view: KeySource = drawnFor(TAB.id)!.view) {
   const keyState = view.keyState.bind(view);
   let away = false;
   const line = () => {
@@ -1512,6 +1546,15 @@ function scrolling() {
     },
     back: line,
   };
+}
+
+/** Presses "your selection" in the note over the view at `host`, which takes focus, as a click does. */
+function pressesBack(host: HTMLElement): void {
+  const words = [...host.querySelectorAll('button')].find(
+    ({ textContent }) => textContent === 'your selection',
+  );
+  words?.focus();
+  act(() => words?.click());
 }
 
 test('a part of a line selected holds the push back only while it can be seen', async () => {
@@ -1540,11 +1583,7 @@ test('lines selected hold it wherever they are, and a press on the note goes bac
   await act(() => new Promise((resolve) => setTimeout(resolve, SCROLLED)));
   await settled();
   expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
-  const back = [...host.querySelectorAll('button')].find(
-    ({ textContent }) => textContent === 'your selection',
-  );
-  back?.focus();
-  act(() => back?.click());
+  pressesBack(host);
   expect(scroll.isAway()).toBe(false);
   expect(document.activeElement).toBe(code);
   expect(onScreen(host)).toMatchObject({ held: true, note: 'r7 waits for your selection' });
@@ -2207,6 +2246,770 @@ test.each([
   await settled();
   expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
   expect(keptAway.get(TAB.id)).toHaveLength(1);
+});
+
+/** The file asked for whole: the one at `text`, as `version` has it. */
+interface Asked {
+  text: string;
+  version: Version;
+}
+
+/** Asks for `version` of the file at `text` whole, its line 20 marked. */
+function asksWhole({ text = 'src/a.ts', version = 'new' }: Partial<Asked> = {}): void {
+  const path = { text };
+  const marked = { from: 20, to: 20 };
+  openWhole(TAB.id, { key: fileKey(path), path, version, marked, focus: true });
+}
+
+/** Main says the local copy has r4, whose changes start at `mergeBase`. */
+function localAt(mergeBase: string): void {
+  showLocal({
+    id: TAB.id,
+    state: { kind: 'ready', head: R4, base: START, mergeBase, offline: false, folder: '/lo' },
+  });
+}
+
+/** A file whole at r4, as {@link asksWhole} asks for it, on screen, the cursor on line 20 of it. */
+async function openedWhole(file: Partial<Asked> = {}) {
+  showTabs({ tabs: [TAB], active: TAB.id });
+  act(() => mainAt(R4, FILES));
+  asksWhole(file);
+  setViewsShown(TAB.id, [WHOLE_VIEW]);
+  // The middle of the window, where focus waits for a view with nothing to take it yet.
+  const host = document.createElement('main');
+  host.setAttribute('data-lo-middle', '');
+  host.tabIndex = -1;
+  document.body.append(host);
+  const root = createRoot(host);
+  /** Draws it on screen, or behind the diff, or, with another tab on screen, nothing. */
+  const draw = (isGone = false, shown = true) =>
+    act(() =>
+      root.render(
+        <Slots views={featureViews()}>{!isGone && <WholeFile tab={TAB} shown={shown} />}</Slots>,
+      ),
+    );
+  draw();
+  onTestFinished(() => {
+    act(() => root.unmount());
+    host.remove();
+  });
+  await settled();
+  if (wholeDrawn(TAB.id)?.view()) wholeAt(20);
+  return { host, draw };
+}
+
+/** The whole file on screen, as its view has it. */
+function whole() {
+  return wholeDrawn(TAB.id)!.view()!;
+}
+
+/** Puts the cursor on line `line` of the file shown whole. */
+function wholeAt(line: number): void {
+  const { id, version } = wholeOpened.get(TAB.id)!;
+  act(() => {
+    whole().reveal({ kind: 'line', at: { file: id, side: version, line } });
+    whole().focus();
+  });
+}
+
+/** The link `yl` copies at the cursor in the file shown whole. */
+async function linkCopied(): Promise<string> {
+  bridge.calls.length = 0;
+  act(() => void runControl('diff.copyLink', whole().keyState().target));
+  await settled();
+  const [, input] = bridge.calls.findLast(([name]) => name === 'tab.copy')!;
+  return tabs.requests.copy.input.parse(input).text;
+}
+
+/** What's on screen of the file shown whole at `host`. */
+function wholeOnScreen(host: HTMLElement) {
+  const { target } = whole().keyState();
+  const line = target.kind !== 'line' ? 1 : 'line' in target.at ? target.at.line : target.at.to;
+  const { id, version } = wholeOpened.get(TAB.id)!;
+  const at = { file: id, side: version, line } as const;
+  const marked = [...host.querySelectorAll('.lo-line-marked')];
+  return {
+    commit: /at (\w{7})/.exec(host.textContent)?.[1],
+    tag: /Changed|Unchanged|Before changes/.exec(host.textContent)?.[0],
+    line,
+    asks: codeViews(TAB.id).fileAt(at)?.commit,
+    marked: marked.map((each) => each.textContent),
+    note: host.querySelector('[role="status"]')?.textContent || undefined,
+  };
+}
+
+test('a file shown whole goes on while it’s read at a push, and changes in place, where the reader is by then', async () => {
+  const { host, draw } = await openedWhole();
+  const { promise, resolve } = Promise.withResolvers<void>();
+  work.whole = promise;
+  const code = document.activeElement;
+  expect(code?.closest('.lo-fileview')).not.toBeNull();
+  const { id } = wholeOpened.get(TAB.id)!;
+  const hintOn = (line: number) =>
+    ({ kind: 'hint', at: { file: id, side: 'new', line }, label: `hint ${line}` }) as const;
+  act(() => hintsShown.update(TAB.id, (all) => ({ ...all, file: [hintOn(22), hintOn(23)] })));
+  act(() => mainAt(R7, null));
+  await settled();
+  expect(wholeOnScreen(host).tag).toBe('Changed');
+  // Its link too is to the line as it's on screen, which is another in the push.
+  expect(await linkCopied()).toMatch(new RegExp(`/files/${R4}#diff-\\w+R20$`));
+  act(() => mainAt(R7, FILES));
+  await settled();
+  const r4 = {
+    commit: R4.slice(0, 7),
+    tag: 'Changed',
+    asks: R4,
+    marked: ['line 20, changed'],
+    note: undefined,
+  };
+  expect(wholeOnScreen(host)).toEqual({ ...r4, line: 20 });
+  // The reader goes on in it.
+  wholeAt(30);
+  pressIn(code, { key: '2' });
+  resolve();
+  await settled();
+  const r7 = { ...r4, commit: R7.slice(0, 7), asks: R7 };
+  expect(wholeOnScreen(host)).toEqual({ ...r7, line: 33 });
+  expect(await linkCopied()).toMatch(/\/files#diff-\w+R33$/);
+  expect(wholeOpened.get(TAB.id)?.marked).toEqual({ from: 23, to: 23 });
+  // Line 22 is another now.
+  expect(hintsShown.get(TAB.id).file).toEqual([{ ...hintOn(23), at: hintOn(26).at }]);
+  // The same editor, its focus never lost.
+  expect(document.activeElement).toBe(code);
+  // Its tab back on screen, it's where the reader was, by the lines it has now.
+  draw(true);
+  draw();
+  await settled();
+  expect(wholeOnScreen(host)).toMatchObject({ commit: R7.slice(0, 7), line: 33 });
+});
+
+test('a push the pull request goes back from as a file shown whole is read at it changes nothing there', async () => {
+  const { host } = await openedWhole();
+  const was = wholeOnScreen(host);
+  const [code, drawn] = [document.activeElement, whole()];
+  const setFile = vi.spyOn(drawn, 'setFile');
+  const { promise, resolve } = Promise.withResolvers<void>();
+  work.whole = promise;
+  act(() => mainAt(R5, FILES));
+  await settled();
+  act(() => mainAt(R4, FILES));
+  resolve();
+  await settled();
+  expect(wholeOnScreen(host)).toEqual(was);
+  expect(whole()).toBe(drawn);
+  expect(setFile).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(code);
+});
+
+test('a file shown whole is read again once the local copy has it, and as it’s asked for once that failed', async () => {
+  work.gone = 'waiting';
+  const { host } = await openedWhole();
+  expect(wholeDrawn(TAB.id)?.view()).toBeUndefined();
+  work.gone = 'failed';
+  act(() => localAt(START));
+  await settled();
+  expect(host.textContent).toContain('Can’t show this file');
+  work.gone = undefined;
+  act(() => asksWhole());
+  await settled();
+  expect(wholeOnScreen(host)).toMatchObject({ commit: R4.slice(0, 7) });
+});
+
+test('a large file the reader loaded whole loads at the push too', async () => {
+  work.large = true;
+  const { host } = await openedWhole();
+  const { id } = wholeOpened.get(TAB.id)!;
+  act(() => void runControl('diff.loadWhole', { kind: 'header', file: id, side: 'new' }));
+  await settled();
+  expect(wholeOnScreen(host).commit).toBe(R4.slice(0, 7));
+  wholeAt(30);
+  act(() => mainAt(R5, FILES));
+  await settled();
+  expect(wholeOnScreen(host)).toMatchObject({ commit: R5.slice(0, 7), line: 33 });
+});
+
+test('a second large file asks before it loads, though the reader had the first load', async () => {
+  work.large = true;
+  const { host } = await openedWhole();
+  const { id } = wholeOpened.get(TAB.id)!;
+  act(() => void runControl('diff.loadWhole', { kind: 'header', file: id, side: 'new' }));
+  await settled();
+  expect(host.querySelector('.lo-fileview')).not.toBeNull();
+  act(() => asksWhole({ text: 'src/b.ts' }));
+  await settled();
+  expect(host.querySelector('.lo-fileview')).toBeNull();
+  expect(host.textContent).toContain('MB file');
+});
+
+test('a push while a file shown whole is behind the diff is there as it’s back, whatever was selected', async () => {
+  const { host, draw } = await openedWhole();
+  wholeAt(22);
+  pressIn(document.activeElement, { key: 'ArrowDown', shiftKey: true });
+  draw(false, false);
+  act(() => mainAt(R7, FILES));
+  await settled();
+  draw();
+  expect(wholeOnScreen(host)).toMatchObject({ commit: R7.slice(0, 7), note: undefined });
+});
+
+test('a push that drops a file shown whole waits for what’s selected there, the bar saying what it is to the push on screen', async () => {
+  const { host } = await openedWhole();
+  wholeAt(22);
+  pressIn(document.activeElement, { key: 'ArrowDown', shiftKey: true });
+  const { target } = whole().keyState();
+  work.gone = 'missing';
+  act(() => mainAt(R7, FILES.slice(1)));
+  await noteSaysIn(host, 'r7 waits for your selection');
+  expect(wholeOnScreen(host)).toMatchObject({ commit: R4.slice(0, 7), tag: 'Changed' });
+  expect(await linkCopied()).toContain(`/files/${R4}#diff-`);
+  expect(whole().keyState().target).toEqual(target);
+  await act(() => refresh());
+  await settled();
+  expect(host.textContent).toContain('It isn’t in this revision.');
+  expect(host.textContent).toContain('Unchanged');
+});
+
+/** Has lines `from` to `to` of the file shown whole marked. */
+function marksLines(from: number, to: number): void {
+  act(() => wholeOpened.update(TAB.id, (open) => open && { ...open, marked: { from, to } }));
+}
+
+test('lines marked in a file shown whole go on where the push has them all, and go where it rewrote one of them', async () => {
+  const { host } = await openedWhole();
+  marksLines(19, 21);
+  act(() => mainAt(R7, FILES));
+  await settled();
+  expect(wholeOnScreen(host).marked).toEqual(['line 19', 'line 20, changed', 'line 21']);
+  // Line 22, which r7 rewrote, is line 25 there.
+  marksLines(23, 25);
+  act(() => mainAt(R4, FILES));
+  await settled();
+  expect(wholeOnScreen(host).marked).toEqual([]);
+});
+
+test('a file shown whole has its inline hints at the push from the first, before the reader’s next input', async () => {
+  const { host } = await openedWhole();
+  const { id } = wholeOpened.get(TAB.id)!;
+  const hint = { kind: 'hint', at: { file: id, side: 'new', line: 23 }, label: 'a hint' } as const;
+  act(() => hintsShown.update(TAB.id, (all) => ({ ...all, file: [hint] })));
+  const hinted = () => [...host.querySelectorAll('.lo-inlay')].map((each) => each.textContent);
+  expect(hinted()).toEqual(['a hint']);
+  // On screen, one that comes later waits for that.
+  Object.defineProperty(host.querySelector('.lo-fileview'), 'clientHeight', { value: 600 });
+  act(() => mainAt(R7, FILES));
+  await settled();
+  expect(wholeOnScreen(host).commit).toBe(R7.slice(0, 7));
+  expect(hinted()).toEqual(['a hint']);
+});
+
+test('a file shown whole as the base has it is said to be at that commit until it’s read at another', async () => {
+  showTabs({ tabs: [TAB], active: TAB.id });
+  localAt(START);
+  const { host } = await openedWhole({ version: 'old' });
+  const old = { tag: 'Before changes', note: undefined, line: 20 };
+  expect(wholeOnScreen(host)).toMatchObject({ ...old, commit: START.slice(0, 7), asks: START });
+  const { promise, resolve } = Promise.withResolvers<void>();
+  work.whole = promise;
+  act(() => {
+    localAt(OTHER_START);
+    mainAt(R5, FILES, null, OTHER_START);
+  });
+  await settled();
+  expect(wholeOnScreen(host)).toMatchObject({ ...old, commit: START.slice(0, 7), asks: START });
+  resolve();
+  await settled();
+  const moved = { commit: OTHER_START.slice(0, 7), asks: OTHER_START };
+  expect(wholeOnScreen(host)).toMatchObject({ ...old, ...moved });
+});
+
+test('a link to a file shown whole is to the push it’s at, which its bar says is being read anew once that’s slow', async () => {
+  const { host } = await openedWhole({ text: 'src/z.ts' });
+  expect(wholeOnScreen(host)).toMatchObject({ tag: 'Unchanged' });
+  const { promise, resolve } = Promise.withResolvers<void>();
+  work.whole = promise;
+  act(() => mainAt(R5, FILES));
+  await settled();
+  expect(await linkCopied()).toContain(`/blob/${R4}/src/z.ts`);
+  const spins = () => host.querySelector('.spinner') !== null;
+  expect(spins()).toBe(false);
+  await comesTrue(() => expect(spins()).toBe(true));
+  resolve();
+  await settled();
+  expect(spins()).toBe(false);
+  expect(await linkCopied()).toContain(`/blob/${R5}/src/z.ts`);
+  // Nothing's on its way where there's no local copy to read it from.
+  work.gone = 'waiting';
+  act(() => showLocal({ id: TAB.id, state: { kind: 'failed', failure: 'network' } }));
+  act(() => mainAt(R7, FILES));
+  await act(() => new Promise((late) => setTimeout(late, LOADING_DELAY_MS + 50)));
+  expect(spins()).toBe(false);
+});
+
+test('what the reader has selected in a file shown whole, or a peek there, holds the push back only where that changes the file', async () => {
+  const { host } = await openedWhole();
+  wholeAt(22);
+  pressIn(document.activeElement, { key: 'ArrowDown', shiftKey: true });
+  act(() => mainAt(R7, FILES));
+  await noteSaysIn(host, 'r7 waits for your selection');
+  expect(wholeOnScreen(host).commit).toBe(R4.slice(0, 7));
+  await act(() => refresh());
+  await settled();
+  expect(wholeOnScreen(host)).toMatchObject({ commit: R7.slice(0, 7), note: undefined });
+  // It's in already: GitHub needn't answer first.
+  expect(bridge.calls.map(([name]) => name)).not.toContain('tab.refresh');
+
+  const { id } = wholeOpened.get(TAB.id)!;
+  const peek = {
+    label: 'Definitions of line',
+    answers: [{ path: 'src/b.ts', line: 1, source: 'syntax' as const }],
+    shown: 0,
+    code: { first: 1, lines: ['line 1'] },
+  };
+  act(() => void whole().peek({ file: id, side: 'new', line: 8 }, peek));
+  act(() => mainAt(R5, FILES));
+  await noteSaysIn(host, 'r5 waits for the open definitions');
+  act(() => void whole().peek({ file: id, side: 'new', line: 8 }, undefined));
+  pressIn(document.activeElement, { key: 'Escape' });
+  await settled();
+  expect(wholeOnScreen(host)).toMatchObject({ commit: R5.slice(0, 7), note: undefined });
+});
+
+test('what’s selected in a file shown whole goes on on its lines where the push has them as they were', async () => {
+  const { host } = await openedWhole();
+  wholeAt(25);
+  pressIn(document.activeElement, { key: 'ArrowDown', shiftKey: true });
+  const { line } = wholeOnScreen(host);
+  act(() => mainAt(R7, FILES));
+  await settled();
+  expect(wholeOnScreen(host)).toMatchObject({ commit: R7.slice(0, 7), note: undefined });
+  expect(whole().keyState().target).toMatchObject({ at: { from: 28, to: line + 3 } });
+});
+
+test('a press in a file shown whole, or what’s open over it, holds the push back until it’s over, unless it’s asked for there', async () => {
+  const { host } = await openedWhole();
+  reader('pointerdown');
+  act(() => mainAt(R5, FILES));
+  await noteSaysIn(host, 'r5 is ready');
+  expect(wholeOnScreen(host).commit).toBe(R4.slice(0, 7));
+  reader('pointerup');
+  await comesTrue(() => expect(wholeOnScreen(host).commit).toBe(R5.slice(0, 7)));
+
+  const dialog = document.createElement('div');
+  dialog.setAttribute('data-lo-over', '');
+  document.body.append(dialog);
+  onTestFinished(() => dialog.remove());
+  act(() => mainAt(R7, FILES));
+  await noteSaysIn(host, 'r7 is ready');
+  dialog.remove();
+  await comesTrue(() => expect(wholeOnScreen(host).commit).toBe(R7.slice(0, 7)));
+
+  wholeAt(25);
+  pressIn(document.activeElement, { key: 'ArrowDown', shiftKey: true });
+  document.body.append(dialog);
+  act(() => showNow(TAB.id, R4));
+  act(() => mainAt(R4, FILES));
+  await settled();
+  expect(wholeOnScreen(host)).toMatchObject({ commit: R4.slice(0, 7), note: undefined });
+});
+
+test('in a file shown whole too, a part of a line holds it only while it can be seen, and a press on the bar goes back to lines', async () => {
+  const { host } = await openedWhole();
+  const code = document.activeElement;
+  const scroll = scrolling(whole());
+  wholeAt(22);
+  pressIn(code, { key: 'ArrowRight', shiftKey: true });
+  act(() => mainAt(R7, FILES));
+  await noteSaysIn(host, 'r7 waits for your selection');
+  scroll.away();
+  await vi.waitFor(() => expect(wholeOnScreen(host).commit).toBe(R7.slice(0, 7)));
+
+  wholeAt(25);
+  pressIn(code, { key: 'ArrowDown', shiftKey: true });
+  scroll.away();
+  act(() => mainAt(R4, FILES));
+  await noteSaysIn(host, 'r4 waits for your selection');
+  pressesBack(host);
+  expect(scroll.isAway()).toBe(false);
+  expect(document.activeElement).toBe(code);
+  expect(wholeOnScreen(host)).toMatchObject({
+    commit: R7.slice(0, 7),
+    note: 'r4 waits for your selection',
+  });
+});
+
+test('what’s selected in a file shown whole before a push is asked for doesn’t hold it, and what’s selected since does', async () => {
+  const { host } = await openedWhole();
+  const code = document.activeElement;
+  wholeAt(22);
+  pressIn(code, { key: 'ArrowDown', shiftKey: true });
+  act(() => asksForDiff(TAB.id));
+  act(() => mainAt(R7, FILES));
+  await settled();
+  expect(wholeOnScreen(host)).toMatchObject({ commit: R7.slice(0, 7), note: undefined });
+  wholeAt(25);
+  act(() => asksForDiff(TAB.id));
+  pressIn(code, { key: 'ArrowDown', shiftKey: true });
+  act(() => mainAt(R4, FILES));
+  await noteSaysIn(host, 'r4 waits for your selection');
+});
+
+/** Once the bar over the whole file at `host` says `text`. */
+async function noteSaysIn(host: HTMLElement, text: string): Promise<void> {
+  for (let time = 0; time < 20 && wholeOnScreen(host).note !== text; time++) await settled();
+  expect(wholeOnScreen(host).note).toBe(text);
+}
+
+/** Asks for line `line` of the file shown whole as `of` has it, marked, by a `go` or a `follow`. */
+function asksLine(line: number, of: string, how: 'go' | 'follow' = 'go'): void {
+  const { id, key, path } = wholeOpened.get(TAB.id)!;
+  const lines = work.says?.[of] ?? (of === R4 ? AT_R4 : AT_R7);
+  const ask = {
+    key,
+    path,
+    version: 'new',
+    at: { kind: 'line', at: { file: id, side: 'new', line } },
+    near: nearby(lines, line),
+    of,
+    marked: { from: line, to: line },
+    focus: how === 'go',
+  } as const;
+  act(() => openWhole(TAB.id, ask, how));
+}
+
+test('a file shown whole from the diff is asked for at a line of the revision the diff shows, whatever’s next', async () => {
+  await opened();
+  loads();
+  await settled();
+  goTo(30);
+  act(() => void runControl('diff.wholeFile', drawnFor(TAB.id)!.view.keyState().target));
+  const { ask } = wholeOpened.get(TAB.id)!;
+  expect(ask).toMatchObject({ of: R4, at: { at: { side: 'new', line: 30 } }, focus: true });
+});
+
+test.each([
+  ['gone to', 'go'],
+  ['followed', 'follow'],
+] as const)(
+  'a line only the push has, %s while a file shown whole is read at it, is there once that’s in, and not looked for by its number before',
+  async (_, how) => {
+    const { host } = await openedWhole();
+    const code = document.activeElement;
+    const { promise, resolve } = Promise.withResolvers<void>();
+    work.whole = promise;
+    act(() => mainAt(R7, FILES));
+    // Line 22 as the push rewrote it, which is line 25 there.
+    asksLine(25, R7, how);
+    await settled();
+    const before = { commit: R4.slice(0, 7), line: 20, marked: [], note: undefined };
+    expect(wholeOnScreen(host)).toMatchObject(before);
+    // The keys are the code's meanwhile too.
+    expect(document.activeElement).toBe(code);
+    resolve();
+    await settled();
+    const there = { commit: R7.slice(0, 7), line: 25, marked: ['line 22, rewritten'] };
+    expect(wholeOnScreen(host)).toMatchObject({ ...there, note: undefined });
+    expect(document.activeElement).toBe(code);
+  },
+);
+
+/** What the reader may go on with in the file on screen, and where they are in the push then. */
+const goesOn = {
+  'a click': [
+    () => {
+      reader('pointerdown');
+      wholeAt(14);
+      reader('pointerup');
+    },
+    17,
+  ],
+  'a key': [() => pressIn(document.activeElement, { key: 'ArrowRight' }), 23],
+  'the wheel': [() => reader('wheel'), 23],
+} as const;
+
+test.each(Object.entries(goesOn))(
+  'a line only the push has is asked for no more once the reader goes on by %s, and they stay where they are',
+  async (_, [does, line]) => {
+    const { host } = await openedWhole();
+    const { promise, resolve } = Promise.withResolvers<void>();
+    work.whole = promise;
+    act(() => mainAt(R7, FILES));
+    asksLine(25, R7);
+    await settled();
+    does();
+    resolve();
+    await comesTrue(() => expect(wholeOnScreen(host).commit).toBe(R7.slice(0, 7)));
+    expect(wholeOnScreen(host)).toMatchObject({ line, marked: [], note: undefined });
+  },
+);
+
+test('a file asked for whole as the reader goes on from another shows, whatever that waited for', async () => {
+  await openedWhole();
+  work.whole = new Promise(() => {});
+  act(() => mainAt(R7, FILES));
+  asksLine(25, R7);
+  await settled();
+  // Before React has drawn it.
+  act(() => {
+    asksWhole({ text: 'src/b.ts' });
+    reader('wheel');
+  });
+  expect(wholeOpened.get(TAB.id)?.path.text).toBe('src/b.ts');
+});
+
+test('what’s selected once a line only the push has is asked for holds the push back', async () => {
+  const { host } = await openedWhole();
+  const { promise, resolve } = Promise.withResolvers<void>();
+  work.whole = promise;
+  act(() => mainAt(R7, FILES));
+  asksLine(25, R7);
+  await settled();
+  wholeAt(21);
+  pressIn(document.activeElement, { key: 'ArrowDown', shiftKey: true });
+  const { target } = whole().keyState();
+  resolve();
+  await noteSaysIn(host, 'r7 waits for your selection');
+  expect(whole().keyState().target).toEqual(target);
+});
+
+test('what the reader types in a field stays there, whatever comes of a line only the push has', async () => {
+  const { host } = await openedWhole();
+  const { promise, resolve } = Promise.withResolvers<void>();
+  work.whole = promise;
+  act(() => mainAt(R7, FILES));
+  asksLine(25, R7);
+  await settled();
+  const field = document.createElement('input');
+  document.body.append(field);
+  onTestFinished(() => field.remove());
+  const types = (text: string) => {
+    for (const key of text) {
+      pressIn(document.activeElement, { key });
+      if (document.activeElement === field) field.value += key;
+    }
+  };
+  field.focus();
+  types('abc');
+  resolve();
+  await settled();
+  types('def');
+  expect(field.value).toBe('abcdef');
+  expect(wholeOnScreen(host)).toMatchObject({ commit: R7.slice(0, 7), line: 23, marked: [] });
+});
+
+test.each([
+  ['the palette', openPalette],
+  ['a menu', () => openMenu(whole().keyState().target, { x: 1, y: 1 }, true)],
+])(
+  '%s, open as a line only the push has is asked for, has the keys until it closes',
+  async (_, opens) => {
+    const { host } = await openedWhole();
+    over(
+      <>
+        <Menus />
+        <Overlays />
+      </>,
+    );
+    const { promise, resolve } = Promise.withResolvers<void>();
+    work.whole = promise;
+    act(() => mainAt(R7, FILES));
+    asksLine(25, R7);
+    await settled();
+    // As from the app's menu, which no key or click in the window opens.
+    act(opens);
+    await settled();
+    const front = document.activeElement;
+    expect(front?.closest('[data-lo-over]')).not.toBeNull();
+    resolve();
+    await noteSaysIn(host, 'r7 is ready');
+    expect(document.activeElement).toBe(front);
+    pressIn(front, { key: 'Escape' });
+    await comesTrue(() => expect(wholeOnScreen(host).commit).toBe(R7.slice(0, 7)));
+    expect(wholeOnScreen(host).line).toBe(23);
+  },
+);
+
+/** Files where the push adds a line, on `line` of it, with the code of `was`, another, before it. */
+const TWINS = {
+  'a line of a function it adds': {
+    before: ['function one() {', '  return null;', '}', 'function two() {', '  return 2;', '}'],
+    adds: ['function three() {', '  return null;', '}'],
+    was: 2,
+    line: 8,
+  },
+  'a row it adds to a table': {
+    before: ['const rows = [', '  [0, 1],', '  [1, 0],', '  [0, 1],'],
+    adds: ['  [1, 0],'],
+    was: 3,
+    line: 5,
+  },
+};
+
+/** A file whole at r4, asked for at a line r7 adds, with the code of one before it, and r7's way in. */
+async function openedAtTwin({ before, adds, line }: (typeof TWINS)[keyof typeof TWINS]) {
+  work.says = { [R4]: [...before, ...OLD], [R7]: [...before, ...adds, ...OLD] };
+  const { host } = await openedWhole();
+  const { promise, resolve } = Promise.withResolvers<void>();
+  work.whole = promise;
+  act(() => mainAt(R7, FILES));
+  asksLine(line, R7);
+  await settled();
+  return { host, comes: resolve };
+}
+
+test.each(Object.entries(TWINS))(
+  '%s, taken for another that says the same, is gone to itself once the push is in',
+  async (_, twin) => {
+    const { host, comes } = await openedAtTwin(twin);
+    const code = twin.adds[twin.line - twin.before.length - 1];
+    const there = { marked: [code], note: undefined };
+    expect(wholeOnScreen(host)).toMatchObject({
+      ...there,
+      commit: R4.slice(0, 7),
+      line: twin.was,
+    });
+    comes();
+    await settled();
+    expect(wholeOnScreen(host)).toMatchObject({
+      ...there,
+      commit: R7.slice(0, 7),
+      line: twin.line,
+    });
+    expect(whole().keyState().target).toMatchObject({ at: { line: twin.line } });
+  },
+);
+
+test.each([
+  ['the wheel', () => reader('wheel')],
+  [
+    'keys that end where they began',
+    () => {
+      pressIn(document.activeElement, { key: 'ArrowRight' });
+      pressIn(document.activeElement, { key: 'ArrowLeft' });
+    },
+  ],
+])(
+  'a line the reader has gone on from by %s stays the one they’re on, and marked, whichever they asked for',
+  async (_, goes) => {
+    const twin = TWINS['a line of a function it adds'];
+    const { host, comes } = await openedAtTwin(twin);
+    goes();
+    comes();
+    await settled();
+    expect(wholeOnScreen(host)).toMatchObject({
+      commit: R7.slice(0, 7),
+      line: twin.was,
+      marked: ['  return null;'],
+    });
+  },
+);
+
+test('a line only the push has, asked for while a selection holds it back, has it come: but not by a follow, which leaves the reader where they are', async () => {
+  const { host } = await openedWhole();
+  const code = document.activeElement;
+  wholeAt(22);
+  pressIn(code, { key: 'ArrowDown', shiftKey: true });
+  act(() => mainAt(R7, FILES));
+  const held = 'r7 waits for your selection';
+  await noteSaysIn(host, held);
+  const before = wholeOnScreen(host);
+  asksLine(25, R7, 'follow');
+  await settled();
+  expect(wholeOnScreen(host)).toEqual({ ...before, marked: [] });
+  asksLine(25, R7);
+  await settled();
+  const there = { commit: R7.slice(0, 7), line: 25, marked: ['line 22, rewritten'] };
+  expect(wholeOnScreen(host)).toMatchObject({ ...there, note: undefined });
+});
+
+test.each([
+  ['as it’s on screen', R4, 12],
+  ['as the push has it, which left it alone', R7, 15],
+])(
+  'a line of a file shown whole, %s, is gone to at once, and goes on with the push',
+  async (_, of, line) => {
+    const { host } = await openedWhole();
+    const { promise, resolve } = Promise.withResolvers<void>();
+    work.whole = promise;
+    act(() => mainAt(R7, FILES));
+    asksLine(line, of);
+    const there = { marked: ['line 12'], note: undefined };
+    expect(wholeOnScreen(host)).toMatchObject({ ...there, commit: R4.slice(0, 7), line: 12 });
+    // The push moves nothing on screen: the reader is at it already.
+    const goes = vi.spyOn(whole(), 'reveal');
+    resolve();
+    await settled();
+    expect(goes).not.toHaveBeenCalled();
+    expect(wholeOnScreen(host)).toMatchObject({ ...there, commit: R7.slice(0, 7), line: 15 });
+  },
+);
+
+test.each([
+  ['it can’t be read', 'failed', () => {}],
+  [
+    'there’s no local copy to read it from',
+    'waiting',
+    () => showLocal({ id: TAB.id, state: { kind: 'failed', failure: 'network' } }),
+  ],
+] as const)(
+  'a line only the push has, asked for in a file shown whole where %s, says so in place of the file',
+  async (_, gone, main) => {
+    const { host } = await openedWhole();
+    work.gone = gone;
+    act(() => {
+      main();
+      mainAt(R7, FILES);
+    });
+    asksLine(25, R7);
+    await settled();
+    expect(host.textContent).toContain('Can’t show this file');
+    expect(host.textContent).not.toContain('line 20, changed');
+  },
+);
+
+test('without a local copy, what a file shown whole says takes the keys once, and the line asked for is gone to when there is one', async () => {
+  const { host, draw } = await openedWhole();
+  work.gone = 'waiting';
+  act(() => {
+    showLocal({ id: TAB.id, state: { kind: 'failed', failure: 'network' } });
+    mainAt(R7, FILES);
+  });
+  asksLine(25, R7);
+  await settled();
+  expect(host.textContent).toContain('The local copy can’t be used.');
+  const view = host.querySelector('[data-lo-scope="file"]');
+  expect(document.activeElement).toBe(view);
+  pressIn(view, { key: 'y' });
+  pressIn(view, { key: 'p' });
+  await settled();
+  expect(bridge.calls.map(([name]) => name)).toContain('tab.copy');
+
+  // The reader goes elsewhere, and to the diff and back.
+  const elsewhere = document.createElement('button');
+  host.append(elsewhere);
+  elsewhere.focus();
+  draw(false, false);
+  draw();
+  await settled();
+  expect(document.activeElement).toBe(elsewhere);
+  work.gone = undefined;
+  const ready = { base: START, mergeBase: START, offline: false, folder: '/lo' };
+  act(() => showLocal({ id: TAB.id, state: { kind: 'ready', head: R7, ...ready } }));
+  await settled();
+  const there = { commit: R7.slice(0, 7), line: 25, marked: ['line 22, rewritten'] };
+  expect(wholeOnScreen(host)).toMatchObject(there);
+  expect(document.activeElement).toBe(elsewhere);
+});
+
+test('a push that leaves a file shown whole alone is at once what it’s at, whatever the reader has selected', async () => {
+  const { host } = await openedWhole();
+  pressIn(document.activeElement, { key: 'ArrowDown', shiftKey: true });
+  const { target } = whole().keyState();
+  expect(target).toMatchObject({ at: { from: 20 } });
+  work.leaves = true;
+  act(() => mainAt(R6, FILES));
+  await settled();
+  expect(wholeOnScreen(host)).toMatchObject({ commit: R6.slice(0, 7), asks: R6 });
+  expect(whole().keyState().target).toEqual(target);
 });
 
 test('in a file closed around the cursor, keys act on its header, not on the line out of sight', async () => {

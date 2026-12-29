@@ -19,6 +19,7 @@ import type {
 import type { ViewFinder } from '../find.ts';
 import type { SideRoom } from '../fit.ts';
 import type { IconName } from '../icons.ts';
+import type { LineChange } from './after.ts';
 import type { Selected } from './selected.ts';
 
 export type {
@@ -26,6 +27,7 @@ export type {
   FileDiff,
   HeaderTarget,
   KeySource,
+  LineChange,
   LineTarget,
   Mode,
   Place,
@@ -1534,6 +1536,17 @@ export interface FileInit {
   nonce: string;
 }
 
+/** A file a whole-file view shows, as it is now: at a newer push, say. */
+export interface FileNow {
+  readonly lines: readonly string[];
+  /** The runs of lines that turn those the view shows into `lines`, in their order. */
+  readonly changes: readonly LineChange[];
+  /** `@lo/syntax`'s triples over its text, when they're ready; `setTokens` brings them later. */
+  readonly tokens?: Uint32Array | undefined;
+  /** Its marks, on `lines`. */
+  readonly marks: readonly Mark[];
+}
+
 /**
  * What's at the top of what a whole-file view shows: the line there, and how far above the top its
  * own top is, in pixels.
@@ -1555,6 +1568,23 @@ export interface FileView extends KeySource {
    * left out.
    */
   setMarks(marks: readonly Mark[]): void;
+  /**
+   * Shows the file as it is now, in place: the line the reader's at stays where it is on screen, and
+   * the cursor, what's selected, a press under way and Vim's keys half typed go on, on their lines. A
+   * peek open closes.
+   */
+  setFile(now: FileNow): void;
+  /**
+   * Whether all that's selected would be there as it is after `changes`, or with none, as where the
+   * file has no lines to show any more, whether nothing's selected.
+   */
+  keepsSelected(changes: readonly LineChange[] | undefined): boolean;
+  /** How many lines what's selected is on, in whole or in part: one with nothing selected. */
+  selectedLines(): number;
+  /** What the reader has in hand in it: a selection, or a peek. */
+  inHand(): InHand;
+  /** Goes back to `what` they have in hand, wherever they've scrolled since, with focus there. */
+  backTo(what: keyof InHand): void;
   /**
    * Moves the cursor to what `at` names, and brings it on screen: a line, the last line `v`
    * selected, its header or its file, which are its first line. Says whether it could: a place on

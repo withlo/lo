@@ -28,6 +28,7 @@ export type {
   FileFold,
   FileHeader,
   FileInit,
+  FileNow,
   FileProblem,
   FileView,
   FileViewport,

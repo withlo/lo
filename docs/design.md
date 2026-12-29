@@ -726,7 +726,11 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   between lines, and a thread's popover, focus and all. A definition or a reference found in the
   code on screen opens there, and the next goes on waiting; one found in another revision opens at
   the same code. Code beside a reading view follows to the same code where the diff on screen has
-  it, stays where it is otherwise, and brings the next one in no sooner.
+  it, stays where it is otherwise, and brings the next one in no sooner. A file shown whole goes on
+  too, until it's read at the push, and then changes in place: what you're reading stays where it is
+  on the screen, and the cursor and what you selected are on the same lines. Going to a line of the
+  push shows the same code in the file on screen, where it has that, and once the push is in, the
+  line itself, unless you've pressed a key, clicked or scrolled since.
 - **What the next one waits for.** Nothing you're at is taken from under you. What you selected goes
   on in the next one where that has the same lines, as the file's changes say, never on others that
   only say the same, and otherwise the next one waits. A comment you're writing on lines it doesn't
@@ -750,7 +754,8 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   and a dialog, a menu or a popover that's open hold it too, always, unless "Show r5" is pressed in
   that dialog: it comes as they end, and the note says "r5 is ready" meanwhile. What you choose in a
   menu or the command palette acts on the diff you chose it in. What a key held down or the wheel
-  moves holds it for a second at most.
+  moves holds it for a second at most. A file shown whole waits only for a selection the push
+  changes, definitions, a press or a drag, and what's open over it, and says so in its bar.
 - **Going to what's on its way.** A jump to the next change, thread or note stops at the header of a
   file still on its way, so it passes nothing you haven't seen. The same key there waits, and goes
   on to the file's first, or its last going back, once the file is in. A jump to a line or a thread

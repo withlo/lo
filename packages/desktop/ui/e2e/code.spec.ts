@@ -999,14 +999,137 @@ test('the whole file drawn again is back where it was, partway down a line, thou
   near([await lineTop(page, 20)], [-48]);
 });
 
-test('in the whole file, a search that finds nothing has the screen as it was before it', async () => {
+test('a push’s lines come and go above the screen in the whole file, and what’s read stays where it is from the frame they do, the cursor on screen or off it', async () => {
   const page = await openWhole();
-  await page.evaluate(() => {
-    window.harness.fileCursor(2);
-    window.harness.fileScrollTo(20, -8);
-  });
+  for (const cursor of [35, 2]) {
+    await page.evaluate((line) => window.harness.fileCursor(line), cursor);
+    await frames(page);
+    await page.evaluate(() => window.harness.fileScrollTo(30, -8));
+    await frames(page);
+    const before = await lineTop(page, 30);
+    // 40 lines more, and then none of them.
+    for (const added of [40, 0]) {
+      const at = await page.evaluate((more) => {
+        window.harness.pushFile(more);
+        return window.harness.lineTop(30);
+      }, added);
+      near([at], [before]);
+      await frames(page);
+      near([await lineTop(page, 30)], [before]);
+    }
+  }
+});
+
+test('a push that puts long lines among short ones above the cursor in the whole file, low on the screen, leaves its line where it is', async () => {
+  const page = await openWhole(600);
+  for (const added of [30, 60]) {
+    await page.evaluate(() => window.harness.openFile(38, true));
+    await frames(page);
+    await page.evaluate(() => window.harness.fileCursor(38));
+    await frames(page);
+    await page.evaluate(() => window.harness.fileScrollTo(38, 540));
+    await frames(page);
+    near([await lineTop(page, 38)], [540]);
+    const at = await page.evaluate((more) => {
+      window.harness.pushFile(more, 38, true);
+      return window.harness.lineTop(38);
+    }, added);
+    await frames(page);
+    near([at, await lineTop(page, 38)], [540, 540]);
+  }
+});
+
+test('a push leaves the whole file’s cursor its column and its place on the screen, and a jump just made where it goes', async () => {
+  const page = await openWhole();
+  // Line 36 is shorter than 37, which the arrow goes to the end of from its own.
+  const down = async (push: boolean) => {
+    await page.evaluate(() => window.harness.fileCursor(37));
+    await page.keyboard.press('End');
+    await page.keyboard.press('ArrowUp');
+    if (push) await page.evaluate(() => window.harness.pushFile(40));
+    await page.keyboard.press('ArrowDown');
+    return page.evaluate(() => window.harness.cursorColumn());
+  };
+  const column = await down(false);
+  expect(column).toBeGreaterThan('line 36'.length);
+  expect(await down(true)).toBe(column);
+  // Far down, it lands where it does without a push, whose lines come above it.
+  const landed = async (push: boolean) => {
+    await page.evaluate(() => {
+      window.harness.pushFile(40);
+      window.harness.fileCursor(2);
+    });
+    await frames(page);
+    await page.evaluate((isPushed) => {
+      window.harness.fileCursor(200);
+      if (isPushed) window.harness.pushFile(0);
+    }, push);
+    await frames(page);
+    return lineTop(page, 160);
+  };
+  near([await landed(false)], [await landed(true)]);
+  // The cursor's line stays where it is, and not one above it, as lines come between the two.
+  await page.evaluate(() => window.harness.fileCursor(35));
+  await frames(page);
+  await page.evaluate(() => window.harness.fileScrollTo(30, -8));
+  await frames(page);
+  const before = await lineTop(page, 35);
+  await page.evaluate(() => window.harness.pushFile(2, 33));
+  await frames(page);
+  near([await lineTop(page, 35)], [before]);
+});
+
+test('a push that cuts off the end of the whole file, or all of it, with that on screen, shows what’s left, the cursor on screen or off it, and one that has lines again shows them from the first', async () => {
+  const page = await openWhole();
+  const push = (count: number | undefined) =>
+    page.evaluate((left) => {
+      if (left === undefined) window.harness.pushFile(0);
+      else window.harness.cutFile(left);
+    }, count);
+  const keyAt = () => page.evaluate(() => window.harness.cursorLine());
+  for (const cursor of [298, 2]) {
+    await page.evaluate((line) => window.harness.fileCursor(line), cursor);
+    await frames(page);
+    await page.locator('.lo-fileview').evaluate((box) => box.scrollTo(0, box.scrollHeight));
+    await frames(page);
+    expect(await lineTop(page, 298)).toBeDefined();
+
+    await push(50);
+    await frames(page);
+    const last = await lineTop(page, 50);
+    expect(last).toBeGreaterThanOrEqual(0);
+    expect(last).toBeLessThan(await page.evaluate(() => innerHeight));
+    expect(await keyAt()).toBe(Math.min(cursor, 50));
+    await page.keyboard.press('ArrowUp');
+    expect(await keyAt()).toBe(Math.min(cursor, 50) - 1);
+
+    await push(0);
+    await frames(page);
+    // With no lines, the cursor is on the file itself.
+    expect(await keyAt()).toBeUndefined();
+    await push(undefined);
+    await frames(page);
+    expect(await lineTop(page, 2)).toBeLessThan(60);
+    expect(await keyAt()).toBe(1);
+  }
+});
+
+test('in the whole file, a search that finds nothing has the screen as it was before it, a push since or not', async () => {
+  const page = await openWhole();
+  await page.evaluate(() => window.harness.fileCursor(2));
+  await frames(page);
+  await page.evaluate(() => window.harness.fileScrollTo(20, -8));
   await frames(page);
   await comesBack(page, 2);
+  // A push meanwhile puts more lines over it.
+  const before = await lineTop(page, 30);
+  await page.evaluate(() => {
+    window.harness.find('line 200');
+    window.harness.pushFile(40);
+    window.harness.find('');
+  });
+  await frames(page);
+  near([await lineTop(page, 30)], [before]);
 });
 
 test('in the whole file, a peek under a line partly above the top of the screen opens under it, the line staying where it is', async () => {
@@ -1108,6 +1231,34 @@ test('in the whole file, a peek taller than the room under its line puts the lin
   const shown = await onScreen(page);
   await page.evaluate(() => window.waits.frames('ten frames more, in which nothing moves', 10));
   await still(page, shown);
+});
+
+test('a whole file’s lines stay where they are on the page as a bar over it comes and goes, unless that would hide the cursor’s', async () => {
+  const page = await openWhole(300);
+  /** Where line `line` is on the page once the view starts `down` pixels lower, its foot where it was. */
+  const under = async (down: number, line: number) => {
+    await page.evaluate((bar) => {
+      const box = document.querySelector('.lo-fileview')!.parentElement!;
+      box.style.marginTop = `${bar}px`;
+      box.style.height = `${300 - bar}px`;
+    }, down);
+    await frames(page);
+    return down + (await lineTop(page, line))!;
+  };
+  await page.evaluate(() => window.harness.fileCursor(26));
+  await frames(page);
+  const at = await under(0, 26);
+  near([await under(12, 26), await under(34, 26), await under(0, 26)], [at, at, at]);
+  // The cursor's line at the top goes down with the bar, and the lines stay there as it goes, though
+  // it starts a part of a pixel above the top, as where the screen scrolls by whole ones.
+  await page.evaluate(() => window.harness.fileCursor(20));
+  await frames(page);
+  for (const above of [0, 0.4]) {
+    await page.evaluate((part) => window.harness.fileScrollTo(20, -part), above);
+    await frames(page);
+    const first = await under(0, 20);
+    near([await under(34, 20), await under(0, 20)], [first + 34, first + 34]);
+  }
 });
 
 test('closing a comment box with `Esc` leaves its line where it is, above the screen', async () => {

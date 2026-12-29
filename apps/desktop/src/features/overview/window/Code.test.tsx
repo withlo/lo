@@ -170,6 +170,11 @@ beforeAll(() => {
     });
     Object.defineProperty(Range.prototype, 'getBoundingClientRect', { value: () => new DOMRect() });
   }
+  globalThis.ResizeObserver ??= class {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  };
 });
 
 beforeEach(() => {
@@ -348,14 +353,6 @@ const card: RenderThread = (host, thread) => {
 
 /** Has threads by `ids` on every block's second line, shown as `mode` says, until the test ends. */
 function threaded(mode: ThreadsMode = 'between'): (...ids: string[]) => void {
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    },
-  );
   let on: readonly string[] = [];
   const stop = blockThreadsWith({
     threadsOn: ({ file }) =>

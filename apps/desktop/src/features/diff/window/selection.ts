@@ -3,7 +3,7 @@
 // they aren't, the push waits until nothing's selected, or until something within one line, as a
 // word, is out of sight (`waits.ts`).
 
-import { type DiffView, type Selected, selectedIn } from '@lo/ui/code';
+import { type DiffView, type FileView, type Selected, selectedIn } from '@lo/ui/code';
 
 import type { Entry, Shown } from './loader.ts';
 import { linesNow } from './same.ts';
@@ -32,11 +32,6 @@ type Next = Selected | 'none' | 'coming' | 'gone';
  * nobody picks as many to say something of them.
  */
 const MOST = 500;
-
-/** How many lines `selected` covers. */
-function linesOf({ across }: Selected): number {
-  return across.reduce((count, { from, to }) => count + to - from + 1, 0);
-}
 
 /** What {@link selectedNext} said last of what's selected in each view, and all that was made of. */
 const said = new WeakMap<
@@ -76,14 +71,18 @@ export function selectedNext(
   return next;
 }
 
+/** How many lines `selected` covers. */
+export function linesOf(selected: Selected | undefined): number {
+  return (selected?.across ?? []).reduce((count, { from, to }) => count + to - from + 1, 0);
+}
+
 /**
- * Whether what's selected in `view` is in use, so that nothing takes it from under the reader: lines
- * are wherever they are, as one may look at something else before commenting on them, and what's
- * within one line, as a word, only while it can be seen, by what a key at it says.
+ * Whether what's selected in `view`, of `lines` lines, is in use, so that nothing takes it from under
+ * the reader: lines are wherever they are, as one may look at something else before commenting on
+ * them, and what's within one line, as a word, only while it can be seen, by what a key at it says.
  */
-export function inUse(view: Pick<DiffView, 'selected' | 'keyState'>): boolean {
-  const selected = view.selected();
-  return (selected && linesOf(selected) > 1) || view.keyState().away?.line === undefined;
+export function inUse(lines: number, view: Pick<DiffView | FileView, 'keyState'>): boolean {
+  return lines > 1 || view.keyState().away?.line === undefined;
 }
 
 /** `selected` in `from`, as `entries` have it, whose lines are all in: `gone` where they don't. */

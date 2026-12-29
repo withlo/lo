@@ -118,6 +118,8 @@ export function openWhole(
     at?: Target | undefined;
     /** What's around `at`'s line in the revision it's of, to find it by in the one the file opens at. */
     near?: Nearby | undefined;
+    /** The commit whose tree has `at`'s line where it says, if that's known. */
+    of?: string | undefined;
     marked?: { from: number; to: number } | undefined;
     focus: boolean;
   },
@@ -134,7 +136,7 @@ export function openWhole(
     path: file.path,
     version: versionOf(change, file.version),
     marked: file.marked,
-    ask: { at: file.at, near: file.near, focus: file.focus, count: asks },
+    ask: { at: file.at, near: file.near, of: file.of, focus: file.focus, count: asks },
   });
   showMiddle(tab, WHOLE_VIEW);
 }
@@ -401,6 +403,8 @@ function place(
       version: 'new',
       at: line === undefined ? undefined : { kind: 'line', at: { file, side: 'new', line } },
       near: asked === undefined ? undefined : nearbyIn(of?.around, asked),
+      // A line that says no commit is the newest push's. The base's is the head's here, so no one's.
+      of: side === 'new' ? (of?.commit ?? commitOf(tab, side, loader)) : undefined,
       marked,
       focus: how === 'go',
     },

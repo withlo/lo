@@ -45,7 +45,10 @@ vi.mock('./tab/window/shared.ts', async (real) => ({
   runOf: () => (now.run ? { layers: [79, 80] } : undefined),
 }));
 vi.mock('./diff/window/tabs.ts', async (real) => {
-  const loader = { snapshot: () => ({ ready: now.ready, state: now.ready }) };
+  const loader = {
+    snapshot: () => ({ ready: now.ready, state: now.ready }),
+    files: () => FILES,
+  };
   return {
     ...(await real<typeof tabs>()),
     loaderOf: () => loader,

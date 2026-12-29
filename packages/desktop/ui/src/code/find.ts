@@ -345,17 +345,20 @@ function piecesOf(doc: Text): Pick<Part, 'pieces' | 'text'> {
 
 /**
  * Finds text in `view`, whose one document is all there is: the reader is at `here`, `go` takes them
- * to a match, and `keep` keeps where they are, for what it returns to go back to.
+ * to a match, `follow` says where a position is by now, as the text changes, and `keep` keeps where
+ * they are, for what it returns to go back to.
  */
 export function docFinder(
   view: EditorView,
   {
     here,
     go,
+    follow,
     keep,
   }: {
     readonly here: () => number;
     readonly go: (pos: number) => void;
+    readonly follow: (pos: number) => () => number;
     readonly keep: () => () => void;
   },
 ): Finder {
@@ -369,7 +372,10 @@ export function docFinder(
     },
     missed: () => [],
     here: () => ({ part: 0, at: here() }),
-    follow: (place) => () => place,
+    follow({ part, at }) {
+      const now = follow(at);
+      return () => ({ part, at: now() });
+    },
     keep,
     draw: (marks) => highlightMatches(view, marks?.sought, marks?.current?.at),
     go: ({ at }) => go(at),

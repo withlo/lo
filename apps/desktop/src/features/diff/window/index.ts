@@ -26,11 +26,11 @@ import {
   type PullTab,
 } from '../../tab/window/shared.ts';
 import type { TreePath } from '../../tree/contract.ts';
-import type { FileVersions } from '../contract.ts';
 import keys from '../keys.ts';
 import { layout, whitespace } from '../settings.ts';
 import { Diff } from './Diff.tsx';
 import { nearbyShown } from './carried.ts';
+import { commitOf } from './code.ts';
 import { copy, copyLoaded, copyYank, LINES, PATH, type Said } from './copied.ts';
 import { spotOf } from './drawing.ts';
 import { drawnElsewhere, linesElsewhere } from './elsewhere.ts';
@@ -46,8 +46,10 @@ import { sidesEdge } from './sides.ts';
 import { spansOf } from './spans.ts';
 import { WholeFile } from './WholeFile.tsx';
 import {
-  changedIn,
   DIFF_VIEW,
+  inPull,
+  type InPull,
+  inPullNow,
   opened,
   type Opened,
   pathIn,
@@ -116,11 +118,11 @@ function jumpsNow(target: Target): true | string {
 interface WholeOn {
   readonly tab: PullTab;
   readonly open: Opened;
-  /** The file in the diff, if the pull request changes it. */
-  readonly change: FileVersions | undefined;
+  /** What it is to the pull request, at the push it's on screen at. */
+  readonly inPull: InPull;
   /** The path of the version shown. */
   readonly path: TreePath;
-  /** The head on screen. */
+  /** The head it's read at, or is to be. */
   readonly head: string | undefined;
   /** Where the version shown is read from, as {@link wholeFrom} says. */
   readonly from: string | null;
@@ -133,13 +135,13 @@ function wholeOnScreen(): WholeOn | undefined {
   if (tab?.kind !== 'pull' || !wholeDrawn(tab.id)) return undefined;
   const open = opened.get(tab.id);
   if (!open) return undefined;
-  const state = loaderOf(tab.id).snapshot().state;
-  const change = changedIn(state?.files, open.key);
-  const path = pathIn(change, open.version, () => open.path);
+  const { state } = loaderOf(tab.id).snapshot();
+  const there = inPull.get(tab.id) ?? inPullNow(tab.id, open.key);
+  const path = pathIn(there.change, open.version, () => open.path);
   return {
     tab,
     open,
-    change,
+    inPull: there,
     path,
     head: state?.at ?? undefined,
     from: wholeFrom(state, open.version),
@@ -236,15 +238,15 @@ type Linked = (() => Promise<string>) | undefined;
 
 /** The link to the whole file on screen, at `target`'s line: in the changes, for a changed file. */
 function wholeLink(whole: WholeOn, target: LineTarget | HeaderTarget): Linked {
-  const { tab, open, change, head, path } = whole;
-  if (head === undefined) return undefined;
+  const { tab, open, path } = whole;
+  const { change, ...list } = whole.inPull;
+  const at = whole.read?.at ?? whole.head;
+  if (at === undefined) return undefined;
   const line = lineOf(target).line?.line;
-  if (!change) return () => Promise.resolve(unchangedLink(tab, head, path, line));
-  const { comparison = null, start = null } = loaderOf(tab.id).snapshot().state ?? {};
-  const list = { at: head, whole: comparison === null, start };
+  if (!change) return () => Promise.resolve(unchangedLink(tab, at, path, line));
   // Its older version is where the comparison starts, though the diff shows it from where it was viewed.
   const file = { ...change, since: null };
-  return linkTo(tab.id, tab, list, file, { side: open.version, line });
+  return linkTo(tab.id, tab, { at, ...list }, file, { side: open.version, line });
 }
 
 /** The link to `target`'s file in the diff on screen, at its line. */
@@ -454,7 +456,8 @@ export default {
           spot?.kind === 'line'
             ? nearbyShown(drawn.shownAs?.(file), side, spot.at.line)
             : undefined;
-        openWhole(tab.id, { key, path, version: side, at, near, focus: true });
+        const of = commitOf(tab.id, side, drawn.loader);
+        openWhole(tab.id, { key, path, version: side, at, near, of, focus: true });
       }),
       enabled: drawnNow,
     },

@@ -1095,9 +1095,11 @@
    out of sight and out of the way as a title does, still heard. What's marked `data-cuts`, as the
    PR header's title is, is drawn whole until the row gives up `cut`, so the steps before it go
    first, and is cut at its end after, or at its start (`cut-start`), down to its least width
-   (`min-w-cut`). */
+   (`min-w-cut`). A path's folders, cut before its name is, are marked `data-cuts='folders'`, for a
+   step of that name. */
 @utility give-up {
-  &:not([data-gave-up~='cut']) [data-cuts] {
+  &:not([data-gave-up~='cut']) [data-cuts]:not([data-cuts='folders']),
+  &:not([data-gave-up~='folders']) [data-cuts='folders'] {
     flex-shrink: 0;
   }
   &[data-gave-up~='keys'] :is(kbd, .key-focus),
