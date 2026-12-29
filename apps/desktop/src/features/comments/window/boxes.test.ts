@@ -638,6 +638,13 @@ function pull(changes: Partial<PullView> = {}): PullView {
   };
 }
 
+/** The pull request while GitHub can't be reached. */
+function pullOffline(): PullView {
+  return pull({
+    connection: { kind: 'offline', retryAt: null, cause: { kind: 'offline' }, error: 'down' },
+  });
+}
+
 function tab(): PullTab {
   return { kind: 'pull', id: VIEW, owner: 'rozed-dev', repo: 'e2e', number: 94 };
 }
@@ -1678,6 +1685,140 @@ describe('drafts', () => {
     ]);
   });
 
+  describe('a suggestion nobody has changed', () => {
+    const SUGGESTED = '```suggestion\nline 4\nline 5\n```';
+    const place = onLines(4, 5);
+
+    test('is no draft: closed, it leaves no mark, and main keeps nothing of it', async () => {
+      const { drawn, drafts } = await openOn(4, 5, true);
+      expect(drawn.composer.text).toBe(SUGGESTED);
+      const box = boxIn(drawn);
+      box.saveNow();
+      // Open, main has it, to move it with its lines, and knows it's what it started from.
+      expect(asked('comments.draft')).toEqual([
+        { id: VIEW, place, text: SUGGESTED, home: null, base: SUGGESTED },
+      ]);
+      expect(draftsIn(VIEW)).toBe(0);
+      shut(drawn, true);
+      await marked();
+      expect(drafts.current).toEqual([]);
+      expect(hasBox(VIEW, place)).toBe(false);
+      expect(asked('comments.draft').at(-1)).toEqual({ id: VIEW, place, text: '', home: null });
+      expect(lastDiscarded()).toBeUndefined();
+    });
+
+    test('is a draft while there’s a word of the reader’s in it', async () => {
+      const { drawn, drafts } = await openOn(4, 5, true);
+      drawn.composer.replace(0, 0, 'Shorter:\n');
+      expect(draftsIn(VIEW)).toBe(1);
+      drawn.composer.replace(0, 'Shorter:\n'.length, '');
+      expect(draftsIn(VIEW)).toBe(0);
+      drawn.composer.replace(0, 0, 'Shorter:\n');
+      shut(drawn, true);
+      await marked();
+      expect(drafts.current).toHaveLength(1);
+      expect(hasBox(VIEW, place)).toBe(true);
+    });
+
+    test('is none where a push moved its lines', async () => {
+      const { drawn } = await openOn(4, 5, true);
+      const to = { ...onLines(6, 7), commit: NEWER };
+      takeDrafts({
+        id: VIEW,
+        login: 'rozed-bot',
+        drafts: [row(to, SUGGESTED, { base: SUGGESTED })],
+        moved: [{ from: place, to }],
+      });
+      expect(hasBox(VIEW, to)).toBe(true);
+      expect(draftsIn(VIEW)).toBe(0);
+      shut(drawn, true);
+      expect(hasBox(VIEW, to)).toBe(false);
+    });
+
+    test('is none after `s` again on the lines, whose block goes in it twice', async () => {
+      const { drawn } = await openOn(4, 5, true);
+      await comment(
+        tab(),
+        { kind: 'line', at: { file: 'f0', side: 'new', from: 4, to: 5 } },
+        'review',
+        true,
+      );
+      expect(drawn.composer.text).toBe(`${SUGGESTED}\n\n${SUGGESTED}`);
+      expect(draftsIn(VIEW)).toBe(0);
+    });
+
+    type Opened = Awaited<ReturnType<typeof openOn>>;
+
+    test.each<[string, (sending: () => Promise<void>, made: Opened) => Promise<void>]>([
+      [
+        'Lo is offline by the time its text is drawn',
+        async (sending) => {
+          trees.slow = true;
+          const sent = sending();
+          said.pull = pullOffline();
+          await sent;
+        },
+      ],
+      [
+        'Lo is offline by the time main has said which lines take it',
+        async (sending, { shown, target }) => {
+          let says: ((taken: Commentable) => void) | undefined;
+          answers['comments.commentable'] = () =>
+            new Promise<Commentable>((resolve) => (says = resolve));
+          shown.start = LAYER;
+          void changingLines('lineBelow').run(target);
+          const sent = sending();
+          said.pull = pullOffline();
+          await vi.waitFor(() => expect(says).toBeDefined());
+          says!(IN_DIFF);
+          await sent;
+        },
+      ],
+      [
+        'main still has one on its way',
+        async (sending) => {
+          answers['comments.send'] = () => ({ kind: 'refused', refusal: { kind: 'busy' } });
+          await sending();
+        },
+      ],
+      [
+        'main can’t tell whether the last one went',
+        async (sending) => {
+          answers['comments.send'] = () => ({ kind: 'refused', refusal: { kind: 'unconfirmed' } });
+          await sending();
+        },
+      ],
+    ])('is the reader’s from the press, though it doesn’t go, as %s', async (_, sendIn) => {
+      const made = await openOn(4, 5, true);
+      const box = boxIn(made.drawn);
+      box.saveNow();
+      bridge.calls.length = 0;
+      await sendIn(() => send(box, 'review'), made);
+      // Main has it as theirs before anything else, so Lo starting again keeps it.
+      expect(asked('comments.draft')[0]).toEqual({ id: VIEW, place, text: SUGGESTED, home: null });
+      expect(asked('comments.draft')).not.toContainEqual(
+        expect.objectContaining({ base: expect.any(String) }),
+      );
+      expect(draftsIn(VIEW)).toBe(1);
+      const { place: goes, text } = box.state;
+      shut(made.drawn, true);
+      expect(hasBox(VIEW, goes)).toBe(true);
+      expect(asked('comments.draft')).not.toContainEqual(
+        expect.objectContaining({ place: goes, text: '' }),
+      );
+      expect(box.state.text).toBe(text);
+    });
+
+    test('goes with its tab, which says nothing', async () => {
+      await openOn(4, 5, true);
+      const was = notices();
+      close();
+      await new Promise((resolve) => setTimeout(resolve));
+      expect(notices()).toEqual(was);
+      expect(asked('comments.draft')).toEqual([{ id: VIEW, place, text: '', home: null }]);
+    });
+  });
+
   test('a draft restored as Lo started reopens unfocused once its line is drawn', () => {
     let ready = false;
     const { drawn } = fakeDiff(() => !ready);
@@ -2388,6 +2529,29 @@ describe('as another diff takes the place of the one on screen', () => {
     expect(keepsDiff(VIEW, again)).toBe(true);
     expect(asked('comments.numbered')).toHaveLength(1);
   });
+
+  test.each([
+    ['its line is gone', null],
+    ['its line is elsewhere', onOldLine(7)],
+  ])(
+    'one written in and closed as main looks for its line keeps its draft: %s',
+    async (_, answer) => {
+      const { drawn } = fakeDiff();
+      await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'old', line: 5 } }, 'review');
+      boxIn(drawn[0]!).set({ focused: true });
+      let say!: (found: unknown) => void;
+      answers['comments.numbered'] = () => new Promise((resolve) => (say = resolve));
+      seekForNext(VIEW, nextDiff({ start: LAYER }));
+      drawn[0]!.composer.replace(0, 0, 'Why?');
+      shut(drawn[0]!, true);
+      say(foundAt(answer, LAYER));
+      await new Promise((resolve) => setTimeout(resolve));
+      // Where main has it, which moves it.
+      expect(hasBox(VIEW, onOldLine(5))).toBe(true);
+      expect(draftsIn(VIEW)).toBe(1);
+      expect(asked('comments.draft')).toMatchObject([{ place: onOldLine(5), text: 'Why?' }]);
+    },
+  );
 
   test('each box open crosses to it as it was, focused with what’s typed next', async () => {
     const { drawn, box } = await opened();
@@ -5270,6 +5434,8 @@ describe('changing a new comment’s lines', () => {
     expect(drawn.composer.text).toBe('```suggestion\nline 4\nline 5\n```');
     void changingLines('lineBelow').run(target);
     expect(drawn.composer.text).toBe('```suggestion\nline 4\nline 5\nline 6\n```');
+    // Still nobody's words, on the new lines.
+    expect(draftsIn(VIEW)).toBe(0);
     drawn.composer.replace(0, drawn.composer.text.length, '```suggestion\nmine\n```');
     void changingLines('dropLast').run(target);
     expect(drawn.composer.text).toBe('```suggestion\nmine\n```');
@@ -7410,8 +7576,10 @@ describe('acting on a thread', () => {
     answers['comments.editing'] = (): ActOutcome => ({ kind: 'done' });
     await acts.edit(tab(), ON_TWO);
     acts.reply(tab(), ON_FIVE);
-    drawn.at(-1)!.on.change('Yes.');
-    for (const each of drawn) takenDown(boxIn(each), each.composer);
+    for (const each of drawn) {
+      each.composer.replace(0, 0, 'Why? ');
+      takenDown(boxIn(each), each.composer);
+    }
     // Drawn anew without the threads, which main still has.
     withThreads();
     mainHas(...rows);
@@ -7421,6 +7589,84 @@ describe('acting on a thread', () => {
       'Edit · backoff.ts · line 2',
       'Reply · backoff.ts · lines 3–5',
     ]);
+  });
+
+  test('one nobody has written in is none, blank or an edit as it started, once the diff has nowhere to open it', async () => {
+    const rows = [mineSaying('Mine.'), threadRow('T5', 5)];
+    const { drawn } = withThreads(...rows);
+    answers['comments.editing'] = (): ActOutcome => ({ kind: 'done' });
+    await acts.edit(tab(), ON_TWO);
+    acts.reply(tab(), ON_FIVE);
+    for (const each of drawn) takenDown(boxIn(each), each.composer);
+    expect(keptAway.get(VIEW)).toEqual([]);
+    withThreads();
+    mainHas(...rows);
+    restore(VIEW);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(keptAway.get(VIEW)).toEqual([]);
+  });
+
+  test('an edit nobody has changed is no draft, though its comment changed on GitHub meanwhile', async () => {
+    const { drawn, drafts } = withThreads(mineSaying('Mine.'));
+    answers['comments.editing'] = (): ActOutcome => ({ kind: 'done' });
+    await acts.edit(tab(), ON_TWO);
+    // A word written and taken out again leaves it as it was.
+    drawn[0]!.composer.replace(0, 0, 'Not ');
+    drawn[0]!.composer.replace(0, 4, '');
+    threadsCome(mineSaying('Mine, from elsewhere.'));
+    expect(draftsIn(VIEW)).toBe(0);
+    shut(drawn[0]!, true);
+    await marked();
+    expect(drafts.current).toEqual([]);
+    expect(drafted.get(VIEW).has('T2')).toBe(false);
+    expect(asked('comments.draft')).toEqual([]);
+    const place = { kind: 'edit', thread: 'T2', comment: 'C_mine' };
+    expect(asked('comments.discard')).toEqual([{ id: VIEW, place }]);
+    // `i` again starts from what GitHub has now.
+    await acts.edit(tab(), ON_TWO);
+    expect(drawn[1]!.composer.text).toBe('Mine, from elsewhere.');
+  });
+
+  test('an edit nobody has changed is no draft once it’s pressed to go either, as nothing in it is theirs', async () => {
+    const { drawn } = withThreads(mineSaying('Mine.'));
+    answers['comments.editing'] = (): ActOutcome => ({ kind: 'done' });
+    answers['comments.edit'] = (): ActOutcome => ({
+      kind: 'refused',
+      refusal: { kind: 'changed' },
+    });
+    await acts.edit(tab(), ON_TWO);
+    const box = boxIn(drawn[0]!);
+    await send(box, 'review');
+    expect(asked('comments.edit')).toHaveLength(1);
+    expect(box.state.refusal).toEqual({ kind: 'changed' });
+    expect(draftsIn(VIEW)).toBe(0);
+    shut(drawn.at(-1)!, true);
+    expect(asked('comments.draft')).toEqual([]);
+    expect(asked('comments.discard')).toHaveLength(1);
+  });
+
+  test('an edit nobody has changed goes with its tab, which says nothing', async () => {
+    const { drawn } = withThreads(mineSaying('Mine.'));
+    answers['comments.editing'] = (): ActOutcome => ({ kind: 'done' });
+    await acts.edit(tab(), ON_TWO);
+    const was = notices();
+    close();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(drawn).toHaveLength(1);
+    expect(notices()).toEqual(was);
+    expect(asked('comments.draft')).toEqual([]);
+    expect(asked('comments.discard')).toHaveLength(1);
+  });
+
+  test('an edit “Undo” brings back still goes over the text it started from', async () => {
+    const { drawn } = withThreads(mineSaying('Mine.'));
+    answers['comments.editing'] = (): ActOutcome => ({ kind: 'done' });
+    await acts.edit(tab(), ON_TWO);
+    drawn[0]!.composer.replace(5, 5, ' Edited.');
+    act(boxIn(drawn[0]!), 'discard');
+    undiscard();
+    boxIn(drawn[1]!).saveNow();
+    expect(asked('comments.draft').at(-1)).toMatchObject({ text: 'Mine. Edited.', base: 'Mine.' });
   });
 
   test('an edit closed with no text is discarded, as is one edited on GitHub since', async () => {

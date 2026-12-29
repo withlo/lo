@@ -6,6 +6,7 @@ import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from '
 import { LOADING_DELAY_MS } from '@lo/ui';
 import { NO_TARGET } from '@lo/ui/commands';
 
+import { setMiddle } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
 import type { Tab } from '../contract.ts';
 import { viewFocus } from './layout.ts';
@@ -469,6 +470,71 @@ function drawTwo() {
   });
   return { main, reading, code, note, panel };
 }
+
+/** The tab `fd` on screen on `ids`, each drawn in its place with something to take focus, and a tree. */
+function onViews(...ids: string[]) {
+  showTabs({ tabs: [fd, bat], active: 'fd' });
+  const { ids: were, choosing } = middleIds;
+  Object.assign(middleIds, { ids: ['overview.view', 'diff.view', 'timeline.view'], choosing: [] });
+  panels.set('fd', { middle: ids[0], opened: ids[0] });
+  setViewsShown('fd', ids);
+  const main = document.createElement('main');
+  main.setAttribute('data-lo-middle', '');
+  main.tabIndex = -1;
+  const views = document.createElement('div');
+  views.setAttribute('data-lo-views', '');
+  const tree = document.createElement('div');
+  tree.tabIndex = -1;
+  document.body.append(tree, main);
+  main.append(views);
+  const stops = ids.map((id) => {
+    const view = document.createElement('div');
+    view.setAttribute('data-lo-middle-view', id);
+    const own = document.createElement('div');
+    own.tabIndex = -1;
+    view.append(own);
+    views.append(view);
+    return setMiddle({
+      focus: () => own.focus(),
+      root: () => own,
+      holds: (focused) => focused === own,
+      here: () => undefined,
+    });
+  });
+  onTestFinished(() => {
+    for (const stop of stops) stop();
+    main.remove();
+    tree.remove();
+    Object.assign(middleIds, { ids: were, choosing });
+  });
+  tree.focus();
+  const on = () => {
+    const { activeElement } = document;
+    if (activeElement === tree) return 'tree';
+    if (activeElement === main) return 'nowhere';
+    return activeElement?.parentElement?.getAttribute('data-lo-middle-view');
+  };
+  return { on, press: (id: string) => void showingMiddle(id).run(NO_TARGET) };
+}
+
+describe('the key of a view', () => {
+  it('goes to one on screen already, from a panel or the view beside it, and shows nothing else', () => {
+    const { on, press } = onViews('timeline.view', 'diff.view');
+    for (const id of ['timeline.view', 'diff.view', 'timeline.view']) {
+      press(id);
+      expect(on()).toBe(id);
+    }
+    expect(panels.get('fd').middle).toBe('timeline.view');
+  });
+
+  it('has one that comes in place of the only one on screen take the keyboard as it’s drawn', () => {
+    const { on, press } = onViews('timeline.view');
+    press('diff.view');
+    expect(panels.get('fd').middle).toBe('diff.view');
+    // For the view that comes to take.
+    expect(on()).toBe('nowhere');
+  });
+});
 
 describe('focus nowhere in particular', () => {
   it('goes to the view with focus, of two side by side', () => {

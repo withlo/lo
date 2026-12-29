@@ -404,7 +404,8 @@ export function onDiffLines(listener: (tab: string) => void): () => void {
 /**
  * Shows review thread `thread` in pull request's tab `tab`'s diff, as the threads panel does: opens
  * it and puts its line at the top of the screen, a jump `⌃o` comes back from. Focus stays where it
- * is. `when` says when: `now`, in the diff on screen, saying whether it has the thread; `drawn`,
+ * is, but with code beside, focus in either view goes to the code, unless it `stays`, as in a list
+ * there. `when` says when: `now`, in the diff on screen, saying whether it has the thread; `drawn`,
  * once the diff is drawn anew, as when another comparison that shows it is coming; or `both`, now
  * and again if the diff is drawn anew, as when a comparison that was coming is called off. A diff
  * not on screen comes on screen and shows it once it's drawn with it. What waits is dropped once
@@ -416,8 +417,9 @@ export function showThread(
   thread: string,
   when: ShowWhen = 'now',
   asked?: AskedThere,
+  stays = false,
 ): boolean {
-  return showThreadAt(tab, thread, when, asked);
+  return showThreadAt(tab, thread, when, asked, stays);
 }
 
 /** Puts where the reader is in the history, as a jump does first: before one to another revision. */

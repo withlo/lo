@@ -1,12 +1,13 @@
 // The drafts of comment boxes, in main: what the reader typed and hasn't posted, by account, pull
 // request and place, saved in the database as the window hands it over, so quitting Lo or a crash
-// loses none of it. Those saved before Lo started come back marked restored. An edit's keeps the
-// text it started from, while it's kept at all, and one written on an overview's code block keeps
-// the block, where its box opens again. Besides the boxes' drafts (new threads, replies, edits and
-// the pull request's own), a pull request has one summary, the submit dialog's, which the review
-// feature keeps here through the `comments.drafts` service. A place of a kind this version of Lo
-// doesn't know, written by a later one, stays in the database as it is and is never opened.
-// Nothing here calls Electron.
+// loses none of it. Those saved before Lo started come back marked restored, but for one whose text
+// is still what its box started from, which nobody wrote: it goes. So an edit's keeps the comment's
+// text as it started, while it's kept at all, and a suggestion's its block until it's pressed to go.
+// One written on an overview's code block keeps the block, where its box opens again. Besides the
+// boxes' drafts (new threads, replies, edits and the pull request's own), a pull request has one
+// summary, the submit dialog's, which the review feature keeps here through the `comments.drafts`
+// service. A place of a kind this version of Lo doesn't know, written by a later one, stays in the
+// database as it is and is never opened. Nothing here calls Electron.
 
 import { PullRef } from '@lo/github';
 import { Drafts, type DraftPlace, sameCommentText, type ThreadDraftPlace } from '@lo/review';
@@ -52,7 +53,10 @@ export interface Kept<P extends StoredPlace = DraftPlaceRow> {
   readonly sent: string | null;
   /** When it was sent, while it's marked sent. */
   readonly sentAt: number | null;
-  /** For an edit, the comment's text on GitHub when it started. */
+  /**
+   * The text its box started from: for an edit, the comment's on GitHub then, and for a suggestion
+   * never pressed to go, its block.
+   */
   readonly base: string | null;
   /** The overview's code block its box was written on, if it was. */
   readonly home: DraftHomeRow | null;
@@ -256,7 +260,7 @@ export class DraftStore {
     { readonly was: OldSide | null; readonly to: ThreadPlaceRow; readonly now: OldSide }
   >();
 
-  /** The drafts in `database`, each marked restored. */
+  /** The drafts in `database`, each marked restored, but those still as they started, which go. */
   constructor(database: Database, now: () => number = Date.now) {
     this.#database = database;
     this.#now = now;
@@ -269,6 +273,11 @@ export class DraftStore {
       const place = readPlace(String(row.place));
       if (!place) continue;
       const pull = new PullRef(String(row.owner), String(row.repo), integer(row.number));
+      const base = row.base === null ? null : String(row.base);
+      if (row.sent === null && base !== null && sameCommentText(String(row.body), base)) {
+        this.#delete(String(row.account), pull, String(row.place));
+        continue;
+      }
       this.#own(String(row.account), pull).set(placeJson(place), {
         place,
         text: String(row.body),
@@ -276,7 +285,7 @@ export class DraftStore {
         restored: true,
         sent: row.sent === null ? null : String(row.sent),
         sentAt: row.sent === null || row.sent_at === null ? null : integer(row.sent_at),
-        base: row.base === null ? null : String(row.base),
+        base,
         home: readHome(row.home),
         old: readOldSide(row.old_side),
         waits: draftWaits.safeParse(row.waits).data ?? null,
@@ -435,7 +444,8 @@ export class DraftStore {
    * was written on, or none; otherwise it keeps the one it has. `old` is what the old side's lines
    * are numbered in where it's written, for a comment there: a draft keeps what it had where that
    * says nothing. `waits` says what it goes in, for one pressed to go that waits for a file in it
-   * to upload. Says whether anything changed.
+   * to upload. `base` is the text its box started from, if anything: an edit keeps the one it has.
+   * Says whether anything changed.
    */
   save(
     account: string,
@@ -445,14 +455,16 @@ export class DraftStore {
     home?: DraftHomeRow | null,
     old: OldSide | null = null,
     waits: DraftWaits | null = null,
+    base: string | null = null,
   ): boolean {
     const json = placeJson(place);
     const was = this.#kept.get(keyOf(account, pull))?.get(json);
-    if (text.trim() === '' && was?.sent == null && was?.base == null)
+    const started = place.kind === 'edit' ? (was?.base ?? base) : base;
+    if (text.trim() === '' && was?.sent == null && (place.kind !== 'edit' || was?.base == null))
       return this.take(account, pull, place) !== undefined;
     const kept = home === undefined ? (was?.home ?? null) : home;
     const numbered = was && (old === null || old.unsure) ? was.old : old;
-    const same = was?.text === text && was.waits === waits;
+    const same = was?.text === text && was.waits === waits && was.base === started;
     if (same && sameJson(was.home, kept) && sameJson(was.old, numbered)) return false;
     this.#put(account, pull, json, {
       place,
@@ -461,7 +473,7 @@ export class DraftStore {
       restored: false,
       sent: was?.sent ?? null,
       sentAt: was?.sentAt ?? null,
-      base: was?.base ?? null,
+      base: started,
       home: kept,
       old: numbered,
       waits,
