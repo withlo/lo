@@ -151,8 +151,6 @@ class WholeFile implements FileView {
   readonly #stops: (() => void)[] = [];
   /** Where the box has the lines on the page. */
   readonly #place: BoxPlace;
-  /** Whether the box had any room when it last moved or changed size. */
-  #laidOut = false;
   /**
    * The scroll the view asked the editor for, to where a line starts, and how far under the box's
    * top that line goes: only the box takes it.
@@ -341,9 +339,9 @@ class WholeFile implements FileView {
 
   backTo(what: keyof InHand): void {
     if (what === 'selected') this.keyState().away?.line?.();
-    const at = what === 'peek' ? this.#peek?.line : undefined;
-    if (at !== undefined) this.reveal(this.#spot(at));
-    this.focus();
+    const peek = what === 'peek' ? this.#peek : undefined;
+    if (peek) this.reveal(this.#spot(peek.line));
+    (peek?.block ?? this).focus();
   }
 
   /**
@@ -607,10 +605,7 @@ class WholeFile implements FileView {
    * further than the scroll can go back, and down with one that would hide the cursor's row.
    */
   readonly #keepPlace = (): void => {
-    const laidOut = this.#laidOut;
-    this.#laidOut = this.dom.clientHeight > 0;
-    // Only now laid out, as it's opened or its tab comes back, it's where it's put.
-    const moved = laidOut && this.#laidOut ? this.#place.moved() : 0;
+    const moved = this.#place.moved();
     if (moved === 0 || hidesCursor(this.#view, this.dom, moved)) {
       this.#place.take();
       return;

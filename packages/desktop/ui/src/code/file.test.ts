@@ -760,13 +760,14 @@ describe('a push', () => {
 });
 
 describe('peeks', () => {
-  test('gone back to, it’s where the cursor is, with focus in the code', () => {
+  test('gone back to, it has focus, with the cursor on its line', () => {
     const shown = open();
     shown.peek(at(8), definition());
     shown.reveal(onLine(30));
+    shown.focus();
     shown.backTo('peek');
     expect(cursorAt(shown)).toMatchObject({ at: at(8) });
-    expect(document.activeElement).toBe(vim().content);
+    expect(parent!.querySelector('.lo-diffpeek')!.contains(document.activeElement)).toBe(true);
   });
 
   test('a peek opens under its line, and closes, saying whether there was one', () => {
