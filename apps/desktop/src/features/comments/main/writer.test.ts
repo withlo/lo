@@ -1211,6 +1211,26 @@ describe('sending', () => {
     await vi.waitFor(() => expect(last()).toMatchObject([{ place: there, sending: null }]));
   });
 
+  test('moved by a newer push the window has yet to hear of, it’s kept there, as typed or as its send never began', async () => {
+    const old = { ...onLine(), commit: OLDER };
+    const views = new Map([['t1', info({ shown: OLDER })]]);
+    const { made, published, last } = writer(poller([]), views, fresh(), () =>
+      Promise.resolve(true),
+    );
+    made.save('t1', 'rozed-bot', old, 'Here.');
+    const heard = published.at(-1)!.moves ?? 0;
+    views.set('t1', info());
+    await made.headShown('t1');
+    const there = { ...old, commit: HEAD };
+    made.save('t1', 'rozed-bot', old, 'Here, too.', null, undefined, { heard, pressed: 'review' });
+    expect(last()).toMatchObject([{ place: there, text: 'Here, too.', pressed: 'review' }]);
+    const closed = new IpcError('missing', 'Its tab has closed.');
+    const send = () => Promise.reject(closed);
+    const kept = made.keeping('t1', 'rozed-bot', old, 'And here.', 'alone', send, { heard });
+    await expect(kept).rejects.toBe(closed);
+    expect(last()).toMatchObject([{ place: there, text: 'And here.', pressed: 'alone' }]);
+  });
+
   test('with a newer push out that isn’t on screen, it goes on the revision it was written on', async () => {
     const fake = poller([{ review: 'PRR_1', comment: 'C_1' }]);
     const { made } = writer(fake, info({ shown: OLDER }), fresh(), () => Promise.resolve(true));
@@ -2655,6 +2675,11 @@ async function untold(how: 'once' | 'again' | 'after a restart') {
 }
 const UNTOLD = [{ sending: 'unknown', sent: 'Lost?' }];
 
+/** Has the draft of such a comment, discarded, come back with `text`, as "Undo" does. */
+function comesBack(made: Writer, text = 'Lost?'): void {
+  made.save('t1', 'rozed-bot', onLine(), text, null, undefined, { lost: 'review' });
+}
+
 describe('a lost answer', () => {
   test('is looked for with a read made the wait after it was sent, which finds what came late', async () => {
     vi.useFakeTimers();
@@ -2836,6 +2861,62 @@ describe('a lost answer', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(last()).toMatchObject([{ sending: null, sent: null, text }]);
     expect(last()[0]).not.toHaveProperty('pressed');
+  });
+
+  describe('nobody could tell of, discarded', () => {
+    test('is looked for again once it’s back, as it was', async () => {
+      const { made, fake, last, there } = await untold('once');
+      made.discard('t1', 'rozed-bot', onLine());
+      expect(last()).toEqual([]);
+      comesBack(made, 'Lost? Now.');
+      const stands = [{ ...UNTOLD[0], text: 'Lost? Now.', pressed: 'review' }];
+      expect(last()).toMatchObject(stands);
+      // The threads kept may be from before it, and GitHub can't be read yet.
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(last()).toMatchObject(stands);
+      fake.threads.now = there;
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(last()).toMatchObject([{ text: 'Lost? Now.', sending: null, sent: null }]);
+      expect(last()[0]).not.toHaveProperty('pressed');
+      expect(fake.sent).toHaveLength(1);
+    });
+
+    test('and back, is one that wasn’t sent once a read says so', async () => {
+      const { made, fake, last } = await untold('once');
+      made.discard('t1', 'rozed-bot', onLine());
+      comesBack(made);
+      fake.threads.now = { nodes: [], missing: 0 };
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(last()).toMatchObject([{ sending: 'notPosted', sent: null, pressed: 'review' }]);
+    });
+
+    test('and back, isn’t said not to have been sent where Lo looks for it no more', async () => {
+      const found = await untold('once');
+      found.fake.threadsRead(found.there);
+      await vi.advanceTimersByTimeAsync(0);
+      const other = await untold('once');
+      other.made.save('t1', 'rozed-bot', ON_FILE, 'Another.');
+      const removed = await untold('once');
+      for (const { made } of [found, other, removed]) made.discard('t1', 'rozed-bot', onLine());
+      other.made.discard('t1', 'rozed-bot', ON_FILE);
+      removed.made.forget('Rozed-Bot');
+      for (const { made, last } of [found, other, removed]) {
+        comesBack(made);
+        expect(last()).toMatchObject([{ text: 'Lost?', sending: null, sent: null }]);
+        expect(last()[0]).not.toHaveProperty('pressed');
+      }
+    });
+
+    test('is looked for nowhere else, nor where another was sent since', async () => {
+      const { made, drafts, last } = await untold('once');
+      made.discard('t1', 'rozed-bot', onLine());
+      made.save('t1', 'rozed-bot', ON_FILE, 'Lost?', null, undefined, { lost: 'review' });
+      expect(last()).toMatchObject([{ place: ON_FILE, sending: null, sent: null }]);
+      made.save('t1', 'rozed-bot', onLine(), 'New.');
+      drafts.markSent('rozed-bot', PULL, onLine(), 'New.');
+      comesBack(made, 'New. Lost?');
+      expect(drafts.get('rozed-bot', PULL, onLine())).toMatchObject({ sent: 'New.' });
+    });
   });
 
   test.each(['again', 'after a restart'] as const)(

@@ -136,8 +136,8 @@ export default defineFeature(contract, {
     async reread({ id }) {
       await reads?.reread(id);
     },
-    draft({ id, as, place, text, home, on, waits, pressed, base }) {
-      started(writer).save(id, as, place, text, home, on, { waits, pressed, base });
+    draft({ id, as, place, text, home, on, moves: heard, ...saved }) {
+      started(writer).save(id, as, place, text, home, on, { ...saved, heard });
     },
     discard({ id, as, place }) {
       started(writer).discard(id, as, place);
@@ -170,7 +170,7 @@ export default defineFeature(contract, {
           use(tabs).sending(id, as, () =>
             started(writer).send(id, place, text, how, { heard, on, goes, send }),
           ),
-        on,
+        { on, heard },
       ),
     check({ id, place }) {
       started(writer).check(id, place);

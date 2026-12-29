@@ -43,6 +43,7 @@ import { summaries } from './comments/main/summary.ts';
 import { threadRows } from './comments/main/threads.ts';
 import { Writer, type WriterPoller } from './comments/main/writer.ts';
 import {
+  act,
   aheadEvents,
   drawnAhead,
   keepWords,
@@ -50,6 +51,7 @@ import {
   missed,
   send as sendIn,
   takeDrafts,
+  undiscard,
 } from './comments/window/boxes.ts';
 import type * as CommentsMain from './comments/window/main.ts';
 import { onPendingReview } from './comments/window/shared.ts';
@@ -79,6 +81,8 @@ const migrations = import.meta.glob<string>('./{comments,review}/migrations/*.sq
 });
 
 const HEAD = 'a'.repeat(40);
+/** What a push has it at. */
+const NEWER = 'b'.repeat(40);
 const LOGIN = 'rozed-bot';
 
 /** The one tab open in the window, on screen. */
@@ -169,6 +173,7 @@ class Github {
   readonly summaries: string[] = [];
   /** Whether it can be read. */
   up = true;
+  head = HEAD;
   /** What each read, and each write before it leaves and once it has, takes: nothing, unless it's set. */
   takes: (() => Promise<void>) | undefined;
   /** The threads as the poller has them: a write whose answer is lost leaves them as they were. */
@@ -183,7 +188,7 @@ class Github {
   get poller(): WriterPoller & SubmitPoller {
     const made: Partial<Record<keyof (WriterPoller & SubmitPoller), unknown>> = {
       pullRequest: () => ({
-        details: { id: 'PR_94', headRefOid: HEAD, author: { login: 'mira-chen' } },
+        details: { id: 'PR_94', headRefOid: this.head, author: { login: 'mira-chen' } },
       }),
       cachedRead: (_pull: PullRef, { name }: { name: string }) => {
         const value =
@@ -290,7 +295,7 @@ class Github {
       const id = `C_${(this.#made += 1)}`;
       const createdAt = new Date().toISOString();
       this.pending.set(id, { body, line: line ?? 0, createdAt });
-      return { review: 'PRR_1', thread: `T_${id}`, comment: id, commit: HEAD };
+      return { review: 'PRR_1', thread: `T_${id}`, comment: id, commit: this.head };
     };
     return [`add ${body}`, adds];
   }
@@ -460,6 +465,13 @@ function main(
     publishActs: (each) => acts.push(each),
     log: () => undefined,
     settleAfter: 10_000,
+    // Its lines are the same on each push.
+    landing: {
+      oldSide: () => undefined,
+      asWritten: () => ({ at: null, base: null }),
+      same: () => Promise.resolve(true),
+      renumbered: (_id, place) => Promise.resolve(place),
+    },
   });
   const submitter = new Submitter({
     view,
@@ -995,7 +1007,8 @@ function editor(begun: string, changed: (text: string) => void): Composer {
 function writing(number: number) {
   const id = `b${number}`;
   const [there, back, says] = [inOrder(), inOrder(), inOrder()];
-  const made = main({ ...VIEW, id, number }, undefined, (now) => {
+  const view = { ...VIEW, id, number };
+  const made = main(view, undefined, (now) => {
     void says().then(() => takeDrafts(now));
   });
   const { github, writer, store } = made;
@@ -1015,13 +1028,14 @@ function writing(number: number) {
   };
   /** Whether main refuses a send before it takes it, as where the view shows a layer by then. */
   let refuses = false;
-  answers('draft', ({ place, text, home, on, waits, pressed, base }) =>
-    writer.save(id, LOGIN, place, text, home, on, { waits, pressed, base }),
+  answers('draft', ({ place, text, home, on, moves: told, ...saved }) =>
+    writer.save(id, LOGIN, place, text, home, on, { ...saved, heard: told }),
   );
-  answers('send', ({ place, text, how, goes, send }) =>
+  answers('discard', ({ place }) => writer.discard(id, LOGIN, place));
+  answers('send', ({ place, text, how, moves: told, goes, send }) =>
     refuses
       ? { kind: 'refused', refusal: { kind: 'run' } }
-      : writer.send(id, place, text, how, { goes, send }),
+      : writer.send(id, place, text, how, { heard: told, goes, send }),
   );
   asks['comments.attachable'] = () => ({ kind: 'open', login: LOGIN });
   let uploaded: ((now: UploadOutcome) => void) | undefined;
@@ -1059,6 +1073,17 @@ function writing(number: number) {
         markdown: '![shot](https://example.com/a.png)',
         viaGh: false,
       }),
+    /** A push comes, and the view shows it. */
+    pushed: () => {
+      github.head = NEWER;
+      Object.assign(view, { shown: NEWER, latest: NEWER });
+      return writer.headShown(id);
+    },
+    /** What main has of the drafts on it: the push each is on, and what it was pressed to go in. */
+    kept: () =>
+      store
+        .of(LOGIN, pull)
+        .map(({ place, pressed }) => [place.kind === 'thread' && place.commit, pressed]),
     /** What the dialog says a review leaves out now, and what main has the comment as pressed to go in. */
     left: () => [missed.get(id), store.get(LOGIN, pull, onLine(9))?.pressed],
     /** Whether main has it as one that waits for a file. */
@@ -1096,6 +1121,74 @@ describe('what a review leaves out of the comments pressed to go in it', () => {
       expect([ms, ...left()]).toEqual([ms, [], null]);
     }
   });
+
+  test.each([
+    ['has', 'lost, taken'],
+    ['never got', 'lost, never got'],
+  ] as const)(
+    'is one nobody can tell of though it’s discarded and brought back, whenever, until Lo finds that GitHub %s it',
+    async (_what, comes) => {
+      const taken = comes === 'lost, taken';
+      for (let ms = 0; ms <= 4 * TRIP; ms += 1) {
+        const { github, box, press, left, kept } = writing((taken ? 7_000 : 8_000) + ms);
+        github.comes.push(comes);
+        void press('review');
+        await vi.advanceTimersByTimeAsync(1_000);
+        github.up = false;
+        await vi.advanceTimersByTimeAsync(80_000);
+        await inTime([0, () => act(box, 'discard')], [ms, undiscard]);
+        expect([ms, ...left()]).toEqual([ms, [UNSURE], 'review']);
+        github.up = true;
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect([ms, left()[0], kept()]).toEqual(
+          taken ? [ms, [], []] : [ms, [NOT_SENT], [[HEAD, 'review']]],
+        );
+      }
+    },
+  );
+
+  test('is none that GitHub has, though it’s discarded as a read finds it, and brought back', async () => {
+    for (let ms = -TRIP; ms <= 3 * TRIP; ms += 1) {
+      const { github, box, press, left } = writing(9_000 + ms);
+      github.comes.push('lost, taken');
+      void press('review');
+      await vi.advanceTimersByTimeAsync(1_000);
+      github.up = false;
+      await vi.advanceTimersByTimeAsync(80_000);
+      const found = () => {
+        github.up = true;
+        github.reads();
+      };
+      const drops = () => {
+        act(box, 'discard');
+        undiscard();
+      };
+      await inTime([10, found], [10 + ms, drops]);
+      // Discarded first, it's looked for again.
+      await inTime();
+      expect([ms, left()[0]]).toEqual([ms, []]);
+    }
+  });
+
+  test.each([
+    ['takes', 'taken'],
+    ['refuses', 'refused'],
+  ] as const)(
+    'counts one pressed as a push moves it once, whenever, that GitHub %s',
+    async (_what, comes) => {
+      for (let ms = -2 * TRIP; ms <= 3 * TRIP; ms += 1) {
+        const number = (comes === 'taken' ? 10_000 : 11_000) + ms;
+        const { github, box, press, pushed, left, kept } = writing(number);
+        box.saveNow();
+        await inTime();
+        github.comes.push(comes);
+        await inTime([10, pushed], [10 + ms, () => press('review')]);
+        expect([ms, left()[0], kept()]).toEqual(
+          comes === 'taken' ? [ms, [], []] : [ms, [NOT_SENT], [[NEWER, 'review']]],
+        );
+      }
+    },
+  );
 
   test('is one main refused before it took it, whatever’s typed in it, and main says, as it hears', async () => {
     for (let later = 0; later <= 4 * TRIP; later += 1) {

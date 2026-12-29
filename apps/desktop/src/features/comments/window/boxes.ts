@@ -656,6 +656,11 @@ export class Box {
    */
   untold: GoesIn | null | undefined;
   /**
+   * What it went in, where nobody could tell whether it was sent as it was discarded, and it's back:
+   * until main has heard, which looks for it again, and says how that stands from then on.
+   */
+  lost: GoesIn | undefined;
+  /**
    * Its comment is drawn as the comment it is, and the box is closed: from the press, until it's
    * known not to have gone ({@link follow}).
    */
@@ -1014,12 +1019,18 @@ function save(box: Box, place: DraftPlaceRow, text: string, home: DraftHomeRow |
   const again = settle && isGone(box) ? forgetUnsaved(box, login) : undefined;
   const waits = settle && box.pressed && box.state.uploading ? goesOf(box) : undefined;
   const pressed = settle && box.untold;
+  const lost = settle && box.lost;
   const on = numbersOf(place, box.numbered);
+  const moves = heard.get(view);
+  const base = baseOf(box, text);
   const saved = main()
-    .draft({ id: view, as: login, place, text, home, on, waits, pressed, base: baseOf(box, text) })
+    .draft({ id: view, as: login, place, text, home, on, waits, pressed, lost, moves, base })
     .then(
       (): Saved => {
-        if (settle?.(true) === true && box.untold === pressed) box.untold = undefined;
+        if (settle?.(true) === true) {
+          if (box.untold === pressed) box.untold = undefined;
+          box.lost = undefined;
+        }
         if (again !== undefined) savedAfterAll(again);
         return 'saved';
       },
@@ -1149,10 +1160,11 @@ function saveAgainSoon(): void {
 function saveUnsaved(): void {
   for (const [pull, own] of unsaved) {
     for (const [key, each] of own) {
-      const { view, login, place, text, home, base, untold: pressed } = each;
+      const { view, login, place, text, base, untold: pressed, lost } = each;
       const on = numbersOf(place, each.numbered);
+      const home = homeRow(each.home);
       main()
-        .draft({ id: view, as: login, place, text, home: homeRow(home), on, pressed, base })
+        .draft({ id: view, as: login, place, text, home, on, pressed, lost, base })
         .then(
           () => {
             if (own.get(key) === each) own.delete(key);
@@ -3354,7 +3366,7 @@ function blockReliningOf(box: Box): BlockRelining | string {
  */
 function heldWhere(box: Box): string | undefined {
   if (sendingNow(box.state) || drawing.has(box)) return 'Sending…';
-  return box.sentMark ? CHECK_FIRST : undefined;
+  return box.sentMark || box.state.sending === 'unknown' ? CHECK_FIRST : undefined;
 }
 
 /** Where the lines of the box being relined in the diff go as they change `how`, or why they can't. */
@@ -5310,19 +5322,26 @@ export interface Discarded {
   /** The text it started from, which nobody wrote, for one never pressed to go. */
   readonly base: string | undefined;
   readonly where: BoxWhere | undefined;
-  /** What it was last pressed to go in, for one that didn't go. */
+  /** What it was last pressed to go in, for one that didn't go, or that nobody can tell of (`unsure`). */
   readonly pressed: GoesIn | undefined;
-  /** What of that main has yet to hear, as it's back ({@link Box.untold}). */
+  readonly unsure: boolean;
+  /** What of that main has yet to hear, as it's back ({@link Box.untold}, {@link Box.lost}). */
   readonly untold: GoesIn | null | undefined;
+  readonly lost: GoesIn | undefined;
 }
 
 /** Box `box`'s draft as it is, for what brings it back once main has nothing of it. */
 function asItIs(box: Box): Discarded {
   const { view, numbered, home } = box;
   const { place, primary, text, where } = box.state;
-  const pressed = box.pressed ? goesOf(box) : undefined;
   const base = baseOf(box, text);
-  return { view, place, numbered, home, primary, text, base, where, pressed, untold: pressed };
+  const pressed = box.pressed ? goesOf(box) : undefined;
+  const unsure = box.state.sending === 'unknown';
+  const tells = unsure
+    ? { untold: undefined, lost: pressed }
+    : { untold: pressed, lost: undefined };
+  const goes = { pressed, unsure, ...tells };
+  return { view, place, numbered, home, primary, text, base, where, ...goes };
 }
 
 /** How long "Undo" is offered for a draft discarded, in ms. */
@@ -5387,7 +5406,8 @@ export function undiscard(): void {
  * there since keeps what was typed in it, with the draft's text after.
  */
 function putBack(draft: Discarded): Box {
-  const { view, place, numbered, home, primary, text, base = '', where, pressed, untold } = draft;
+  const { view, place, numbered, home, primary, text, base = '', where } = draft;
+  const { pressed, unsure, untold, lost } = draft;
   const own = boxesOf(view);
   const key = placeKey(place);
   let box = own.get(key);
@@ -5407,6 +5427,9 @@ function putBack(draft: Discarded): Box {
   }
   if (pressed !== undefined) comesPressed(box, pressed);
   if (untold !== undefined) box.untold = untold;
+  if (lost !== undefined) box.lost = lost;
+  // It's as the reader last had it, until main says how it stands once it has looked again.
+  if (unsure && !sendingNow(box.state)) box.set({ sending: 'unknown' });
   box.open = true;
   takeUploads(box);
   // Saved in a moment, as typing is: main's drafts from before it hears leave the box be meanwhile.

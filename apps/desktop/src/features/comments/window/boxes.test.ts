@@ -732,15 +732,15 @@ const OF_AN_ACCOUNT = new Set(
 
 /**
  * The requests to `channel` made so far, without the account, which each that names one names as the
- * one the view acted as, nor the name each send has of its own.
+ * one the view acted as, nor the name each send has of its own, nor that no draft had moved.
  */
 function asked(channel: string): unknown[] {
   const inputs = bridge.calls.filter(([name]) => name === channel).map(([, input]) => input);
   if (!OF_AN_ACCOUNT.has(channel)) return inputs;
   return inputs.map((input) => {
     expect(input).toMatchObject({ as: 'rozed-bot' });
-    const named = Object.entries(input ?? {});
-    return Object.fromEntries(named.filter(([name]) => name !== 'as' && name !== 'send'));
+    const named = Object.entries(input ?? {}).filter(([name]) => name !== 'as' && name !== 'send');
+    return Object.fromEntries(named.filter(([name, value]) => name !== 'moves' || value !== 0));
   });
 }
 
@@ -6539,6 +6539,69 @@ describe('beside lines', () => {
       drawn[0]!.on.change('Ship it now?');
       box.saveNow();
       expect(lastSaved()).toEqual({ ...kept, text: 'Ship it now?' });
+    });
+
+    test.each(['a comment', 'an edit'])(
+      '%s nobody can tell of isn’t one that wasn’t sent, once “Undo” brings it back, and Lo looks for it again',
+      async (what) => {
+        const isEdit = what === 'an edit';
+        const place = isEdit
+          ? ({ kind: 'edit', thread: 'T2', comment: 'C_mine' } as const)
+          : onLines(null, 5);
+        const goes = isEdit ? 'alone' : 'review';
+        const unsure = [{ edit: isEdit ? 'C_mine' : undefined, unsure: true }];
+        fakeDiff();
+        const base = isEdit ? 'Ship?' : null;
+        const lost = { pressed: goes, sending: 'unknown', sent: 'Ship it?', base } as const;
+        const says = (changes: Partial<DraftRow>) =>
+          takeDrafts({
+            id: VIEW,
+            login: 'rozed-bot',
+            drafts: [row(place, 'Ship it?', { ...lost, ...changes })],
+          });
+        const boxNow = () => unsentAmong(VIEW, ['C_mine', sentId('')])!;
+        says({});
+        const box = boxNow();
+        expect(missed.get(VIEW)).toEqual(unsure);
+        act(box, 'discard');
+        expect(missed.get(VIEW)).toEqual([]);
+        undiscard();
+        expect(missed.get(VIEW)).toEqual(unsure);
+        const back = boxNow();
+        expect(back).not.toBe(box);
+        // It isn't sent again, on its lines or its file, before Lo knows.
+        const lines = { kind: 'lines', box: back.id } as const;
+        expect(movingToFile.enabled!(lines)).toBe(CHECK_FIRST);
+        await send(back, 'review');
+        expect([...asked('comments.send'), ...asked('comments.edit')]).toEqual([]);
+        back.saveNow();
+        const kept = { id: VIEW, place, text: 'Ship it?', home: null, ...(isEdit && { base }) };
+        expect(lastSaved()).toEqual({ ...kept, lost: goes });
+        says({});
+        expect(missed.get(VIEW)).toEqual(unsure);
+        await back.saved;
+        void back.rewrite('Ship it now?');
+        back.saveNow();
+        expect(lastSaved()).toEqual({ ...kept, text: 'Ship it now?' });
+      },
+    );
+
+    test('one nobody can tell of is looked for again though main couldn’t save it as its tab closed, once it can', async () => {
+      const logged = vi.spyOn(console, 'error').mockReturnValue();
+      const { box } = await reviewed();
+      standsAs('unknown');
+      act(box, 'discard');
+      undiscard();
+      vi.useFakeTimers();
+      answers['comments.draft'] = () => {
+        throw new Error('disk full');
+      };
+      close();
+      await vi.advanceTimersByTimeAsync(0);
+      answers['comments.draft'] = () => undefined;
+      await vi.advanceTimersByTimeAsync(SAVE_AGAIN);
+      expect(lastSaved()).toMatchObject({ text: 'Ship it?', lost: 'review' });
+      logged.mockRestore();
     });
 
     describe('one that wasn’t sent is left out still', () => {
