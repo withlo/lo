@@ -98,19 +98,17 @@ export function comesTo(tab: string, entries: readonly Entry[], drawn: boolean):
 }
 
 /**
- * Calls `listener` once each key the reader presses, or shortcut, has done what it does, as a
- * shortcut's first keys are held or dropped, and as the window is left, which drops Vim's. Returns a
- * function that stops it.
+ * Calls `listener` once each key the reader presses, or shortcut, has done what it does, or a
+ * shortcut's first keys are dropped, and as the window is left, which drops Vim's. Returns a function
+ * that stops it.
  */
 function onKeyDone(listener: () => void): () => void {
   const done = () => setTimeout(listener);
   window.addEventListener(KEY_EVENT, done, true);
   window.addEventListener('blur', done);
-  const unhear = registry().onHeldKeys(done);
   return () => {
     window.removeEventListener(KEY_EVENT, done, true);
     window.removeEventListener('blur', done);
-    unhear();
   };
 }
 

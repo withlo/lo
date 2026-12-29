@@ -755,8 +755,16 @@ test('what’s open over the diff holds the push back until it closes, unless th
   await noteSays(host, 'r5 is ready');
   expect(host.querySelector('[role="status"] ~ button')).toBeNull();
   expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
-  // As it leaves, it's shut already.
-  over.inert = true;
+  // As it leaves, it's shut already. What was chosen in it runs before anything else happens, on the
+  // diff it was chosen in.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  await act(async () => {
+    over.inert = true;
+    await Promise.resolve();
+  });
+  expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
+  act(() => void vi.advanceTimersByTime(0));
+  vi.useRealTimers();
   await settled();
   expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
 
@@ -954,8 +962,9 @@ test('a shortcut’s first key dropped by a click that presses nothing, as Voice
   expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
 });
 
-test('a diff off the screen takes nothing from under a press or a dialog, so its push comes', async () => {
+test('a diff off the screen takes nothing from under a selection, a press or a dialog, so its push comes', async () => {
   const { host, draw } = await opened();
+  selects(18, 20);
   const dialog = document.createElement('div');
   dialog.setAttribute('data-lo-over', '');
   document.body.append(dialog);

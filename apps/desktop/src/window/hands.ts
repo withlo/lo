@@ -75,11 +75,14 @@ function hear(): void {
     window.addEventListener('pointermove', noticeLetGo, true);
     set({ press: true });
   });
-  // The click a press ends in comes right after it's let go, and is that press still.
-  on('pointerup', () => {
-    clearTimeout(clicked);
-    clicked = setTimeout(letGo);
-  });
+  // The click a press ends in comes right after it's let go, and is that press still. The system's
+  // menu, where that opens, takes the release itself.
+  for (const end of ['pointerup', 'contextmenu'] as const) {
+    on(end, () => {
+      clearTimeout(clicked);
+      clicked = setTimeout(letGo);
+    });
+  }
   on('pointercancel', letGo);
   on('compositionstart', () => {
     clearTimeout(written);

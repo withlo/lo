@@ -39,6 +39,11 @@ test('a press is under way until the click it ends in, or until it’s let go wh
   for (const end of [
     () => say('pointercancel'),
     () => say('pointermove', { buttons: 0 }),
+    // The system's menu has the release of the press it opened by.
+    () => {
+      say('contextmenu');
+      vi.advanceTimersByTime(0);
+    },
     () => window.dispatchEvent(new Event('blur')),
   ]) {
     say('pointerdown');
@@ -47,7 +52,7 @@ test('a press is under way until the click it ends in, or until it’s let go wh
   }
   stop();
   say('pointerdown');
-  expect(heard).toHaveBeenCalledTimes(8);
+  expect(heard).toHaveBeenCalledTimes(10);
   // The mouse goes down with it, and what it lands on takes focus from elsewhere: neither ends it.
   say('mousedown');
   say('blur');
