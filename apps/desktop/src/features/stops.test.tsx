@@ -253,7 +253,8 @@ class Github {
   /** A write in its own turn, as the poller has it: `what` goes unless it's given up on by then. */
   async #goes<T>(what: string, { signal, going, counted }: MergeChecks, answer: T): Promise<T> {
     await this.#takes();
-    while (counted && !counted.counts(this.facts)) await this.#takes();
+    const goes = () => counted === undefined || counted.counts(this.facts);
+    while (!goes()) await this.#takes();
     if (signal?.aborted) throw signal.reason;
     going?.();
     this.writes.push({ what, at: Date.now() });
@@ -341,6 +342,8 @@ const ends: (() => void)[] = [];
 /** Where main keeps what's pressed. */
 let database: Database;
 
+const log = () => undefined;
+
 /** Lets `ms` go by. */
 const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
@@ -370,7 +373,6 @@ async function joined(name: keyof typeof CASES, { loses = false, reads = 0 } = {
   github.loses = loses;
   const { poller } = github;
   const drafts = new DraftStore(database);
-  const log = () => undefined;
   const submitter = new Submitter({
     view: () => VIEW,
     written: (_id, login) => writtenIn(VIEW, login),
@@ -616,6 +618,15 @@ const SOON = 20;
 describe.each(['merge', 'queue', 'auto-merge', 'plain merge'] as const)('%s', (name) => {
   const plain = name === 'plain merge';
   const { last, says, stopped, late } = CASES[name];
+  const all = plain ? [last] : ['approval', last];
+
+  /** What GitHub has, and what's said, by how leaving it ended. */
+  const ENDS = {
+    closed: [all, []],
+    tooLate: [all, [[late, 'It had already gone.']]],
+    stopped: [all.slice(0, -1), [[stopped, plain ? '' : 'Your approval had already gone.']]],
+    stoppedWhole: [[], [['Cancelled your approval', '']]],
+  };
 
   /** Presses it and lets it go, with what it's pressed from open on it: when the last of it left. */
   async function left(): Promise<number> {
@@ -635,22 +646,25 @@ describe.each(['merge', 'queue', 'auto-merge', 'plain merge'] as const)('%s', (n
     opens(plain);
     const words: (string | undefined)[] = [];
     const lines = new Set<string>();
+    const wrong: [at: number, says: string | undefined][] = [];
     let closed: number | undefined;
     for (let at = SOON; at < 10_000 && closed === undefined; at += 5) {
       const gone = github.sentAt(last);
       // What main said as it left has come by 5 ms after.
       const now = word();
-      if (gone === undefined) expect(now).toBe('Cancel');
-      else if (now !== undefined && Date.now() >= gone + 5) expect(now).toBe('Close');
+      const known = gone !== undefined && now !== undefined && Date.now() >= gone + 5;
+      const should = gone === undefined ? 'Cancel' : known ? 'Close' : now;
+      if (now !== should) wrong.push([at, now]);
       if (now !== words.at(-1)) words.push(now);
       if (now === undefined) closed = at;
       const line = over()?.querySelector('[role="status"]')?.textContent;
-      if (line) lines.add(line);
+      if (line && !plain) lines.add(line);
       await pass(5);
     }
+    expect(wrong).toEqual([]);
     expect(words).toEqual(['Cancel', 'Close', undefined]);
     expect(closed).toBeGreaterThan((github.sentAt(last) ?? 0) - pressedAt);
-    if (!plain) expect([...lines]).toEqual(['Approving…', says]);
+    expect([...lines]).toEqual(plain ? [] : ['Approving…', says]);
     expect(saying()).toEqual([]);
   });
 
@@ -658,7 +672,7 @@ describe.each(['merge', 'queue', 'auto-merge', 'plain merge'] as const)('%s', (n
     const leavesAt = await left();
     const around = Array.from({ length: 14 }, (_, at) => leavesAt - 7 + at);
     const early = [SOON, leavesAt / 4, leavesAt / 2, leavesAt - 60].filter((at) => at >= SOON);
-    const met = new Set<string>();
+    const met = new Set<keyof typeof ENDS>();
     for (const [nth, at] of [...early, ...around].entries()) {
       const { github } = await joined(name);
       await pass(SOON);
@@ -672,26 +686,16 @@ describe.each(['merge', 'queue', 'auto-merge', 'plain merge'] as const)('%s', (n
       const toasts = saying();
       await pass(5_000);
       const sent = github.writes.map(({ what }) => what);
-      expect(new Set(sent).size).toBe(sent.length);
-      const went = sent.includes(last);
-      if (said === 'Close') {
-        expect([went, toasts]).toEqual([true, []]);
-        met.add('closed');
-      } else if (went) {
-        expect(toasts).toEqual([[late, 'It had already gone.']]);
-        met.add('too late');
-      } else if (approved || plain) {
-        expect(toasts).toEqual([[stopped, plain ? '' : 'Your approval had already gone.']]);
-        met.add('stopped');
-      } else {
-        expect([sent, toasts]).toEqual([[], [['Cancelled your approval', '']]]);
-        met.add('stopped whole');
-      }
+      const inTime = approved || plain ? 'stopped' : 'stoppedWhole';
+      const ended = said === 'Close' ? 'closed' : sent.includes(last) ? 'tooLate' : inTime;
+      expect([sent, toasts]).toEqual(ENDS[ended]);
+      met.add(ended);
       saying();
       starts();
     }
-    const all = ['stopped', 'too late', 'closed', ...(plain ? [] : ['stopped whole'])];
-    expect(met).toEqual(new Set(all));
+    expect(met).toEqual(
+      new Set(['stopped', 'tooLate', 'closed', ...(plain ? [] : ['stoppedWhole'])]),
+    );
   });
 });
 
