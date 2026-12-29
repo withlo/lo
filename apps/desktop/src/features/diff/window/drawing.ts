@@ -21,6 +21,7 @@ import {
   type ReadFailure,
   type RenderPopover,
   type RenderThread,
+  type Selected,
   type Spot,
   type Strayed,
   type Target,
@@ -140,6 +141,10 @@ export function spotOf(target: Target): Spot | undefined {
 /** A view drawn, and what's done with it while it's drawn. */
 export interface Drawing {
   readonly view: DiffView;
+  /** Its files' ids, in the order it shows them. */
+  readonly order: readonly string[];
+  /** What file `id` is drawn from, while it shows its lines. */
+  shownAs(id: string): Shown | undefined;
   /** Takes the files as they are now: their headers, and how each starts out. */
   update(entries: readonly Entry[]): void;
   /** Takes the viewed marks as they show now: the headers' balls, and the files viewed closed. */
@@ -295,6 +300,8 @@ export interface DrawOptions {
    * when the reader compares other revisions. Nothing happens when the view hasn't it.
    */
   onTop?: string | undefined;
+  /** What was selected in the tab's last view, as this one has it. */
+  selected?: Selected | undefined;
   /** The viewed marks as they show: viewed files start closed. */
   marks: ShownMarks;
   /**
@@ -354,6 +361,7 @@ export function draw(options: DrawOptions): Drawing {
    */
   const own = new Set<string>();
   const files = entries.map((entry) => diffFileOf(entry, loader.shown(entry.id), markOf(entry)));
+  const order = files.map(({ id }) => id);
   const drawn = new Map<string, Drawn>(
     files.map(({ id, skip, collapsed }) => [
       id,
@@ -981,7 +989,7 @@ export function draw(options: DrawOptions): Drawing {
         },
         tab: tab.id,
         pull: { owner: tab.owner, repo: tab.repo, number: tab.number },
-        order: files.map((file) => file.id),
+        order,
         threaded,
         shownAs: (id) => shownAs.get(id),
         awaits: (id) => awaited.has(id) || asked.has(id),
@@ -1105,6 +1113,7 @@ export function draw(options: DrawOptions): Drawing {
     // The line of the comment box being written in where it was on the page, or the cursor's, as when
     // the reader changes the files' order; or what was at the top of the screen.
     const stays = before.written ?? before.cursorAt;
+    if (options.selected) view.select(options.selected);
     if (!(stays && view.scrollTo(stays))) view.scrollTo(before.viewport);
   }
   setShown(options.shown);
@@ -1152,6 +1161,8 @@ export function draw(options: DrawOptions): Drawing {
   made = true;
   return {
     view,
+    order,
+    shownAs: (id) => shownAs.get(id),
     update(next) {
       take(next);
       // A file's local copy may show it from where it was viewed, which places its threads anew.

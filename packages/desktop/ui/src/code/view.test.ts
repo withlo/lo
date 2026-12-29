@@ -1659,6 +1659,54 @@ describe('copying what’s selected', () => {
     expect(copiedFrom('Changes') === [...long, ...long].join('\n')).toBe(true);
   });
 
+  test.each([
+    ['by characters', ['3', 'l', 'v', '2', 'j', 'h']],
+    ['by lines, upwards', ['V', '2', 'k']],
+    ['as a block', ['<C-v>', 'j', '2', 'l']],
+    ['up to a fold, which goes whole', ['V', '6', 'j']],
+  ])('is the same selected again in another view, with Vim keys, %s', (_, keys) => {
+    const picked = (shown: DiffView) => ({
+      selected: shown.selected(),
+      copied: copiedFrom('After'),
+      mode: vimIn('After').mode,
+      cursor: vimIn('After').cursor,
+    });
+    const shown = open();
+    expect(shown.selected()).toBeUndefined();
+    shown.reveal(onLine('a', 'new', 20));
+    shown.focus();
+    vimIn('After').keys(...keys);
+    const was = picked(shown);
+    expect(was.mode).toBe('visual');
+    closeView(shown);
+    const next = open();
+    expect(next.select(was.selected!)).toBe(true);
+    expect(picked(next)).toEqual(was);
+    // Vim goes on from there.
+    vimIn('After').keys('<Esc>');
+    expect(next.selected()).toBeUndefined();
+    vimIn('After').keys('g', 'v');
+    expect(picked(next)).toEqual(was);
+  });
+
+  test('is selected again in another view only in its own column, with no other lines among it', () => {
+    const shown = open(events(), { layout: 'inline' });
+    shown.reveal(onLine('a', 'new', 4));
+    shown.focus();
+    vimIn('Changes').keys('V', '3', 'j');
+    const selected = shown.selected()!;
+    expect(copiedFrom('Changes')).toBe('line 4\nline 5\nline 5, changed\nline 6');
+    closeView(shown);
+    const split = open();
+    expect(split.select(selected)).toBe(false);
+    closeView(split);
+    const next = open(events(), { layout: 'inline' });
+    expect(next.select({ ...selected, across: selected.across.slice(1) })).toBe(false);
+    expect(next.selected()).toBeUndefined();
+    expect(next.select(selected)).toBe(true);
+    expect(copiedFrom('Changes')).toBe('line 4\nline 5\nline 5, changed\nline 6');
+  });
+
   test('on a header it’s the file’s path, by the cursor alone or selected', () => {
     const shown = open();
     shown.reveal(onHeader('b', 'new'));

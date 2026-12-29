@@ -1,6 +1,7 @@
 // What a tab's next diff waits for once it's ready, before it takes the place of the one on screen:
 // nothing the reader is at is taken from under them. That's a comment being written on lines it
-// doesn't have, until GitHub has that, or it's closed; the lines of the files they're at; their hands
+// doesn't have, until GitHub has that, or it's closed; lines they've selected that it doesn't have as
+// they are, until nothing is; the lines of the files they're at, on their way; their hands
 // (`hands.ts`), in the middle of a press, a drag, an input method's word or a shortcut of several
 // keys, whose last could be another's alone; a dialog, a menu or a popover that's open, which is
 // about the diff they see; and for a second at most, what a key held down or the wheel moves. They
@@ -16,16 +17,17 @@ import { onShowNow, showsNow } from '../../revisions/window/shared.ts';
 import { diffOf } from './drawing.ts';
 import { places } from './kept.ts';
 import type { Entry, Loader, Ready } from './loader.ts';
+import { selectedNext } from './selection.ts';
 import { drawnFor, revealWaiting } from './tabs.ts';
 import { type DrawnDiff, onBoxes, threader } from './threads.ts';
 import { drawnName, onWanted, wantedIn } from './wanted.ts';
 
 /**
- * What the next diff waits for: a `comment` being written on lines it doesn't have; the `lines` of a
- * file the reader is at, on their way; the reader's `hands`, in the middle of something; what's open
+ * What the next diff waits for: a `comment` being written on lines it doesn't have; a `selection` of
+ * lines it doesn't have as they are; the `lines` of a file the reader is at, on their way; the reader's `hands`, in the middle of something; what's open
  * `over` the view; or what's on screen `moving` by a key held down or the wheel.
  */
-export type Wait = 'comment' | 'lines' | 'hands' | 'over' | 'moving';
+export type Wait = 'comment' | 'selection' | 'lines' | 'hands' | 'over' | 'moving';
 
 /** How long the next diff waits for what's moving on screen, at most, in milliseconds. */
 const MOVING_LIMIT = 1_000;
@@ -131,6 +133,8 @@ function waitsFor(
   const drawn = files ? diffOf(files.ready, files.entries, loader) : NOTHING;
   const seeks = files !== undefined && askedOfNext(tab, loader);
   if (!asked && !seeks && threader()?.keeps?.(tab, drawn)) return 'comment';
+  const from = shown && !asked && !seeks ? drawnFor(tab) : undefined;
+  if (from && files && selectedNext(from, files.entries, loader) === 'gone') return 'selection';
   const comes = named || !files ? [] : comesTo(tab, files.entries, false);
   if (comes.some((file) => loader.awaits(file))) return 'lines';
   if (!shown) return undefined;

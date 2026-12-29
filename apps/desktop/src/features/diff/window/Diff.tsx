@@ -60,6 +60,7 @@ import { usePage } from './page.ts';
 import { placesFor } from './places.ts';
 import { notes } from './shared.ts';
 import { loaderOf, useSnapshot } from './tabs.ts';
+import { selectedNext } from './selection.ts';
 import { useSaysWaiting, useThreadsSettled } from './settled.ts';
 import { onBoxes, threader } from './threads.ts';
 import { useSaysWait, WaitNote } from './WaitNote.tsx';
@@ -234,6 +235,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
     // One held has what's drawn now, but not the files the loader may have of the same since.
     if (now?.key === shows && now.nonce === nonceValue && (holds || !now.held)) return;
     const written = threader()?.written?.(tab.id) ?? [];
+    const selected = now && selectedNext(now, listed.entries, source);
     if (now) {
       keepPlace(tab.id, now);
       threader()?.crosses?.(tab.id, diffOf(listed.ready, listed.entries, source));
@@ -273,6 +275,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
       marks: drawing.marks,
       held: holds,
       asked: now?.held ? now.asks() : undefined,
+      selected: typeof selected === 'object' ? selected : undefined,
     });
     if (now) stop(now);
     // Another came before the last was seen, which goes with nothing drawn of it.
@@ -302,7 +305,8 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
 
   // `⌘R` again, as the note's button, shows the next view though it waits.
   const slow = useSlow(waits !== undefined);
-  const refreshes = shown && (waits === 'comment' || (waits === 'lines' && slow));
+  const refreshes =
+    shown && (waits === 'comment' || waits === 'selection' || (waits === 'lines' && slow));
   useEffect(() => {
     if (!refreshes) return undefined;
     return onRefresh((id) => {

@@ -1,7 +1,7 @@
 // What the note over the diff says while the next one waits, ready but for what the reader is at: a
-// comment they're writing, whose lines it doesn't have, a file whose lines are slow to come, or
-// something of theirs that it comes after by itself, such as a dialog. The first two have a button
-// that shows it now, as `⌘R` does.
+// comment they're writing, or lines they've selected, that it doesn't have, a file whose lines are
+// slow to come, or something of theirs that it comes after by itself, such as a dialog. All but the
+// last have a button that shows it now, as `⌘R` does.
 
 import {
   Button,
@@ -76,7 +76,7 @@ export function WaitNote({
           <Glyphs text={text} />
         </span>
       </Tooltip>
-      {(waits === 'comment' || waits === 'lines') && (
+      {LONG.has(waits) && (
         <Button
           variant="secondary"
           size="sm"
@@ -95,8 +95,13 @@ export function WaitNote({
   );
 }
 
+/** What may be waited for as long as the reader takes, with a button that doesn't. */
+const LONG: ReadonlySet<Wait> = new Set<Wait>(['comment', 'selection', 'lines']);
+
+/** What the note says of a view that `waits`, after its name. */
 function saysOf(waits: Wait): string {
   if (waits === 'comment') return 'waits for your comment';
+  if (waits === 'selection') return 'waits for your selection';
   if (waits === 'lines') return 'waits for this file’s lines';
   return 'is ready';
 }

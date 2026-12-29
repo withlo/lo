@@ -62,6 +62,8 @@ const OLD = Array.from({ length: 40 }, (_, at) => `line ${at + 1}`);
 const AT_R4 = OLD.with(19, 'line 20, changed');
 /** The push adds three lines at the top of `src/a.ts`, and leaves `src/b.ts` as it is. */
 const AT_R5 = ['one more', 'two more', 'three more', ...AT_R4];
+/** A later one rewrites a line of it. */
+const AT_R7 = AT_R5.with(32, 'line 30, rewritten');
 
 /** What the background process and main do, and what each waits for before it answers. */
 const work = vi.hoisted(() => ({
@@ -115,7 +117,8 @@ const answers: Record<string, (input: unknown) => unknown> = {
     const { at, files } = contract.requests.texts.input.parse(input);
     if (at !== R4) await work.texts?.(files);
     return files.map((nth) => {
-      const lines = at !== R4 && nth === 0 && !work.leaves ? AT_R5 : AT_R4;
+      const pushed = at === R7 ? AT_R7 : AT_R5;
+      const lines = at !== R4 && nth === 0 && !work.leaves ? pushed : AT_R4;
       return { kind: 'texts', old: OLD.join('\n'), new: lines.join('\n') };
     });
   },
@@ -750,6 +753,54 @@ test('the diff is there again as a push loads after one that couldn’t be read'
   act(() => mainAt(R6, FILES));
   await settled();
   expect(onScreen(host)).toMatchObject({ held: false, head: R6 });
+});
+
+/** Selects lines `from` to `to` of the newer side of `src/a.ts`, in the diff on screen. */
+function selects(from: number, to: number): void {
+  goTo(from);
+  const end = (line: number, column: number) => ({ ...lineOn(line), column });
+  act(() => {
+    const { view } = drawnFor(TAB.id)!;
+    const across = [{ file: fileAt(0), side: 'new', from, to } as const];
+    expect(view.select({ pane: 'new', anchor: end(from, 2), head: end(to, 4), across })).toBe(true);
+  });
+}
+
+test('lines selected are the same lines selected in the push, wherever it has them', async () => {
+  const { host } = await opened();
+  selects(29, 31);
+  const was = drawnFor(TAB.id)!.view.selected()!;
+  loads()();
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+  expect(drawnFor(TAB.id)!.view.selected()).toEqual({
+    ...was,
+    anchor: { ...was.anchor, line: 32 },
+    head: { ...was.head, line: 34 },
+    across: [{ file: fileAt(0), side: 'new', from: 32, to: 34 }],
+  });
+});
+
+test('lines selected that the push doesn’t have as they are hold it back, which the note says, until nothing is', async () => {
+  const { host } = await opened();
+  selects(29, 31);
+  act(() => mainAt(R7, FILES));
+  await noteSays(host, 'r7 waits for your selection');
+  expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
+  pressIn(document.activeElement, { key: 'Escape' });
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R7 });
+  // Or until the reader asks for the push, which has none of it selected.
+  act(() => mainAt(R4, FILES));
+  await settled();
+  selects(29, 31);
+  act(() => mainAt(R7, FILES));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
+  await act(() => refresh());
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R7 });
+  expect(drawnFor(TAB.id)!.view.selected()).toBeUndefined();
 });
 
 test('the push waits for the lines of the file the reader has gone to', async () => {
