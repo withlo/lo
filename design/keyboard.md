@@ -130,8 +130,8 @@ in Settings.
   file the tree marks. A command on a line or a header that acts on its thread or its file says so
   in its `keys.ts` (`acts`).
 - **Words meant for a field are never commands.** People type on as soon as they've pressed `c`, so
-  when a command that opens a field can't, the letters that follow at once do nothing. Such a
-  command says `opensField` in its `keys.ts`.
+  when a command that opens a field can't, the letters that follow at once do nothing, but for the
+  key that asked, which asks again. Such a command says `opensField` in its `keys.ts`.
 - **A view, a tab and a popup give focus back where it was.** A tab or a view comes back with focus
   on what had it there, a half-written comment first of all; a click on nothing in a view leaves
   that behind. A popover or menu gives it back to what had it as it opened, or else to its trigger.

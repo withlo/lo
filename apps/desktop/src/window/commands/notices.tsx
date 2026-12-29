@@ -93,8 +93,11 @@ let bars = 0;
 /** When the reader last pressed a key or the pointer. */
 let pressed = 0;
 
-/** Whether what the last press asked for opens a field: what's typed on is for that. */
-let forField = false;
+/**
+ * What the last press asked for, where that opens a field, which what's typed on is for: by `key`, as
+ * it was pressed, the last of a sequence, or by none, as from a menu.
+ */
+let forField: { readonly key: string | undefined } | undefined;
 
 /**
  * How long after the reason, or a letter typed on, the next still goes on with the words, in ms: a
@@ -241,7 +244,7 @@ export function refuse(reason: string, action?: ToastAction): void {
   const id = action
     ? show({ title: reason, body: '', action })
     : show({ title: reason, body: '' }, refusalNow(reason));
-  if (forField) takeWords(id);
+  if (forField) takeWords(id, forField.key);
 }
 
 /** How `reason`, said now, shows and goes. */
@@ -252,23 +255,25 @@ function refusalNow(reason: string): Refusal {
     inBar: bars > 0 && !reason.includes('\n') && !covered(),
     until: now - pressed > ANSWERS ? now + READ : now,
     count: made,
-    stays: forField,
+    stays: forField !== undefined,
   };
 }
 
 /** Says whether what the reader asks for, as they do, opens a field to type in. */
 export function asksField(opens: boolean): void {
-  forField = opens;
+  const { event } = window;
+  forField = opens ? { key: event instanceof KeyboardEvent ? event.key : undefined } : undefined;
 }
 
 /**
  * Keeps what the reader types on, having asked for a field that didn't open, from running commands,
- * and note `id`, which says why, there meanwhile. A key held down is no typing.
+ * and note `id`, which says why, there meanwhile. A key held down is no typing, nor is `asked`, the key
+ * that asked for the field: again, in a word or on purpose, it opens that or says why it can't.
  */
-function takeWords(id: string): void {
+function takeWords(id: string, asked: string | undefined): void {
   takeTyping({
     pause: TYPING,
-    typed: (event) => typesText(event) && !event.repeat,
+    typed: (event) => typesText(event) && !event.repeat && event.key !== asked,
     take: () => startOver(id),
   });
 }
@@ -277,7 +282,7 @@ function takeWords(id: string): void {
 function heard(event: Event): void {
   if (event instanceof KeyboardEvent && isModifier(event.key)) return;
   pressed = Date.now();
-  forField = false;
+  forField = undefined;
   const over = shown.find((each) => each.refusal !== undefined && each.refusal.until <= pressed);
   if (over) dismiss(over.id);
 }

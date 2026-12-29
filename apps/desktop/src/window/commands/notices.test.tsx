@@ -373,6 +373,8 @@ function type(key: string, after = 100, init: KeyboardEventInit = {}): void {
 function hear(): () => void {
   const stops = [hearPresses(window), listen(window, registry())];
   return () => {
+    // A click ends what's still taken of the last keys.
+    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     for (const stop of stops) stop();
   };
 }
@@ -567,6 +569,25 @@ describe('what’s typed on after a key for a field that didn’t open', () => {
     });
     type('e');
     expect(ran.slice(5)).toEqual(['mark']);
+  });
+
+  it('leaves the key that asked, which opens the field at once where it can by now, or says why again', () => {
+    type('r');
+    for (const key of ['e', 'r', 'e', 'r', 'r', 'j', 'R']) {
+      type(key);
+      expect(said()).toBe('No thread on this line');
+    }
+    expect(ran).toEqual([]);
+    why = undefined;
+    type('r');
+    expect(ran).toEqual(['write']);
+    // Asked for by none, as from a menu, no letter is the one that asked.
+    why = 'No thread on this line';
+    act(() => void registry().run('notes.write', NO_TARGET));
+    why = undefined;
+    type('r');
+    type('e');
+    expect(ran).toEqual(['write']);
   });
 
   it('is a command after one that opens no field', () => {

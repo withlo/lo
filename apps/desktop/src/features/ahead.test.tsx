@@ -784,13 +784,11 @@ test('`c` closed before main says whether GitHub takes a comment there opens not
 
 test('a long wait says so, closing the box only where nothing was typed, which goes in the diff all the same', async () => {
   const host = await opened();
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   press('r');
   act(() => void vi.advanceTimersByTime(8000));
   expect(boxes(host)).toEqual([]);
   expect(refusal(host)).toBe('The thread’s diff is still loading');
-  // Once that's read: at once, it'd be the first letter of what was meant for the box.
-  act(() => void vi.advanceTimersByTime(500));
   press('r');
   type('Yes.');
   act(() => void vi.advanceTimersByTime(8000));
