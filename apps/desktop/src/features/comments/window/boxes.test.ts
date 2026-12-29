@@ -6669,6 +6669,17 @@ describe('beside lines', () => {
       expect(asked('comments.draft')).toHaveLength(before);
     });
 
+    test('an edit that changes nothing leaves no draft once main refuses it at once', async () => {
+      const edit = { kind: 'edit', thread: 'T2', comment: 'C_mine' } as const;
+      const box = openInTimeline(VIEW, edit, 'Ship it?');
+      const refusal = { kind: 'run' } as const;
+      answers['comments.edit'] = () => ({ kind: 'refused', refusal });
+      await send(box, 'now');
+      expect(box.state.refusal).toEqual(refusal);
+      expect(asked('comments.draft')).toEqual([]);
+      expect(missed.get(VIEW)).toEqual([]);
+    });
+
     test.each(['GitHub refused it', 'Lo found it never came'])(
       'it’s left out whatever’s typed in it since, until it’s sent again: %s',
       async (how) => {
