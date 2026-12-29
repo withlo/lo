@@ -6814,6 +6814,17 @@ function boxed(top: number) {
   };
 }
 
+/** Has the editors' text laid out from the top of `page`'s box, less the scroll. */
+function laidOut(page: ReturnType<typeof boxed>): void {
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    if (this.classList.contains('lo-diffview')) return new DOMRect(0, page.box.top, 800, 600);
+    if (this.classList.contains('cm-content')) {
+      return new DOMRect(0, page.box.top - page.dom().scrollTop, 400, 4000);
+    }
+    return new DOMRect();
+  });
+}
+
 describe('its place on the page', () => {
   afterEach(() => {
     for (const undo of restore.splice(0)) undo();
@@ -6861,16 +6872,7 @@ describe('its place on the page', () => {
   test('moves down with a banner coming, rather than put the cursor’s row out of its top', () => {
     const watch = observers();
     const page = boxed(0);
-    // The editors' text is laid out from the box's top, less the scroll.
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
-      this: Element,
-    ) {
-      if (this.classList.contains('lo-diffview')) return new DOMRect(0, page.box.top, 800, 600);
-      if (this.classList.contains('cm-content')) {
-        return new DOMRect(0, page.box.top - page.dom().scrollTop, 400, 4000);
-      }
-      return new DOMRect();
-    });
+    laidOut(page);
     open();
     page.frame();
     page.frame();
@@ -6888,6 +6890,28 @@ describe('its place on the page', () => {
     page.box.top = 34;
     watch.resize(page.dom(), 566, 800);
     expect(page.dom().scrollTop).toBe(234);
+  });
+
+  test('gone down with a banner, stays where it is on the page as the reader goes on and it leaves', () => {
+    const watch = observers();
+    const page = boxed(0);
+    laidOut(page);
+    open();
+    page.frame();
+    page.frame();
+    page.frame();
+    page.box.top = 34;
+    watch.resize(page.dom(), 566, 800);
+    expect(page.dom().scrollTop).toBe(0);
+    page.dom().scrollTop = 200;
+    page.dom().dispatchEvent(new Event('scroll'));
+    // The banner's first frame of going takes no more than that.
+    page.box.top = 33;
+    watch.resize(page.dom(), 567, 800);
+    expect(page.dom().scrollTop).toBe(199);
+    page.box.top = 0;
+    watch.resize(page.dom(), 600, 800);
+    expect(page.dom().scrollTop).toBe(166);
   });
 
   test('first seen under a banner still opening, follows its box until it’s still, with no scroll', () => {

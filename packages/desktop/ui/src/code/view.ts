@@ -1290,7 +1290,10 @@ class View implements DiffView {
     // Not seen yet, or seen on a box still on the move, it's where it's laid out.
     if (this.#seen !== 'yes') this.#placed = this.#contentTop();
     const moved = this.#contentTop() - this.#placed;
-    const kept = Math.abs(moved) >= 0.5 && !this.#hidesCursor(moved);
+    const follows = this.#hidesCursor(moved);
+    // Gone down with the box, its place is there: the box's next move makes up for its own alone.
+    if (follows) this.#placed = this.#contentTop();
+    const kept = Math.abs(moved) >= 0.5 && !follows;
     // The scroll stops at the top: what it can't take of a move up, the content goes up with.
     if (kept) this.#scrollBy(Math.max(moved, -this.dom.scrollTop));
     // A jump's line goes where it belongs after, as after the browser pulled the scroll back to
