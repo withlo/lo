@@ -1260,8 +1260,10 @@ trust.
   finds that these don't, the box says so and offers the file, the text kept. On lines whose last
   comment is still being sent, `c` opens another box. Otherwise it opens the draft kept on that
   line, or, where a comment there goes on the file or the PR itself, the newest draft kept for it.
-  Comments can also be written on an overview's code blocks (section 8), by the mouse as in the
-  diff.
+  Text a box opened with is no draft, since nobody wrote it: closed with just that, an edit or a
+  suggested change leaves no mark, and nothing is kept, though the comment changed on GitHub or a
+  push moved the lines meanwhile. It's yours once you've changed it, or sent it. Comments can also
+  be written on an overview's code blocks (section 8), by the mouse as in the diff.
 - **In the diff.** A thread is its mark beside the code, and opens over the code in a popover under
   its last line: the pointer resting on the mark previews it, and a click, `⏎` on its line or `]t`
   pins it. A reply's, an edit's and a new comment's box open in the popover too, so no line moves
