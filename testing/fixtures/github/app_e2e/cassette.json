@@ -16,7 +16,8 @@
     "PullRequestCheck": "2026-12-28T02:14:29Z",
     "GET https://api.github.com/repos/rozed-dev/gone/pulls?per_page=100&state=open": "2026-12-28T02:14:29Z",
     "GET https://api.github.com/repos/rozed-dev/e2e/issues/9999": "2026-12-28T14:34:00Z",
-    "GET https://api.github.com/repos/rozed-dev/e2e/pulls/9999/files?per_page=100": "2026-12-29T12:41:19Z"
+    "GET https://api.github.com/repos/rozed-dev/e2e/pulls/9999/files?per_page=100": "2026-12-29T12:41:19Z",
+    "GET https://api.github.com/repos/rozed-dev/gone/pulls/1/files?per_page=100": "2026-12-29T20:05:13Z"
   },
   "rerecorded": {
     "ReviewThreads": "2026-11-27T05:15:18Z"
