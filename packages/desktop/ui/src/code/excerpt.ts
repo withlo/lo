@@ -533,7 +533,6 @@ class Excerpt implements ExcerptView {
         },
         inset: () => 0,
         band: () => this.#visible(),
-        origin: () => view.dom.getBoundingClientRect(),
         held: () => this.#drag !== undefined,
       },
       this.#pressPlus,

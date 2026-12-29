@@ -1129,14 +1129,16 @@ by its address: the empty disc, then the Swap, once.
   command.
 - **A `+` follows the pointer down the gutter** beside each line that takes a comment. It sits in
   the threads' lane, where the comment's mark will be, so it covers no number, takes no room and
-  moves nothing, and it's gone over a header, a thread or a box. **The line's number is its control
-  too:** a click anywhere from the number to the `+` comments on that line, as `c` does, and that
-  much of the gutter tints under the pointer (`lo-hover`). A line whose lane already holds a mark
-  shows no `+`, and its number comments all the same. The `+` is an outline until it's pressed, when
-  it fills: the accent is spent on the press, not the hover. On a line that takes no comment it's
-  dimmed from the first frame. A drag from it comments on the lines it crosses, which take the
-  picked ground (`lo-code-line-selected`) as it goes, with the folds and empty space between them. A
-  code block in an overview has the same `+` beside its lines.
+  moves nothing, and it's gone over a header, a thread or a box, and once the view scrolls or the
+  seam moves. It's placed in what scrolls, so a wheel or a swipe over it scrolls the view, as on the
+  code beside it: Chromium gives one over a `position: fixed` control to the window. **The line's
+  number is its control too:** a click anywhere from the number to the `+` comments on that line, as
+  `c` does, and that much of the gutter tints under the pointer (`lo-hover`). A line whose lane
+  already holds a mark shows no `+`, and its number comments all the same. The `+` is an outline
+  until it's pressed, when it fills: the accent is spent on the press, not the hover. On a line that
+  takes no comment it's dimmed from the first frame. A drag from it comments on the lines it
+  crosses, which take the picked ground (`lo-code-line-selected`) as it goes, with the folds and
+  empty space between them. A code block in an overview has the same `+` beside its lines.
 - **What you open is in view when it opens.** A comment box, a thread or a peek that opens scrolls
   its pane the least that shows all of it, at once, with `reveal` (`block: 'nearest'`), and never
   with `scrollIntoView`. One taller than its pane shows from its top. A comment box does this itself
