@@ -4211,8 +4211,9 @@ describe('gaps', () => {
     const old = ['a', 'b'];
     const lines = { old, new: ['a', 'x', 'y', 'b'] };
     const { header } = gapped;
-    const files = [{ id: 'e', path: 'src/e.ts', change: 'modified' as const, lines, header }];
-    const shown = open(events(), { files });
+    const shown = open(events(), {
+      files: [{ id: 'e', path: 'src/e.ts', change: 'modified', lines, header }],
+    });
     shown.setDiff('e', diffOf(lines));
     expect(shown.keepsShape('e', lines, diffOf(lines))).toBe(true);
     for (const now of [
