@@ -138,6 +138,11 @@ interface At {
 
 const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
 
+const NOT_DOWNLOADED = 'It couldn’t be downloaded.';
+
+/** A file's version the local copy lacks. */
+class LackedBlob extends Error {}
+
 /** A side of a file too large to show, with the limit it's over, which the window words. */
 class TooLargeSide extends Error {
   readonly why: TooLarge;
@@ -481,11 +486,14 @@ export class DiffTab {
     const blobs = asked.flatMap(({ file }) =>
       [file.old?.blob, file.new?.blob].filter((blob) => blob !== undefined),
     );
+    /** Why those it lacks couldn't be downloaded, as when a force-push has GitHub drop them. */
+    let undownloaded: string | undefined;
     try {
       // What the comparison downloaded is there already; anything since removed comes again.
       if (!repo.offline) await repo.download(blobs.map((blob) => parseOid(blob)));
     } catch (error) {
-      this.#options.log(`downloading the files to show: ${describe(error)}`);
+      undownloaded = describe(error);
+      this.#options.log(`downloading the files to show: ${undownloaded}`);
     }
     const texts: FileText[] = [];
     for (const { file } of asked) {
@@ -496,11 +504,13 @@ export class DiffTab {
           new: await this.#read(repo, file.new?.blob),
         });
       } catch (error) {
-        texts.push(
-          error instanceof TooLargeSide
-            ? { kind: 'missing', why: error.message, tooLarge: error.why }
-            : { kind: 'missing', why: describe(error) },
-        );
+        if (error instanceof TooLargeSide) {
+          texts.push({ kind: 'missing', why: error.message, tooLarge: error.why });
+        } else if (error instanceof LackedBlob && undownloaded !== undefined) {
+          texts.push({ kind: 'missing', why: undownloaded, reason: NOT_DOWNLOADED });
+        } else {
+          texts.push({ kind: 'missing', why: describe(error) });
+        }
       }
     }
     return texts;
@@ -584,7 +594,7 @@ export class DiffTab {
           return { kind: 'tooLarge', why: { kind: 'size', size: null } };
         }
         this.#options.log(`downloading a file to show whole: ${describe(error)}`);
-        throw new IpcError('unavailable', 'It couldn’t be downloaded.');
+        throw new IpcError('unavailable', NOT_DOWNLOADED);
       }
       size = (await find())?.size;
     }
@@ -614,7 +624,7 @@ export class DiffTab {
   async #read(repo: Repo, blob: string | undefined): Promise<string | null> {
     if (blob === undefined) return null;
     const bytes = await repo.readBlob(parseOid(blob), { maxBytes: MAX_SHOWN_BYTES });
-    if (bytes === undefined) throw new Error('The local copy doesn’t have it.');
+    if (bytes === undefined) throw new LackedBlob('The local copy doesn’t have it.');
     // A minified bundle on one line is as slow to lay out as it is large.
     const tooLarge = tooLargeToShow(bytes.length, [bytes]);
     if (tooLarge !== undefined) throw new TooLargeSide(tooLarge);

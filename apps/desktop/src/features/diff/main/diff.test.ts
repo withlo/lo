@@ -342,6 +342,24 @@ describe('a pull request’s diff', { timeout: 60_000 }, () => {
     expect(await diff.texts(listOf(now), [place])).toEqual([texts]);
   });
 
+  it('says a file whose versions GitHub no longer gives couldn’t be downloaded', async () => {
+    const repo = await e2eClone();
+    const lacking = new Proxy(repo, {
+      get(target, property) {
+        if (property === 'readBlob') return () => Promise.resolve(undefined);
+        if (property === 'download') return () => Promise.reject(new Error('not our ref'));
+        const value: unknown = Reflect.get(target, property, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    const { diff, settled } = diffTab({ clone: () => Promise.resolve(lacking) });
+    diff.update(e2eInfo(READY));
+    const state = await settled((each) => each.from === 'local');
+    expect(await diff.texts(listOf(state), [find(state, 'src/parser.ts').place])).toEqual([
+      { kind: 'missing', why: 'not our ref', reason: 'It couldn’t be downloaded.' },
+    ]);
+  });
+
   it('lets the diff the window drew go with the account that read it', async () => {
     const repo = await e2eClone();
     const { diff, settled } = diffTab({ clone: () => Promise.resolve(repo) });
