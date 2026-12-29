@@ -377,6 +377,12 @@ function runs(editor = 'Before'): string[] {
   );
 }
 
+/** What the row of the first fold says: its lines, and the threads inside it. */
+function firstFold() {
+  const row = parent!.querySelector<HTMLElement>('.cm-content[aria-label="Before"] .lo-collapsed')!;
+  return { says: [...row.children].map((each) => each.textContent), tip: row.dataset['tip'] };
+}
+
 describe('places', () => {
   test('a file line goes to its document line and back, on each side and inline', () => {
     const shown = open();
@@ -1657,7 +1663,7 @@ describe('a fold in what’s selected', () => {
     shown.fold(onLine('a', 'new', 12), 'open');
     after.keys('1', '3', 'G', 'V');
     expect(shown.keyState().target).toMatchObject({ at: { from: 12, to: 12 } });
-    expect(copiedFrom('After')).toBe('');
+    expect(copiedFrom('After')).toBe('\n');
   });
 
   test('is marked as it closes over what’s selected, and not once that ends', async () => {
@@ -2284,6 +2290,73 @@ describe('threads', () => {
     shown.setThreads([thread('one', here, true, 2)], render);
     expect(said('one')).toBe('one: open, version 2');
     expect(asked).toEqual(['draw one', 'update one', 'update one', 'update one']);
+  });
+
+  test.each([
+    ['beside', { says: ['9 unchanged lines', '1'], tip: 'Show thread' }],
+    ['between', { says: ['9 unchanged lines', 'New thread'], tip: 'Show new thread' }],
+  ] as const)(
+    'a thread that comes inside a fold on screen leaves it closed, its row saying so, until it’s opened there: %s lines',
+    (mode, says) => {
+      const shown = open();
+      shown.setThreadsMode(mode);
+      const { render } = plain();
+      shown.setThreads([], render, { now: true });
+      onScreen(['line 12']);
+      const [first, ...rest] = runs();
+      const inside = thread('inside', at('a', 'new', 12));
+      shown.setThreads([inside], render);
+      expect([runs(), firstFold(), drawnThreads()]).toEqual([[first, ...rest], says, []]);
+      // It goes, and the row says what it did.
+      shown.setThreads([], render);
+      expect(firstFold()).toEqual({ says: [first], tip: undefined });
+      shown.setThreads([inside], render);
+      shown.fold({ kind: 'line', at: at('a', 'new', 10) }, 'open');
+      expect(runs()).toEqual(['3 unchanged lines', '5 unchanged lines', ...rest]);
+      expect(firstFold()).toEqual({ says: ['3 unchanged lines'], tip: undefined });
+      expect(drawnThreads()).toEqual(mode === 'between' ? ['inside'] : []);
+      // From then on its line shows whatever's closed, as any other thread's.
+      shown.fold({ kind: 'line', at: at('a', 'new', 10) }, 'close');
+      expect(runs()).toEqual(['3 unchanged lines', '5 unchanged lines', ...rest]);
+    },
+  );
+
+  test.each(['beside', 'between'] as const)(
+    'going to a thread that came inside a fold opens it there: %s lines',
+    (mode) => {
+      const { render } = plain();
+      for (const go of [
+        (shown: DiffView) => shown.showThread('inside'),
+        (shown: DiffView) => shown.jump('thread', 1),
+      ]) {
+        const shown = open();
+        shown.setThreadsMode(mode);
+        shown.setThreads([], render, { now: true });
+        onScreen(['line 12']);
+        shown.setThreads([thread('inside', at('a', 'new', 12))], render);
+        const rest = runs().slice(1);
+        go(shown);
+        expect(runs()).toEqual(['3 unchanged lines', '5 unchanged lines', ...rest]);
+        expect(shown.probe.cursor()?.at).toMatchObject({ at: at('a', 'new', 12) });
+        shown.destroy();
+        parent!.remove();
+        vi.restoreAllMocks();
+      }
+    },
+  );
+
+  test('a fold off screen opens for the threads that come inside it, as those there from the start do', () => {
+    const { render } = plain();
+    const shown = open();
+    shown.setThreadsMode('beside');
+    const rest = runs().slice(1);
+    const inside = thread('inside', at('a', 'new', 12));
+    shown.setThreads([inside], render, { now: true });
+    expect(runs()).toEqual(['3 unchanged lines', '5 unchanged lines', ...rest]);
+    shown.setThreads([], render);
+    onScreen([]);
+    shown.setThreads([inside], render);
+    expect(runs()).toEqual(['3 unchanged lines', '5 unchanged lines', ...rest]);
   });
 
   test('a line on screen waits for threads that come or go there until it’s off screen', () => {
@@ -3485,6 +3558,30 @@ describe('headers and notes', () => {
     expect(headersThat('is-ringed')).toEqual([]);
   });
 
+  test('a file closed over the cursor shows it on its header, ringed for a key and not for a click, until it’s open again', async () => {
+    const shown = open();
+    shown.reveal(onLine('a', 'new', 3));
+    shown.focus();
+    await Promise.resolve();
+    const content = document.activeElement!;
+    for (const [event, ringed] of [
+      [KEY_EVENT, ['h:0', 'h:0']],
+      ['pointerdown', []],
+    ] as const) {
+      content.dispatchEvent(new Event(event, { bubbles: true }));
+      shown.fold(onLine('a', 'new', 3), 'toggle');
+      expect(headersThat('is-keyed')).toEqual(['h:0', 'h:0']);
+      expect(headersThat('is-ringed')).toEqual(ringed);
+      shown.fold(onHeader('a', 'new'), 'toggle');
+      expect(headersThat('is-keyed')).toEqual([]);
+      expect(headersThat('is-ringed')).toEqual([]);
+      expect(shown.probe.cursor()?.at).toEqual(onLine('a', 'new', 3, 0));
+    }
+    // Another file's closing leaves the cursor where it shows.
+    shown.setCollapsed('b', true);
+    expect(headersThat('is-keyed')).toEqual([]);
+  });
+
   test('a note on the comparison sits above the sides', () => {
     open(events(), { note: { text: 'r3 → r5, since you last looked', tone: 'info' } });
     const note = parent!.querySelector('.lo-diffview > .lo-diffnote--info');
@@ -4005,6 +4102,36 @@ describe('files on their way', () => {
     }
   });
 
+  test.each([
+    ['a key', KEY_EVENT],
+    ['a click', 'pointerdown'],
+    ['VoiceOver', 'mousedown'],
+  ])('a popover opened by %s while a jump waits stays open, with focus', async (_by, input) => {
+    const jumps: ((shown: DiffView) => void)[] = [
+      (shown) => shown.reveal(onLine('a', 'new', 22)),
+      (shown) => shown.showThread('one'),
+      (shown) => {
+        shown.reveal(onHeader('a', 'new'));
+        pressJump(shown, 'thread', 1);
+      },
+    ];
+    for (const jump of jumps) {
+      const shown = open(events(), { files: [onItsWay(a), b], threads: 'beside' });
+      const threads = [thread('one', at('a', 'new', 22)), thread('two', at('b', 'new', 4))];
+      shown.setThreads(threads, plain().render, { popover: popped().render });
+      jump(shown);
+      expect(shown.probe.cursor()?.at).toEqual(onHeader('a', 'new'));
+      document.body.dispatchEvent(new Event(input, { bubbles: true }));
+      shown.pinThread('two', true);
+      shown.setLines([brought(a)]);
+      await Promise.resolve();
+      expect(shown.pinned()).toEqual(['two']);
+      expect(focusedOn()).toMatchObject({ kind: 'thread', thread: 'two' });
+      expect(shown.probe.cursor()?.at).toMatchObject(onLine('b', 'new', 4));
+      closeView(shown);
+    }
+  });
+
   test('a jump that waits goes past a file with none of its stops, but stays at one that couldn’t be read', async () => {
     const ends: readonly [(shown: DiffView) => void, Spot][] = [
       // Changed in whitespace alone, which isn't shown.
@@ -4162,6 +4289,23 @@ describe('gaps', () => {
     shown.fold(onLine('e', 'new', 12), 'open');
     shown.fold(onLine('e', 'new', 1), 'file');
     expect(runs()).toHaveLength(1);
+  });
+
+  test('a thread that comes among them on screen leaves them collapsed as the whole file comes', () => {
+    onTestFinished(() => void vi.restoreAllMocks());
+    const { render } = plain();
+    const shown = gappedView();
+    shown.setThreadsMode('beside');
+    shown.setThreads([], render, { now: true });
+    onScreen(['']);
+    shown.setThreads([thread('inside', at('e', 'new', 12))], render);
+    expect(runs()).toEqual(['18 unchanged lines, dimmed']);
+    const lines = { old: eOld, new: eNew };
+    shown.setLines([{ id: 'e', lines }]);
+    shown.setDiff('e', diffOf(lines));
+    expect(runs()).toEqual(['18 unchanged lines']);
+    shown.fold(onLine('e', 'new', 9), 'open');
+    expect(runs()).toEqual(['5 unchanged lines', '12 unchanged lines']);
   });
 
   test('a copy has no blank rows for them, and says how many it’s without', () => {
@@ -5274,6 +5418,28 @@ describe('threads beside lines', () => {
     expect(shown.keyState().target).toMatchObject({ kind: 'header', file: 'b' });
     shown.pinThread('two', true);
     expect(focusedOn()).toMatchObject({ thread: 'two', on: { kind: 'header', file: 'b' } });
+  });
+
+  test.each([
+    ['the next file', 'b'],
+    ['its own header, the last file’s', 'a'],
+  ])('its file closed and the cursor taken to %s, focus goes along', async (_name, to) => {
+    const shown = open(events(), { threads: 'beside' });
+    shown.setThreads([thread('one', at('a', 'new', 8))], plain().render, {
+      popover: popped().render,
+    });
+    shown.jump('thread', 1);
+    shown.pinThread('one', true);
+    expect(focusedOn()).toMatchObject({ kind: 'thread', thread: 'one' });
+    document.activeElement!.dispatchEvent(new Event(KEY_EVENT, { bubbles: true }));
+    // Whose the keys are is asked again before the key's command runs.
+    await Promise.resolve();
+    shown.setCollapsed('a', true);
+    shown.reveal(onHeader(to, 'new'));
+    expect(shown.pinned()).toEqual([]);
+    expect(document.activeElement?.closest('.cm-content')).not.toBeNull();
+    expect(shown.keyState().target).toMatchObject({ kind: 'header', file: to });
+    expect(new Set(headersThat('is-ringed'))).toEqual(new Set([to === 'a' ? 'h:0' : 'h:1']));
   });
 
   test('switching to between lines draws its threads under their lines, and back takes them away', () => {

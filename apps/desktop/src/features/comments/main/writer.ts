@@ -822,8 +822,8 @@ export class Writer {
     const old = this.#asWritten(id, place, on);
     // It may have gone to a newer push since, or its lines have got other numbers, which the window
     // has yet to hear: it goes on there.
-    const from = heard === undefined ? place : drafts.followed(login, pull, place, heard);
-    const at = text.trim() === '' ? place : drafts.whereNow(login, pull, from, old);
+    const from = this.#sinceHeard({ login, pull }, place, heard);
+    const at = text.trim() === '' ? from : drafts.whereNow(login, pull, from, old);
     const target = this.#writes(id, as, at);
     const key = this.#key(target, at);
     // What's typed after it didn't post says nothing more of it. Whether one Lo can't tell of
@@ -950,17 +950,25 @@ export class Writer {
   /**
    * Removes the draft at `place` on view `id` of the account that wrote it, `as`, as "Discard" does:
    * whatever Lo was looking for of it on GitHub, it stops, until it's back ({@link Writer.save}).
+   * `heard` is how many of the drafts' moves the window had heard of as it was discarded: it's gone
+   * from where they put it since.
    */
-  discard(id: string, as: string, place: DraftPlaceRow): void {
-    const target = this.#writes(id, as, place);
-    const key = this.#key(target, place);
+  discard(id: string, as: string, place: DraftPlaceRow, heard?: number): void {
+    const at = this.#sinceHeard(this.wrote(id, as), place, heard);
+    const target = this.#writes(id, as, at);
+    const key = this.#key(target, at);
     const had = this.#sending.delete(key);
     this.#forgetSend(target, key);
-    const was = this.#options.drafts.take(target.login, target.pull, place);
+    const was = this.#options.drafts.take(target.login, target.pull, at);
     if (was || had) this.#changed(target);
     const { sent = null, sentAt } = was ?? {};
     this.#letGo = sent === null ? undefined : { key, sent, sentAt: sentAt ?? this.#now() };
     this.#tellReviews(key, 'notGone');
+  }
+
+  /** Where `target`'s draft at `place` is by now, by a window that had `heard` of so many moves. */
+  #sinceHeard({ login, pull }: Target, place: DraftPlaceRow, heard?: number): DraftPlaceRow {
+    return heard === undefined ? place : this.#options.drafts.followed(login, pull, place, heard);
   }
 
   /**
@@ -1473,7 +1481,7 @@ export class Writer {
       } else if (onOldSide(place) && now) {
         const found = now.unsure ? undefined : await this.#numbered(id, place, old, now);
         if (typeof found === 'object') renumbered.push({ from: place, to: found, old });
-        moves = found !== undefined;
+        moves = found === undefined ? undefined : true;
       } else continue;
       if (moves === undefined && this.#shown.get(id) === shown) this.#shown.delete(id);
     }

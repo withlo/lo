@@ -149,7 +149,6 @@ async function pushed() {
       summary: () => 'none',
       uploading: () => undefined,
       given: () => false,
-      took: () => undefined,
       unsure: () => false,
       approve: () => Promise.resolve({ kind: 'refused', why: '' }),
       settled: () => new Promise(() => {}),

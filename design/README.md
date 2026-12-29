@@ -378,6 +378,9 @@ time.
 - Anything that appears, leaves or changes size uses one of these moves, but a pane's width, which
   never animates (see [The window](#the-window)).
 - Exits are faster than entrances.
+- What a press brings is on screen in the next frame, though it's still coming in. A transition's
+  own first frame shows only what was there before it, so a Pop and a Sheet are a frame in as
+  they're first painted (`--move-ahead`). One with an anchor comes a frame later, once it's placed.
 - Nothing waits on an animation. Input is live from the first frame. A popup gives focus back, and
   runs what was chosen, as it starts to leave, not once it has faded. A key pressed again cancels
   the last move and never queues behind it.

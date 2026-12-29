@@ -866,7 +866,9 @@ export interface DiffView extends KeySource {
    * the room the box left, where that's tall enough. What comes with the reader's input leaves what
    * they read where it is: the comment box they write in, or the thread they clicked; or else the
    * cursor's line, while it's on screen; or else the top of the screen. `]t` counts the threads
-   * waiting on screen, which come as it's pressed. What the reader does to a thread, such as
+   * waiting on screen, which come as it's pressed. One that comes inside a fold on screen leaves it
+   * closed, however threads show: its row says so, until a press on that, or going to the thread,
+   * opens it there. What the reader does to a thread, such as
    * opening it, keeps its line where it is. With `now`, lines on screen take their threads at once
    * too: for a view the reader hasn't seen yet, as one made in the same task.
    */

@@ -5,7 +5,7 @@
 
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { notice } from '../../../window/commands/notices.tsx';
+import { notice, notices } from '../../../window/commands/notices.tsx';
 import type * as Ipc from '../../../window/ipc.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { ComparisonView, RevisionRow } from '../contract.ts';
@@ -18,6 +18,7 @@ import {
   comparisonNamed,
   comparisonNext,
   compareTo,
+  couldntCompare,
   drawsCompared,
   headDrawn,
   headLoading,
@@ -216,11 +217,34 @@ describe('comparing another pair', () => {
     expect(notice()).toBeUndefined();
   });
 
-  it('says in a note what main couldn’t compare, with what it said behind Details', async () => {
+  it('takes back what it said once it couldn’t be made, and says that as the note over the diff does', async () => {
+    const id = 'couldnt';
+    const revisions = [FIRST, HEAD].map(revisionAt);
+    const problem = { kind: 'compare', ...first, why: { kind: 'unknown' } } as const;
+    const say = { title: 'Showing r1 for this thread', body: '' };
+    views.set(id, view({ id, revisions, problem }));
+    expect(couldntCompare(id, first)).toBe('Couldn’t compare base → r1');
+    expect(couldntCompare(id, whole)).toBeUndefined();
+    // Asked for again, what went wrong before is over, though main has yet to say so.
+    expect(compareTo(id, first, say)).toBe('coming');
+    views.set(id, view({ id, revisions, problem }));
+    expect(couldntCompare(id, first)).toBeUndefined();
+    expect(notice()).toMatchObject(say);
+    views.set(id, view({ id, revisions, pending: first }));
+    answers.at(-1)?.();
+    await Promise.resolve();
+    expect(notice()).toMatchObject(say);
+    views.set(id, view({ id, revisions, problem }));
+    expect(notice()).toBeUndefined();
+    expect(couldntCompare(id, first)).toBe('Couldn’t compare base → r1');
+  });
+
+  it('says in a note what main couldn’t compare, with what it said behind Details, in place of what it said as it was asked for', async () => {
     views.set('failing', view({ id: 'failing', comparison: whole }));
-    expect(compareTo('failing', first)).toBe('coming');
+    expect(compareTo('failing', first, { title: 'Showing r1', body: '' })).toBe('coming');
     refusals.at(-1)?.(new Error('The revision is gone.'));
     await vi.waitFor(() => expect(notice()?.title).toMatch(/^Couldn’t compare /));
+    expect(notices()).toHaveLength(1);
     expect(notice()).toMatchObject({ body: '', tone: 'danger', details: 'The revision is gone.' });
   });
 

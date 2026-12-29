@@ -21,7 +21,7 @@ import type { Compared, ComparisonView } from '../contract.ts';
 import { compareFailed } from './failed.ts';
 import { afterHold as heldAfter, holdLimit as heldFor } from './hold.ts';
 import { main } from './main.ts';
-import { problemWords } from './model.ts';
+import { couldnt, problemWords } from './model.ts';
 import {
   alike,
   catchUp,
@@ -325,7 +325,21 @@ export function comparisonComing(tab: string): Compared | undefined {
   return coming && !sameCompared(coming, comparedIn(view)) ? coming : undefined;
 }
 
-/** What a comparison asked for says as it's asked for: a note, taken back if it's called off. */
+/**
+ * That tab `tab` couldn't compare `compared`, as the note over its diff says it: "Couldn’t compare
+ * base → r1". Nothing while it may, as where it's asked for again.
+ */
+export function couldntCompare(tab: string, compared: Compared): string | undefined {
+  const view = views.get(tab);
+  if (!view || sameCompared(comparisonComing(tab), compared)) return undefined;
+  const failed = view.problem?.kind === 'compare' && sameCompared(view.problem, compared);
+  return failed ? couldnt(view, compared) : undefined;
+}
+
+/**
+ * What a comparison asked for says as it's asked for: a note, taken back if it's called off, or
+ * can't be made.
+ */
 export interface Said {
   readonly title: string;
   readonly body: string;
@@ -336,20 +350,28 @@ export interface Said {
 /** The note each tab's last comparison asked for put up, and that comparison. */
 const said = new Map<string, Said & { readonly compared: Compared }>();
 
-/** Takes back the note tab `tab`'s last comparison put up, unless it was for `compared`. */
-function takeBack(tab: string, compared: Compared): void {
+/** Takes back the note tab `tab`'s last comparison put up, unless it's for `compared`, where given. */
+function takeBack(tab: string, compared?: Compared): void {
   const note = said.get(tab);
   if (!note || sameCompared(note.compared, compared)) return;
   said.delete(tab);
   withdraw(note.title, note.body);
 }
 
+// Main says a comparison couldn't be made as it says what's compared now.
+views.subscribe(() => {
+  for (const [tab, { compared }] of said) {
+    if (couldntCompare(tab, compared) !== undefined) takeBack(tab);
+  }
+});
+
 /**
  * Has tab `tab` compare `compared`, as the reader asked: `now` when that's on screen and nothing
  * else is coming, `coming` when it's asked for, or why it can't be. One asked for after another
  * takes its place, so the last asked for is what shows: asked for what's on screen, what was coming
- * is called off, and the note it put up, `say`, is taken back. Main's refusal comes as a note that
- * the comparison failed, with what main said behind Details.
+ * is called off, and the note it put up, `say`, is taken back, as it is where it can't be made
+ * ({@link couldntCompare}). Main's refusal comes as a note that the comparison failed, with what main
+ * said behind Details.
  */
 export function compareTo(
   tab: string,
@@ -378,6 +400,7 @@ export function compareTo(
     .compare({ id: tab, ...compared })
     .then(taken, (error: unknown) => {
       taken();
+      if (!asked.has(tab)) takeBack(tab);
       // What waits for it hears that nothing's coming.
       if (views.get(tab)) views.update(tab, (was) => was);
       compareFailed(views.get(tab), compared, error);

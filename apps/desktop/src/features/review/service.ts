@@ -59,14 +59,10 @@ export interface Submissions {
   onChange(heard: (pull: PullRef, login: string) => void): () => void;
   /**
    * Whether GitHub took an approval of `pull`'s head from `login` that `read`, what its merge needs as
-   * Lo last read it, may be from before of: it doesn't show it, nor any review of yours since.
+   * Lo last read it, may be from before of: it doesn't show it, nor any review of yours since. One it
+   * took before Lo last quit counts from its start.
    */
   given(login: string, pull: PullRef, read: Cached<MergeFacts>): boolean;
-  /**
-   * GitHub took `login`'s approval of `head`, a revision of `pull`, pressed at `at`, before Lo last
-   * quit, as who asked for it kept: {@link Submissions.given} says so from here on.
-   */
-  took(login: string, pull: PullRef, head: string, at: number): void;
   /** Whether Lo can't tell yet whether GitHub took the last review `login` sent to `pull`. */
   unsure(login: string, pull: PullRef): boolean;
   /**

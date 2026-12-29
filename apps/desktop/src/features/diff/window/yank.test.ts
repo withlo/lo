@@ -31,8 +31,8 @@ vi.mock('./whole.ts', async (real) => ({
 const { default: feature } = await import('./index.ts');
 const { copyYank } = await import('./copied.ts');
 
-/** `src/a.ts`: its third line changed, and its last three left out of GitHub's diff. */
-const old = ['a 1', 'a 2', 'a 3', 'a 4', 'a 5', '', '', ''];
+/** `src/a.ts`: line 2 blank, line 3 changed, and the last three left out of GitHub's diff. */
+const old = ['a 1', '', 'a 3', 'a 4', 'a 5', '', '', ''];
 const changed = old.with(2, 'a 3, changed');
 const files: DiffFile[] = [
   {
@@ -115,6 +115,13 @@ async function yank(line: number, count?: number, unloaded?: number) {
 test.each([
   { name: 'the cursor’s line', at: [3], copied: 'a 3, changed', said: 'Copied lines' },
   { name: 'as many as a count says', at: [4, 2], copied: 'a 4\na 5', said: 'Copied lines' },
+  { name: 'a blank line, as its line break', at: [2], copied: '\n', said: 'Copied lines' },
+  {
+    name: 'a blank line with the next',
+    at: [2, 2],
+    copied: '\na 3, changed',
+    said: 'Copied lines',
+  },
   {
     name: 'what’s loaded of them, saying how many aren’t',
     at: [4, 4, 1],
@@ -137,6 +144,8 @@ interface Yanked {
   /** Whole lines by default. */
   kind?: Yank['kind'];
   yanked: string;
+  /** What's copied, where that's something else. */
+  copied?: string;
   /** How many of the lines asked for aren't loaded, and whether that's all of them. */
   missing?: number;
   none?: boolean;
@@ -146,6 +155,7 @@ interface Yanked {
 test.each<Yanked>([
   { name: 'part of a line', kind: 'text', yanked: 'const ', said: 'Copied text' },
   { name: 'whole lines', yanked: 'a 4\na 5', said: 'Copied lines' },
+  { name: 'a blank line', yanked: '', copied: '\n', said: 'Copied lines' },
   { name: 'a file’s header', kind: 'path', yanked: 'src/a.ts', said: 'Copied path' },
   { name: 'two headers', kind: 'paths', yanked: 'src/a.ts\nbig.json', said: 'Copied paths' },
   {
@@ -163,10 +173,10 @@ test.each<Yanked>([
   },
 ])(
   'a yank of $name says "$said"',
-  async ({ kind = 'lines', yanked, missing = 0, none = false, said }) => {
+  async ({ kind = 'lines', yanked, copied = yanked, missing = 0, none = false, said }) => {
     const bridge = installBridge({ 'tab.copy': () => undefined });
     await copyYank({ kind, text: yanked, without: { lines: missing, files: 0, none } });
-    expect(bridge.calls).toEqual(none ? [] : [['tab.copy', { text: yanked }]]);
+    expect(bridge.calls).toEqual(none ? [] : [['tab.copy', { text: copied }]]);
     expect(notices().map(({ title }) => title)).toEqual([said]);
   },
 );
