@@ -100,7 +100,12 @@ describe('where the reader was, in a newer revision', () => {
     cursor: at(8),
     viewport: { at: at(3), offset: 6 },
     cursorAt: { at: at(8), offset: -90 },
-    near: { cursor: { spot: at(8), lines: nearby(WAS, 8) }, top: nearby(WAS, 3) },
+    written: { at: at(5), offset: -40 },
+    near: {
+      cursor: { spot: at(8), lines: nearby(WAS, 8) },
+      top: nearby(WAS, 3),
+      written: nearby(WAS, 5),
+    },
   };
 
   it('is on the same lines, as far from the screen’s top', () => {
@@ -109,6 +114,7 @@ describe('where the reader was, in a newer revision', () => {
       cursor: at(9),
       viewport: { at: at(4), offset: 6 },
       cursorAt: { at: at(9), offset: -90 },
+      written: { at: at(6), offset: -40 },
     });
   });
 

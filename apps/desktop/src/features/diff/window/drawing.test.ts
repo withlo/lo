@@ -35,6 +35,8 @@ let partial: boolean | undefined;
 /** What's at the top of the stand-in's screen. */
 const HEADER_ON_TOP: Viewport = { at: { kind: 'header', file: 'd0', side: 'new' }, offset: 0 };
 let onTop = HEADER_ON_TOP;
+/** Where the line of the comment box focus is in is on the stand-in's screen. */
+let written: Viewport | undefined;
 /** How far down the page each file's header is drawn, by its id. */
 const tops = new Map<string, number>();
 /** How tall the stand-in's headers are, in pixels. */
@@ -60,6 +62,7 @@ vi.mock('@lo/ui/code', () => ({
     madeComing = init.files.flatMap(({ id, coming }) => (coming ? [id] : []));
     return {
       viewport: () => onTop,
+      writing: () => written,
       scrollTo: (viewport) => {
         const { at } = viewport;
         moved.push(`scroll ${at.kind === 'header' ? at.file : at.at.file} ${viewport.offset}`);
@@ -640,6 +643,25 @@ describe('the line at the top of the screen', () => {
     await waitFor(() => told.includes('uncover d0 4'));
     expect(told).toContain('lines d0 local shown');
     expect(told.filter((each) => each.startsWith('fold'))).toEqual([]);
+  });
+});
+
+describe('the comment box being written in', () => {
+  it('has its line put back where it was in the next view, wherever the cursor is, and otherwise what was at the top', async () => {
+    const loader = await drawnGithub(work, ['src/a.ts', 'src/b.ts']);
+    written = { at: { kind: 'header', file: 'd1', side: 'new' }, offset: -200 };
+    const writing = drawing?.place();
+    written = undefined;
+    const reading = drawing?.place();
+    moved.length = 0;
+    for (const place of [writing, reading]) {
+      drawing?.stop();
+      drawing = drawReady(loader, place);
+    }
+    expect(moved.filter((each) => each.startsWith('scroll'))).toEqual([
+      'scroll d1 -200',
+      'scroll d0 0',
+    ]);
   });
 });
 

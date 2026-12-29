@@ -108,17 +108,20 @@ declare global {
 /**
  * Where a tab's view was when it went: its cursor, what was at the top of the screen, and where
  * the cursor's line was, if it was on screen, which a view of the files in a new order puts back.
- * `near` has what's around the lines the cursor and the screen's top were on, for a view of a newer
- * revision to find them by (`carried.ts`).
+ * While a comment box was being written in, `written` is where the line it's under was, which is put
+ * back instead, wherever the cursor is. `near` has what's around each of those lines, for a view of a
+ * newer revision to find them by (`carried.ts`).
  */
 export interface Place {
   readonly cursor: Target;
   readonly viewport: Viewport;
   readonly cursorAt?: Viewport | undefined;
+  readonly written?: Viewport | undefined;
   readonly near?:
     | {
         readonly cursor: { readonly spot: Spot; readonly lines: Nearby | undefined } | undefined;
         readonly top: Nearby | undefined;
+        readonly written?: Nearby | undefined;
       }
     | undefined;
 }
@@ -656,11 +659,17 @@ export function draw(options: DrawOptions): Drawing {
     const box = parent.getBoundingClientRect();
     const shown = top !== undefined && top >= box.top && top < box.bottom;
     const viewport = view.viewport();
+    const written = view.writing();
     return {
       cursor,
       viewport,
       cursorAt: spot && shown ? { at: spot, offset: box.top - top } : undefined,
-      near: { cursor: spot && { spot, lines: around(spot) }, top: around(viewport.at) },
+      written,
+      near: {
+        cursor: spot && { spot, lines: around(spot) },
+        top: around(viewport.at),
+        written: written && around(written.at),
+      },
     };
   };
   // Once the reader stops scrolling, what's waiting on files that left the screen is done; and once
@@ -1093,9 +1102,10 @@ export function draw(options: DrawOptions): Drawing {
     toTop(onTop);
   } else if (before) {
     view.reveal(before.cursor);
-    // The cursor's line where it was on the page, as when the reader changes the files' order; or
-    // what was at the top of the screen.
-    if (!(before.cursorAt && view.scrollTo(before.cursorAt))) view.scrollTo(before.viewport);
+    // The line of the comment box being written in where it was on the page, or the cursor's, as when
+    // the reader changes the files' order; or what was at the top of the screen.
+    const held = before.written ?? before.cursorAt;
+    if (!(held && view.scrollTo(held))) view.scrollTo(before.viewport);
   }
   setShown(options.shown);
   // The diff at this head is on screen: it stays, until the reader loads a newer push, and so does

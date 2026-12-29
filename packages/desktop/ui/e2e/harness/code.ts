@@ -508,6 +508,44 @@ const harness = {
     if (focus === 'code') view().focus();
     else document.querySelector<HTMLElement>('.lo-diffcomposer .cm-content')!.focus();
   },
+  /**
+   * Draws two files in `layout`, threads shown `mode`, as a push of them comes: `src/a.ts`, `lines`
+   * lines long, with the cursor on its line 2, and under it `src/b.ts`, with a comment box open on its
+   * line 3, with focus. With `push`, it's drawn anew in place of the last, whose box is where it was.
+   */
+  openTwo(layout: DiffLayout, mode: ThreadsMode, lines: number, push = false): void {
+    const was = push ? view().writing() : undefined;
+    shown?.destroy();
+    const files = [
+      { id: 'a', path: 'src/a.ts', text: linesOf('a', lines) },
+      { id: 'b', path: 'src/b.ts', text: linesOf('b', 60) },
+    ];
+    shown = createDiffView(
+      root(),
+      {
+        files: files.map(({ id, path, text }) => ({
+          id,
+          path,
+          change: 'added',
+          lines: { old: [], new: text },
+          header: { additions: text.length, deletions: 0 },
+        })),
+        layout,
+        vimKeys: [],
+        nonce: 'harness',
+        threads: mode,
+      },
+      { cursor: ignore, mode: ignore, file: ignore, jumped: ignore, load: ignore, menu: ignore },
+    );
+    for (const { id, text } of files) shown.setDiff(id, diffText(undefined, textOf(text)));
+    shown.setThreads([], render, { popover });
+    harness.cursor(2);
+    if (was) shown.scrollTo(was);
+    const on = { change: ignore, submit: ignore, close: ignore };
+    const kept = push ? { text: 'words', editor: undefined } : undefined;
+    shown.compose({ file: 'b', side: 'new', line: 3 }, 'words', on, undefined, { kept });
+    document.querySelector<HTMLElement>('.lo-diffcomposer .cm-content')!.focus();
+  },
   /** Makes the note over the view `height` pixels tall, which the view gives room, or takes it back. */
   note(height: number): void {
     const note = document.getElementById('note') ?? document.createElement('div');
