@@ -1041,15 +1041,18 @@ describe('a diff that goes on while the loader is on the next', () => {
     events?.load('d1');
     await frames();
     expect(told).toEqual(['lines d1 local shown']);
-    expect(loads).not.toHaveBeenCalled();
-    const asked = drawing?.asks();
-    expect(asked).toEqual(['d1']);
-    const last = drawing;
-    told.length = 0;
-    drawing = drawReady(loader, undefined, { at: NEXT, asked });
-    last?.stop();
-    // As `za` on it does.
-    expect(told).toEqual(['fold toggle']);
+    expect(loads).toHaveBeenCalledExactlyOnceWith('d1');
+    const last = drawing!;
+    // Open in it as it was, or closed.
+    for (const isClosed of [false, true]) {
+      if (isClosed) closed.add('d1');
+      const left = last.left();
+      drawing = drawReady(loader, undefined, { at: NEXT, left });
+      expect(drawing.shownAs('d1')).toBeDefined();
+      expect(closed.has('d1')).toBe(isClosed);
+      drawing.stop();
+    }
+    last.stop();
   });
 
   it('shows a thread asked for once, and so does the next', async () => {
@@ -1234,6 +1237,48 @@ describe('viewed files', () => {
     expect(headers).toEqual(['d0 viewed', 'd0 unviewed']);
     expect(told).not.toContain('collapsed d0 false');
     expect(moved.filter((each) => each.startsWith('reveal'))).toEqual([]);
+  });
+
+  it('leave a large file the reader loaded open, once it’s off screen too, and in the next view', async () => {
+    const loader = new Loader(work);
+    loader.setWhitespace(true);
+    loader.take({ ...state('shown', 'local'), files: aAndB('large') });
+    await frames();
+    drawing = drawReady(loader);
+    events?.load('d1');
+    await waitFor(() => loader.shown('d1') !== undefined);
+    await frames();
+    expect(told).toContain('lines d1 local shown');
+    onScreen = ['d0'];
+    for (const mark of ['viewed', 'unviewed'] as const) {
+      drawing.setMarks(marksOf([['src/a.ts', mark]]));
+      await frames(15);
+      expect(told).not.toContain('collapsed d1 true');
+      drawing.stop();
+      drawing = drawReady(loader);
+    }
+    // Marked viewed, it's closed there as any is.
+    drawnFor(TAB.id)?.viewedHere('d1', true, undefined);
+    const left = drawing.left();
+    drawing.stop();
+    drawing = drawReady(loader, undefined, { marks: marksOf([['src/b.ts', 'viewed']]), left });
+    expect([...closed]).toEqual(['d1']);
+  });
+
+  it('put a large file the reader loads in once, though a mark changes as it’s on its way', async () => {
+    const loader = new Loader(work);
+    loader.setWhitespace(true);
+    loader.take({ ...state('shown', 'local'), files: aAndB('large') });
+    await frames();
+    drawing = drawReady(loader);
+    onScreen = ['d0', 'd1'];
+    events?.load('d1');
+    drawing.setMarks(marksOf([['src/a.ts', 'viewed']]));
+    await waitFor(() => linesOf('d1').length > 0);
+    onScreen = ['d0'];
+    events?.file('d0');
+    await frames();
+    expect(linesOf('d1')).toHaveLength(1);
   });
 
   it('go to the next view as they are: closed by its mark, open once cleared, and opened again', async () => {

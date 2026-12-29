@@ -1078,6 +1078,38 @@ test('another comparison takes nothing on, so what’s in hand holds it back, un
   expect(drawnFor(TAB.id)!.view.selected()).toBeUndefined();
 });
 
+test('a large file the reader loaded is loaded in the push too, and in the next, though they’ve gone on', async () => {
+  const large = { ...versions('src/a.ts'), start: 'large', large: 'Large' } as const;
+  const others = Array.from({ length: 13 }, (_, at) => versions(`src/b${at + 10}.ts`));
+  const files = [large, ...others];
+  const { host } = await opened(files);
+  const isOpen = (lines: readonly string[]) => {
+    const { shownAs, view } = drawnFor(TAB.id)!;
+    expect(shownAs!(fileAt(0))?.lines.new).toEqual(lines);
+    expect(view.left().files.get(fileAt(0))).toMatchObject({ closed: false });
+  };
+  act(() =>
+    drawnFor(TAB.id)!.view.fold({ kind: 'header', file: fileAt(0), side: 'new' }, 'toggle'),
+  );
+  await comesTrue(() => isOpen(AT_R4));
+  goTo(20);
+  act(() => mainAt(R5, files));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5, line: 23 });
+  isOpen(AT_R5);
+  goTo(20, 13);
+  const reading = { at: { kind: 'line', at: lineOn(20, 13) }, offset: 0 } as const;
+  vi.spyOn(drawnFor(TAB.id)!.view, 'viewport').mockReturnValue(reading);
+  const { promise, resolve } = Promise.withResolvers<void>();
+  work.texts = (places) => (places.includes(0) ? promise : Promise.resolve());
+  act(() => mainAt(R6, files));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R6 });
+  expect(drawnFor(TAB.id)!.shownAs!(fileAt(0))).toBeUndefined();
+  resolve();
+  await comesTrue(() => isOpen(AT_R5));
+});
+
 test('files closed stay so in a push that has the file the cursor’s in no more, which goes on where the reader was reading', async () => {
   const files = ['src/a.ts', 'src/b.ts', 'src/c.ts'].map((path) => versions(path));
   const { host } = await opened(files);

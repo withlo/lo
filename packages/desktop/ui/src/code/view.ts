@@ -4076,9 +4076,8 @@ class View implements DiffView {
 
   setCollapsed(id: string, collapsed: boolean): void {
     const file = this.#fileOf(id);
-    const { skipped } = this.#files[file]!;
     const drawn = this.#loaded.has(file) || this.#coming.has(file);
-    if (skipped || !drawn || this.#closed.has(file) === collapsed) return;
+    if (!drawn || this.#closed.has(file) === collapsed) return;
     if (collapsed) this.#close(file);
     else this.#closed.delete(file);
     this.#refresh(file, [], { inline: this.#inline && !collapsed ? this.#addInline(file) : [] });
@@ -4149,8 +4148,8 @@ class View implements DiffView {
 
   left(): Left {
     const files: [string, { closed: boolean; opened: Opened }][] = [];
-    for (const [file, { skipped }] of this.#files.entries()) {
-      if (skipped || !(this.#loaded.has(file) || this.#coming.has(file))) continue;
+    for (const file of this.#files.keys()) {
+      if (!(this.#loaded.has(file) || this.#coming.has(file))) continue;
       const opened = { lines: this.#open[file]!, whole: this.#whole.has(file) };
       files.push([this.#ids[file]!, { closed: this.#closed.has(file), opened }]);
     }

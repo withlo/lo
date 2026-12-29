@@ -1042,7 +1042,7 @@ describe('folds', () => {
     });
   });
 
-  test('a file kept out is asked for, and comes in with its lines', () => {
+  test('a file kept out is asked for, and comes in with its lines, to close as any does', () => {
     const on = events();
     const shown = open(on);
     const lines = { old: numbered(4, 'd'), new: [...numbered(4, 'd'), 'd 5'] };
@@ -1063,6 +1063,11 @@ describe('folds', () => {
     shown.reveal(onLine('d', 'new', 5));
     expect(shown.probe.cursor()?.at).toMatchObject(onLine('d', 'new', 5));
     expect(shown.lines({ file: 'd', side: 'new', from: 5, to: 5 })).toEqual(['d 5']);
+    // Its lines in, it closes and opens as any file does.
+    shown.setCollapsed('d', true);
+    expect(notes()).toEqual(['Expand file']);
+    shown.setCollapsed('d', false);
+    expect(notes()).toEqual([]);
   });
 
   test.each([
