@@ -104,6 +104,7 @@ export {
   isTextEditing,
   match,
   matchAny,
+  startsOperator,
   startsWith,
   textEditingKeys,
   type Binding,

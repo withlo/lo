@@ -111,7 +111,6 @@ import type {
   Strayed,
   ThreadsMode,
   ThreadView,
-  Unloaded,
   Viewport,
   VimKey,
 } from './api.ts';
@@ -159,6 +158,7 @@ import { InlineLayout, inlineLines, inlineText } from './inline.ts';
 import {
   addCodeEditor,
   clearVim,
+  type Copied,
   handlingKey,
   idle,
   installVim,
@@ -4275,18 +4275,16 @@ class View implements DiffView {
   }
 
   /**
-   * What `⌘C` takes of what's selected in `pane`: the code alone, cut where the selection starts and
-   * ends, and with collapsed lines at either end whole, as they show. A file's header is no code, nor
-   * is a line that isn't loaded, so each goes whole, its line break too. Where there's nothing but
-   * headers, or nothing selected, there's no `text`, and the editor copies the headers' paths, or
-   * the cursor's line.
+   * What `⌘C`, or a yank of Vim's, takes of what's selected in `pane`: the code alone, cut where the
+   * selection starts and ends, and with collapsed lines at either end whole, as they show. A file's
+   * header is no code, nor is a line that isn't loaded, so each goes whole, its line break too. Where
+   * there's nothing but `headers`, or nothing selected, there's no `text`, and on `⌘C` the editor
+   * copies the headers' paths, or the cursor's line.
    */
-  #copied(
-    pane: Pane,
-    { doc, selection }: EditorState,
-  ): { text: string | undefined; without: Unloaded } {
+  #copied(pane: Pane, { doc, selection }: EditorState): Copied {
     const texts: string[] = [];
     const without = { lines: 0, files: 0 };
+    let headers = false;
     /** Whether document line `line` shows as code, so what's selected of it can be cut. */
     const shows = (line: number): boolean =>
       this.#placeAt(pane, line).line > 0 && !this.#foldOver(pane, line);
@@ -4311,14 +4309,18 @@ class View implements DiffView {
       const { lines, without: missing } = this.loaded(this.#spansIn(pane, top, bottom));
       without.lines += missing;
       without.files += this.#unloadedIn(pane, top, bottom);
-      if (lines.length === 0) continue;
+      if (lines.length === 0) {
+        headers ||= missing === 0;
+        continue;
+      }
       // The last line's end goes first: it can be the first line too.
       if (!whole && shows(last.number)) lines.push(lines.pop()!.slice(0, to - last.from));
       if (shows(first.number)) lines[0] = lines[0]!.slice(from - first.from);
       if (whole) lines.push('');
       texts.push(lines.join('\n'));
     }
-    return { text: texts.length > 0 ? texts.join('\n') : undefined, without };
+    if (texts.length > 0) return { text: texts.join('\n'), without, headers: false };
+    return { text: undefined, without, headers };
   }
 
   /** Says what `⌘C` in `pane` leaves out, where that's some. Returns whether it takes nothing. */
@@ -6265,6 +6267,7 @@ class View implements DiffView {
       settled: () => {
         if (view.hasFocus) this.#tell(pane);
       },
+      copied: (state) => this.#copied(pane, state),
     });
     this.#stops.push(
       onVimMode(view, (mode) => {
