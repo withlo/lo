@@ -161,6 +161,18 @@ test('lists the pull requests onto a branch or from it, and gives one by its ID'
   });
 });
 
+test('lists a pull request’s files with links that name its head', async () => {
+  const { rest } = await serve();
+  const answer = await rest('/repos/acme/app/pulls/7/files?per_page=100');
+  const contents = 'https://api.github.com/repos/acme/app/contents';
+
+  expect(await answer.json()).toMatchObject([
+    { filename: 'art.bin', contents_url: `${contents}/art.bin?ref=${pull.head.oid}` },
+    { filename: 'kept.txt', contents_url: `${contents}/kept.txt?ref=${pull.head.oid}` },
+    { filename: 'new.txt', contents_url: `${contents}/new.txt?ref=${pull.head.oid}` },
+  ]);
+});
+
 test('answers a read of what hasn’t changed with a 304', async () => {
   const { rest, server } = await serve();
   const first = await rest('/repos/acme/app/pulls/7');
