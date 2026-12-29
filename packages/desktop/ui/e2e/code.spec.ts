@@ -2913,7 +2913,54 @@ for (const mode of ['beside', 'between'] as const) {
   });
 }
 
+test('narrowed until it’s inline and widened again, twice, a diff of lines that wrap is as tall as it was the first time', async () => {
+  const page = await open('split', { wrapped: 300 });
+  const tall: number[] = [];
+  for (const width of [479, 900, 479, 900]) {
+    await page.evaluate((to) => window.harness.narrow(to), width);
+    await frames(page);
+    if (width === 900) tall.push((await page.evaluate(() => window.harness.rows()))[0]!.height);
+  }
+  // Most lines aren't drawn: they're as tall as so many characters are at the width there is.
+  expect(tall[1]! / tall[0]!).toBeCloseTo(1, 1);
+});
+
 for (const how of ['narrowed', 'asked to'] as const) {
+  /** Has the diff turn inline and back, twice, a letter typed after each going in the box with focus. */
+  const typesOn = async (page: Page) => {
+    let text = 'words';
+    for (const [letter, layout] of [
+      ['x', 'inline'],
+      ['e', 'split'],
+      ['s', 'inline'],
+      ['t', 'split'],
+    ] as const) {
+      const { focus } = await page.evaluate(
+        async ([to, narrows]) => {
+          if (narrows) window.harness.narrow(to === 'inline' ? 479 : 900);
+          else window.harness.layout(to);
+          await Promise.resolve();
+          return window.harness.written();
+        },
+        [layout, how === 'narrowed'] as const,
+      );
+      // The next letter may come before a frame does, though not before what the change queued.
+      expect(focus).toBe('text');
+      await frames(page);
+      expect(await page.evaluate(() => window.harness.written())).toMatchObject({
+        text,
+        focus: 'text',
+      });
+      await page.keyboard.type(letter);
+      await frames(page);
+      text += letter;
+      const seen = await page.evaluate(() => window.harness.written());
+      expect(seen).toMatchObject({ text, focus: 'text' });
+      expect(seen.top).toBeGreaterThan(0);
+      expect(seen.top).toBeLessThan(700);
+    }
+  };
+
   test(`what’s typed in a comment box goes in it as the diff turns inline and back, ${how}, though its lines are far off the screen for a moment`, async () => {
     app = await launch(await harness());
     const page = await app.firstWindow();
@@ -2928,32 +2975,19 @@ for (const how of ['narrowed', 'asked to'] as const) {
     await frames(page);
     await page.evaluate(() => window.harness.compose(123, 'words'));
     await frames(page);
-    let text = 'words';
-    for (const [letter, layout] of [
-      ['x', 'inline'],
-      ['e', 'split'],
-    ] as const) {
-      await page.evaluate(
-        ([to, narrows]) => {
-          if (narrows) window.harness.narrow(to === 'inline' ? 479 : 900);
-          else window.harness.layout(to);
-        },
-        [layout, how === 'narrowed'] as const,
-      );
-      await frames(page);
-      expect(await page.evaluate(() => window.harness.written())).toMatchObject({
-        text,
-        focus: 'text',
-      });
-      await page.keyboard.type(letter);
-      await frames(page);
-      text += letter;
-      const seen = await page.evaluate(() => window.harness.written());
-      expect(seen).toMatchObject({ text, focus: 'text' });
-      expect(seen.top).toBeGreaterThan(0);
-      expect(seen.top).toBeLessThan(700);
-    }
+    await typesOn(page);
   });
+
+  for (const reply of [false, true]) {
+    test(`what’s typed in ${reply ? 'a reply in a thread' : 'a comment box'} on a file, under its header, goes in it as the diff turns inline and back, ${how}`, async () => {
+      app = await launch(await harness());
+      const page = await app.firstWindow();
+      await page.waitForFunction(() => 'harness' in window);
+      await page.evaluate((within) => window.harness.openOnFile(within), reply);
+      await frames(page);
+      await typesOn(page);
+    });
+  }
 }
 
 test('in a long block of code on a page, a comment box scrolled far away keeps its focus, and what’s typed goes in it, back on screen', async () => {

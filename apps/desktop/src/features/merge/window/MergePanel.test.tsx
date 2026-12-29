@@ -89,6 +89,8 @@ vi.mock('../../revisions/window/shared.ts', async (original) => ({
 /** Whether a comment that goes in your pending review waits for a file to upload, and who hears it. */
 const written = vi.hoisted(() => ({
   uploading: false,
+  /** How many threads aren't resolved, known once they're read. */
+  unresolved: undefined as number | undefined,
   /** What goes with a review now, of which `checked` are looked for. */
   review: {
     threads: [],
@@ -108,6 +110,10 @@ function isUploading(): boolean {
   return written.uploading;
 }
 
+function unresolvedNow(): number | undefined {
+  return written.unresolved;
+}
+
 function goesNow(): typeof written.review {
   return written.review;
 }
@@ -116,6 +122,7 @@ vi.mock('../../comments/window/shared.ts', async (original) => ({
   ...(await original<typeof CommentsShared>()),
   pendingIn: (view: string, login: string) => [`PRRC_1 of ${login} in ${view}`],
   reviewUploading: isUploading,
+  unresolvedIn: unresolvedNow,
   useReviewUploading: () => useSyncExternalStore(hearUploads, isUploading),
   reviewNow: goesNow,
   useReviewNow: () => useSyncExternalStore(hearUploads, goesNow),
@@ -1411,6 +1418,25 @@ it('draws GitHub’s text without the characters that turn it around', async () 
   await opened(stateOf({ base: 'main‮evil' }));
   expect(panel()?.textContent).toContain('mainevil');
   expect(panel()?.textContent).not.toMatch(/[‪-‮⁦-⁩]/);
+});
+
+const nextThread = () => registry().enabled('merge.nextThread', NO_TARGET);
+
+it('goes to an unresolved thread with `]t` though none blocks the merge, and says why with none', async () => {
+  onTestFinished(() => void (written.unresolved = undefined));
+  await opened(stateOf());
+  expect(nextThread()).toBe('Threads aren’t loaded yet');
+  written.unresolved = 0;
+  expect(nextThread()).toBe('No unresolved threads');
+  written.unresolved = 2;
+  expect(nextThread()).toBe(true);
+});
+
+it('goes to one that blocks the merge with `]t` before the threads are read', async () => {
+  await opened(
+    waitingOf({ blockers: [{ kind: 'conversations', unresolved: 1, cutShort: false }] }),
+  );
+  expect(nextThread()).toBe(true);
 });
 
 it('opens the page of the reason the keyboard is on with `gx`, or the pull request’s where it has none', async () => {

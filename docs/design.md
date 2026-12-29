@@ -674,13 +674,13 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   either end of the diff it's as near to there as the scroll goes, and back there as the layout
   changes back. A thread or a comment box that's open stays open, with focus where it was. While you
   drag a panel's edge or the window's, the diff turns inline once, and back only as the drag ends.
-  `⇥` switches sides. The seam between the sides drags to share the width between them, and `>`, `<`
-  and `=` widen, narrow and even the side the cursor is on. The share is the window's, kept for
-  every diff and across restarts. Each side keeps at least 240 px or a quarter of the diff, and a
-  diff 480 px wide splits evenly. A narrower one is always inline, and Side by side and Inline both
-  refuse, saying to widen the window first: the menu dims them and the palette leaves them out. As
-  the sides change width, the first row under the file's header stays where it is, and the rows stay
-  level.
+  `⇥` and `⇧⇥` switch sides. The seam between the sides drags to share the width between them, and
+  `>`, `<` and `=` widen, narrow and even the side the cursor is on. The share is the window's, kept
+  for every diff and across restarts. Each side keeps at least 240 px or a quarter of the diff, and
+  a diff 480 px wide splits evenly. A narrower one is always inline, and Side by side and Inline
+  both refuse, saying to widen the window first: the menu dims them and the palette leaves them out.
+  As the sides change width, the first row under the file's header stays where it is, and the rows
+  stay level.
 - **Drawn from its first files.** The diff shows once the files of its first screen are in: those
   you come back to or asked for, or else the first. The rest show their headers, with "Reading
   file…" under them, and fill in from where you are outward, while the comment box you're writing
@@ -1653,7 +1653,7 @@ waiting won't fix: missing approvals (including which code owners), changes requ
 checks that failed, are running or haven't reported (each linked to its run), unresolved
 conversations, conflicts, an out-of-date branch, draft status, and other rules on the branch. `j`
 and `k` move between the rows, `gx` opens the page of the one you're on, or the PR's where it has
-none, and `]t` goes to the next unresolved conversation.
+none, and `]t` goes to the next unresolved conversation, whether or not one blocks the merge.
 
 A merge you sent shows there from the press: "Merging…", then "Merged into main", with "Open #4822"
 beside it for the PR above it in its stack. A PR that merged or closed before you came to its tab
@@ -1962,7 +1962,7 @@ file, `~/.config/lo/keymap`. `?` shows every key.
 | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Move            | `j`/`k` line, `gg`/`G` top and bottom, and with Vim keys on, `w`/`b` word                                                                                                                                                                                                                                                                                             |
 | Jump            | `]c`/`[c` change, `]f`/`[f` file, `]e`/`[e` unviewed file, `]t`/`[t` thread, `]s`/`[s` stack layer, `gm` the other end of moved code                                                                                                                                                                                                                                  |
-| Act             | `c` comment, `C` comment right away, `s` suggest, `e` mark viewed, `⇥` switch side, `⇧↓`/`⇧↑` select lines, or with Vim keys on, `v`                                                                                                                                                                                                                                  |
+| Act             | `c` comment, `C` comment right away, `s` suggest, `e` mark viewed, `⇥`/`⇧⇥` switch side, `⇧↓`/`⇧↑` select lines, or with Vim keys on, `v`                                                                                                                                                                                                                             |
 | Threads         | In the diff, a thread's popover, the threads panel and the timeline: `r` reply, `x` resolve or unresolve, `i` edit your comment, `dd` delete your comment                                                                                                                                                                                                             |
 | Code            | `gd` definition, `gr` references, `K` type hover, `gh` inline type hints, `gO` outline, `⌃o`/`⌃i` back and forward                                                                                                                                                                                                                                                    |
 | Peek            | `j`/`k` pick an answer, `⏎` go to it, `gr` the references of the same name, `Esc` close it                                                                                                                                                                                                                                                                            |

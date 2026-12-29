@@ -370,8 +370,8 @@ function blank(lines: string[]): string[] {
  * What each block of collapsed lines says in the left column, which draws its words. Lines GitHub's
  * diff left out are dimmed.
  */
-function runs(): string[] {
-  return [...parent!.querySelectorAll('.cm-content[aria-label="Before"] .lo-collapsed')].map(
+function runs(editor = 'Before'): string[] {
+  return [...parent!.querySelectorAll(`.cm-content[aria-label="${editor}"] .lo-collapsed`)].map(
     (each) =>
       `${each.firstChild?.textContent ?? ''}${each.classList.contains('is-missing') ? ', dimmed' : ''}`,
   );
@@ -4303,7 +4303,7 @@ describe('gaps', () => {
     ]);
     // The two sides', hidden, and the inline one's.
     expect(updates()).toEqual([1, 1, 1]);
-    expect(runs()).toEqual(['18 unchanged lines']);
+    expect(runs('Changes')).toEqual(['18 unchanged lines']);
   });
 
   test('inline, a file that starts closed has only its header to land on until it opens', () => {
@@ -4501,6 +4501,23 @@ describe('the inline layout', () => {
     expect(shown.probe.cursor()?.at).toEqual(onHeader('b', 'new'));
     shown.setLayout('split');
     expect(shown.probe.cursor()).toMatchObject({ at: onHeader('b', 'new'), pane: 'new' });
+  });
+
+  test('an editor out of sight draws no lines, nor those that come meanwhile, until it’s shown again', () => {
+    const [first, second] = [files[0]!, files[1]!];
+    const shown = open(events(), { files: [onItsWay(first), second] });
+    const editors = ['Before', 'After', 'Changes'];
+    /** Which editors draw any lines. */
+    const drawing = () =>
+      editors.filter((label) =>
+        parent!.querySelector(`.cm-content[aria-label="${label}"] .cm-line`),
+      );
+    shown.setLayout('inline');
+    shown.setLines([brought(first)]);
+    expect(drawing()).toEqual(['Changes']);
+    shown.setLayout('split');
+    expect(drawing()).toEqual(['Before', 'After']);
+    expect(drawnText('After')).toContain(first.lines!.new[1]);
   });
 
   test('takes the place of two sides, or gives it back, as the diff comes to have another width, for a panel beside it too', () => {
