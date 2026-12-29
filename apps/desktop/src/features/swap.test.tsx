@@ -1045,6 +1045,8 @@ test('a large file the reader loaded is loaded in the push too, and in the next,
   expect(onScreen(host)).toMatchObject({ held: false, head: R5, line: 23 });
   isOpen(AT_R5);
   goTo(20, 13);
+  const reading = { at: { kind: 'line', at: lineOn(20, 13) }, offset: 0 } as const;
+  vi.spyOn(drawnFor(TAB.id)!.view, 'viewport').mockReturnValue(reading);
   const { promise, resolve } = Promise.withResolvers<void>();
   work.texts = (places) => (places.includes(0) ? promise : Promise.resolve());
   act(() => mainAt(R6, files));

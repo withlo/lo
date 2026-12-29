@@ -1200,7 +1200,8 @@ export function draw(options: DrawOptions): Drawing {
         pacer.run(() => steady(() => sayHeader(entry.id)));
       }
       const skip = skipOf(entry.versions.start);
-      if (skip && awaited.delete(entry.id)) {
+      const comes = skip === 'large' && loader.loaded(entry.id);
+      if (skip && !comes && awaited.delete(entry.id)) {
         // As the local copy has it, none of its lines are to show after all.
         steady(() => view.setSkip(entry.id, skip));
         drawn.set(entry.id, undrawn(skip));
