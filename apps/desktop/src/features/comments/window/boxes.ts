@@ -417,12 +417,9 @@ function isBlank({ state: { text } }: Box): boolean {
   return text.trim() === '';
 }
 
-/**
- * Whether there's anything of the reader's in box `box`: more than the text it started from, which is
- * no draft, or that text once they've pressed it to go.
- */
+/** Whether there's anything of the reader's in box `box`: more than the text it started from. */
 function hasWords(box: Box): boolean {
-  return !isBlank(box) && (box.pressed || !sameCommentText(box.state.text, box.base));
+  return !isBlank(box) && !sameCommentText(box.state.text, box.base);
 }
 
 /**
@@ -606,12 +603,11 @@ export class Box {
   askedAt: number | undefined;
   /**
    * The text it started from, which nobody has written there: for an edit, the comment's as GitHub
-   * had it then; for a suggestion, the block with its lines. Its text while it's still that is no
-   * draft, whatever GitHub, or a push, has made of the comment or the lines since.
+   * had it then; for a suggestion, the block with its lines, until it's pressed to go
+   * ({@link takeAsWritten}). Its text while it's still that is no draft, whatever GitHub, or a push,
+   * has made of the comment or the lines since.
    */
   base = '';
-  /** Whether its comment was ever pressed to go: its text is the reader's from then on. */
-  pressed = false;
   /**
    * Whether a press now is too soon for it, where it came back open by itself as the window did, as
    * after a crash.
@@ -1018,10 +1014,10 @@ function save(box: Box, place: DraftPlaceRow, text: string, home: DraftHomeRow |
 
 /**
  * The text main is told that `text`, `box`'s, started from, to keep nothing of it where it's still
- * that as Lo starts again: none for a comment pressed to go, whose text is the reader's.
+ * that as Lo starts again.
  */
-function baseOf({ base, pressed }: Box, text: string): string | undefined {
-  return pressed || base === '' || text.trim() === '' ? undefined : base;
+function baseOf({ base }: Box, text: string): string | undefined {
+  return base === '' || text.trim() === '' ? undefined : base;
 }
 
 /** What main is told numbers the lines of a comment at `place`: only those on the old side. */
@@ -1975,8 +1971,9 @@ function seekLines(box: Box, drawn: DrawnDiff): void {
   numberedNow(view, place, was)
     .then((now) => {
       seeking.delete(box);
-      // It closed, or its tab did, meanwhile, or it was written in: main moves its draft.
-      if (boxesOf(view).get(box.key) !== box || (box.composer && !isBlank(box))) return;
+      // It closed, or its tab did, meanwhile, or it was written in, closed since or not: main
+      // moves its draft.
+      if (boxesOf(view).get(box.key) !== box || !isBlank(box)) return;
       if (now === null) {
         if (!box.composer) dropEmpty(box);
         return;
@@ -2091,9 +2088,8 @@ export function crossBoxes(view: string, next: DrawnDiff): void {
   }
 }
 
-/** Box `box`, with nothing of the reader's in it, goes: its lines are no longer there. */
+/** Box `box`, with nothing in it, goes: its lines are no longer there. */
 function dropEmpty(box: Box): void {
-  if (!isBlank(box)) keepNothing(box);
   boxesOf(box.view).delete(box.key);
   box.open = false;
   box.kept = undefined;
@@ -2496,7 +2492,6 @@ function takeRow(box: Box, row: DraftRow): void {
   // What was typed or moved since is the window's to say.
   if (!box.unsaved) box.numbered = row.old;
   box.sentMark = row.sent !== null;
-  if (box.sentMark) box.pressed = true;
   // One on its way as the window was loaded, or that main looks for, is that send of it.
   if (row.send !== undefined && row.send !== box.send) {
     box.send = row.send;
@@ -2509,7 +2504,7 @@ function takeRow(box: Box, row: DraftRow): void {
   const { composer } = box;
   const blank = composer !== undefined && !box.saving && composer.text === '' && row.text !== '';
   const typed = (composer !== undefined || box.saving) && !blank;
-  if (!typed) box.base = row.base ?? '';
+  if (!typed || box.sentMark) box.base = row.base ?? '';
   box.set({
     sending: row.sending,
     ...(row.restored ? { restored: row.savedAt } : {}),
@@ -3914,6 +3909,7 @@ export async function send(box: Box, how: Send): Promise<void> {
     return;
   }
   if (!sendable(box) || drawing.has(box)) return;
+  takeAsWritten(box);
   // Its text is what it was at the press, and the next key is for what's around it.
   const had = box.state.focused;
   box.composer?.freeze(true);
@@ -3935,6 +3931,18 @@ export async function send(box: Box, how: Send): Promise<void> {
 }
 
 /**
+ * Box `box`'s comment is pressed to go: its text is the reader's from here on, though it's still the
+ * one it started from, and main keeps it as theirs before anything else, whatever becomes of it. An
+ * edit's still what GitHub has isn't: there's nothing in it to lose, and main saves over what it
+ * started from.
+ */
+function takeAsWritten(box: Box): void {
+  if (box.base === '' || box.state.place.kind === 'edit') return;
+  box.base = '';
+  keepNow(box);
+}
+
+/**
  * Names box `box`'s send, as it's pressed to go as `how` says, for the comment GitHub makes of it:
  * by the name returned.
  */
@@ -3953,7 +3961,6 @@ function nameSend(box: Box, how: Send): string {
 
 /** Notes that box `box`'s comment was pressed to go as `how` says, and whether that joins the review. */
 function pressedAs(box: Box, how: Send): void {
-  box.pressed = true;
   box.lastHow = how;
   box.joins = how === 'review' || joinsPending(box.view);
 }
@@ -4675,6 +4682,8 @@ function notComing(box?: Box): boolean {
   typed.lost();
   noteSoon();
   if (!box || hasWords(box)) return false;
+  // Main has the text it started from.
+  if (!isBlank(box)) keepNothing(box);
   dropEmpty(box);
   return true;
 }
