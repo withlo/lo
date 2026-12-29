@@ -697,22 +697,29 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   code on screen opens there, and the next goes on waiting; one found in another revision opens at
   the same code. Code beside a reading view follows to the same code where the diff on screen has
   it, stays where it is otherwise, and brings the next one in no sooner.
-- **What the next one waits for.** Nothing you're at is taken from under you. A comment you're
-  writing on lines the next one doesn't have holds it until you close the comment, or GitHub has it:
-  one GitHub doesn't take is in its box again, on its lines. Lines you've selected that aren't all
-  in it as they are hold it until nothing is selected, so `c` and `⌘C` take what you picked,
-  wherever you scroll meanwhile: a click on "your selection" in the note goes back to them. A word,
-  or anything within one line, holds it only while you can see it. A thread you've opened in its
-  popover that it doesn't have, and a peek, hold it until you close them, and so do the lines of the
-  file you're in, while they're on their way. The note over the diff says which once it's more than
-  a moment, "r5 waits for your comment", "r5 waits for your selection", "r5 waits for the open
-  thread", "r5 is ready" for a peek, or, if they're slow, "r5 waits for this file’s lines", with
-  "Show r5", which `⌘R` does too. "Show r5" anywhere else shows it as well, and so does going to a
-  thread or a place that only the next one has: the comment is kept as a draft. A press, a drag, an
-  input method's word half written, a shortcut half typed, and a dialog, a menu or a popover that's
-  open hold it too, always, unless "Show r5" is pressed in that dialog: it comes as they end, and
-  the note says "r5 is ready" meanwhile. What you choose in a menu or the command palette acts on
-  the diff you chose it in. What a key held down or the wheel moves holds it for a second at most.
+- **What the next one waits for.** Nothing you're at is taken from under you. What you selected goes
+  on in the next one where that has the same lines, as the file's changes say, never on others that
+  only say the same, and otherwise the next one waits. A comment you're writing on lines it doesn't
+  have holds it until you close the comment, or GitHub has it: one GitHub doesn't take is in its box
+  again, on its lines. Lines you select that aren't all in it as they are hold it until nothing is
+  selected, so `c` and `⌘C` take what you picked, wherever you scroll meanwhile. More than 500 lines
+  always do, and so do lines over several files with the diff inline. A word, or anything within one
+  line, holds it only while you can see it, and so do words you select in a thread. A thread you
+  open in its popover that it doesn't have, definitions and an overview note hold it until you close
+  them, and the lines of the file you're in while they're on their way. What you had selected or
+  open before you asked for the next one doesn't hold it, so it comes as you ask. Comparing two
+  revisions, a push goes on from the one before the same way. Another comparison takes on nothing,
+  so what you select or open meanwhile holds it. The note over the diff says which once it's more
+  than a moment, "r5 waits for your comment", "r5 waits for your selection", "r5 waits for the open
+  thread", "r5 waits for the open definitions", "r5 waits for the open overview note", or, if
+  they're slow, "r5 waits for this file’s lines", with "Show r5", which `⌘R` does too. A click on
+  what you selected or opened, in the note, goes back to it. "Show r5" anywhere else shows it as
+  well, and so does going to a thread or a place that only the next one has: the comment is kept as
+  a draft. A press, a drag, an input method's word half written, a shortcut half typed, and a
+  dialog, a menu or a popover that's open hold it too, always, unless "Show r5" is pressed in that
+  dialog: it comes as they end, and the note says "r5 is ready" meanwhile. What you choose in a menu
+  or the command palette acts on the diff you chose it in. What a key held down or the wheel moves
+  holds it for a second at most.
 - **Going to what's on its way.** A jump to the next change, thread or note stops at the header of a
   file still on its way, so it passes nothing you haven't seen. The same key there waits, and goes
   on to the file's first, or its last going back, once the file is in. A jump to a line or a thread
