@@ -129,17 +129,23 @@ test('a draft pressed to go says what it was to go in until GitHub has it, whate
   store.markSent('rozed-bot', PULL, place, 'Sent');
   expect(kept()).toBe('review');
   // Its answer was lost, and words were added to it before it was found.
-  store.save('rozed-bot', PULL, place, 'Sent, and more', undefined, null, { pressed: 'review' });
+  store.save('rozed-bot', PULL, place, 'Sent, and more');
   expect(kept()).toBe('review');
   store.took('rozed-bot', PULL, place, 'Sent');
   expect(store.get('rozed-bot', PULL, place)).toMatchObject({ text: 'Sent, and more' });
+  expect(kept()).toBeNull();
+  // Typed before its window heard that, too.
+  store.save('rozed-bot', PULL, place, 'Sent, and yet more');
   expect(kept()).toBeNull();
   // Refused, it's still that, until the reader takes it back.
   store.save('rozed-bot', PULL, place, 'Sent, and more', undefined, null, { pressed: 'alone' });
   store.markSent('rozed-bot', PULL, place, 'Sent, and more');
   store.markSent('rozed-bot', PULL, place, null);
   expect(kept()).toBe('alone');
-  expect(store.save('rozed-bot', PULL, place, 'Sent, and more')).toBe(true);
+  expect(store.save('rozed-bot', PULL, place, 'Sent, and more')).toBe(false);
+  expect(kept()).toBe('alone');
+  const back = { pressed: null };
+  expect(store.save('rozed-bot', PULL, place, 'Sent, and more', undefined, null, back)).toBe(true);
   expect(kept()).toBeNull();
 });
 

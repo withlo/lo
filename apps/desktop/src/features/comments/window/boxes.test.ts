@@ -113,6 +113,7 @@ import {
   offering,
   openAt,
   openInBlock,
+  openInTimeline,
   placeBeside,
   putInDiff,
   restore,
@@ -6230,20 +6231,123 @@ describe('beside lines', () => {
       },
     );
 
-    test('one refused before it reached main is left out after a restart too: main keeps that', async () => {
+    test('one refused before it reached main is left out after a restart too: main keeps that, whatever’s typed since', async () => {
       const last = () => asked('comments.draft').at(-1);
       const kept = { id: VIEW, place: onLines(null, 5), text: 'Ship it?', home: null };
-      const { box } = await opened();
-      answers['comments.send'] = () => ({ kind: 'refused', refusal: { kind: 'busy' } });
+      const { drawn, box } = await opened();
+      answers['comments.send'] = () => ({ kind: 'refused', refusal: { kind: 'run' } });
       await send(box, 'review');
       expect(missed.get(VIEW)).toEqual([NOT_SENT]);
       expect(last()).toEqual({ ...kept, pressed: 'review' });
       await send(box, 'now');
       expect(last()).toEqual({ ...kept, pressed: 'alone' });
-      // One main has so already isn't told again.
-      standsOnFive({ pressed: 'alone' });
+      // Once main has that, it's main's to say: a save of what's typed says nothing of it.
+      await box.saved;
+      drawn[0]!.on.change('Ship it now?');
+      box.saveNow();
+      expect(last()).toEqual({ ...kept, text: 'Ship it now?' });
+    });
+
+    describe('one that wasn’t sent is left out still', () => {
+      /** One pressed to go in the review, which GitHub refused as `kind` says. */
+      async function refused(kind: 'quit' | 'notInDiff' = 'quit') {
+        const made = await opened();
+        answers['comments.send'] = () => ({ kind: 'refused', refusal: { kind } });
+        await send(made.box, 'review');
+        expect(missed.get(VIEW)).toEqual([NOT_SENT]);
+        await made.box.saved;
+        return made;
+      }
+
+      test('discarded, once “Undo” brings it back', async () => {
+        const { drawn, box } = await refused();
+        act(box, 'discard');
+        expect(missed.get(VIEW)).toEqual([]);
+        undiscard();
+        expect(missed.get(VIEW)).toEqual([NOT_SENT]);
+        // Main's drafts from before it heard of either say nothing of it.
+        standsOnFive({ pressed: undefined });
+        expect(missed.get(VIEW)).toEqual([NOT_SENT]);
+        boxIn(drawn.at(-1)!).saveNow();
+        const now = { text: 'Ship it?', pressed: 'review' };
+        expect(asked('comments.draft').at(-1)).toMatchObject(now);
+      });
+
+      test('on its file, where GitHub takes none on its lines', async () => {
+        const { drawn, box } = await refused('notInDiff');
+        act(box, 'onFile');
+        const onFile = boxIn(drawn.at(-1)!);
+        expect(onFile).not.toBe(box);
+        expect(missed.get(VIEW)).toEqual([NOT_SENT]);
+        onFile.saveNow();
+        const now = { place: onTheFile(), text: 'Ship it?', pressed: 'review' };
+        expect(asked('comments.draft').at(-1)).toMatchObject(now);
+      });
+
+      test('on other lines, as its box is moved to them', async () => {
+        const { box } = await refused();
+        void changingLines('lineBelow').run({ kind: 'box', box: box.id });
+        await box.saved;
+        const moved = { text: 'Ship it?', pressed: 'review' };
+        const at = { place: onLines(5, 6), ...moved };
+        expect(asked('comments.draft')).toContainEqual(expect.objectContaining(at));
+        expect(missed.get(VIEW)).toEqual([NOT_SENT]);
+      });
+
+      test('with words main couldn’t save as its tab closed, once it can', async () => {
+        const logged = vi.spyOn(console, 'error').mockReturnValue();
+        const { drawn } = await refused();
+        vi.useFakeTimers();
+        answers['comments.draft'] = () => {
+          throw new Error('disk full');
+        };
+        drawn[0]!.on.change('Ship it now?');
+        close();
+        await vi.advanceTimersByTimeAsync(0);
+        answers['comments.draft'] = () => undefined;
+        await vi.advanceTimersByTimeAsync(SAVE_AGAIN);
+        // What main has of how it was pressed stands.
+        const typed = { id: VIEW, place: onLines(null, 5), text: 'Ship it now?', home: null };
+        expect(asked('comments.draft').at(-1)).toEqual(typed);
+        logged.mockRestore();
+      });
+
+      test('after main couldn’t save how it was pressed as its tab closed, once it can', async () => {
+        const logged = vi.spyOn(console, 'error').mockReturnValue();
+        const { box } = await opened();
+        vi.useFakeTimers();
+        answers['comments.draft'] = () => {
+          throw new Error('disk full');
+        };
+        trees.slow = true;
+        void send(box, 'review');
+        close();
+        await vi.advanceTimersByTimeAsync(0);
+        answers['comments.draft'] = () => undefined;
+        await vi.advanceTimersByTimeAsync(SAVE_AGAIN);
+        expect(asked('comments.draft').at(-1)).toMatchObject({ pressed: 'review' });
+        logged.mockRestore();
+      });
+    });
+
+    test('one pressed is known to main as that before it waits for anything, but an edit that changes nothing', async () => {
+      trees.slow = true;
+      const { box } = await opened();
+      void send(box, 'review');
+      const pressed = { text: 'Ship it?', pressed: 'review' } as const;
+      expect(asked('comments.draft').at(-1)).toMatchObject(pressed);
+      // It's on its way all the same.
+      standsOnFive(pressed);
+      expect(missed.get(VIEW)).toEqual([]);
+      // Nor does one on a code block, for where its lines are at the head.
+      const { box: unread } = await unplaced('Ship it?');
+      void send(unread, 'review');
+      expect(asked('comments.draft').at(-1)).toMatchObject({ ...pressed, home: blockHome(5) });
+      expect(asked('comments.send')).toEqual([]);
+      const edit = { kind: 'edit', thread: 'T2', comment: 'C_mine' } as const;
+      const unchanged = openInTimeline(VIEW, edit, 'Ship it?');
       const before = asked('comments.draft').length;
-      await send(box, 'now');
+      void send(unchanged, 'now');
       expect(asked('comments.draft')).toHaveLength(before);
     });
 

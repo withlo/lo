@@ -850,8 +850,8 @@ export const contract = defineContract('comments', {
      * the one it has. A comment on the diff's old side says `on`, what numbers its lines: the view
      * may start elsewhere by now, and its draft goes to its lines there. `waits` says the comment was
      * pressed to go, and waits for a file in it to upload (`unsaid`): the review it goes in waits for
-     * it too. `pressed` says it was pressed and didn't go, or that nobody can tell. `base` is the text
-     * the box started from, a suggestion's block or the comment an edit is of: a draft that's still
+     * it too. `pressed` says what it was just pressed to go in, or, taken back, nothing (`null`);
+     * otherwise the draft keeps what main has of that. `base` is the text the box started from, a suggestion's block or the comment an edit is of: a draft that's still
      * that as Lo starts goes, since nobody wrote it, unless it was pressed. A view whose tab has closed
      * keeps it too: what was typed last can come as the tab goes, unless another view has written it
      * since. Fails as `missing` for no such view, and as `refused` for that, or for an account it
@@ -866,7 +866,7 @@ export const contract = defineContract('comments', {
         home: draftHome.nullable().optional(),
         on: numbered.optional(),
         waits: goesIn.optional(),
-        pressed: goesIn.optional(),
+        pressed: goesIn.nullable().optional(),
         base: z.string().max(BODY_LIMIT).optional(),
       }),
       reply: reply<void>(),

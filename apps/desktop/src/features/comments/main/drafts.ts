@@ -74,7 +74,10 @@ export interface Kept<P extends StoredPlace = DraftPlaceRow> {
   readonly pressed: GoesIn | null;
 }
 
-/** What else a draft is saved with, each as {@link Kept} has it: nothing of one left out. */
+/**
+ * What else a draft is saved with, each as {@link Kept} has it: nothing of one left out, but `pressed`,
+ * which stays as it is then.
+ */
 export type SavedWith = {
   readonly [key in 'waits' | 'pressed' | 'base']?: Kept[key] | undefined;
 };
@@ -463,8 +466,9 @@ export class DraftStore {
    * was written on, or none; otherwise it keeps the one it has. `old` is what the old side's lines
    * are numbered in where it's written, for a comment there: a draft keeps what it had where that
    * says nothing. `waits` says what it goes in, for one pressed to go that waits for a file in it
-   * to upload, and `pressed`, for one that's sent, or that didn't go. `base` is the text its box
-   * started from, if anything: an edit keeps the one it has. Says whether anything changed.
+   * to upload. `pressed` says what it was just pressed to go in, or, taken back, nothing (`null`): a
+   * save of what's typed says nothing of it, since its window may not have heard yet what GitHub has.
+   * `base` is the text its box started from, if anything: an edit keeps the one it has. Says whether anything changed.
    */
   save(
     account: string,
@@ -473,7 +477,7 @@ export class DraftStore {
     text: string,
     home?: DraftHomeRow | null,
     old: OldSide | null = null,
-    { waits = null, pressed = null, base = null }: SavedWith = {},
+    { waits = null, pressed, base = null }: SavedWith = {},
   ): boolean {
     const json = placeJson(place);
     const was = this.#kept.get(keyOf(account, pull))?.get(json);
@@ -482,8 +486,9 @@ export class DraftStore {
       return this.take(account, pull, place) !== undefined;
     const kept = home === undefined ? (was?.home ?? null) : home;
     const numbered = was && (old === null || old.unsure) ? was.old : old;
+    const goes = pressed === undefined ? (was?.pressed ?? null) : pressed;
     const same =
-      was?.text === text && was.waits === waits && was.pressed === pressed && was.base === started;
+      was?.text === text && was.waits === waits && was.pressed === goes && was.base === started;
     if (same && sameJson(was.home, kept) && sameJson(was.old, numbered)) return false;
     this.#put(account, pull, json, {
       place,
@@ -496,7 +501,7 @@ export class DraftStore {
       home: kept,
       old: numbered,
       waits,
-      pressed,
+      pressed: goes,
     });
     return true;
   }

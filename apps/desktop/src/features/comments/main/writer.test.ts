@@ -733,6 +733,7 @@ describe('sending', () => {
     const before = writer(poller([]));
     before.made.save('t1', 'rozed-bot', onLine(), 'With a file', undefined, undefined, {
       waits: 'review',
+      pressed: 'review',
     });
     expect(before.last()).toMatchObject([{ text: 'With a file' }]);
     expect(before.last()[0]).not.toHaveProperty('pressed');
@@ -759,7 +760,10 @@ describe('sending', () => {
       expect(last()).toMatchObject([{ sending: null, pressed }]);
       const again = writer(poller([]), info(), database);
       expect(again.made.draftsOf('t1').drafts).toMatchObject([{ text: 'Refused.', pressed }]);
-      again.made.save('t1', 'rozed-bot', onLine(), 'Refused.');
+      again.made.save('t1', 'rozed-bot', onLine(), 'Refused. Again?');
+      expect(again.last()).toMatchObject([{ text: 'Refused. Again?', pressed }]);
+      const back = { pressed: null };
+      again.made.save('t1', 'rozed-bot', onLine(), 'Refused.', undefined, undefined, back);
       expect(again.last()[0]).not.toHaveProperty('pressed');
     },
   );
@@ -3059,9 +3063,13 @@ describe('a lost answer', () => {
     keep({ kind: 'conversation' }, 'On the pull request.', true);
     keep({ kind: 'edit', thread: 'PRRT_1', comment: 'PRRC_1' }, 'Edited.', true);
     keep({ kind: 'reply', thread: 'PRRT_1' }, 'A reply.', true);
-    keep(ON_FILE, 'Only typed.');
     keep(onLine(), 'Posted.', true);
     keep(onLine(OLDER), 'With a file.', false, 'review');
+    // One whose place can't be read, as in a damaged file, is left as it is, and Lo starts.
+    keep(ON_FILE, 'Damaged.', true);
+    const damaged = database.prepare("UPDATE comments_drafts SET place = '{' WHERE body = ?");
+    damaged.run('Damaged.');
+    keep(ON_FILE, 'Only typed.');
     migrate(database, migrations);
 
     const fake = poller([]);

@@ -13,4 +13,4 @@ SET pressed = CASE json_extract(place, '$.kind')
   WHEN 'conversation' THEN 'alone'
   WHEN 'edit' THEN 'alone'
 END
-WHERE sent IS NOT NULL;
+WHERE sent IS NOT NULL AND json_valid(place);
