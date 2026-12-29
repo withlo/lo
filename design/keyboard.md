@@ -129,6 +129,10 @@ in Settings.
   toggle, leaves focus where it was, and a key pressed on a control there, or on nothing, goes to
   what's in front: the view, or a dialog, menu or popover that's open. Chrome is what can't be
   selected (`user-select: none`), so anything in it to type in or copy still takes a click.
+- **A box keeps its keys until you click away from it.** A click on the edge of the comment box
+  you're writing in, on its heading or between its buttons, leaves focus in it. One on nothing in a
+  view, in that box's or in the one beside it, takes the keys to that view, so no letter goes in the
+  box.
 - **A key never acts on what you can't see.** Sight is asked of what the key acts on: some of the
   line, or of the thread's own card, has to be on screen, clear of the pinned header and of anything
   over it. A key on what's hidden brings it back, so the next press acts. Where nothing moves for

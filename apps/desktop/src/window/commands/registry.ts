@@ -73,18 +73,28 @@ function noteFocus(event: FocusEvent): void {
   lastOn.set(root, event.target);
 }
 
+/** What the pointer was pressed on last, by its first button. */
+let pressed: EventTarget | null = null;
+
+function notePress(event: MouseEvent): void {
+  pressed = event.button === 0 ? event.target : null;
+}
+
 /**
- * A click on nothing in a view, which took focus from what had it there or in the view beside it,
- * leaves that behind: keys pressed next are the view's own, and not typed into a box clicked away
- * from.
+ * A press on nothing in a view, which took focus from what had it there or in the view beside it,
+ * leaves that behind, wherever the pointer lets go: keys pressed next are the view's own, and not
+ * typed into a box clicked away from. A press in the box itself, as on its edge or its heading,
+ * leaves the keys to it.
  */
-function leaveFocus(event: MouseEvent): void {
-  const root = rootAround(event.target);
+function leaveFocus(): void {
+  const root = rootAround(pressed);
   if (!root) return;
   // Nothing has it now, or what's around the view, as the window's middle takes it.
   const { activeElement } = document;
   if (activeElement !== null && (activeElement === root || !activeElement.contains(root))) return;
-  lastOn.delete(root);
+  const { name, element } = findScope(lastOn.get(root));
+  const inBox = name === 'box' && pressed instanceof Node && element?.contains(pressed);
+  if (!inBox) lastOn.delete(root);
   lastIn = root;
 }
 
@@ -202,7 +212,8 @@ export function setMiddle(view: Middle): () => void {
   if (view.root && !listening) {
     listening = true;
     document.addEventListener('focusin', noteFocus, true);
-    document.addEventListener('click', leaveFocus, true);
+    document.addEventListener('mousedown', notePress, true);
+    document.addEventListener('mouseup', leaveFocus, true);
   }
   middles.push(view);
   return () => {
