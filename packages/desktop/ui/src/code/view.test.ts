@@ -1657,7 +1657,7 @@ describe('a fold in what’s selected', () => {
     shown.fold(onLine('a', 'new', 12), 'open');
     after.keys('1', '3', 'G', 'V');
     expect(shown.keyState().target).toMatchObject({ at: { from: 12, to: 12 } });
-    expect(copiedFrom('After')).toBe('');
+    expect(copiedFrom('After')).toBe('\n');
   });
 
   test('is marked as it closes over what’s selected, and not once that ends', async () => {
