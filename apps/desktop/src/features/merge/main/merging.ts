@@ -2462,11 +2462,15 @@ export class Merging {
       number: pull.number,
       together,
       method: sent.plan.method,
-      retarget: (repo, step, signal) =>
+      retarget: (repo, step, stops) => {
         // Switched while it waited, it sends nothing more.
-        this.#options.begin && !sent.chain?.over
-          ? Promise.reject(new GithubError({ kind: 'notSent', message: ACCOUNT_CHANGED }))
-          : poller.runConversionStep(repo, step, signal, () => this.#goesInTime(sent)),
+        if (this.#options.begin && !sent.chain?.over) {
+          return Promise.reject(new GithubError({ kind: 'notSent', message: ACCOUNT_CHANGED }));
+        }
+        // Taken back, it waits no longer for its turn.
+        const signal = AbortSignal.any([stops, sent.takenBack.signal]);
+        return poller.runConversionStep(repo, step, signal, () => this.#goesInTime(sent));
+      },
       look: async (signal): Promise<Looked> => {
         const check = await poller.readOnce(
           (client) => pullRequestCheck(client, pull.repo.owner, pull.repo.name, pull.number),
