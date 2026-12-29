@@ -2314,8 +2314,9 @@ describe('an approval GitHub took', () => {
 
   test('from the review dialog, on its way as approve and merge is pressed, is the approval that waits for', async () => {
     vi.useFakeTimers();
-    const { made, sent } = setup({ takes: 1_000, answers: [{ review: 'PRR_3' }] });
-    void made.submit('t1', HEAD, 'APPROVE', '');
+    const answers = [{ review: 'PRR_3' }, { review: 'PRR_4' }];
+    const { made, sent, summary } = setup({ takes: 1_000, answers });
+    void made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
     await vi.advanceTimersByTimeAsync(500);
     const cancel = new AbortController();
     const [merges, cancelled] = [{}, { signal: cancel.signal }].map((how) =>
@@ -2325,20 +2326,65 @@ describe('an approval GitHub took', () => {
     // Cancelled, it's over at once, whatever becomes of the other.
     cancel.abort();
     await expect(cancelled).resolves.toMatchObject({ kind: 'refused' });
-    await vi.advanceTimersByTimeAsync(400);
+    await vi.advanceTimersByTimeAsync(2_000);
     await expect(merges).resolves.toEqual({ kind: 'approved' });
+    // Its summary went with it, and never again.
     expect(sent).toHaveLength(1);
+    expect(summary()).toBeUndefined();
+  });
+
+  test('on its way as approve and merge is pressed is followed by another summary written meanwhile', async () => {
+    vi.useFakeTimers();
+    for (const written of ['before the press', 'after it']) {
+      const answers = [{ review: 'PRR_3' }, { review: 'PRR_4' }];
+      const { made, sent, summary } = setup({ takes: 1_000, answers });
+      void made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+      await vi.advanceTimersByTimeAsync(500);
+      const writes = () => made.draft('t1', 'rozed-bot', 'And thanks for the tests.');
+      if (written === 'before the press') writes();
+      const merges = made.approve('t1', HEAD);
+      await vi.advanceTimersByTimeAsync(100);
+      if (written === 'after it') writes();
+      await vi.advanceTimersByTimeAsync(2_000);
+      await expect(merges).resolves.toEqual({ kind: 'approved' });
+      expect(sent).toMatchObject([
+        { variables: { body: 'Ship it.' } },
+        { variables: { body: 'And thanks for the tests.' } },
+      ]);
+      expect(summary()).toBeUndefined();
+    }
+  });
+
+  test('on its way as approve and merge is pressed is all that counts once their tab closes', async () => {
+    vi.useFakeTimers();
+    for (const [answer, says] of [
+      [{ review: 'PRR_3' }, { kind: 'approved' }],
+      [ARCHIVED, { kind: 'refused', why: 'Its tab closed first.' }],
+    ] as const) {
+      const view = info();
+      const { made, sent } = setup({ view, takes: 1_000, answers: [answer] });
+      void made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+      await vi.advanceTimersByTimeAsync(500);
+      const merges = made.approve('t1', HEAD);
+      Object.assign(view, { id: 'closed' });
+      await vi.advanceTimersByTimeAsync(2_000);
+      await expect(merges).resolves.toEqual(says);
+      expect(sent).toHaveLength(1);
+    }
   });
 
   test('that didn’t go after all, or that nobody can tell of, says so to an approve and merge pressed meanwhile', async () => {
     vi.useFakeTimers();
     const refused = setup({ takes: 1_000, answers: [ARCHIVED, { review: 'PRR_4' }] });
-    void refused.made.submit('t1', HEAD, 'APPROVE', '');
+    void refused.made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
     await vi.advanceTimersByTimeAsync(500);
     const again = refused.made.approve('t1', HEAD);
     await vi.advanceTimersByTimeAsync(2_000);
     await expect(again).resolves.toEqual({ kind: 'approved' });
-    expect(refused.sent).toHaveLength(2);
+    // GitHub took the summary once.
+    const says = { variables: { body: 'Ship it.' } };
+    expect(refused.sent).toMatchObject([says, says]);
+    expect(refused.summary()).toBeUndefined();
 
     const offline = new GithubError({ kind: 'network', failure: 'offline', message: 'ENOTFOUND' });
     const unknown = setup({ takes: 1_000, answers: [lost()], reads: [offline] });

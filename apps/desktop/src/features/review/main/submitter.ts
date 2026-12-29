@@ -1075,17 +1075,22 @@ export class Submitter {
   async approve(id: string, head: string, asked: Approving): Promise<Approved> {
     const { at, shown, going, signal } = asked;
     const target = this.#targetOf(id);
-    const kept = target && this.#options.drafts.summary(target.login, target.pull)?.text;
-    const uploading = this.uploading(id);
-    if (uploading !== undefined) return notApproved(uploading);
     let outcome: SubmitOutcome;
     try {
       const before = target && (await this.#onItsWay(target, head.toLowerCase(), signal));
       if (before?.kind === 'unknown') return before;
+      // With its tab closed since, nothing can go from it: only the one on its way counts.
+      if (before && !this.#options.view(id)) {
+        return before.kind === 'approved' ? before : notApproved('Its tab closed first.');
+      }
       if (target && (await this.#pullOf(target)).head.toLowerCase() !== head.toLowerCase()) {
         return notApproved('A newer revision is on GitHub.');
       }
       if (signal.aborted) return stoppedBy(CANCELED);
+      // As they are right before it goes: the one on its way took its summary with it.
+      const uploading = this.uploading(id);
+      if (uploading !== undefined) return notApproved(uploading);
+      const kept = target && this.#options.drafts.summary(target.login, target.pull)?.text;
       const press = { page: undefined, at, shown, known: true, asker: { going, signal } };
       outcome = await this.submit(id, head, 'APPROVE', kept ?? '', press);
     } catch (error) {
