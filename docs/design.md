@@ -325,9 +325,15 @@ and the whole-file view.
   only edited, or a file marked viewed on github.com, moves nothing GitHub says of the PR, so the
   details are read again as Lo comes back in front after a minute or more away, and every 5 minutes:
   each shows then. Nor does GitHub say when it has gone over your marks for a push, so they're read
-  once more about 20 seconds after one. A PR in another tab is asked about every 30 seconds. A merge
-  GitHub is running for you is asked about after half a second, then each time a quarter as long
-  again has gone by, half a second at least and 10 at most, for 10 minutes. A repo's stacks are
+  once more about 20 seconds after one. A PR in another tab is asked about every 30 seconds. Once
+  that finds a change, Lo reads again what the change touched, so the PR is up to date when you come
+  back to it, if it has been on screen since Lo started. It does that 5 seconds later, since not all
+  of GitHub's servers have a change at once, one request at a time over all the tabs, and only while
+  nothing on screen waits. A read that fails there isn't tried again until the PR changes again or
+  you come back to it. While less than half of the hour's limit is left, or once Lo has been out of
+  front for 3 minutes, tabs behind are only asked about, and what changed is read after that. A
+  merge GitHub is running for you is asked about after half a second, then each time a quarter as
+  long again has gone by, half a second at least and 10 at most, for 10 minutes. A repo's stacks are
   checked every 2 minutes while one of its PRs is on screen and for 10 minutes after, and otherwise
   once one is shown again. Everything slows to every 5 minutes while Lo is off screen: minimized,
   hidden or behind a locked screen.
