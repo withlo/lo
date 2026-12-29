@@ -803,7 +803,7 @@ describe('a tab’s diff in the window', () => {
 
   it('waits for the colors of the next one’s first files with a view on screen, and not for long', async () => {
     vi.useFakeTimers();
-    onTestFinished(() => vi.useRealTimers());
+    onTestFinished(() => void vi.useRealTimers());
     const files = [versions('a.ts')];
     const { done, list } = work();
     list(files);
