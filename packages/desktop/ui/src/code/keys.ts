@@ -164,11 +164,12 @@ const compositionEvents = ['compositionstart', 'compositionupdate', 'composition
  * Cancels an input method's composition in a read-only editor's text, before CodeMirror sees it:
  * CodeMirror would follow the composed text, which the editor refuses, and a later focus change
  * would then fail on text no longer in the page. Moving focus out and back ends the composition.
- * Vim's prompt, outside the text, composes as any field does.
+ * Vim's prompt, outside the text, composes as any field does, and so does a comment's box drawn
+ * between its lines.
  */
 const noCompositions = ViewPlugin.define((view) => {
   const cancel = (event: Event): void => {
-    if (!(event.target instanceof Node) || !view.contentDOM.contains(event.target)) return;
+    if (event.target !== view.contentDOM) return;
     event.stopPropagation();
     if (event.type !== 'compositionstart') return;
     view.contentDOM.blur();

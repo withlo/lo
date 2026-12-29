@@ -296,6 +296,8 @@ export interface Press {
 interface Asker {
   /** Called right before it goes, in place of a look at the clock: nothing's sent where that throws. */
   readonly going: () => void;
+  /** Taken back through it, it never goes, unless it had left by then. */
+  readonly signal: AbortSignal;
 }
 
 /** Who says what comes of a review another feature asked for: that feature ({@link Press.asker}). */
@@ -349,7 +351,7 @@ const REMOVED = 'The account was removed.';
 const NOT_SHOWN = 'GitHub doesn’t show your approval yet.';
 
 /** Why an approval for approve and ship didn't go that was taken back in the dialog. */
-const CANCELED: SubmitRefusal = { kind: 'github', message: 'The approval was canceled.' };
+const CANCELED: SubmitRefusal = { kind: 'github', message: 'The approval was cancelled.' };
 
 /** Why a review didn't go that Lo quit before. */
 const QUITTING: SubmitRefusal = { kind: 'quit' };
@@ -819,8 +821,11 @@ export class Submitter {
       if (left === 0) goesOn();
     };
     const goesWith = this.#options.reviews.goesWith(login, pull, press.shown.ids, heard);
+    const takenBack = () => never(CANCELED);
+    press.asker?.signal.addEventListener('abort', takenBack);
     /** It has left, or never does: nothing here stops it any more. */
     const leaves = () => {
+      press.asker?.signal.removeEventListener('abort', takenBack);
       this.#cancel(lapsing);
       goesWith.stop();
       if (this.#staying.get(key) === never) this.#staying.delete(key);
@@ -1077,10 +1082,11 @@ export class Submitter {
    * knows of a newer push, which the merge after it would refuse, nor right after GitHub took one of
    * `head` ({@link Submitter.given}), nor while a file that goes with it may still be on its way in
    * ({@link Submitter.uploading}). When GitHub's answer is lost, it resolves once a read of your
-   * reviews says how it went. It was pressed at `at`, and `going` is called right before it goes. Who
-   * asks says what comes of it, so nothing here does.
+   * reviews says how it went. It was pressed at `at`, `going` is called right before it goes, and it's
+   * taken back until then through `signal`. Who asks says what comes of it, so nothing here does.
    */
-  async approve(id: string, head: string, { at, shown, going }: Approving): Promise<Approved> {
+  async approve(id: string, head: string, asked: Approving): Promise<Approved> {
+    const { at, shown, going, signal } = asked;
     const target = this.#targetOf(id);
     const kept = target && this.#options.drafts.summary(target.login, target.pull)?.text;
     const uploading = this.uploading(id);
@@ -1093,7 +1099,8 @@ export class Submitter {
       if (target && (await this.#gave(target, head.toLowerCase()))) {
         return notApproved(approvalRefusal({ kind: 'approved' }));
       }
-      const press = { page: undefined, at, shown, known: true, asker: { going } };
+      if (signal.aborted) return stoppedBy(CANCELED);
+      const press = { page: undefined, at, shown, known: true, asker: { going, signal } };
       outcome = await this.submit(id, head, 'APPROVE', kept ?? '', press);
     } catch (error) {
       return notApproved(describe(error));

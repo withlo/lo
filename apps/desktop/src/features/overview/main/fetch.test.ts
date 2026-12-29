@@ -22,7 +22,7 @@ async function bylineOf(login: string | null, name: string) {
 }
 
 describe('reading an overview', () => {
-  it('reads the tree by the commit, then the text, and the byline apart', async () => {
+  it('reads the tree by the commit, the text beside it, and the byline apart', async () => {
     const github = new FakeGithub();
     const made = overview('order', {
       'artifact.md': artifactText(5),
@@ -32,10 +32,10 @@ describe('reading an overview', () => {
     const reads: Github = (request) => request(github.client);
     const blobs = new Blobs(database());
     const read = await readOverview(reads, ROZED, blobs, E2E, made.commit, 'base');
-    // Two reads before the text is in, all by the one commit's ID or IDs its tree gave.
+    // Two reads at once, both by the one commit's ID.
     expect(github.paths()).toEqual([
       `rozed-dev/e2e/git/trees/${made.commit}?recursive=1`,
-      `rozed-dev/e2e/git/blobs/${idOf(artifactText(5))}`,
+      `rozed-dev/e2e/contents/artifact.md?ref=${made.commit}`,
     ]);
     expect(read).toMatchObject({ id: made.commit, byline: null, read: true, truncated: false });
     expect(blobs.get(idOf(artifactText(5)))).toEqual(new TextEncoder().encode(artifactText(5)));
@@ -43,6 +43,30 @@ describe('reading an overview', () => {
       login: 'rozed-bot',
     });
     expect(github.paths().at(-1)).toBe(`rozed-dev/e2e/commits/${made.commit}`);
+  });
+
+  const content = Buffer.from(artifactText(6)).toString('base64');
+  it.each<[string, () => Response]>([
+    ['GitHub failed', () => Response.json({ message: 'Server Error' }, { status: 500 })],
+    ["it's another file", () => Response.json({ type: 'file', encoding: 'base64', content })],
+    ["it's too large to come so", () => Response.json({ encoding: 'none', content: '' })],
+  ])('reads the text by its ID where %s as it asked beside the tree', async (_why, answer) => {
+    const github = new FakeGithub();
+    const made = overview('beside', { 'artifact.md': artifactText(5) });
+    github.push('rozed-dev/e2e', 5, made);
+    const beside = `rozed-dev/e2e/contents/artifact.md?ref=${made.commit}`;
+    github.answer.set(beside, answer);
+    const reads: Github = (request) => request(github.client);
+    const blobs = new Blobs(database());
+    const read = await readOverview(reads, ROZED, blobs, E2E, made.commit, 'base');
+    const id = idOf(artifactText(5));
+    expect(github.paths()).toEqual([
+      `rozed-dev/e2e/git/trees/${made.commit}?recursive=1`,
+      beside,
+      `rozed-dev/e2e/git/blobs/${id}`,
+    ]);
+    expect(read.read).toBe(true);
+    expect(blobs.get(id)).toEqual(new TextEncoder().encode(artifactText(5)));
   });
 
   it("refuses a commit GitHub answers for with another's", async () => {
