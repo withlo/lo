@@ -872,3 +872,49 @@ test('a file that comes to show what changed since after the diff is drawn moves
     await again.close();
   }
 });
+
+test('a large file the reader loaded is loaded in the next push too, stays open as another’s mark changes, and closes as it’s marked viewed', async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await shown(page);
+  const id = await openE2e(page);
+  const compare = (to: string) =>
+    page.evaluate((input) => window.lo.invoke('revisions.compare', input), { id, from: null, to });
+  const LARGE = 'data/numbers.txt';
+  const button = page.locator('[data-lo-diff]').getByText('Show 5,001 lines');
+  const first = page.locator('[data-lo-diff] .cm-line').filter({ hasText: /^00001 7919$/ });
+  /** Goes to the large file, and says whether its lines show without being asked for. */
+  const isOpen = async () => {
+    await cursorTo(page, LARGE);
+    await expect(first.or(button).first()).toBeVisible();
+    return first.isVisible();
+  };
+
+  // The first push whole, so the second comes as a newer push does.
+  expect(await compare(APP_PULL.firstHead)).toMatchObject({ ok: true });
+  await expect.poll(() => cursorPath(page)).toBeDefined();
+  await expect(page.getByRole('note', { name: 'Comparison' })).toHaveText(/^base → r1/);
+  await expect(page.locator('[data-lo-diff][data-lo-held]')).toHaveCount(0);
+  expect(await isOpen()).toBe(false);
+  await page.keyboard.press('z');
+  await page.keyboard.press('a');
+  await expect(first).toBeVisible();
+
+  await cursorTo(page, 'src/text/wrap.ts');
+  expect(await compare(APP_PULL.head)).toMatchObject({ ok: true });
+  await expect(page.getByRole('note', { name: 'Comparison' })).toHaveCount(0, { timeout: 20_000 });
+  await expect(page.locator('[data-lo-diff][data-lo-held]')).toHaveCount(0);
+  expect(await isOpen()).toBe(true);
+
+  // At the diff's end, none of its lines are on screen.
+  await page.keyboard.press('Shift+G');
+  await atRest(page, 'src/legacy.ts');
+  await headerBall(page, 'src/legacy.ts').click();
+  await expect(ball(page, 'src/legacy.ts')).toHaveAttribute('aria-label', 'Viewed');
+  await page.waitForTimeout(300);
+  expect(await isOpen()).toBe(true);
+  // Marked viewed itself, it closes as any does.
+  await page.keyboard.press('e');
+  await expect.poll(() => closed(page, LARGE)).toBe(true);
+});
