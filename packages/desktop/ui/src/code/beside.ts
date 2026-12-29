@@ -439,6 +439,8 @@ export class Beside {
   #shownAt: PopPlace | undefined;
   /** Whether it was pinned there as that was last said. */
   #shownPinned = false;
+  /** Counts the popovers pinned. */
+  #pins = 0;
   /** While its comment box's lines change, that the reader's cursor is elsewhere, and stays there. */
   #cursorStays = false;
   /** Counts the popovers asked to open once a jump's scroll is done, so only the latest opens. */
@@ -872,6 +874,11 @@ export class Beside {
     return this.#pop?.pinned ?? false;
   }
 
+  /** Which of those pinned so far the popover pinned with threads in it is, if there's one. */
+  pinning(): number | undefined {
+    return this.pinned().length > 0 ? this.#pins : undefined;
+  }
+
   /** Whether thread `id` can be seen in the popover pinned with it; nothing while none is. */
   threadInSight(id: string): boolean | undefined {
     return this.pinned().includes(id) ? this.#pop?.shows(id) : undefined;
@@ -1198,6 +1205,7 @@ export class Beside {
     host.marksChanged(files, heads);
     host.relight();
     const moved = !(wasPinned && was?.key === at?.key);
+    if (this.#shownPinned && moved) this.#pins += 1;
     if (at && this.#shownPinned && moved && !this.#cursorStays) this.#cursorOnto(at);
   }
 

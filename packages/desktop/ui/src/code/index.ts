@@ -17,6 +17,7 @@ export type {
   DiffLayout,
   DiffNote,
   DiffView,
+  InHand,
   DraftMark,
   DrawNote,
   ExcerptEvents,

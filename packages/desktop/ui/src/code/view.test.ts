@@ -1431,23 +1431,54 @@ describe('one selection at a time', () => {
     expect(litLines('After')).toEqual([]);
   });
 
-  test('its file closing ends it, unless more of it is in another, and it’s said by its ends', () => {
+  test('its file closing ends it, unless more of it is in another', () => {
     const shown = selecting();
     const after = editorOf('After');
     const { anchor } = after.state.selection.main;
-    const lines = shown.selected();
-    expect(lines).toBeDefined();
     shown.setCollapsed('b', true);
-    expect(shown.selected()).toBe(lines);
+    expect(shown.inHand().selected).toBeDefined();
     shown.setCollapsed('a', true);
-    expect(shown.selected()).toBeUndefined();
+    expect(shown.inHand().selected).toBeUndefined();
     expect(after.state.selection.main.empty).toBe(true);
     shown.setCollapsed('a', false);
     after.dispatch({ selection: { anchor, head: after.state.doc.length } });
-    const further = shown.selected();
-    expect(further).not.toBe(lines);
     shown.setCollapsed('a', true);
-    expect(shown.selected()).toBe(further);
+    expect(shown.inHand().selected).toBeDefined();
+  });
+
+  test('selected again, or its popover opened again, is told from the last, though it’s the same', () => {
+    const shown = open(events(), { threads: 'beside' });
+    shown.setThreads([thread('left', at('a', 'new', 20))], plain().render, {
+      popover: slotted().render,
+    });
+    expect(shown.inHand()).toEqual({});
+    const after = editorOf('After');
+    const select = (anchor: number, head: number) =>
+      after.dispatch({ selection: { anchor, head } });
+    select(3, 9);
+    const { selected } = shown.inHand();
+    expect(selected).toBeDefined();
+    select(3, 9);
+    expect(shown.inHand().selected).toBe(selected);
+    select(3, 3);
+    expect(shown.inHand().selected).toBeUndefined();
+    select(3, 9);
+    expect(shown.inHand().selected).not.toBe(selected);
+    select(3, 3);
+    shown.pinThread('left');
+    const { threads } = shown.inHand();
+    expect(threads).toBeDefined();
+    // Drawn again, it's the same.
+    shown.setThreads(
+      [thread('left', at('a', 'new', 20)), thread('late', at('a', 'new', 20))],
+      plain().render,
+      { popover: slotted().render },
+    );
+    expect(shown.inHand().threads).toBe(threads);
+    shown.closePopover();
+    expect(shown.inHand().threads).toBeUndefined();
+    shown.pinThread('left');
+    expect(shown.inHand().threads).not.toBe(threads);
   });
 
   test('a comment box beside the lines ends it too', () => {

@@ -10,7 +10,7 @@
 // they can have it at once by `⌘R`, by the note over the diff, or by asking for its revision or for
 // something only it has, but not from under their hands, or a dialog other than the one they ask in.
 
-import type { DiffView } from '@lo/ui/code';
+import type { DiffView, InHand } from '@lo/ui/code';
 import { KEY_EVENT, type Target } from '@lo/ui/commands';
 import {
   useCallback,
@@ -100,20 +100,19 @@ export function comesTo(tab: string, entries: readonly Entry[], drawn: boolean):
   return files.filter((file) => file !== undefined);
 }
 
-/** What the reader does that may end what's selected, or open or close a thread: each as it starts. */
-const DOES = [KEY_EVENT, 'pointerdown', 'focusin'] as const;
-
 /**
- * Calls `listener` once each key the reader presses, or shortcut, or press of the pointer has done
- * what it does as it starts, or a shortcut's first keys are dropped; as focus moves, by whatever
+ * Calls `listener` once each key the reader presses, or shortcut, has done what it does, or a
+ * shortcut's first keys are dropped; as focus moves, which ends a selection elsewhere, whatever
  * moves it; and as the window is left, which drops Vim's. Returns a function that stops it.
  */
-function onDone(listener: () => void): () => void {
+function onKeyDone(listener: () => void): () => void {
   const done = () => setTimeout(listener);
-  for (const type of DOES) window.addEventListener(type, done, true);
+  window.addEventListener(KEY_EVENT, done, true);
+  window.addEventListener('focusin', done, true);
   window.addEventListener('blur', done);
   return () => {
-    for (const type of DOES) window.removeEventListener(type, done, true);
+    window.removeEventListener(KEY_EVENT, done, true);
+    window.removeEventListener('focusin', done, true);
     window.removeEventListener('blur', done);
   };
 }
@@ -139,44 +138,29 @@ function halfTyped(tab: string): boolean {
   return registry().isPending() || drawnFor(tab)?.view.keyState().pending === true;
 }
 
-/** What the reader has in hand in a tab's diff on screen: code they selected, and a thread open. */
-interface InHand {
+/** What the reader had in hand in a diff, `view`, as they asked for another. */
+interface Had extends InHand {
   readonly view: DiffView;
-  readonly selected: string | undefined;
-  /** The threads of the popover they opened. */
-  readonly threads: readonly string[];
 }
 
-/** What the reader has in hand in tab `tab`'s diff on screen, if there's one. */
-function inHand(tab: string): InHand | undefined {
+/** What the reader has in hand in tab `tab`'s diff on screen now, if there's one. */
+function inHand(tab: string): Had | undefined {
   const view = drawnFor(tab)?.view;
-  return view && { view, selected: view.selected(), threads: view.pinned() };
-}
-
-/** What the reader has in hand `now` of what they `had`: not what they've let go of meanwhile. */
-function stillIn(had: InHand | undefined, now: InHand | undefined): InHand | undefined {
-  if (!had || had.view !== now?.view) return undefined;
-  const { view, selected, threads } = now;
-  return {
-    view,
-    selected: selected === had.selected ? selected : undefined,
-    // One that comes in the popover by itself is no other popover.
-    threads: threads.some((thread) => had.threads.includes(thread)) ? threads : [],
-  };
+  return view && { view, ...view.inHand() };
 }
 
 /**
- * What of what the reader has in hand in tab `tab` the next diff waits for: nothing they `had` as they
- * asked for it.
+ * What of what the reader has in hand in tab `tab`'s diff on screen holds the next: code they selected,
+ * or a thread open, but not one they `had` as they asked for it.
  */
-function waitsForHand(tab: string, had: InHand | undefined): Wait | undefined {
+function holds(tab: string, had: Had | undefined): Wait | undefined {
   const now = inHand(tab);
   if (!now) return undefined;
-  const { selected, threads = [] } = stillIn(had, now) ?? {};
-  if (now.selected !== selected) return 'selection';
+  const before = had?.view === now.view ? had : undefined;
+  if (now.selected !== before?.selected && now.selected !== undefined) return 'selection';
+  if (now.threads === before?.threads || now.threads === undefined) return undefined;
   // With a comment box open in the thread's popover, that goes across, and the thread with it.
-  const writes = (threader()?.written?.(tab) ?? []).length > 0;
-  return now.threads.length > threads.length && !writes ? 'thread' : undefined;
+  return threader()?.written?.(tab)?.length ? undefined : 'thread';
 }
 
 /**
@@ -195,7 +179,7 @@ function waitsFor(
     over,
     shown,
     had,
-  }: Record<'named' | 'past' | 'over' | 'shown', boolean> & { readonly had: InHand | undefined },
+  }: Record<'named' | 'past' | 'over' | 'shown', boolean> & { readonly had: Had | undefined },
 ): Wait | undefined {
   const at = loader.snapshot().state?.at;
   const now = typeof at === 'string' && showsNow(tab, at);
@@ -204,7 +188,7 @@ function waitsFor(
   const drawn = files ? diffOf(files.ready, files.entries, loader) : NOTHING;
   const seeks = files !== undefined && askedOfNext(tab, loader);
   if (!asked && !seeks && threader()?.keeps?.(tab, drawn)) return 'comment';
-  const has = files && shown && !asked && !seeks ? waitsForHand(tab, had) : undefined;
+  const has = files && shown && !asked && !seeks ? holds(tab, had) : undefined;
   if (has) return has;
   const comes = named || !files ? [] : comesTo(tab, files.entries, false);
   if (comes.some((file) => loader.awaits(file))) return 'lines';
@@ -265,25 +249,21 @@ export function useWait(
   const [past, setPast] = useState<string>();
   const [, look] = useReducer((count: number) => count + 1, 0);
   const isOpen = useOver(next !== undefined && shown, look);
-  /** What they had in hand as they last asked for another diff, for as long as they have it. */
-  const had = useRef<InHand>(undefined);
+  /** What they had in hand as they last asked for another diff. */
+  const had = useRef<Had>(undefined);
   const hear = useCallback(
     (listener: () => void) => {
-      const looks = () => {
-        if (had.current) had.current = stillIn(had.current, inHand(tab));
-        listener();
-      };
       const hearing = [
         onAsksForDiff((asked) => {
           if (asked !== tab) return;
           had.current = inHand(tab);
           listener();
         }),
-        onBoxes(tab, looks),
-        onWanted(looks),
-        onShowNow(looks),
-        onHands(looks),
-        onDone(looks),
+        onBoxes(tab, listener),
+        onWanted(listener),
+        onShowNow(listener),
+        onHands(listener),
+        onKeyDone(listener),
       ];
       return () => {
         for (const unhear of hearing) unhear();

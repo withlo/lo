@@ -757,7 +757,7 @@ test('a shortcut half typed holds the push back until its last key, which acts o
 });
 
 test('what’s open over the diff holds the push back until it closes, unless the reader asks for it there', async () => {
-  const { host } = await opened();
+  const { host, draw } = await opened();
   goTo(20);
   const dialog = document.createElement('div');
   dialog.setAttribute('data-lo-over', '');
@@ -774,6 +774,7 @@ test('what’s open over the diff holds the push back until it closes, unless th
     dialog.inert = true;
     await Promise.resolve();
   });
+  draw();
   expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
   act(() => void vi.advanceTimersByTime(0));
   vi.useRealTimers();
@@ -974,21 +975,6 @@ test.each(
     expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
   },
 );
-
-test('the very same selected again by one drag since the push was asked for holds it', async () => {
-  const { host } = await opened();
-  selects(18, 20);
-  const comes = loads();
-  reader('pointerdown', { buttons: 1 });
-  // The press then puts the caret there, and the drag selects from it.
-  const caret = vi.spyOn(drawnFor(TAB.id)!.view, 'selected').mockReturnValue(undefined);
-  await settled();
-  caret.mockRestore();
-  reader('pointerup');
-  comes();
-  await noteSays(host, 'r5 waits for your selection');
-  expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
-});
 
 test('a selection that ends as focus goes elsewhere by itself, or as its file closes, holds the push back no longer', async () => {
   const { host } = await opened();

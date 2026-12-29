@@ -770,6 +770,15 @@ export interface Probe {
   spotBottom(spot: Spot): number | undefined;
 }
 
+/**
+ * What the reader has in hand in a diff: code they selected, and a popover of threads they opened.
+ * Each is the number of those there have been so far, so the same taken up again is another.
+ */
+export interface InHand {
+  readonly selected?: number | undefined;
+  readonly threads?: number | undefined;
+}
+
 /** A pull request's diff, both sides in one scroll. */
 export interface DiffView extends KeySource {
   /** Shows a file's diff. Its lines must be in the view already. */
@@ -927,11 +936,8 @@ export interface DiffView extends KeySource {
   pinned(): readonly string[];
   /** Whether the popover is pinned, with threads in it or a comment box alone. */
   popoverPinned(): boolean;
-  /**
-   * What's selected in the code, if anything is, by its two ends: the same words until that's
-   * something else.
-   */
-  selected(): string | undefined;
+  /** What the reader has in hand in it. */
+  inHand(): InHand;
   /**
    * Closes the popover, as `Esc` does: focus in it goes to its line. A comment box open in it
    * closes first, keeping its draft. Says whether one was open.

@@ -114,6 +114,7 @@ import type {
   ThreadView,
   Viewport,
   VimKey,
+  InHand,
 } from './api.ts';
 import { viewControls } from './api.ts';
 import {
@@ -170,8 +171,8 @@ import {
   ownChange,
   passToVim,
   readsAround,
+  hasSelected,
   selectedLines,
-  selectionOf,
   setVimKeys,
   vimCount,
   vimMode,
@@ -762,6 +763,8 @@ class View implements DiffView {
   #windowWait: ReturnType<typeof setTimeout> | undefined;
   /** Stops waiting for the edge being dragged to be let go, while more room waits for that. */
   #edgeWait: (() => void) | undefined;
+  /** Counts the times what's selected in an editor changed. */
+  #selections = 0;
   /** The editor that last had focus, or the cursor was last revealed in. */
   #lastPane: Pane = 'new';
   /** The side that last had the cursor, which a header in the inline layout, on both, keeps. */
@@ -3473,15 +3476,12 @@ class View implements DiffView {
     return this.#beside.popoverPinned();
   }
 
-  selected(): string | undefined {
-    for (const pane of this.#panes()) {
-      const selection = selectionOf(this.#viewOf(pane));
-      if (!selection) continue;
-      const { anchor, head, vim } = selection;
-      const ends = [anchor, head].map(({ line, column }) => [this.#placeAt(pane, line), column]);
-      return JSON.stringify([pane, vim, ends]);
-    }
-    return undefined;
+  inHand(): InHand {
+    const selects = this.#panes().some((pane) => hasSelected(this.#viewOf(pane)));
+    return {
+      selected: selects ? this.#selections : undefined,
+      threads: this.#beside.pinning(),
+    };
   }
 
   closePopover(): boolean {
@@ -6371,6 +6371,9 @@ class View implements DiffView {
         this.#broughtIntoView();
         this.#tookEditorScroll();
       }),
+      EditorView.updateListener.of(({ selectionSet, startState, state }) => {
+        if (selectionSet && !state.selection.eq(startState.selection)) this.#selections += 1;
+      }),
       // A click in the code.
       EditorView.updateListener.of((update) => {
         if (update.transactions.some((each) => each.isUserEvent('select.pointer'))) {
@@ -8351,10 +8354,9 @@ class View implements DiffView {
     this.#closed.add(file);
     for (const pane of this.#panes()) {
       const view = this.#viewOf(pane);
-      const selection = selectionOf(view);
-      if (!selection) continue;
-      const { anchor, head } = selection;
-      if ([anchor, head].every(({ line }) => this.#fileAt(pane, line) === file)) endSelection(view);
+      if (!hasSelected(view)) continue;
+      const { anchor, head } = selectedLines(view);
+      if ([anchor, head].every((line) => this.#fileAt(pane, line) === file)) endSelection(view);
     }
   }
 
