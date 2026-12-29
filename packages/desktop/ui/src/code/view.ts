@@ -3886,6 +3886,11 @@ class View implements DiffView {
     return { at: this.#spot(this.#placeAt(pane, line)), offset };
   }
 
+  writing(): Viewport | undefined {
+    const writing = this.#writing();
+    return writing && this.#lineKept(writing);
+  }
+
   /**
    * Has the editors on screen do the measuring they have waiting, as the next frame would, so what
    * a reading finds on screen is what that frame shows. A cursor a key or `reveal` moves comes on

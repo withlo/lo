@@ -673,15 +673,16 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
 - **While the next one loads.** Another push or comparison takes a moment to work out. Until it's
   ready, the diff on screen and the file tree go on as they were, marked as at work: you can move,
   comment and approve, and everything goes by the revision you see. Then the next takes their place
-  all at once, where you are by then. A comment box open goes on in it, with every letter you type.
-  It waits for the lines of the file you're in, and for a comment you're writing on lines it doesn't
-  have, until you close it, or GitHub has it: one GitHub doesn't take is in its box again, on its
-  lines. The note says so, "r5 waits for your comment", with "Show r5", which `⌘R` does too, as does
-  "Show r5" anywhere else: the comment is kept as a draft. Going to a thread or a place that only
-  the next one has shows it as well. A definition or a reference found in the code on screen opens
-  there, and the next goes on waiting; one found in another revision opens at the same code. Code
-  beside a reading view follows to the same code where the diff on screen has it, stays where it is
-  otherwise, and brings the next one in no sooner.
+  all at once, where you are by then. A comment box open goes on in it, with every letter you type,
+  and stays where it is on the screen while you write in it. It waits for the lines of the file
+  you're in, and for a comment you're writing on lines it doesn't have, until you close it, or
+  GitHub has it: one GitHub doesn't take is in its box again, on its lines. The note says so, "r5
+  waits for your comment", with "Show r5", which `⌘R` does too, as does "Show r5" anywhere else: the
+  comment is kept as a draft. Going to a thread or a place that only the next one has shows it as
+  well. A definition or a reference found in the code on screen opens there, and the next goes on
+  waiting; one found in another revision opens at the same code. Code beside a reading view follows
+  to the same code where the diff on screen has it, stays where it is otherwise, and brings the next
+  one in no sooner.
 - **Going to what's on its way.** A jump to the next change, thread or note stops at the header of a
   file still on its way, so it passes nothing you haven't seen. The same key there waits, and goes
   on to the file's first, or its last going back, once the file is in. A jump to a line or a thread

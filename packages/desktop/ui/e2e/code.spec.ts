@@ -1416,6 +1416,30 @@ for (const [layout, mode] of [
   ['split', 'beside'],
   ['inline', 'beside'],
 ] as const) {
+  test(`${layout}, threads ${mode} lines, a comment box being written in stays where it is as a push comes with more lines over it, and then fewer, the cursor above them`, async () => {
+    app = await launch(await harness());
+    const page = await app.firstWindow();
+    await page.waitForFunction(() => 'harness' in window);
+    const draw = (lines: number, push: boolean) =>
+      page.evaluate(
+        ([shown, threads, count, next]) => {
+          window.harness.openTwo(shown, threads, count, next);
+        },
+        [layout, mode, lines, push] as const,
+      );
+    const box = () => page.evaluate(() => window.harness.top('.lo-diffcomposer'));
+    await draw(12, false);
+    await frames(page);
+    const before = await box();
+    expect(before).toBeGreaterThan(200);
+    for (const lines of [30, 20]) {
+      await draw(lines, true);
+      near([await box()], [before]);
+      await frames(page);
+      near([await box()], [before]);
+    }
+  });
+
   test(`${layout}, threads ${mode} lines, a view drawn anew has its line and the box under it where they were, whatever the reader does before its first frame, and as the note over it goes`, async () => {
     app = await launch(await harness());
     const page = await app.firstWindow();
