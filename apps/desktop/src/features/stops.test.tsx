@@ -742,7 +742,7 @@ describe.each(['merge', 'queue', 'auto-merge', 'plain merge'] as const)('%s', (n
   }
 
   test('says Cancel until the last of it leaves, and Close from then until it’s over, whatever GitHub says meanwhile', async () => {
-    const { github, pressedAt, headers: heard } = await joined(CASES[name]);
+    const { github, pressedAt, headers: titles } = await joined(CASES[name]);
     await pass(SOON);
     opens(plain);
     const dialog = over();
@@ -769,8 +769,8 @@ describe.each(['merge', 'queue', 'auto-merge', 'plain merge'] as const)('%s', (n
     expect(words).toEqual(['Cancel', 'Close', undefined]);
     expect(closed).toBeGreaterThan((github.sentAt(last) ?? 0) - pressedAt);
     expect([...lines]).toEqual(plain ? [] : ['Approving…', says]);
-    expect(heard.map((each) => each.says)).toEqual(headers);
-    expect(takesBack(heard)).toEqual([]);
+    expect(titles.map((each) => each.says)).toEqual(headers);
+    expect(takesBack(titles)).toEqual([]);
     // As it goes, it shows what it last did.
     expect(saidOn(dialog)).toEqual(lastly);
     expect(saying()).toEqual([]);
