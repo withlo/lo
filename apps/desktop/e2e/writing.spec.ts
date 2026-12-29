@@ -221,6 +221,15 @@ function cursor(page: Page): Promise<string | undefined> {
   return page.evaluate(cursorNow);
 }
 
+/** Puts the cursor on src/backoff.ts's header, on the newer side, from anywhere in the diff. */
+async function onHeader(page: Page): Promise<void> {
+  await expect(async () => {
+    if ((await cursor(page))?.includes(' old ')) await page.keyboard.press('Tab');
+    for (const key of ['g', 'g', ']', 'f']) await page.keyboard.press(key);
+    expect(await cursor(page)).toBe('src/backoff.ts header');
+  }).toPass({ timeout: 30_000 });
+}
+
 /**
  * Waits for the diff to draw its threads and take focus, then puts the cursor on line 2 of
  * src/backoff.ts, a file the pull request adds, on the newer side, where the first thread is.
@@ -233,11 +242,7 @@ async function onLineTwo(page: Page): Promise<void> {
       { timeout: 20_000 },
     )
     .toBe(true);
-  await expect(async () => {
-    if ((await cursor(page))?.includes(' old ')) await page.keyboard.press('Tab');
-    for (const key of ['g', 'g', ']', 'f']) await page.keyboard.press(key);
-    expect(await cursor(page)).toBe('src/backoff.ts header');
-  }).toPass({ timeout: 30_000 });
+  await onHeader(page);
   await page.keyboard.press('j');
   await page.keyboard.press('j');
   await expect.poll(() => cursor(page)).toBe('src/backoff.ts new 2');
@@ -974,7 +979,7 @@ test.describe('between lines', () => {
     await expect(box.locator('.cm-content')).toHaveText('Both lines? Yes.');
   });
 
-  test('`c` on lines selected, `s` and a header’s `c` open their boxes; one kept with `Esc` is back after a restart, offline, sending nothing until it’s discarded', async ({
+  test('`c` on lines selected, `s` and a header’s `c` open their boxes; one kept with `Esc` is its mark after a restart, offline, which opens it, sending nothing until it’s discarded', async ({
     app,
     page,
     front,
@@ -997,8 +1002,9 @@ test.describe('between lines', () => {
     await expect.poll(() => cursor(page)).toBe('src/backoff.ts header');
     await page.keyboard.press('c');
     await closeEmpty(page, 'File');
-    for (const key of ['j', 'j']) await page.keyboard.press(key);
-    await expect.poll(() => cursor(page)).toBe('src/backoff.ts new 2');
+    // A line with no thread, whose mark is the draft's own.
+    for (const key of ['j', 'j', 'j']) await page.keyboard.press(key);
+    await expect.poll(() => cursor(page)).toBe('src/backoff.ts new 3');
     await page.keyboard.press('c');
     const kept = boxes(page);
     await expect(kept).toHaveCount(1);
@@ -1009,9 +1015,12 @@ test.describe('between lines', () => {
     await expect(kept.getByRole('button', { name: 'Discard draft' })).toBeHidden();
     await page.keyboard.type('Kept for later.');
     await expect(kept.getByRole('button', { name: 'Discard draft' })).toBeVisible();
-    // One `Esc` closes it, and keeps the draft.
+    // One `Esc` closes it, and keeps the draft, whose mark is on its line.
     await page.keyboard.press('Escape');
     await expect(kept).toHaveCount(0);
+    const markIn = (window: Page) =>
+      window.getByRole('button', { name: 'Draft · line 3', exact: true });
+    await expect(markIn(page)).toBeVisible();
     // Saved on this computer, as the box closed.
     await expect
       .poll(async () =>
@@ -1027,14 +1036,18 @@ test.describe('between lines', () => {
     const again = await launchOffline(front.origin, remote);
     try {
       const box = boxes(again.page);
-      await expect(box).toHaveCount(1, { timeout: 30_000 });
+      await expect(markIn(again.page)).toBeVisible({ timeout: 30_000 });
+      // It was closed, so it's closed still, until `⏎` on its line opens it.
+      await again.page.locator('[data-lo-diff] .cm-content[aria-label="After"]').focus();
+      await onHeader(again.page);
+      for (const key of ['j', 'j', 'j']) await again.page.keyboard.press(key);
+      await expect.poll(() => cursor(again.page)).toBe('src/backoff.ts new 3');
+      await expect(box).toHaveCount(0);
+      await again.page.keyboard.press('Enter');
+      await expect(box).toHaveCount(1);
       await expect(box).toContainText(/Draft from .+/);
       await expect(box.locator('.cm-content')).toHaveText('Kept for later.');
-      await expect
-        .poll(() =>
-          again.page.evaluate(() => document.activeElement?.closest('.lo-diffcomposer') === null),
-        )
-        .toBe(true);
+      await expect(box.locator('.cm-content')).toBeFocused();
       // Offline, its buttons are dimmed, saying why, and `⌘⏎` sends nothing: the draft stays.
       const add = box.getByRole('button', { name: /Add to review/ });
       await expect(add).toHaveAccessibleDescription('Offline', { timeout: 20_000 });
