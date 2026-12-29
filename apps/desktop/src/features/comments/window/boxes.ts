@@ -684,6 +684,16 @@ export class Box {
    * beside lines too, unfocused, once its line is drawn.
    */
   wasOpen = false;
+  /**
+   * Whether it's a draft the diff on screen has no place for, as that was last drawn, or that went from
+   * the diff while none is drawn: the status bar counts it.
+   */
+  away = false;
+  /**
+   * Where it was, once main has moved its draft to a newer push that isn't on screen yet: the diff that
+   * is has it there.
+   */
+  before: ThreadPlaceRow | undefined;
   /** The pull request its tab showed, once that tab has closed with a draft in the box. */
   closedOn: PostPull | undefined;
   /** When its text was last written, here or as main kept it. */
@@ -1443,7 +1453,6 @@ function eventsOf(box: Box): ComposerEvents {
       // Shut, it's kept nowhere, and takes no focus the next time it opens by itself.
       box.kept = undefined;
       box.focusOnOpen = false;
-      unsay(box);
       replyingChanged(box.view);
       if (keep) {
         box.saveNow();
@@ -1629,7 +1638,8 @@ function drew(box: Box, composer: Composer, where: 'diff' | 'block', block?: Wri
   box.focusOnOpen = false;
   box.kept = undefined;
   box.wasOpen = false;
-  unsay(box);
+  leaving.delete(box);
+  marksSoon(box.view);
   cameBack(box);
 }
 
@@ -1638,7 +1648,9 @@ function drew(box: Box, composer: Composer, where: 'diff' | 'block', block?: Wri
  * header, or in its thread, as {@link boxAt} places it. Nowhere where the diff can't place it.
  */
 function inDiffAt(box: Box, diff: WritingDiff): ReturnType<typeof boxAt> {
-  return placedOn(box, diff.drawn(), (thread) => shownAt(box.view, thread) !== undefined);
+  const placed = (thread: string) => shownAt(box.view, thread) !== undefined;
+  const at = placedOn(box, diff.drawn(), placed);
+  return at ?? (box.before && placedOn(box, diff.drawn(), placed, box.before));
 }
 
 /**
@@ -1774,34 +1786,48 @@ export interface KeptAway {
 }
 
 /**
- * Each view's kept drafts: those the diff took down open, as it was drawn again, that no box has
- * taken since. One taken down while its tab is on screen counts from that moment, whether or not
- * the diff drawn anew is there yet; one taken down with its tab, as another tab is shown, once the
- * diff drawn as its tab is shown again has nowhere to open it. Each counts on while there's nowhere
- * to open it, neither its lines, nor its file's header, nor its code block. The status bar counts
- * them, until each opens again or goes, and its item opens their list.
+ * Each view's kept drafts: those the diff on screen has no place for, neither their lines, nor their
+ * file's header, nor their thread, whether they were open or not. The status bar counts them, and its
+ * item opens their list.
  */
 export const keptAway = tabState<readonly KeptAway[]>(() => []);
 
 /** Whether each view's list of kept drafts is open, over the status bar's item for them. */
 export const keptOpen = tabState<boolean>(() => false);
 
-/** Says in view `view`'s status bar that `boxes` are kept, in no box. */
-function say(view: string, boxes: readonly Box[]): void {
-  const ids = new Set(boxes.map((box) => box.id));
-  keptAway.update(view, (was) => [
-    ...was.filter((each) => !ids.has(each.box)),
-    ...boxes.map((box) => ({ box: box.id, where: keptWhere(box) })),
-  ]);
+/**
+ * Whether box `box` is a draft with no sign in the diff on screen, `diff`: it isn't open, and the diff
+ * has neither its lines, nor its file's header, nor its thread. With no diff drawn, or none of the
+ * threads yet, it's as the last one had it.
+ */
+function isAway(box: Box, diff: WritingDiff | undefined): boolean {
+  if (box.composer || box.laid || sentBoxes.has(box) || leaving.has(box) || !hasWords(box)) {
+    return false;
+  }
+  if (opensAt(box).kind !== 'diff') return false;
+  const { place } = box.state;
+  const reading = inThread(place) !== undefined && !threadsRead(box.view);
+  if (!diff || reading) return box.away;
+  return !inDiffAt(box, diff) && !headerAt(place, diff.drawn());
 }
 
-/** Box `box` opened again, or went: the status bar no longer counts it. */
-function unsay(box: Box): void {
-  const was = keptAway.get(box.view);
-  if (!was.some((each) => each.box === box.id)) return;
-  const left = was.filter((each) => each.box !== box.id);
-  keptAway.set(box.view, left);
-  if (left.length === 0) keptOpen.set(box.view, false);
+/** Whether view `view`'s threads were read, or can't be. */
+function threadsRead(view: string): boolean {
+  const { threads } = held.get(view);
+  return threads !== undefined && threads.status !== 'loading';
+}
+
+/** Counts view `view`'s kept drafts in its status bar, with `diff` on screen: as that changes. */
+function countKept(view: string, diff: WritingDiff | undefined): void {
+  const kept: KeptAway[] = [];
+  for (const box of views.get(view)?.values() ?? []) {
+    box.away = isAway(box, diff);
+    if (box.away) kept.push({ box: box.id, where: keptWhere(box) });
+  }
+  const was = keptAway.get(view);
+  if (JSON.stringify(was) === JSON.stringify(kept)) return;
+  keptAway.set(view, kept);
+  if (kept.length === 0) keptOpen.set(view, false);
 }
 
 /**
@@ -1837,8 +1863,7 @@ export function showKeptDrafts(view: string): void {
  * Opens view `view`'s boxes that should show in its diff, as it's drawn now: drafts restored as Lo
  * started, boxes the diff took down as it was drawn again ({@link placeKept}), and those whose
  * block the overview no longer has. One whose line isn't drawn yet opens as it is: this is asked
- * again as the diff's lines or its threads come. The status bar counts the boxes the diff took down
- * that it has nowhere to open.
+ * again as the diff's lines or its threads come. The status bar counts those it has nowhere to open.
  */
 export function restore(view: string): void {
   openComing(view);
@@ -1848,7 +1873,6 @@ export function restore(view: string): void {
   let moved = false;
   let closed = false;
   const beside = threadsMode() === 'beside';
-  const nowhere: Box[] = [];
   for (const box of own.values()) {
     if (!box.open || box.composer || opensAt(box).kind !== 'diff') continue;
     // One asked for before Lo knew where it opens takes focus only if the reader has done nothing
@@ -1883,12 +1907,12 @@ export function restore(view: string): void {
       else if (went === 'gone') {
         box.open = false;
         closed = true;
-      } else if (went === 'nowhere' && !notComing(box)) nowhere.push(box);
+      } else if (went === 'nowhere') notComing(box);
     } else show(box, diff);
   }
   if (moved) queueMicrotask(() => reopen(view));
   if (closed) replyingChanged(view);
-  if (nowhere.length > 0) say(view, nowhere);
+  marksSoon(view);
 }
 
 /**
@@ -2081,7 +2105,6 @@ function dropEmpty(box: Box): void {
   boxesOf(box.view).delete(box.key);
   box.open = false;
   box.kept = undefined;
-  unsay(box);
   replyingChanged(box.view);
 }
 
@@ -2360,7 +2383,6 @@ export function takeDrafts(given: DraftsView): void {
     }
     if (box.composer || box.saving || box.state.busy) continue;
     own.delete(key);
-    unsay(box);
     // Discarded elsewhere before it went.
     if (box.laid) lift(box);
   }
@@ -2432,6 +2454,7 @@ function takeMoved(
   dropped.get(view)?.delete(key);
   const box = own.get(old);
   if (!box) return false;
+  if (pushed && from.kind === 'thread') box.before ??= from;
   const { composer } = box;
   const typed = box.unsaved;
   const again = typed && !taken;
@@ -2459,7 +2482,6 @@ function takeMoved(
     there.set({ place: next });
     if (begun.trim() !== '') save(there, next, begun, homeRow(there.home));
   }
-  if (keptAway.get(view).some((each) => each.box === box.id)) say(view, [box]);
   if (!composer || box.drawnIn !== 'diff') return again;
   const diff = writingDiff(view);
   // The one it's in stays on screen until the one it goes to takes its place, where the box opens
@@ -2653,7 +2675,6 @@ export function writeAhead(ahead: Ahead): void {
 export function drawnAhead({ box, close }: Ahead, composer: Composer): void {
   drawnOutside(box, composer, close, 'ahead');
   box.focusOnOpen = false;
-  unsay(box);
   replyingChanged(box.view);
 }
 
@@ -2734,9 +2755,12 @@ export function closeAhead(box: Box, untouched: boolean): void {
   }
   eventsOf(box).close(hasWords(box));
   composer?.dismiss();
-  const diff = writingDiff(view);
-  if (hasWords(box) && !untouched && !(diff && inDiffAt(box, diff))) say(view, [box]);
+  if (untouched) leaving.add(box);
+  else box.away = true;
 }
+
+/** The edits closed as they were started, nobody having changed them: their drafts go. */
+const leaving = new WeakSet<Box>();
 
 /**
  * The place of another comment where thread `row` of view `view` is, on the line it's under or its
@@ -2777,7 +2801,7 @@ export function keepWords(view: string, place: DraftPlaceRow, words: string): Bo
   }
   void box.rewrite(after);
   box.saveNow();
-  say(view, [box]);
+  box.away = true;
   replyingChanged(view);
   return box;
 }
@@ -4822,7 +4846,6 @@ function lay(box: Box): void {
     box.laid = true;
     box.open = false;
     box.kept = undefined;
-    unsay(box);
     // Its card starts from the tree made of it as it was sent.
     wroteText(view, text);
     const edit = place.kind === 'edit';
@@ -4967,7 +4990,6 @@ function closeSent(box: Box): void {
   // One on its way in still is one whose place in the text the reader took out.
   endUploads(box);
   box.open = false;
-  unsay(box);
   box.set({ landing: true });
   takeAway(box, 'close');
   replyingChanged(view);
@@ -5081,7 +5103,6 @@ function drop(box: Box): void {
   boxesOf(view).delete(key);
   box.dropSave();
   box.open = false;
-  unsay(box);
   takeAway(box, 'dismiss');
   holdDropped(box);
   discard(box);
@@ -5266,7 +5287,6 @@ export function dropStartedEdit(view: string, place: DraftPlaceRow, as: string):
   if (!box && dropped.get(view)?.has(key)) return;
   if (box) {
     box.dropSave();
-    unsay(box);
     own.delete(key);
   }
   holdDroppedAt(view, key);
@@ -5327,7 +5347,6 @@ export function leaveBoxes(view: string): void {
     box.saveNow();
     leaveUploads(box);
     box.open = false;
-    unsay(box);
     takeAway(box, 'dismiss');
   }
   own?.clear();
@@ -5782,8 +5801,6 @@ export function markDrafts(view: string): void {
     // One written in ahead of the diff is on its way to its place there, or closes.
     if (box.composer && box.drawnIn === 'ahead') continue;
     const opens = opensAt(box);
-    // Closed as the diff on screen had no place for it, it's counted as kept until one has.
-    if (diff && !box.open && opens.kind === 'diff' && inDiffAt(box, diff)) unsay(box);
     if (opens.kind === 'block') {
       const mark = blockMark(box, opens.block);
       if (!mark) continue;
@@ -5799,7 +5816,11 @@ export function markDrafts(view: string): void {
     if (place.kind === 'thread') {
       if (!shown && !written) continue;
       const at = diff && inDiffAt(box, diff)?.at;
-      if (at) marks.push({ at, words: lineRefText({ lines: place.lines }, true), shown, open });
+      if (!at) continue;
+      // The newer push it was moved to is on screen.
+      if (place.commit.toLowerCase() === diff.drawn().at.toLowerCase()) box.before = undefined;
+      const { lines } = box.before ?? place;
+      marks.push({ at, words: lineRefText({ lines }, true), shown, open });
       continue;
     }
     if (shown || !written || place.thread === null) continue;
@@ -5812,6 +5833,7 @@ export function markDrafts(view: string): void {
     drafted.set(view, threads);
   }
   diff?.setDrafts(marks);
+  countKept(view, diff);
   for (const block of writingBlocks(view)) {
     // Of blocks drawn the same, each marks them on its own code's lines, and its marks open them
     // in it.
@@ -5882,7 +5904,8 @@ export function takenDown(box: Box, composer: Composer): void {
   else if (box.drawnIn === 'diff' && box.open) {
     keepFrom(box, composer);
     if (!keptOnScreen(box)) return;
-    if (!sendingNow(box.state)) say(box.view, [box]);
+    box.away = !sendingNow(box.state);
+    marksSoon(box.view);
     restoreSoon(box.view);
   }
 }

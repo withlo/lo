@@ -6425,11 +6425,12 @@ class View implements DiffView {
 
   /**
    * Shows the inline layout, or side by side again, keeping the line at the cursor in view, and
-   * gives it focus unless `focus` is false.
+   * gives it focus unless `focus` is false. What's pinned beside lines stays, by its lines, with the
+   * comment box in it, and so does focus there.
    */
   #toggleLayout(focus = true): void {
-    // Its lines are drawn somewhere else now.
-    this.#beside.close();
+    const popped = this.#beside.hasFocus();
+    this.#beside.relaying();
     // Focus in the peek stays there, and its line is what stays in view, the cursor going to it as
     // it would as the peek closes.
     const peek = this.#peek?.block.hasFocus === true ? this.#peek : undefined;
@@ -6466,7 +6467,8 @@ class View implements DiffView {
       this.#aligner.follow();
       shown = from.side;
     }
-    this.#show(shown, from, focus && !peek);
+    this.#show(shown, from, focus && !peek && !popped);
+    this.#beside.place();
     if (!peek) return;
     // The cursor went to the peek's line, with focus not in its editor: said as any move of it is,
     // and as a jump, from another line.
