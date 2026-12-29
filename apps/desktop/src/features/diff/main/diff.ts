@@ -715,8 +715,9 @@ export class DiffTab {
     const none = paths.map(() => undefined);
     if (paths.length === 0) return none;
     try {
-      if (!repo.offline) await repo.downloadAttributes(head, paths);
-      const attributes = await repo.attribute(head, 'linguist-generated', paths);
+      const attributes = await repo.attribute(head, 'linguist-generated', paths, {
+        download: !repo.offline,
+      });
       return attributes.map((attribute) =>
         attribute === undefined ? undefined : linguistBoolean(attribute),
       );

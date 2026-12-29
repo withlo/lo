@@ -357,6 +357,11 @@ and the whole-file view.
   (`refs/pull/<n>/head`, including PRs from forks) and base branches as it needs them, and nothing
   when the clone has the head and base GitHub names. It keeps every revision it has fetched under
   its own refs, so force-pushed commits survive.
+- **What it works out once.** Which files changed between two commits, which of them were renamed
+  and which `.gitattributes` calls generated never change, so Lo keeps what git said of them in the
+  clone, and a pull request you've read shows its diff sooner after a restart. An answer that isn't
+  as Lo wrote it, or that another git gave, is asked for again. Past 16 MiB in a clone, those unread
+  for the longest go.
 - **Overviews don't come through it.** Lo reads each PR's artifact ref (`refs/lo/pr/<n>`) through
   GitHub's REST API, with or without git: it watches the ref with ETags, then reads the tree of the
   commit it holds, by the commit's ID, the artifact's files by their IDs, and the commit, for who

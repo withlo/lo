@@ -30,7 +30,6 @@ export type TreeRepo = Pick<
   | 'download'
   | 'objectSizes'
   | 'readBlobs'
-  | 'downloadAttributes'
   | 'attribute'
 >;
 
@@ -123,8 +122,9 @@ async function generated(repo: TreeRepo, commit: Oid, files: readonly Candidate[
   if (files.length === 0) return marked;
   const paths = files.map((file) => Buffer.from(file.path, 'utf8'));
   try {
-    await repo.downloadAttributes(commit, paths);
-    const attributes = await repo.attribute(commit, 'linguist-generated', paths);
+    const attributes = await repo.attribute(commit, 'linguist-generated', paths, {
+      download: true,
+    });
     for (const [index, attribute] of attributes.entries()) {
       const file = files[index];
       if (file && attribute !== undefined && linguistBoolean(attribute) === true) {
