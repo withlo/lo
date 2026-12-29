@@ -281,6 +281,13 @@ and the whole-file view.
   cancelled. Review threads, which GitHub takes longest over, come 50 a page where Lo knows there
   are more, several pages at once. A read that has waited half a minute goes next, whatever else
   waits, once GraphQL's time allows it.
+- **A new PR's files.** The first time you open a PR on its diff, Lo asks for the first 100 of its
+  files beside the PR itself, and uses them where they're of the head GitHub then gives: the diff
+  comes a round trip sooner. Where they aren't, that request was for nothing, and Lo asks again:
+  after a push in between, and for a PR that only deletes files or changes none, whose files name no
+  head. It's for nothing too where the PR isn't there or you leave it meanwhile, and for a layer
+  whose diff starts at the layer below. So it isn't done without an account, for a PR Lo has saved,
+  or while GitHub has Lo wait.
 - **GitHub's limits.** The queue keeps to them: 100 requests at once, and 60 seconds of GraphQL's
   own time in a minute. Once GraphQL has taken 20 seconds of the last minute, its reads that nobody
   waits for hold off, at 40 so do those of the rest of the tab, and at 60 its reads go one at a

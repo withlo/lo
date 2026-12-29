@@ -59,6 +59,11 @@ export interface PullTabInfo {
    * until the newer push is loaded.
    */
   readonly shown: string | undefined;
+  /**
+   * Whether Lo has nothing of it to show yet, having looked, as the first time it's opened: which
+   * head it's at is what GitHub has been asked. Nothing once GitHub has said.
+   */
+  readonly fresh?: boolean | undefined;
   /** GitHub's newest head, as far as the tab knows: the head on screen, or a newer push. */
   readonly latest: string | undefined;
   /** The base branch's commit GitHub compares that head with, once it has said since Lo started. */

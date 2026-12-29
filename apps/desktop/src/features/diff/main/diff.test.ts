@@ -125,6 +125,7 @@ function diffTab(reads: Partial<DiffReads>) {
               ? readPullFiles(client, pull, limits)
               : Promise.reject(new FilesUnwanted(pull)),
           )),
+      beginPullFiles: reads.beginPullFiles ?? (() => Promise.resolve()),
     },
     publish: (state) => sent.push(state),
     drawn: (head) => drawn.push(head),
@@ -280,6 +281,42 @@ describe('a pull request’s diff', { timeout: 60_000 }, () => {
     await expect(diff.texts(listOf(github), [parser.place])).rejects.toMatchObject({
       code: 'moved',
     });
+  });
+
+  it('asks for the first page of a new pull request’s files before its head is known, once', () => {
+    const asked: (() => boolean)[] = [];
+    const { diff } = diffTab({
+      beginPullFiles: (login, pull, _limits, wanted) => {
+        expect([login, pull.number]).toEqual(['rozed-bot', APP_PULL.number]);
+        asked.push(wanted);
+        return Promise.resolve();
+      },
+      github: () => new Promise(() => {}),
+    });
+    const known = e2eInfo();
+    const fresh = { ...known, shown: undefined, latest: undefined, fresh: true };
+    // Lo has yet to look at what it saved, nobody's signed in, or it's a run of a stack's layers.
+    for (const info of [
+      { ...fresh, fresh: undefined },
+      { ...fresh, acting: { kind: 'anonymous' as const } },
+      { ...fresh, compareFrom: APP_PULL.firstBase },
+    ]) {
+      diff.update(info);
+      diff.begin();
+    }
+    expect(asked).toEqual([]);
+    diff.update(fresh);
+    diff.begin();
+    diff.begin();
+    expect(asked.map((wanted) => wanted())).toEqual([true]);
+    // Never as an account the tab has left.
+    diff.update({ ...fresh, acting: { kind: 'account', login: 'someone-else' } });
+    expect(asked.map((wanted) => wanted())).toEqual([false]);
+    diff.update(fresh);
+    // Once GitHub has said the head, whoever reads the files at it wants the page.
+    diff.update(known);
+    diff.begin();
+    expect(asked.map((wanted) => wanted())).toEqual([false]);
   });
 
   it('never takes GitHub’s list of another head’s files', async () => {

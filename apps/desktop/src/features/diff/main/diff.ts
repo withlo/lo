@@ -83,6 +83,16 @@ export interface DiffReads {
     limits: ReadFiles,
     wanted: () => boolean,
   ): Promise<PullFiles>;
+  /**
+   * Asks for the first page of the pull request's files as `login`, before the head it's at is
+   * known, for {@link DiffReads.pullFiles} to begin with: only while it's `wanted` as its turn comes.
+   */
+  beginPullFiles(
+    login: string,
+    pull: PullRef,
+    limits: ReadFiles,
+    wanted: () => boolean,
+  ): Promise<void>;
 }
 
 export interface DiffTabOptions {
@@ -195,6 +205,8 @@ export class DiffTab {
   #at: At | undefined;
   /** What the diff waits for before anything is drawn, if anything. */
   #waiting: string | undefined;
+  /** Whether its files were asked for before the head was known ({@link DiffTab.begin}). */
+  #begun = false;
   #closed = false;
 
   constructor(options: DiffTabOptions) {
@@ -306,6 +318,32 @@ export class DiffTab {
       at.started.add('github');
       void this.#fromGithub(at, info.acting);
     }
+  }
+
+  /**
+   * The reader waits on the diff. The first time Lo opens its pull request, GitHub is asked for the
+   * first page of its files while the tab asks for the pull request itself, which says the head,
+   * rather than after that. Without an account they're asked for as usual, since a push in between
+   * has that page read twice, and GitHub allows few requests.
+   */
+  begin(): void {
+    const info = this.#info;
+    if (this.#begun || !info?.fresh || info.compareFrom !== undefined) return;
+    if (info.acting?.kind !== 'account') return;
+    const { login } = info.acting;
+    this.#begun = true;
+    // Until the head is known, and never as an account the tab has left since.
+    const wanted = () => {
+      const acting = this.#info?.acting;
+      const same = acting?.kind === 'account' && acting.login === login;
+      return same && !this.#closed && this.#at === undefined;
+    };
+    const pull = PullRef.of(repositoryOf(info), info.number);
+    this.#options.reads
+      .beginPullFiles(login, pull, limitsAs(info.acting), wanted)
+      .catch((error: unknown) =>
+        this.#options.log(`asking GitHub for the changed files: ${describe(error)}`),
+      );
   }
 
   /**
@@ -737,7 +775,7 @@ export class DiffTab {
   async #fromGithub(at: At, acting: Acting): Promise<void> {
     const info = this.#info;
     if (!info) return;
-    const repository = new RepoRef(info.repository.owner, info.repository.name);
+    const repository = repositoryOf(info);
     const pull = PullRef.of(repository, info.number);
     try {
       const compared =
@@ -772,11 +810,7 @@ export class DiffTab {
    */
   async #pullFiles(at: At, acting: Acting, pull: PullRef): Promise<GithubFiles | undefined> {
     if (!this.#current(at)) return undefined;
-    const limits = {
-      maxPages: MAX_PAGES,
-      // Without an account, GitHub allows 60 requests an hour, and nothing else polls.
-      keepRequests: acting.kind === 'anonymous' ? KEEP_ANONYMOUS : KEEP_REQUESTS,
-    };
+    const limits = limitsAs(acting);
     const listed = await this.#options.reads.pullFiles(acting, pull, at.head, limits, () =>
       this.#current(at),
     );
@@ -815,6 +849,20 @@ export class DiffTab {
     if (this.#closed) return;
     this.#options.publish(this.state());
   }
+}
+
+/** How much of a pull request's file list to read as `acting`. */
+function limitsAs(acting: Acting): ReadFiles {
+  return {
+    maxPages: MAX_PAGES,
+    // Without an account, GitHub allows 60 requests an hour, and nothing else polls.
+    keepRequests: acting.kind === 'anonymous' ? KEEP_ANONYMOUS : KEEP_REQUESTS,
+  };
+}
+
+/** The repository of the pull request `info` is of, as it's named now. */
+function repositoryOf({ repository }: PullTabInfo): RepoRef {
+  return new RepoRef(repository.owner, repository.name);
 }
 
 /** The files GitHub listed, and whether it left some out. */

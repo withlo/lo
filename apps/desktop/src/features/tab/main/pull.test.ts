@@ -1252,6 +1252,20 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     tab.close();
   });
 
+  it('says Lo has nothing of a pull request it never opened, until GitHub says its head', async () => {
+    const read = Promise.withResolvers<void>();
+    const { github } = replayGithub('app_e2e', { beforeRead: () => read.promise });
+    const { tab } = tabFor({ github, git: await testGit() });
+    expect(tab.info().fresh).toBeUndefined();
+    tab.show();
+    await expect.poll(() => tab.info().fresh, { timeout: 10_000 }).toBe(true);
+    expect(tab.info()).toMatchObject({ acting: { kind: 'account', login: 'rozed-bot' } });
+    read.resolve();
+    await expect.poll(() => tab.info().shown, { timeout: 10_000 }).toBe(APP_PULL.head);
+    expect(tab.info().fresh).toBeUndefined();
+    tab.close();
+  });
+
   it('reads again once its poller is signed in again after GitHub refuses the token, not on a timer of its own', async () => {
     const replay = replayFetch('app_e2e');
     let answering = false;
