@@ -852,6 +852,8 @@ describe('the approval of an approve and merge', () => {
       await pass(5);
     }
     expect(words).toEqual(['Cancel', 'Close']);
+    // It's closed for good: the next press of all doesn't open it by itself.
+    expect(reviewStore.getState().dialog).toBeUndefined();
     expect(github.writes.map(({ what }) => what)).toEqual(['approval', 'merge']);
   });
 

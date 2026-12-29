@@ -34,6 +34,7 @@ import {
   followDialog,
   handingFrom,
   heard,
+  isHeld,
   leave,
   leaveAccount,
   leaveDialog,
@@ -1017,6 +1018,17 @@ describe('an approve and merge on its way', () => {
     closeDialog();
     expect(shipIsOver()).toBe(false);
     await answered();
+  });
+
+  test('whose approval didn’t go, leaves the dialog on it a review to change and press again', () => {
+    ships('approving');
+    open('COMMENT');
+    expect([dialog()?.event, isHeld(dialog()!)]).toEqual(['APPROVE', true]);
+    ships('unapproved', false);
+    expect([shipIsOver(), works(), isHeld(dialog()!)]).toEqual([false, undefined, false]);
+    expect(stepNow()).toMatchObject({ label: 'Approve', busy: false, takes: true });
+    stepVerdict(1);
+    expect(dialog()?.event).not.toBe('APPROVE');
   });
 
   test('is only what the dialog says once it opened on it: opened as the merge has left, it’s for another review', () => {
