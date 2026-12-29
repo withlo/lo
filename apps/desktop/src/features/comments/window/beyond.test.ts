@@ -3,7 +3,7 @@
 // outdated ones, each in the diff the panel shows it in, back again with `[t`, and what it says of
 // those it can't get to; and what becomes of a thread asked for that the diff has yet to show.
 
-import { beforeEach, expect, test, vi } from 'vitest';
+import { beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 
 import type * as Notices from '../../../window/commands/notices.tsx';
 import type * as DiffShared from '../../diff/window/shared.ts';
@@ -14,6 +14,8 @@ import type { ThreadCommentRow, ThreadRow, ThreadsView } from '../contract.ts';
 import { sentId } from './outbox.ts';
 import {
   enterThread,
+  filters,
+  goToUnresolved,
   lastStop,
   neverShows,
   renameRows,
@@ -46,6 +48,8 @@ const screen = vi.hoisted(() => ({
   /** How each file changed, and what one viewed before shows from. */
   change: 'modified',
   since: null as string | null,
+  /** Whether that diff is on screen, rather than behind another view. */
+  drawn: true,
   /** Why revisions can't be compared yet, and how the local copy is. */
   waitingFor: null as ComparisonView['waitingFor'],
   local: undefined as string | undefined,
@@ -74,6 +78,7 @@ vi.mock('../../diff/window/shared.ts', async (original) => ({
     })),
   }),
   diffFailure: () => screen.failure,
+  diffOnScreen: () => screen.drawn,
   showThread: (_view: string, id: string, when: string, _asked: unknown, stays?: boolean) => {
     screen.asked.push(`${id} ${when}${stays ? ', focus stays' : ''}`);
     return true;
@@ -190,7 +195,7 @@ function read(): void {
 beforeEach(() => {
   Object.assign(screen, { from: null, files: ['src/a.ts'], compared: [], asked: [], said: [] });
   Object.assign(screen, { comparison: null, failure: undefined, change: 'modified', since: null });
-  Object.assign(screen, { waitingFor: null, local: undefined });
+  Object.assign(screen, { waitingFor: null, local: undefined, drawn: true });
   strayed(VIEW, 'jump');
   drawn(HEAD, ['one', 'two'], 'two');
 });
@@ -399,6 +404,59 @@ test('says how many threads the panel lists that it can’t get to, rather than 
   threadsSpent(VIEW, true, 2);
   expect(screen.said.at(-1)).toBe('3 more unresolved threads in the panel');
   expect(screen.compared).toEqual([]);
+});
+
+test('the next unresolved thread is one whatever the panel lists, round to the first after the last', () => {
+  const tab = { kind: 'pull', id: VIEW, owner: 'rozed-dev', repo: 'e2e', number: 94 } as const;
+  list(row('one', 4), { ...row('done', 6), resolved: true }, row('two', 9));
+  filters.set(VIEW, { filter: 'all' });
+  onTestFinished(() => filters.set(VIEW, { filter: 'unresolved' }));
+  const stops = () => ['one', 'done', 'two'].filter((id) => stopsAt(VIEW, id));
+  drawn(HEAD, ['one', 'done', 'two'], undefined);
+  expect(stops()).toEqual(['one', 'done', 'two']);
+  goToUnresolved(tab, () => {
+    expect(stops()).toEqual(['one', 'two']);
+    stoppedOn(VIEW, 'two');
+    return false;
+  });
+  // Once it's there, `]t` goes by the panel again.
+  expect(stops()).toEqual(['one', 'done', 'two']);
+  goToUnresolved(tab, () => {
+    threadsSpent(VIEW, true, 0);
+    return false;
+  });
+  expect(screen.asked).toEqual(['one now']);
+  threadsSpent(VIEW, true, 0);
+  expect(screen.said).toEqual(['No more threads below']);
+  // From a view with no diff on screen, the first.
+  screen.drawn = false;
+  goToUnresolved(tab, () => expect.unreachable());
+  expect(screen.asked.at(-1)).toBe('one entered');
+});
+
+test('the next `]t` goes by the panel’s list again where that one was refused, or the reader left the header it waited at', () => {
+  const tab = { kind: 'pull', id: VIEW, owner: 'rozed-dev', repo: 'e2e', number: 94 } as const;
+  list(row('one', 4), { ...row('done', 6), resolved: true });
+  filters.set(VIEW, { filter: 'all' });
+  onTestFinished(() => filters.set(VIEW, { filter: 'unresolved' }));
+  drawn(HEAD, ['one', 'done'], undefined);
+  goToUnresolved(tab, () => false);
+  expect(stopsAt(VIEW, 'done')).toBe(true);
+  // At the header of a file whose lines are on their way, and of the next one like it.
+  const waits = (): boolean => {
+    strayed(VIEW, 'short');
+    return true;
+  };
+  goToUnresolved(tab, waits);
+  expect(stopsAt(VIEW, 'done')).toBe(false);
+  strayed(VIEW, 'short');
+  expect(stopsAt(VIEW, 'done')).toBe(false);
+  // `j` there.
+  strayed(VIEW, 'moved');
+  expect(stopsAt(VIEW, 'done')).toBe(true);
+  goToUnresolved(tab, waits);
+  stoppedOn(VIEW, 'one');
+  expect(stopsAt(VIEW, 'done')).toBe(true);
 });
 
 test('a thread asked for shows here, in the comparison that has it, or not at all, with why', () => {

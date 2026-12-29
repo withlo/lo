@@ -465,7 +465,7 @@ export type RenderNotes = (
 export type JumpTo = 'change' | 'file' | 'thread' | 'note';
 
 /** How the reader went from the thread `]t` took them to: see `strayed`. */
-export type Strayed = 'moved' | 'jump';
+export type Strayed = 'moved' | 'jump' | 'short';
 
 /** What a code view's own key that searches asks for: the find bar, or a match on or back. */
 export type FindKey = 'open' | 'next' | 'previous';
@@ -1075,8 +1075,8 @@ export interface DiffView extends KeySource {
    * are collapsed around it. No jump and no key: neither the cursor nor the scroll moves for it.
    */
   uncover(at: Place): void;
-  /** Whether there are lines for `fold` to open or close at `at`. */
-  canFold(at: Target, how: 'open' | 'all' | 'close'): boolean;
+  /** Whether there are lines for `fold` to open or close at `at`, or in its `file`. */
+  canFold(at: Target, how: 'open' | 'all' | 'close' | 'file'): boolean;
   /**
    * What `toggle` does to file `id` now: `collapse` a file drawn, `expand` one closed, `show` one
    * too large to draw unasked, whose lines aren't read or couldn't be, or nothing, as to a binary
@@ -1192,7 +1192,9 @@ export interface DiffEvents {
    * The reader went somewhere by another way than `]t`, which goes on from the cursor then: they
    * `moved` the cursor there, by a click, a search, or a line key into another file; or it was a
    * `jump`, to a change, a file or a place asked for. Until then it goes on from the last thread it
-   * went to, wherever they move the cursor in its file to read.
+   * went to, wherever they move the cursor in its file to read. Or `]t` itself stopped `short` of the
+   * next, at the header of a file whose lines are on their way, and goes on from there; a line key
+   * off that header is one they `moved` by.
    */
   strayed?(by: Strayed): void;
   /**

@@ -20,7 +20,8 @@ import {
 } from '@lo/ui/commands';
 import { createElement } from 'react';
 
-import { registry } from '../../../window/commands/registry.ts';
+import { refuse } from '../../../window/commands/notices.tsx';
+import { pressAgain, registry } from '../../../window/commands/registry.ts';
 import type { WindowFeature } from '../../../window/features.ts';
 import { redrawBot } from '../../../window/images.ts';
 import { defineView } from '../../../window/slots.tsx';
@@ -413,10 +414,15 @@ export default {
     },
     reply: { run: actOn(reply), enabled: enabled(writable) },
     resolve: {
-      // From the line beside lines, the thread's popover pins first, and that's all: where it
-      // can't, nothing changes a thread that isn't on screen.
+      // From the line beside lines, the thread's popover pins first, and the status bar says the next
+      // press resolves it: where it can't pin, nothing changes a thread that isn't on screen.
       run: actOn((tab, target) => {
-        if (pinFirst(tab, target) === 'shown') resolve(tab, target);
+        const was = pinFirst(tab, target);
+        if (was === 'shown') resolve(tab, target);
+        if (was !== 'pinned') return;
+        const act = onResolved(target) ? 'unresolve' : 'resolve';
+        const again = pressAgain(registry(), 'comments.resolve', act);
+        if (again !== undefined) refuse(again);
       }),
       enabled: free,
       // Named by what it would do to the thread it's on, as its card shows it: in the thread's own

@@ -15,6 +15,7 @@ import {
   type Focus,
   type Pending,
 } from './match.ts';
+import { whatItNeeds } from './needed.ts';
 import {
   isCharacterKey,
   keyLabels,
@@ -289,11 +290,13 @@ export class Registry {
 
   /**
    * `true` if `id` can run on `target` now, or why not. `asKey` asks as `run`'s does: whether it
-   * can run as its key would run it.
+   * can run as its key would run it. A control and a menu row get `''`, with nothing to say, for one
+   * whose key alone says why (`why`).
    */
   enabled(id: string, target: Target, asKey = false): true | string {
     const ready = this.prepare(id, target, asKey);
-    return typeof ready === 'string' ? ready : true;
+    if (typeof ready !== 'string') return true;
+    return !asKey && this.byId.get(id)?.why === 'key' ? '' : ready;
   }
 
   /** Whether a right-click menu on `target` lists `id`, as its handler's `listed` says. */
@@ -708,13 +711,13 @@ export class Registry {
     // what stands in for its key: what it's declared to act on is where a right-click menu offers it.
     const fromHeader = asKey && command.vim === 'motion' && target.kind === 'header';
     const fitted = taken(command, target) ?? (fromHeader ? target : undefined);
-    if (!fitted) return `${command.label} doesn’t apply here.`;
+    if (!fitted) return whatItNeeds(command);
     let enabled: true | string;
     try {
       enabled = handler.enabled?.(fitted) ?? true;
     } catch (error) {
       this.onError(error, command);
-      return `${command.label} failed.`;
+      return 'Couldn’t do that';
     }
     return enabled === true ? { command, handler, target: fitted } : enabled;
   }

@@ -4204,9 +4204,21 @@ class View implements DiffView {
     this.#refresh(file);
   }
 
-  canFold(at: Target, how: 'open' | 'all' | 'close'): boolean {
+  canFold(at: Target, how: 'open' | 'all' | 'close' | 'file'): boolean {
     const found = this.#atOf(at);
-    return found !== undefined && this.#foldsAt(found.place, how).lines.length > 0;
+    if (found === undefined) return false;
+    if (how !== 'file') return this.#foldsAt(found.place, how).lines.length > 0;
+    const { file } = found.place;
+    const note = this.#noteOf(file);
+    // A file on its way opens whole once it's in.
+    if (note !== undefined) return note === 'pending' || note === 'loading';
+    const runs = shownRuns(
+      this.#diffs[file]!,
+      this.#keep[file],
+      this.#open[file],
+      this.#gaps[file],
+    );
+    return runs.length > 0;
   }
 
   #fold(place: At, how: 'file' | 'toggle'): void {
@@ -5291,11 +5303,14 @@ class View implements DiffView {
       this.#land(undefined);
     }
     const short = this.#short;
-    if (short && (short.file !== at.file || at.line !== 0)) this.#short = undefined;
-    // Into another file than the one `]t` brought them to, or they were in.
+    const off = short !== undefined && (short.file !== at.file || at.line !== 0);
+    if (off) this.#short = undefined;
+    // Into another file than the one `]t` brought them to, or they were in, or off the header it
+    // stopped short at.
     const was = this.#walk?.file ?? this.#cursorIn;
     this.#cursorIn = at.file;
-    if (was !== undefined && was !== at.file) this.#stray('moved');
+    const waited = off && short.target === 'thread' && this.#walk === undefined;
+    if (waited || (was !== undefined && was !== at.file)) this.#stray('moved');
     if (this.#mode === 'beside') this.#beside.cursorMoved(pane, line.number, at);
     this.#keepKeyLit(pane, line.number);
     this.#markKeyed(at);
@@ -8089,6 +8104,10 @@ class View implements DiffView {
     here: boolean,
   ): number {
     this.#short = { file, target, forward, count: here ? count : 0 };
+    if (target === 'thread' && !here) {
+      this.#cursorIn = file;
+      this.#stray('short');
+    }
     if (here && vimMode(this.#viewOf(pane)) === 'normal') {
       this.#aimed = { file, go: () => this.#goOn() };
     }

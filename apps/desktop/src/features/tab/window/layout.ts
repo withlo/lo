@@ -443,13 +443,21 @@ function sized(): Sized | undefined {
 }
 
 /**
- * Whether what has focus can be widened (1) or narrowed (-1) by a key, or `''` where nothing has
- * an edge or it's at its limit, as a dimmed label says.
+ * Whether what has focus can be widened (1) or narrowed (-1) by a key, or why not. A key held down
+ * stops at the limit with nothing to say, as a drag does.
  */
-export function steppable(step: 1 | -1): true | '' {
+export function steppable(step: 1 | -1): true | string {
   const edge = sized();
-  if (!edge) return '';
-  return (step * edge.by === 1 ? edge.width < edge.max : edge.width > edge.min) || '';
+  if (!edge) return unsized();
+  if (step * edge.by === 1 ? edge.width < edge.max : edge.width > edge.min) return true;
+  const { event } = window;
+  if (event instanceof KeyboardEvent && event.repeat) return '';
+  return step === 1 ? 'As wide as it goes' : 'As narrow as it goes';
+}
+
+/** Why the keys size nothing: what has focus has no edge, or one is being dragged, which shows. */
+function unsized(): string {
+  return resizing(document) ? '' : 'Nothing here to resize';
 }
 
 /** Widens (1) or narrows (-1) what has focus by a key's step, within its limits. */
@@ -460,13 +468,16 @@ export function stepWidth(step: 1 | -1): void {
   sizeTo(edge, width);
 }
 
-/** Whether what has focus has a width of its own to put back, or `''` where it doesn't. */
-export function resettable(): true | '' {
+/** Whether what has focus has a width of its own to put back, or why not. */
+export function resettable(): true | string {
   const edge = sized();
-  if (!edge) return '';
-  if (typeof edge.edge === 'object') return edge.edge.resettable() || '';
+  if (!edge) return unsized();
   const saved = layout.getState();
-  return (edge.edge === 'views' ? saved.reading : saved[edge.edge].width) !== undefined || '';
+  const own =
+    typeof edge.edge === 'object'
+      ? edge.edge.resettable()
+      : (edge.edge === 'views' ? saved.reading : saved[edge.edge].width) !== undefined;
+  return own || 'Already its default width';
 }
 
 /** Puts what has focus back to its default width. */
