@@ -27,6 +27,7 @@ import {
 import {
   firstFilesPage,
   readPullFiles,
+  requestsLeft,
   type FilesPage,
   type PullFiles,
   type ReadFiles,
@@ -2526,7 +2527,8 @@ export class Poller {
   /**
    * `pull`'s files at `head`, as GitHub lists them ({@link readPullFiles}), within `limits`, for
    * `asker`: read once for everyone who asks, as the diff and the tree each do as a tab opens
-   * ({@link SharedPullFiles}).
+   * ({@link SharedPullFiles}). Where no file says which head the list is of, it's the one GitHub is
+   * at once the list is read, and none where `limits` leave no request to ask.
    */
   pullFiles(pull: PullRef, head: string, limits: ReadFiles, asker: FilesAsker): Promise<PullFiles> {
     return this.#pullFiles.read(pull, head, limits, asker);
@@ -2551,9 +2553,21 @@ export class Poller {
     first?: Promise<FilesPage | undefined>,
   ): Promise<PullFiles> {
     const count = await this.#countFiles(pull, head);
-    return this.#answered((client) =>
+    const listed = await this.#answered((client) =>
       readPullFiles(client.gated(gate), pull, limits, count, first),
     );
+    return { ...listed, head: listed.head ?? (await this.#headNow(pull, limits, gate)) };
+  }
+
+  /** The head GitHub says `pull` is at now: free where that's the one Lo has. */
+  async #headNow(pull: PullRef, limits: ReadFiles, gate: RequestGate): Promise<string | undefined> {
+    const state = this.#pulls.get(pull.key);
+    const known = state?.summary?.value;
+    return this.#answered(async (client) => {
+      if (requestsLeft(client.rateLimits(), limits.keepRequests, new Date()) <= 0) return undefined;
+      const { summary } = await askPull(client.gated(gate), pull, known, known && state?.seen);
+      return summary.notModified ? known?.head.sha : summary.value.head.sha;
+    });
   }
 
   /** Does `read` as this account, and takes in how it went. */

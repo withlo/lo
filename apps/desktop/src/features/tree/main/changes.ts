@@ -3,7 +3,7 @@
 // rename's old path, and why it counts as generated. Nothing here calls Electron.
 
 import { type ChangedEntry, changedPath, type ChangedFile } from '@lo/git';
-import { fileHead, type PullFile } from '@lo/github';
+import type { PullFile } from '@lo/github';
 import { githubChange, whyGenerated } from '@lo/review';
 
 import type { Change, Changed } from '../contract.ts';
@@ -89,18 +89,6 @@ export function githubChanged(file: PullFile): Changed {
     previous: previous === undefined ? null : textPathOf(previous),
     generated: whyGenerated({ ...counts, path: file.filename }) ?? null,
   };
-}
-
-/**
- * Whether GitHub listed `files` at `head`: their links name the head they were listed at, and the
- * list is of GitHub's newest head, which can be past the one on screen. A list whose links don't
- * say, as when every file was removed, is taken as `head`'s.
- */
-export function listedAt(files: readonly PullFile[], head: string): boolean {
-  return files.every((file) => {
-    const at = fileHead(file);
-    return at === undefined || at === head;
-  });
 }
 
 /**
