@@ -95,6 +95,7 @@ import {
   vimMode,
   vimOn,
   vimPending,
+  plainSelects,
 } from './keys.ts';
 import { keepsFocus } from './keepfocus.ts';
 import { landLine } from './landing.ts';
@@ -2003,6 +2004,7 @@ class Excerpt implements ExcerptView {
       target,
       away: this.#away(target),
       plain: !vimOn(),
+      selects: plainSelects(view),
     };
   }
 

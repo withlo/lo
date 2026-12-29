@@ -613,9 +613,9 @@ export class Registry {
           editable,
         };
       const state = source.keyState();
-      const { mode, pending, count, plain } = state;
+      const { mode, pending, count, plain, selects } = state;
       const on = (kind: TargetKind | 'card') => isOn(sighted(state), kind);
-      const view = { mode, pending, count, plain };
+      const view = { mode, pending, count, plain, selects };
       return { scope: name, within, text: false, view, on, editable };
     }
     // Asked only of a command that names what it acts on.

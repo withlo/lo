@@ -66,6 +66,7 @@ import {
   vimMode,
   vimOn,
   vimPending,
+  plainSelects,
 } from './keys.ts';
 import { marking, marksChanged } from './marks.ts';
 import { PeekBlock, PeekWidget, peekShownAt } from './peek.ts';
@@ -630,6 +631,7 @@ class WholeFile implements FileView {
       target,
       away: this.#away(),
       plain: !vimOn(),
+      selects: plainSelects(view),
     };
   }
 
