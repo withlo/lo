@@ -87,6 +87,7 @@ import type {
   FileProblem,
   Fold,
   JumpTo,
+  Left,
   Mark,
   Misalignment,
   Mode,
@@ -94,6 +95,7 @@ import type {
   Movement,
   NoteView,
   OnFile,
+  Opened,
   PassStats,
   PeekFrame,
   PeekView,
@@ -894,7 +896,10 @@ class View implements DiffView {
         new: triples.new && { tokens: triples.new, starts: lineStarts(lines.new) },
       };
     });
-    this.#open = init.files.map(() => []);
+    this.#open = init.files.map(({ opened }) => opened?.lines ?? []);
+    for (const [index, { opened }] of init.files.entries()) {
+      if (opened?.whole) this.#whole.add(index);
+    }
     this.#gaps = init.files.map((file) => file.gaps ?? []);
     this.#threads = init.files.map(() => new Map());
     this.#wanted = init.files.map(() => new Map());
@@ -3900,6 +3905,35 @@ class View implements DiffView {
     return writing && this.#lineKept(writing);
   }
 
+  left(): Left {
+    const files: [string, { closed: boolean; opened: Opened }][] = [];
+    for (const [file, { skipped }] of this.#files.entries()) {
+      if (skipped || !(this.#loaded.has(file) || this.#coming.has(file))) continue;
+      const opened = { lines: this.#open[file]!, whole: this.#whole.has(file) };
+      files.push([this.#ids[file]!, { closed: this.#closed.has(file), opened }]);
+    }
+    const threads: [string, boolean][] = [];
+    for (const host of this.#hosts.values()) if (host.moved) threads.push([host.id, host.open]);
+    return {
+      files: new Map(files),
+      threads: new Map(threads),
+      pinned: this.#beside.reading(),
+    };
+  }
+
+  goOn({ threads, pinned }: Omit<Left, 'files'>): void {
+    if (this.#mode === 'between') {
+      this.#keepTop(() => {
+        for (const [id, open] of threads) this.openThread(id, open);
+      }, true);
+    }
+    if (pinned) this.#beside.goOn(pinned);
+  }
+
+  isPeeking(): boolean {
+    return this.#peek !== undefined || this.hasOpenNote() || this.#beside.notesPinned();
+  }
+
   selected(): Selected | undefined {
     for (const pane of this.#panes()) {
       const view = this.#viewOf(pane);
@@ -3941,12 +3975,39 @@ class View implements DiffView {
     const [from, to] = [lineOf(anchor), lineOf(head)];
     if (from === undefined || to === undefined) return false;
     if (!sameSpans(this.#spansIn(pane, from, to), across)) return false;
+    this.#openPicked(across);
     selectAgain(this.#viewOf(pane), {
       anchor: { line: from, column: anchor.column },
       head: { line: to, column: head.column },
       vim,
     });
     return true;
+  }
+
+  /**
+   * Opens the lines of `across` that are among collapsed ones it has only some of: to select those
+   * would take the others with them.
+   */
+  #openPicked(across: readonly Span[]): void {
+    const files = new Set<number>();
+    for (const { file: id, side, from, to } of across) {
+      const file = this.#fileOf(id);
+      const diff = this.#diffs[file];
+      const gaps = this.#gaps[file]!;
+      if (!diff || this.#noteOf(file)) continue;
+      const lines = shownRuns(diff, this.#keep[file], this.#open[file], gaps)
+        .filter((run) => !inGap(run, gaps))
+        .flatMap(({ old, [side]: { first, last } }) => {
+          const some = first <= to && last >= from && (first < from || last > to);
+          if (!some) return [];
+          const at = old.first - first;
+          return [{ first: at + Math.max(first, from), last: at + Math.min(last, to) }];
+        });
+      if (lines.length === 0) continue;
+      this.#open[file] = opening(this.#open[file]!, lines);
+      files.add(file);
+    }
+    if (files.size > 0) this.#keepTop(() => this.#refreshAll([...files]), true, true);
   }
 
   /**

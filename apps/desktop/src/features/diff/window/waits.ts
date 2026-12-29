@@ -1,14 +1,15 @@
 // What a tab's next diff waits for once it's ready, before it takes the place of the one on screen:
 // nothing the reader is at is taken from under them. That's a comment being written on lines it
 // doesn't have, until GitHub has that, or it's closed; lines they've selected that it doesn't have as
-// they are, until nothing is; the lines of the files they're at, on their way; their hands
-// (`hands.ts`), in the middle of a press, a drag, an input method's word or a shortcut of several
+// they are, until nothing is; what they've opened over the code that it can't have open, until it's
+// closed; the lines of the files they're at, on their way; their hands (`hands.ts`), in the middle of a press, a drag, an input method's word or a shortcut of several
 // keys, whose last could be another's alone; a dialog, a menu or a popover that's open, which is
 // about the diff they see; and for a second at most, what a key held down or the wheel moves. They
 // can have it at once by `⌘R`, by the note over the diff, or by asking for its revision or for
 // something only it has, but not from under their hands, or a dialog other than the one they ask in.
 
 import { KEY_EVENT, type Target } from '@lo/ui/commands';
+import type { DiffView } from '@lo/ui/code';
 import { useCallback, useEffect, useReducer, useState, useSyncExternalStore } from 'react';
 
 import { isOver, onOver, registry } from '../../../window/commands/registry.ts';
@@ -19,15 +20,20 @@ import { places } from './kept.ts';
 import type { Entry, Loader, Ready } from './loader.ts';
 import { selectedNext } from './selection.ts';
 import { drawnFor, revealWaiting } from './tabs.ts';
-import { type DrawnDiff, onBoxes, threader } from './threads.ts';
+import { type DrawnDiff, onBoxes, onThreads, threader } from './threads.ts';
 import { drawnName, onWanted, wantedIn } from './wanted.ts';
 
 /**
  * What the next diff waits for: a `comment` being written on lines it doesn't have; a `selection` of
- * lines it doesn't have as they are; the `lines` of a file the reader is at, on their way; the reader's `hands`, in the middle of something; what's open
- * `over` the view; or what's on screen `moving` by a key held down or the wheel.
+ * lines it doesn't have as they are; what the reader has `open` in it, as a peek, or the popover of a
+ * thread it doesn't have; the `lines` of a file they're at, on their way; their `hands`, in the middle
+ * of something; what's open `over` the view; or what's on screen `moving` by a key held down or the
+ * wheel.
  */
-export type Wait = 'comment' | 'selection' | 'lines' | 'hands' | 'over' | 'moving';
+export type Wait = 'comment' | 'selection' | 'open' | 'lines' | 'hands' | 'over' | 'moving';
+
+/** What may be waited for as long as the reader takes, so there's a way to have it at once. */
+export const LASTING: ReadonlySet<Wait> = new Set<Wait>(['comment', 'selection', 'open', 'lines']);
 
 /** How long the next diff waits for what's moving on screen, at most, in milliseconds. */
 const MOVING_LIMIT = 1_000;
@@ -116,6 +122,15 @@ function halfTyped(tab: string): boolean {
 }
 
 /**
+ * Whether the reader has something open in `view`, tab `tab`'s diff on screen, that `next` can't have
+ * open: a peek, an overview's note, or the popover of a thread it doesn't have.
+ */
+function hasOpen(tab: string, view: DiffView, next: DrawnDiff): boolean {
+  if (view.isPeeking()) return true;
+  return view.pinned().some((thread) => threader()?.goesOn?.(tab, next, thread) === false);
+}
+
+/**
  * What tab `tab`'s `next` diff, ready in `loader`, waits for now. The reader asked for it as it waited
  * where it's `named`; and it has waited for what's moving for long enough where it's `past` that. A
  * diff that isn't `shown` takes nothing from under the reader's hands, or a dialog.
@@ -134,7 +149,10 @@ function waitsFor(
   const seeks = files !== undefined && askedOfNext(tab, loader);
   if (!asked && !seeks && threader()?.keeps?.(tab, drawn)) return 'comment';
   const from = shown && !asked && !seeks ? drawnFor(tab) : undefined;
-  if (from && files && selectedNext(from, files.entries, loader) === 'gone') return 'selection';
+  const selected = from && files && selectedNext(from, files.entries, loader);
+  if (selected === 'gone') return 'selection';
+  if (from && hasOpen(tab, from.view, drawn)) return 'open';
+  if (selected === 'coming') return 'lines';
   const comes = named || !files ? [] : comesTo(tab, files.entries, false);
   if (comes.some((file) => loader.awaits(file))) return 'lines';
   if (!shown) return undefined;
@@ -163,6 +181,7 @@ export function useWait(
     (listener: () => void) => {
       const hearing = [
         onBoxes(tab, listener),
+        onThreads(tab, listener),
         onWanted(listener),
         onShowNow(listener),
         onHands(listener),

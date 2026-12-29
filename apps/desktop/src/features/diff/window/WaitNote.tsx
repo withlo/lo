@@ -1,7 +1,7 @@
 // What the note over the diff says while the next one waits, ready but for what the reader is at: a
-// comment they're writing, or lines they've selected, that it doesn't have, a file whose lines are
-// slow to come, or something of theirs that it comes after by itself, such as a dialog. All but the
-// last have a button that shows it now, as `⌘R` does.
+// comment they're writing, or lines they've selected, that it doesn't have, something open in the one
+// on screen, such as a peek, a file whose lines are slow to come, or something of theirs that it comes
+// after by itself, such as a dialog. All but the last have a button that shows it now, as `⌘R` does.
 
 import {
   Button,
@@ -17,7 +17,7 @@ import {
 import { useLayoutEffect, useRef } from 'react';
 
 import { revisionLabel, useRevisions } from '../../revisions/window/shared.ts';
-import type { Wait } from './waits.ts';
+import { LASTING, type Wait } from './waits.ts';
 
 /**
  * What the note over the diff says the next view waits for, `waits` being what it does now: once it
@@ -76,7 +76,7 @@ export function WaitNote({
           <Glyphs text={text} />
         </span>
       </Tooltip>
-      {LONG.has(waits) && (
+      {LASTING.has(waits) && (
         <Button
           variant="secondary"
           size="sm"
@@ -94,9 +94,6 @@ export function WaitNote({
     </span>
   );
 }
-
-/** What may be waited for as long as the reader takes, with a button that doesn't. */
-const LONG: ReadonlySet<Wait> = new Set<Wait>(['comment', 'selection', 'lines']);
 
 /** What the note says of a view that `waits`, after its name. */
 function saysOf(waits: Wait): string {

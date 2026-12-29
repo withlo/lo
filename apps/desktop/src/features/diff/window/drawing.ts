@@ -15,7 +15,9 @@ import {
   createDiffView,
   type DiffFile,
   type DiffView,
+  type Left,
   type Mark,
+  type Opened,
   type Place as Line,
   type Probe,
   type ReadFailure,
@@ -52,7 +54,7 @@ import {
 } from '../../tab/window/shared.ts';
 import { followFile } from '../../tree/window/shared.ts';
 import type { Start } from '../contract.ts';
-import { type Nearby, nearby } from './carried.ts';
+import { type Nearby, nearbyShown } from './carried.ts';
 import { hintsShown, restedIn } from './code.ts';
 import { copiedWithout, NOT_LOADED } from './copied.ts';
 import { explainer, marksOf, onExplained, sameMarks } from './explained.ts';
@@ -138,6 +140,12 @@ export function spotOf(target: Target): Spot | undefined {
   return target.kind === 'header' ? target : undefined;
 }
 
+/** What the reader has open in the view, with each file they opened or closed themselves. */
+export interface LeftOpen extends Pick<Left, 'threads' | 'pinned'> {
+  /** What's open of each file, and whether it's closed, where that's their doing. */
+  readonly files: ReadonlyMap<string, { readonly closed?: boolean; readonly opened: Opened }>;
+}
+
 /** A view drawn, and what's done with it while it's drawn. */
 export interface Drawing {
   readonly view: DiffView;
@@ -145,6 +153,10 @@ export interface Drawing {
   readonly order: readonly string[];
   /** What file `id` is drawn from, while it shows its lines. */
   shownAs(id: string): Shown | undefined;
+  /** File `id` as it has it now. */
+  entryOf(id: string): Entry | undefined;
+  /** What the reader has open in it, for the view that takes its place. */
+  left(): LeftOpen;
   /** Takes the files as they are now: their headers, and how each starts out. */
   update(entries: readonly Entry[]): void;
   /** Takes the viewed marks as they show now: the headers' balls, and the files viewed closed. */
@@ -300,8 +312,10 @@ export interface DrawOptions {
    * when the reader compares other revisions. Nothing happens when the view hasn't it.
    */
   onTop?: string | undefined;
-  /** What was selected in the tab's last view, as this one has it. */
+  /** What was selected in the view it takes the place of, as this one has it. */
   selected?: Selected | undefined;
+  /** What was open in the view it takes the place of, as this one has it. */
+  left?: LeftOpen | undefined;
   /** The viewed marks as they show: viewed files start closed. */
   marks: ShownMarks;
   /**
@@ -395,7 +409,7 @@ export function draw(options: DrawOptions): Drawing {
   /** What's around the line `spot` is on, as the view shows it. */
   const around = (spot: Spot): Nearby | undefined =>
     spot.kind === 'line'
-      ? nearby(shownAs.get(spot.at.file)?.lines[spot.at.side], spot.at.line)
+      ? nearbyShown(shownAs.get(spot.at.file), spot.at.side, spot.at.line)
       : undefined;
   /** Files to change once the reader isn't looking at them, and how. */
   const pending = new Map<string, { change: Change; start: Start }>();
@@ -431,6 +445,21 @@ export function draw(options: DrawOptions): Drawing {
   /** Files whose lines came and wait their turn to go in, as the loader has them by then. */
   const coming = new Set<string>();
   const pacer = new Pacer();
+  /** `file` as it was left open or closed in the view this one takes the place of. */
+  const asLeft = (file: DiffFile): DiffFile => {
+    const was = options.left?.files.get(file.id);
+    if (!was) return file;
+    return { ...file, collapsed: was.closed ?? file.collapsed ?? false, opened: was.opened };
+  };
+  /** What the reader left open and closed: a file `e` closed is as its mark says. */
+  const leftOpen = (): LeftOpen => {
+    const { files: has, ...left } = view.left();
+    const files = [...has].map(([id, { closed, opened }]) => {
+      const theirs = closed !== (drawn.get(id) === 'collapsed') || (own.has(id) && !closed);
+      return [id, theirs ? { closed, opened } : { opened }] as const;
+    });
+    return { ...left, files: new Map(files) };
+  };
 
   /**
    * Changes the view while what the reader is at stays where it is: a comment box they write in, or
@@ -703,7 +732,7 @@ export function draw(options: DrawOptions): Drawing {
   const view = createDiffView(
     parent,
     {
-      files,
+      files: files.map(asLeft),
       layout: options.layout,
       tight: options.tight,
       vimKeys: keys.vimKeys(),
@@ -1152,6 +1181,7 @@ export function draw(options: DrawOptions): Drawing {
   // Drawn anew, its cursor is on no thread `]t` took the last one's to.
   threader()?.landed?.(tab.id, undefined);
   showThreads(true);
+  if (options.left) view.goOn(options.left);
   const last = threader()?.lastStop?.(tab.id);
   if (last !== undefined) view.walkFrom(last);
   // Asked for in the view before, a file still kept out here loads, as `za` on it does.
@@ -1163,6 +1193,8 @@ export function draw(options: DrawOptions): Drawing {
     view,
     order,
     shownAs: (id) => shownAs.get(id),
+    entryOf,
+    left: leftOpen,
     update(next) {
       take(next);
       // A file's local copy may show it from where it was viewed, which places its threads anew.

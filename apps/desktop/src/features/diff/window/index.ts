@@ -31,7 +31,7 @@ import type { FileVersions } from '../contract.ts';
 import keys from '../keys.ts';
 import { layout, whitespace } from '../settings.ts';
 import { Diff } from './Diff.tsx';
-import { nearby } from './carried.ts';
+import { nearbyShown } from './carried.ts';
 import { copiedWithout, NOT_LOADED } from './copied.ts';
 import { spotOf } from './drawing.ts';
 import { drawnElsewhere, linesElsewhere } from './elsewhere.ts';
@@ -411,8 +411,10 @@ export default {
         const at: Target = target.kind === 'header' ? target : { kind: 'line', at: target.at };
         // It opens at what main shows, which may be a newer push than the diff on screen's.
         const spot = spotOf(at);
-        const lines = drawn.shownAs?.(file)?.lines[side];
-        const near = spot?.kind === 'line' ? nearby(lines, spot.at.line) : undefined;
+        const near =
+          spot?.kind === 'line'
+            ? nearbyShown(drawn.shownAs?.(file), side, spot.at.line)
+            : undefined;
         openWhole(tab.id, { key, path, version: side, at, near, focus: true });
       }),
       enabled: drawnNow,

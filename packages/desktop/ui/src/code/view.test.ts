@@ -52,6 +52,7 @@ import type {
   RenderThread,
   Spot,
   ThreadMark,
+  ThreadsMode,
   ThreadView,
   VimKey,
 } from './api.ts';
@@ -1659,41 +1660,54 @@ describe('copying what’s selected', () => {
     expect(copiedFrom('Changes') === [...long, ...long].join('\n')).toBe(true);
   });
 
+  /** The keys that go `by` lines down in the editor labelled `label`, or up. */
+  const lineKeys = (label: string, by: number): string[] => {
+    const { doc, selection } = editorOf(label).state;
+    return [...String(doc.lineAt(selection.main.head).number + by), 'G'];
+  };
+
   test.each([
-    ['by characters', ['3', 'l', 'v', '2', 'j', 'h']],
-    ['by lines, upwards', ['V', '2', 'k']],
-    ['as a block', ['<C-v>', 'j', '2', 'l']],
-    ['up to a fold, which goes whole', ['V', '6', 'j']],
-  ])('is the same selected again in another view, with Vim keys, %s', (_, keys) => {
-    const picked = (shown: DiffView) => ({
-      selected: shown.selected(),
-      copied: copiedFrom('After'),
-      mode: vimIn('After').mode,
-      cursor: vimIn('After').cursor,
-    });
+    ['by characters', ['3', 'l', 'v'], 2, ['2', 'l']],
+    ['by lines, upwards', ['V'], -2, []],
+    ['as a block', ['<C-v>'], 1, ['2', 'l']],
+    ['into a fold, which goes whole', ['V'], 6, []],
+  ])('is the same selected again in another view, with Vim keys, %s', (_, first, by, last) => {
+    const picked = (shown: DiffView) => {
+      const selected = shown.selected();
+      shown.focus();
+      return {
+        selected,
+        copied: copiedFrom('After'),
+        mode: vimIn('After').mode,
+      };
+    };
     const shown = open();
     expect(shown.selected()).toBeUndefined();
     shown.reveal(onLine('a', 'new', 20));
     shown.focus();
-    vimIn('After').keys(...keys);
+    vimIn('After').keys(...first, ...lineKeys('After', by), ...last);
     const was = picked(shown);
     expect(was.mode).toBe('visual');
+    // Vim goes on from there.
+    const further = (view: DiffView) => {
+      vimIn('After').keys('1', '2', 'G');
+      return picked(view);
+    };
+    const on = further(shown);
     closeView(shown);
     const next = open();
     expect(next.select(was.selected!)).toBe(true);
     expect(picked(next)).toEqual(was);
-    // Vim goes on from there.
+    expect(further(next)).toEqual(on);
     vimIn('After').keys('<Esc>');
     expect(next.selected()).toBeUndefined();
-    vimIn('After').keys('g', 'v');
-    expect(picked(next)).toEqual(was);
   });
 
   test('is selected again in another view only in its own column, with no other lines among it', () => {
     const shown = open(events(), { layout: 'inline' });
     shown.reveal(onLine('a', 'new', 4));
     shown.focus();
-    vimIn('Changes').keys('V', '3', 'j');
+    vimIn('Changes').keys('V', ...lineKeys('Changes', 3));
     const selected = shown.selected()!;
     expect(copiedFrom('Changes')).toBe('line 4\nline 5\nline 5, changed\nline 6');
     closeView(shown);
@@ -1704,6 +1718,7 @@ describe('copying what’s selected', () => {
     expect(next.select({ ...selected, across: selected.across.slice(1) })).toBe(false);
     expect(next.selected()).toBeUndefined();
     expect(next.select(selected)).toBe(true);
+    next.focus();
     expect(copiedFrom('Changes')).toBe('line 4\nline 5\nline 5, changed\nline 6');
   });
 
@@ -4991,6 +5006,98 @@ function newBubble(): HTMLElement {
   const content = parent!.querySelector('.cm-content[aria-label="After"]')!;
   return content.closest('.cm-editor')!.querySelector<HTMLElement>('.lo-threadlane .lo-bubble')!;
 }
+
+describe('what the reader has open, in another view', () => {
+  /** What `shown` has open, as the caller hands it to another view. */
+  const inNext = (
+    shown: DiffView,
+    layout: DiffLayout = 'split',
+    threads: ThreadsMode = 'between',
+  ) => {
+    const { files: has, ...left } = shown.left();
+    closeView(shown);
+    const next = open(events(), {
+      layout,
+      threads,
+      files: files.map((file) => {
+        const was = has.get(file.id);
+        return was ? { ...file, collapsed: was.closed, opened: was.opened } : file;
+      }),
+    });
+    return { next, left };
+  };
+
+  test('is its files, and what they opened of the unchanged lines, whichever layout it’s in', () => {
+    const shown = open();
+    shown.fold(onLine('a', 'new', 12), 'open');
+    const were = runs();
+    const { next } = inNext(shown, 'inline');
+    next.setLayout('split');
+    expect(runs()).toEqual(were);
+    // Whole, it's whole however much the file comes to collapse.
+    next.fold(onLine('a', 'new', 1), 'file');
+    const { next: whole } = inNext(next);
+    expect(collapsed()).toBe(0);
+    whole.fold(onLine('a', 'new', 12), 'close');
+    expect(collapsed()).toBe(1);
+    whole.fold(onHeader('a', 'new'), 'toggle');
+    const { next: closed } = inNext(whole);
+    expect(notes()).toEqual(['Expand file']);
+    closed.fold(onHeader('a', 'new'), 'toggle');
+    expect(notes()).toEqual([]);
+  });
+
+  test('is the threads they opened and closed, and no others', () => {
+    const { render, asked } = plain();
+    const threads = [
+      thread('open', at('a', 'new', 4)),
+      thread('closed', at('a', 'new', 5), false),
+      thread('same', at('a', 'new', 6)),
+    ];
+    const shown = open();
+    shown.setThreads(threads, render);
+    shown.openThread('open', false);
+    shown.openThread('closed', true);
+    const { next, left } = inNext(shown);
+    expect([...left.threads]).toEqual([
+      ['open', false],
+      ['closed', true],
+    ]);
+    next.setThreads(threads, render);
+    asked.length = 0;
+    next.goOn(left);
+    expect(asked).toEqual(['update open', 'update closed']);
+  });
+
+  test('is the thread’s popover they pinned, focus on the comment it was on, with nothing moving', () => {
+    const threads = [
+      ranged('one', at('a', 'new', 8), undefined),
+      ranged('two', at('a', 'new', 8), undefined),
+    ];
+    const shown = open(events(), { threads: 'beside' });
+    shown.setThreads(threads, plain().render, { popover: popped().render });
+    expect(shown.left().pinned).toBeUndefined();
+    shown.pinThread('one');
+    expect(shown.left().pinned).toEqual({ thread: 'one', focus: undefined, scrolled: 0 });
+    layer().querySelector<HTMLElement>('[data-comment="two.1"]')!.focus();
+    const { next, left } = inNext(shown, 'split', 'beside');
+    next.setThreads(threads, plain().render, { popover: popped().render });
+    const top = next.viewport();
+    next.goOn(left);
+    expect(next.pinned()).toEqual(['one', 'two']);
+    expect(document.activeElement?.getAttribute('data-comment')).toBe('two.1');
+    expect(next.viewport()).toEqual(top);
+  });
+
+  test('is a peek, or an overview’s note, as the caller is told', () => {
+    const shown = open();
+    expect(shown.isPeeking()).toBe(false);
+    shown.peek(at('a', 'new', 4), definition());
+    expect(shown.isPeeking()).toBe(true);
+    shown.peek(at('a', 'new', 4), undefined);
+    expect(shown.isPeeking()).toBe(false);
+  });
+});
 
 describe('threads beside lines', () => {
   test('the editors draw their files from the first with nothing failing', () => {

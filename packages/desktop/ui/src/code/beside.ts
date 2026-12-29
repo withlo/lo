@@ -31,6 +31,7 @@ import type {
   NotesView,
   NoteView,
   OnFile,
+  PinnedLeft,
   Place,
   PopoverContent,
   PopoverView,
@@ -787,6 +788,20 @@ export class Beside {
     return pop.at?.key === at.key;
   }
 
+  /** The thread whose popover is pinned, the first in it, and where the reader is there. */
+  reading(): PinnedLeft | undefined {
+    const [thread] = this.pinned();
+    return thread === undefined ? undefined : { thread, ...this.#popover().reading() };
+  }
+
+  /** Has a popover pinned in another view, as `reading` said, pinned here, with nothing moving. */
+  goOn({ thread, ...reading }: PinnedLeft): void {
+    const at = this.#host.mode() === 'beside' ? this.#popOf(thread) : undefined;
+    if (!at || !this.#popLines(at)) return;
+    const pop = this.#pin(at, false, true);
+    if (pop.at?.key === at.key) pop.goOn(reading);
+  }
+
   /**
    * Pins the popover at `at`, unless not `scroll`ed with the least scroll that shows it whole, and
    * hands it back. `still`, it comes with no move.
@@ -813,6 +828,11 @@ export class Beside {
 
   popoverPinned(): boolean {
     return this.#pop?.pinned ?? false;
+  }
+
+  /** Whether the popover is pinned with the overview's notes in it. */
+  notesPinned(): boolean {
+    return this.#pop?.pinned === true && this.#pop.at?.notes === true;
   }
 
   /** Whether thread `id` can be seen in the popover pinned with it; nothing while none is. */

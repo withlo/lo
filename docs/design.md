@@ -687,21 +687,25 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   ready, the diff on screen and the file tree go on as they were, marked as at work: you can move,
   comment and approve, and everything goes by the revision you see. Then the next takes their place
   all at once, where you are by then. A comment box open goes on in it, with every letter you type,
-  and stays where it is on the screen while you write in it. A definition or a reference found in
-  the code on screen opens there, and the next goes on waiting; one found in another revision opens
-  at the same code. Code beside a reading view follows to the same code where the diff on screen has
-  it, stays where it is otherwise, and brings the next one in no sooner.
+  and stays where it is on the screen while you write in it. What you selected is selected in it,
+  and what you opened and closed is as you left it: files, unchanged lines, threads between lines,
+  and a thread's popover, focus and all. A definition or a reference found in the code on screen
+  opens there, and the next goes on waiting; one found in another revision opens at the same code.
+  Code beside a reading view follows to the same code where the diff on screen has it, stays where
+  it is otherwise, and brings the next one in no sooner.
 - **What the next one waits for.** Nothing you're at is taken from under you. A comment you're
   writing on lines the next one doesn't have holds it until you close the comment, or GitHub has it:
-  one GitHub doesn't take is in its box again, on its lines. So do the lines of the file you're in,
-  while they're on their way. The note over the diff says which once it's more than a moment, "r5
-  waits for your comment", or, if they're slow, "r5 waits for this file’s lines", with "Show r5",
-  which `⌘R` does too. "Show r5" anywhere else shows it as well, and so does going to a thread or a
-  place that only the next one has: the comment is kept as a draft. A press, a drag, an input
-  method's word half written, a shortcut half typed, and a dialog, a menu or a popover that's open
-  hold it too, always, unless "Show r5" is pressed in that dialog: it comes as they end, and the
-  note says "r5 is ready" meanwhile. What a key held down or the wheel moves holds it for a second
-  at most.
+  one GitHub doesn't take is in its box again, on its lines. Lines you've selected that aren't all
+  in it as they are hold it until nothing is selected, so `⌘C` copies what you picked. So do a peek,
+  and the popover of a thread it doesn't have, until you close them, and the lines of the file
+  you're in, while they're on their way. The note over the diff says which once it's more than a
+  moment, "r5 waits for your comment", "r5 waits for your selection", "r5 is ready", or, if they're
+  slow, "r5 waits for this file’s lines", with "Show r5", which `⌘R` does too. "Show r5" anywhere
+  else shows it as well, and so does going to a thread or a place that only the next one has: the
+  comment is kept as a draft. A press, a drag, an input method's word half written, a shortcut half
+  typed, and a dialog, a menu or a popover that's open hold it too, always, unless "Show r5" is
+  pressed in that dialog: it comes as they end, and the note says "r5 is ready" meanwhile. What a
+  key held down or the wheel moves holds it for a second at most.
 - **Going to what's on its way.** A jump to the next change, thread or note stops at the header of a
   file still on its way, so it passes nothing you haven't seen. The same key there waits, and goes
   on to the file's first, or its last going back, once the file is in. A jump to a line or a thread

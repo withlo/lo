@@ -54,17 +54,18 @@ import { drawsView, inOrder, keepsBox, keptOrder, type KeptOrder, viewKey } from
 import type { FileIds } from './ids.ts';
 import { type DiffPlace, places } from './kept.ts';
 import { shownLayout } from './layout.ts';
+import { leftNext } from './left.ts';
 import { type Entry, type Loader, problemSays, type Ready, type Snapshot } from './loader.ts';
 import { main } from './main.ts';
 import { usePage } from './page.ts';
 import { placesFor } from './places.ts';
+import { selectedNext } from './selection.ts';
 import { notes } from './shared.ts';
 import { loaderOf, useSnapshot } from './tabs.ts';
-import { selectedNext } from './selection.ts';
 import { useSaysWaiting, useThreadsSettled } from './settled.ts';
 import { onBoxes, threader } from './threads.ts';
 import { useSaysWait, WaitNote } from './WaitNote.tsx';
-import { comesTo, fileAt, fileOf, useWait } from './waits.ts';
+import { comesTo, fileAt, fileOf, LASTING, useWait } from './waits.ts';
 import { DIFF_VIEW } from './whole.ts';
 
 /** The orders each tab's diffs are drawn in, newest first: the next one's, and that on screen. */
@@ -235,7 +236,9 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
     // One held has what's drawn now, but not the files the loader may have of the same since.
     if (now?.key === shows && now.nonce === nonceValue && (holds || !now.held)) return;
     const written = threader()?.written?.(tab.id) ?? [];
+    // As the reader has it now, before the view on screen lets go of focus.
     const selected = now && selectedNext(now, listed.entries, source);
+    const left = now && leftNext(now, listed.entries, source);
     if (now) {
       keepPlace(tab.id, now);
       threader()?.crosses?.(tab.id, diffOf(listed.ready, listed.entries, source));
@@ -276,6 +279,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
       held: holds,
       asked: now?.held ? now.asks() : undefined,
       selected: typeof selected === 'object' ? selected : undefined,
+      left: another && !goesOn ? undefined : left,
     });
     if (now) stop(now);
     // Another came before the last was seen, which goes with nothing drawn of it.
@@ -306,7 +310,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
   // `⌘R` again, as the note's button, shows the next view though it waits.
   const slow = useSlow(waits !== undefined);
   const refreshes =
-    shown && (waits === 'comment' || waits === 'selection' || (waits === 'lines' && slow));
+    shown && waits !== undefined && LASTING.has(waits) && (waits !== 'lines' || slow);
   useEffect(() => {
     if (!refreshes) return undefined;
     return onRefresh((id) => {

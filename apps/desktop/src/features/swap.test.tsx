@@ -282,11 +282,18 @@ const FILES = [versions('src/a.ts'), versions('src/b.ts')];
 /** The first bytes of a PNG, by which it's told. */
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
-/** Lets what's under way end: React's effects, promises and frames. */
+/**
+ * Lets what's under way end: React's effects, promises and frames. What it changes in one turn is
+ * drawn as that ends, which the next goes on from.
+ */
 async function settled(): Promise<void> {
-  await act(async () => {
-    for (let round = 0; round < 8; round++) await new Promise((resolve) => setTimeout(resolve, 5));
-  });
+  for (let turn = 0; turn < 2; turn++) {
+    await act(async () => {
+      for (let round = 0; round < 4; round++)
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+  }
 }
 
 /** No boxes on the page, as jsdom lays out nothing. */
@@ -404,6 +411,17 @@ function goTo(line: number, place = 0): void {
     view.reveal({ kind: 'line', at: lineOn(line, place) });
     view.focus();
   });
+}
+
+/** Opens a peek under line `line` of the newer side of `src/a.ts`, or closes it. */
+function peekAt(line: number, open = true): void {
+  const peek = {
+    label: 'Definitions of line',
+    answers: [{ path: 'src/b.ts', line: 1, source: 'syntax' as const }],
+    shown: 0,
+    code: { first: 1, lines: ['line 1'] },
+  };
+  act(() => void drawnFor(TAB.id)!.view.peek(lineOn(line), open ? peek : undefined));
 }
 
 /** `c` on line `line` of the newer side of the file at `place`. */
@@ -692,6 +710,15 @@ test('what’s open over the diff holds the push back until it closes, unless th
   act(() => void showRevision(TAB.id, R6));
   await settled();
   expect(onScreen(host)).toMatchObject({ held: false, head: R6 });
+
+  // Asked for there while it's on its way, it comes though they go on in what they asked in.
+  act(() => mainAt(R7, null));
+  act(() => void showRevision(TAB.id, R7));
+  await settled();
+  act(() => void over.dispatchEvent(new Event('wheel', { bubbles: true })));
+  act(() => mainAt(R7, FILES));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R7 });
 });
 
 test('a key held down holds the push back for a second at most, and nothing is said of it', async () => {
@@ -801,6 +828,52 @@ test('lines selected that the push doesn’t have as they are hold it back, whic
   await settled();
   expect(onScreen(host)).toMatchObject({ held: false, head: R7 });
   expect(drawnFor(TAB.id)!.view.selected()).toBeUndefined();
+});
+
+test('what the reader has open is open in the push: a thread’s popover, once it has the thread, and what they opened and closed of the files', async () => {
+  const { host } = await opened(FILES, [thread('T1', 20, R4)]);
+  act(() => {
+    const { view } = drawnFor(TAB.id)!;
+    view.fold({ kind: 'header', file: fileAt(1), side: 'new' }, 'toggle');
+    view.fold({ kind: 'line', at: lineOn(35) }, 'open');
+    view.pinThread('T1', true);
+  });
+  const { files } = drawnFor(TAB.id)!.view.left();
+  expect(files.get(fileAt(1))).toMatchObject({ closed: true });
+  expect(files.get(fileAt(0))!.opened.lines).toHaveLength(1);
+  const at = document.activeElement?.getAttribute('data-comment');
+  expect(at).toBe('T1-C');
+  loads()();
+  // GitHub hasn't said yet where the thread is in it.
+  await noteSays(host, 'r5 is ready');
+  expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
+  act(() => threadsAre([{ ...thread('T1', 23, R5, R4), originalLine: 20 }]));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+  const { view } = drawnFor(TAB.id)!;
+  expect(view.pinned()).toEqual(['T1']);
+  expect(document.activeElement?.getAttribute('data-comment')).toBe(at);
+  expect(view.left().files).toEqual(files);
+});
+
+test('a peek holds the push back until it closes, or the reader asks for the push', async () => {
+  const { host } = await opened();
+  goTo(20);
+  peekAt(20);
+  loads()();
+  await noteSays(host, 'r5 is ready');
+  expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
+  peekAt(20, false);
+  pressIn(document.activeElement, { key: 'Escape' });
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+  peekAt(23);
+  act(() => mainAt(R6, FILES));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: true, head: R5 });
+  await act(() => refresh());
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R6 });
 });
 
 test('the push waits for the lines of the file the reader has gone to', async () => {

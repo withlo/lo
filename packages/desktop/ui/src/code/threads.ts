@@ -146,6 +146,11 @@ export class ThreadHost {
     return this.#open;
   }
 
+  /** Whether the reader opened or closed it, since the caller last said. */
+  get moved(): boolean {
+    return this.#open !== this.#given.open;
+  }
+
   /**
    * Takes what the caller says of the thread now. Whether it's open changes only when the caller
    * says something other than it said last, so the reader's `openThread` stands until then. What's

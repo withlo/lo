@@ -150,6 +150,8 @@ export interface DiffFile {
   skip?: 'binary' | 'large' | 'generated' | 'empty';
   /** Starts closed into one block, as a viewed or generated file does; `za` opens it. */
   collapsed?: boolean;
+  /** What's open of the unchanged lines its diff collapses, as another view had it (`left`). */
+  opened?: Opened | undefined;
   header: FileHeader;
   /**
    * Lines, first to last, that `lines` holds only as placeholders, as GitHub's diff leaves out the
@@ -161,6 +163,40 @@ export interface DiffFile {
   diff?: FileDiff;
   /** Its highlighting, when it's known as the view is made, as `setTokens` gives it. */
   tokens?: { old?: Uint32Array | undefined; new?: Uint32Array | undefined };
+}
+
+/** The unchanged lines of a file the reader has open, of those its diff collapses. */
+export interface Opened {
+  /** Runs of the older side's lines, first to last, in order. */
+  readonly lines: readonly { readonly first: number; readonly last: number }[];
+  /** Whether it's opened whole, as `zR` does, so what's collapsed later is open too. */
+  readonly whole: boolean;
+}
+
+/** Where the reader is in a thread's popover. */
+export interface Reading {
+  /**
+   * What has focus in it: a comment, by its id, or, as `''`, the popover itself. Nothing while focus
+   * is elsewhere, or in a comment box in it.
+   */
+  readonly focus: string | undefined;
+  /** How far down its comments are scrolled, in pixels. */
+  readonly scrolled: number;
+}
+
+/** The thread whose popover is pinned in a view, by its id, and where the reader is there. */
+export interface PinnedLeft extends Reading {
+  readonly thread: string;
+}
+
+/** What the reader has open in a diff view, for the view that takes its place to have it so too. */
+export interface Left {
+  /** Each file with its lines in: whether it's closed into one block, and what's open of it. */
+  readonly files: ReadonlyMap<string, { readonly closed: boolean; readonly opened: Opened }>;
+  /** The threads between lines they opened or closed since the caller last said, by their ids. */
+  readonly threads: ReadonlyMap<string, boolean>;
+  /** The threads' popover, while one is pinned beside lines. */
+  readonly pinned: PinnedLeft | undefined;
 }
 
 /**
@@ -1030,6 +1066,16 @@ export interface DiffView extends KeySource {
    * what's at the top. Nothing while focus is in none that's on screen.
    */
   writing(): Viewport | undefined;
+  /** What the reader has open in it now. */
+  left(): Left;
+  /**
+   * Has the threads the reader opened or closed in another view as they were there, and the
+   * popover they had pinned, with focus where it was in it. Nothing on screen moves for it. The
+   * files are a new view's own (`DiffFile.collapsed` and `opened`).
+   */
+  goOn(left: Omit<Left, 'files'>): void;
+  /** Whether a peek is open in it, or an overview's note. */
+  isPeeking(): boolean;
   /** What's selected in the code, if anything is, for `select` in another view (`selectedIn`). */
   selected(): Selected | undefined;
   /**

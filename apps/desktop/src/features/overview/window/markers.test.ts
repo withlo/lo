@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // The overview's markers in the diff: on the lines it points at as written, at the commit it
 // describes; mapped to the head on screen once each file is worked out there, with none on lines
-// that changed or went, nor on a file that's gone; none at any other commit, nor for a reference
-// that doesn't resolve; the diff told as they change; a note's words drawn as the overview draws
+// that changed or went, nor on a file that's gone; the same in a diff that waits for a newer push;
+// none at any other commit, nor for a reference that doesn't resolve; the diff told as they change; a note's words drawn as the overview draws
 // them; and "Read it in the overview" showing the overview at the note's block, only for the
 // overview the tab has now.
 
@@ -242,6 +242,20 @@ describe('the overview’s markers', () => {
     ]);
     // Not on the overview's own commit, which the diff doesn't show then.
     expect(linesAt(R1)).toHaveLength(2);
+  });
+
+  it('stay as they are in a diff that waits for a newer push to take its place, and go with it', async () => {
+    await shown(R1);
+    at(R2);
+    linesAt(R2);
+    await settled();
+    const were = linesAt(R2);
+    expect(were).toHaveLength(3);
+    at(R3);
+    expect(linesAt(R2)).toEqual(were);
+    // Once the newer one is on screen, comparing up to an older one marks nothing.
+    linesAt(R3);
+    expect(linesAt(R2)).toEqual([]);
   });
 
   it('draw a note’s words as the overview draws them, a link to code as its words', async () => {

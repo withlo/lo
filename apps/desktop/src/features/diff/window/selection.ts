@@ -4,7 +4,7 @@
 
 import { type Selected, selectedIn } from '@lo/ui/code';
 
-import { lineNow, nearby } from './carried.ts';
+import { lineNow, nearbyShown } from './carried.ts';
 import type { Entry, Loader } from './loader.ts';
 import type { Drawn } from './tabs.ts';
 
@@ -13,19 +13,21 @@ export type SelectsIn = Pick<Drawn, 'view' | 'order' | 'shownAs'>;
 
 /**
  * What's selected in `from`, as the files `entries`, in `loader`, have it: `none` with nothing
- * selected, and `gone` where not all its lines are there as they were.
+ * selected, `coming` while some of its files' lines are on their way, and `gone` where not all its
+ * lines are there as they were.
  */
 export function selectedNext(
   { view, order, shownAs }: SelectsIn,
   entries: readonly Entry[],
   loader: Loader,
-): Selected | 'none' | 'gone' {
+): Selected | 'none' | 'coming' | 'gone' {
   const selected = view.selected();
   if (!selected) return 'none';
+  if (selected.across.some(({ file }) => loader.awaits(file))) return 'coming';
   const was = { order, file: (id: string) => shownAs?.(id) };
   const now = { order: entries.map(({ id }) => id), file: (id: string) => loader.shown(id) };
   const there = selectedIn(selected, was, now, (file, side, line) => {
-    const near = nearby(was.file(file)?.lines[side], line);
+    const near = nearbyShown(was.file(file), side, line);
     return near && lineNow(near, now.file(file)?.lines[side] ?? []);
   });
   return there ?? 'gone';

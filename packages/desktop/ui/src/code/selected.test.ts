@@ -102,12 +102,13 @@ test('across files, it’s there with the same files between, each to its end', 
   };
   const was = diffOf({ a: A, c: C });
   expect(there(selected, was, diffOf({ b: C, a: A, c: C, d: A }))).toEqual(selected);
-  for (const files of [
+  const others: Record<string, Lines>[] = [
     { c: C, a: A },
     { a: A, b: C, c: C },
     { a: { ...A, new: [...A.new, 'f'] }, c: C },
     { a: A, c: { ...C, new: ['w', ...C.new] } },
-  ]) {
+  ];
+  for (const files of others) {
     expect(there(selected, was, diffOf(files))).toBeUndefined();
   }
 });

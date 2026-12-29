@@ -386,8 +386,8 @@ export interface ListedReferences {
   readonly moves: number;
   /** The one last gone to, if any. */
   readonly current: number | undefined;
-  /** Lines read for references that came without theirs, by their places in the list. */
-  readonly texts: ReadonlyMap<number, string>;
+  /** The lines read around references that came without theirs, by their places in the list. */
+  readonly texts: ReadonlyMap<number, Lines>;
   /** How the right panel stood as the references came, which `Esc` puts back. */
   readonly before: RightKept | undefined;
   readonly revision: string | undefined;
@@ -410,7 +410,7 @@ async function readTexts(tab: string, found: ListedReferences['found'], signal: 
     const read = await Promise.all(
       batch.map(async (index) => {
         const answer = answers[index];
-        if (!answer) return new Map<number, string>();
+        if (!answer) return new Map<number, Lines>();
         const lines = await port().snippet(
           { view: tab, key: now.commit, path: answer.path, line: answer.line },
           { signal },
@@ -501,12 +501,8 @@ export function goToReference(tab: string, index: number): void {
   const answer = list?.found.answers[index];
   if (!list || !answer) return;
   listed.set(tab, { ...list, focused: index, current: index });
-  const text = list.texts.get(index);
-  const around = answer.lines
-    ? { from: answer.lines.from, lines: answer.lines.text }
-    : text === undefined
-      ? undefined
-      : { from: answer.line, lines: [text] };
+  const lines = answer.lines ?? list.texts.get(index);
+  const around = lines && { from: lines.from, lines: lines.text };
   showPlace(tab, answer.path, answer.line, undefined, answer.side, 'go', {
     commit: list.commit,
     around,

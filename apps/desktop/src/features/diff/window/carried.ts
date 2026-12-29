@@ -8,6 +8,7 @@ import type { Side, Spot } from '@lo/ui/code';
 import { z } from 'zod';
 
 import type { Place } from './drawing.ts';
+import type { Shown } from './loader.ts';
 
 /** How many lines on each side of a line tell it from others with the same text. */
 const AROUND = 3;
@@ -36,6 +37,27 @@ export function nearby(lines: readonly string[] | undefined, line: number): Near
   if (lines?.[line - 1] === undefined) return undefined;
   const from = Math.max(0, line - 1 - AROUND);
   return { line, lines: lines.slice(from, line + AROUND).map(hashOf), at: line - 1 - from };
+}
+
+/**
+ * Line `line` on `side` of a file as it's `shown`, with what's around it, as {@link nearby}, short of
+ * the lines GitHub's diff leaves out, whose text isn't known. None for one of those.
+ */
+export function nearbyShown(
+  shown: Pick<Shown, 'lines' | 'gaps'> | undefined,
+  side: Side,
+  line: number,
+): Nearby | undefined {
+  if (!shown) return undefined;
+  const gaps = shown.gaps.filter((gap) => gap.side === side);
+  if (gaps.some(({ from, to }) => from <= line && line <= to)) return undefined;
+  const from = Math.max(1, ...gaps.filter(({ to }) => to < line).map(({ to }) => to + 1));
+  const to = Math.min(
+    ...gaps.filter((gap) => gap.from > line).map((gap) => gap.from - 1),
+    Infinity,
+  );
+  const near = nearby(shown.lines[side].slice(from - 1, to), line - from + 1);
+  return near && { ...near, line };
 }
 
 /** Whether `was` and all that was around it are where they were in `lines`. */
