@@ -1,3 +1,4 @@
+import { codeTypeface } from '@lo/ui/code';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { z } from 'zod';
@@ -28,6 +29,9 @@ client(app)
   .then(({ packaged }) => failViewsLoudly(!packaged))
   .catch((error: unknown) => console.error("Lo couldn't ask how it was built:", error));
 
+// The code's italics are asked for before any code needs them: it would be drawn in a stand-in face
+// for a frame, whose lines can stand taller, moving those under them.
+void codeTypeface();
 // Main hands the window a port to the background process as soon as the page loads.
 listenForBackground();
 // The registry listens before any feature starts, so it sees every key.
