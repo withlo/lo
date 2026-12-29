@@ -714,6 +714,62 @@ test.describe('when the window crashes as a comment is sent', () => {
   });
 });
 
+/** What the box that has focus says, or nothing where none has. */
+function writtenNow(): string | undefined {
+  return document.activeElement?.closest('.lo-diffcomposer .cm-content')?.textContent ?? undefined;
+}
+
+/** Presses `key` every 30 ms, whatever page the window has, or none, until what this gives is called. */
+async function holdOn(app: ElectronApplication, key: string): Promise<() => Promise<void>> {
+  await app.evaluate(async ({ BrowserWindow }, keyCode) => {
+    await new Promise((go) => setImmediate(go));
+    Reflect.set(globalThis, 'loHeld', true);
+    const timer = setInterval(() => {
+      if (Reflect.get(globalThis, 'loHeld') !== true) clearInterval(timer);
+      const contents = BrowserWindow.getAllWindows()[0]?.webContents;
+      if (!contents || contents.isCrashed()) return;
+      for (const type of ['keyDown', 'char', 'keyUp'] as const) {
+        contents.sendInputEvent({ type, keyCode });
+      }
+    }, 30);
+  }, key);
+  return () => app.evaluate(() => void Reflect.set(globalThis, 'loHeld', false));
+}
+
+test.describe('when the window crashes as a comment is typed', () => {
+  test.use({ cassette: 'app_comments_write', traced: false });
+
+  test('its box is open again with focus, and what’s typed until then goes in it, resolving nothing', async ({
+    app,
+    page,
+    front,
+  }) => {
+    test.setTimeout(90_000);
+    const tab = await open(page);
+    await onLineTwo(page);
+    await page.keyboard.press('c');
+    await expect(boxes(page)).toHaveCount(1);
+    await page.keyboard.type('Is two e');
+    await expect
+      .poll(() =>
+        page.evaluate(
+          async (id) => JSON.stringify(await window.lo.invoke('comments.currentDrafts', { id })),
+          tab,
+        ),
+      )
+      .toContain('Is two e');
+    // On a line with a thread, where `x` resolves it anywhere but in the box.
+    const letGo = await holdOn(app, 'x');
+    await crash(app);
+    await expect
+      .poll(() => inWindow(app, writtenNow), { timeout: 20_000 })
+      .toMatch(/^Is two ex{5,}$/);
+    await letGo();
+    expect(front.operations).not.toContain('ResolveReviewThread');
+    expect(await inWindow(app, onLineTwoNow)).toEqual({ threads: 1, boxes: 1 });
+  });
+});
+
 test.describe('with a comment posted at once recorded', () => {
   test.use({ cassette: 'app_comments_now' });
 

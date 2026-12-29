@@ -42,6 +42,7 @@ import { notice, notices, withdraw } from '../../../window/commands/notices.tsx'
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { SAVE_AFTER, SAVE_WITHIN } from '../../../window/saving.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
+import { goOnWriting } from '../../../window/writing.ts';
 import { ACCOUNT_CHANGED } from '../../accounts/contract.ts';
 import type { DrawnDiff, WritingDiff } from '../../diff/window/shared.ts';
 import type * as OverviewShared from '../../overview/window/shared.ts';
@@ -85,6 +86,7 @@ import {
   filesWritten,
   focusAgainIn,
   frameWith,
+  goOnInBox,
   hasBox,
   homeInBlock,
   keepBoxesOf,
@@ -144,6 +146,7 @@ import {
   replying,
   timelineBox,
   timelineBoxes,
+  timelineEvents,
   type Box,
   unsentAmong,
   waitsForFile,
@@ -1366,6 +1369,221 @@ describe('a switch of the repo’s account', () => {
     answers['comments.send'] = () => ({ kind: 'refused', refusal: { kind: 'signIn' } });
     await send(box, 'now');
     expect(bridge.calls.filter(([channel]) => channel === 'comments.send')).toHaveLength(1);
+  });
+});
+
+/** The first box of `drawn`, and what it says to it. */
+function inDiff(drawn: readonly Drawn[]): { box: Box; on: ComposerEvents } {
+  return { box: boxIn(drawn[0]!), on: drawn[0]!.on };
+}
+
+/** Box `box` has focus, as its frame says, and what it notes for the window's next page is noted. */
+async function writesIn(box: Box): Promise<void> {
+  box.set({ focused: true });
+  await Promise.resolve();
+}
+
+/**
+ * The window's next page, as this one goes in a crash: none of its boxes are here, `drafts` is what main
+ * has of them, and `typed` is typed before the page has heard so.
+ */
+async function crash(drafts: DraftRow[], typed = ''): Promise<void> {
+  const next = { id: VIEW, login: 'rozed-bot', drafts };
+  goOnWriting();
+  keepBoxesOf(new Set());
+  diff.current = undefined;
+  overview.blocks.clear();
+  answers['comments.currentDrafts'] = () => next;
+  answers['comments.current'] = () => ({});
+  goOnInBox();
+  for (const key of typed) press(key);
+  await marked();
+}
+
+describe('the box being written in as the window crashes', () => {
+  afterEach(() => {
+    sessionStorage.clear();
+    window.dispatchEvent(new MouseEvent('mousedown'));
+  });
+
+  test.each(['between', 'beside'] as const)(
+    'opens again on its lines with focus, and what’s typed meanwhile, threads %s lines',
+    async (mode) => {
+      threadsShow.mode = mode;
+      const { drawn: before } = fakeDiff();
+      await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'review');
+      before[0]!.on.change('Retry');
+      await writesIn(boxIn(before[0]!));
+      const ran = commanded;
+      const place = onLines(null, 5);
+      await crash([row(place, 'Retry'), row(onLines(null, 6), 'Another')], ' lee');
+      expect(commanded).toBe(ran);
+      let ready = false;
+      const { drawn } = fakeDiff(() => !ready);
+      restore(VIEW);
+      expect(drawn).toEqual([]);
+      press('e');
+      ready = true;
+      restore(VIEW);
+      const [box] = drawn.filter(({ composer }) => composer.focused > 0);
+      expect(box).toMatchObject({ at: { file: 'f0', side: 'new', line: 5 } });
+      expect(box!.composer.text).toBe('Retry leee');
+      expect(commanded).toBe(ran);
+      // The other is as a draft is after a restart: open between lines, and its mark beside them.
+      expect(drawn).toHaveLength(mode === 'between' ? 2 : 1);
+    },
+  );
+
+  test('opens empty where nothing typed in it was saved, on its main button’s terms', async () => {
+    const { drawn: before } = fakeDiff();
+    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'now');
+    await writesIn(boxIn(before[0]!));
+    await crash([], 'the');
+    const { drawn } = fakeDiff();
+    restore(VIEW);
+    expect(drawn.map(({ composer }) => composer.text)).toEqual(['the']);
+    expect(boxIn(drawn[0]!).state.primary).toBe('now');
+  });
+
+  test('has main asked for the drafts only once it’s known whose view it is, so one on its way is drawn as that one’s', async () => {
+    const { drawn } = fakeDiff();
+    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'review');
+    await writesIn(boxIn(drawn[0]!));
+    said.pull = undefined;
+    await crash([]);
+    expect(asked('comments.currentDrafts')).toEqual([]);
+  });
+
+  test('opens on its code block as that’s drawn', async () => {
+    threadsShow.mode = 'beside';
+    const { drawn: before, writing } = fakeBlock();
+    await onBlockLine(writing, 5);
+    await writesIn(boxIn(before[0]!));
+    // The next page has yet to hear of the overview as it has the draft.
+    const key = blockKey(OLDER, PATH, 3, 9);
+    overview.has.set(key, 'unknown');
+    await crash([row(onLines(null, 5), 'Kept', { home: blockHome(5) })], ' on');
+    overview.has.set(key, true);
+    reopenAll();
+    const { drawn, writing: again } = fakeBlock();
+    restoreBlock(again);
+    await marked();
+    expect(drawn).toHaveLength(1);
+    expect(drawn[0]!.composer).toMatchObject({ text: 'Kept on', focused: 1 });
+  });
+
+  test('opens in its thread once the threads are here', async () => {
+    const { drawn: before, writing } = withThreads(threadRow('t1', 5));
+    openAt(VIEW, writing, { kind: 'diff' }, { kind: 'reply', thread: 't1' }, 'review');
+    await writesIn(boxIn(before[0]!));
+    await crash([], 'so');
+    const { drawn } = fakeDiff();
+    restore(VIEW);
+    expect(drawn.map(({ at, composer }) => [at, composer.text])).toEqual([
+      [{ thread: 't1' }, 'so'],
+    ]);
+  });
+
+  test('takes focus at the timeline’s end, its draft in it before what’s typed', async () => {
+    said.timeline = true;
+    const place: DraftPlaceRow = { kind: 'conversation' };
+    const drawBox = () => {
+      const box = timelineBox(VIEW, place)!;
+      const composer = composerOf(
+        box.state.text,
+        timelineEvents(box, () => {}),
+      );
+      drawnInTimeline(box, composer, () => {});
+      return { box, composer };
+    };
+    const { box } = drawBox();
+    await writesIn(box);
+    await crash([row(place, 'Ship')], ' it');
+    expect(drawBox().composer).toMatchObject({ text: 'Ship it', focused: 1 });
+  });
+
+  test.each(['diff', 'timeline'] as const)(
+    'sends nothing pressed in the %s’s box until it’s been back a moment',
+    async (drawnIn) => {
+      const clock = vi.spyOn(Event.prototype, 'timeStamp', 'get').mockReturnValue(1_000);
+      onTestFinished(() => clock.mockRestore());
+      const inTimeline = () => {
+        const box = timelineBox(VIEW, { kind: 'conversation' })!;
+        const on = timelineEvents(box, () => {});
+        drawnInTimeline(box, composerOf(box.state.text, on), () => {});
+        return { box, on };
+      };
+      const { drawn: before } = fakeDiff();
+      said.timeline = drawnIn === 'timeline';
+      if (drawnIn === 'diff') {
+        await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'now');
+      }
+      const { box, on } = drawnIn === 'timeline' ? inTimeline() : inDiff(before);
+      answers['comments.send'] = () => ({ kind: 'refused', refusal: { kind: 'signIn' } });
+      // Opened by the reader, it sends as soon as they ask.
+      on.change('Ship');
+      on.submit('main');
+      await vi.waitFor(() => expect(box.state.refusal).toEqual({ kind: 'signIn' }));
+      expect(asked('comments.send')).toHaveLength(1);
+      await writesIn(box);
+      await crash([row(box.state.place, 'Ship')]);
+      const { drawn } = fakeDiff();
+      if (drawnIn === 'diff') restore(VIEW);
+      const back = drawnIn === 'timeline' ? inTimeline() : inDiff(drawn);
+      for (const ms of [10, 340]) {
+        clock.mockReturnValue(1_000 + ms);
+        back.on.submit('main');
+        back.on.submit('other');
+      }
+      await marked();
+      expect(asked('comments.send')).toHaveLength(1);
+      clock.mockReturnValue(1_360);
+      back.on.submit('main');
+      await vi.waitFor(() => expect(asked('comments.send')).toHaveLength(2));
+    },
+  );
+
+  test('leaves letters doing nothing until they stop, where its line has gone, its words kept', async () => {
+    const { drawn: before } = fakeDiff();
+    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'review');
+    await writesIn(boxIn(before[0]!));
+    await crash([row(onLines(null, 5), 'Retry')]);
+    const { drawn, shown } = fakeDiff();
+    shown.at = NEWER;
+    restore(VIEW);
+    expect(drawn).toEqual([]);
+    expect(keptAway.get(VIEW)).toHaveLength(1);
+    const ran = commanded;
+    press('e');
+    expect(commanded).toBe(ran);
+    // It's no longer waited for, and the page after has none to open.
+    await marked();
+    expect(sessionStorage.getItem('lo.writing')).toBe('{}');
+  });
+
+  test('is no box the reader has closed, or left the timeline’s for', async () => {
+    const { drawn } = fakeDiff();
+    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'review');
+    await writesIn(boxIn(drawn[0]!));
+    drawn[0]!.on.change('Retry');
+    shut(drawn[0]!, true);
+    await marked();
+    said.timeline = true;
+    const box = timelineBox(VIEW, { kind: 'conversation' })!;
+    drawnInTimeline(
+      box,
+      composerOf(
+        '',
+        timelineEvents(box, () => {}),
+      ),
+      () => {},
+    );
+    await writesIn(box);
+    box.blurred(document.body);
+    await marked();
+    const ran = commanded;
+    await crash([row(onLines(null, 5), 'Retry')], 'e');
+    expect(commanded).toBe(ran + 1);
   });
 });
 

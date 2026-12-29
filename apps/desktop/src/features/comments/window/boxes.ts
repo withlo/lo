@@ -13,18 +13,20 @@
 // and a draft in no box waits while Lo can't tell whether the overview has its block. A draft main
 // restored reopens there, unfocused, once its view's diff draws its line, its block is drawn or its
 // timeline is, and so does a box the diff or a block took down as it was drawn again, or the
-// timeline let go as it went, and, after the window is loaded again, every draft's. Text is saved
-// 300 ms after typing stops, within a second while it goes on, and at once as the box, its tab or
-// the window closes. As its tab closes, a note says the draft is saved, and opens it again; its files
-// still uploading go into the draft, or the box that has it by then. What main refuses to save of a
-// box its tab or a switch of account closes stays here, as the account's that wrote it: main is asked
-// again, and its box has it as the pull request opens again, or the account is back. From the press
-// that sends it, a comment or an edit is drawn as the comment it is, in its thread (`./outbox.ts`) or
-// the timeline (`./onpull.ts`), and its box is closed, open again with its text if it doesn't go, or
-// if nobody can say whether it did. The box at the timeline's end is a new, empty one from then on. A
-// draft goes as it's discarded; `Esc Esc` closes its box and keeps it for the next box there. A box
-// asked for on a thread's row in a list, before the diff shows the thread, is written in over the
-// middle view (`./BoxAhead.tsx`) until it's put in the diff.
+// timeline let go as it went, and, after the window is loaded again, every draft's. The one being
+// written in as the window's page went opens again with focus, what was typed since in it
+// (`../../../window/writing.ts`). Text is saved 300 ms after typing stops, within a second while it
+// goes on, and at once as the box, its tab or the window closes. As its tab closes, a note says the
+// draft is saved, and opens it again; its files still uploading go into the draft, or the box that
+// has it by then. What main refuses to save of a box its tab or a switch of account closes stays
+// here, as the account's that wrote it: main is asked again, and its box has it as the pull request
+// opens again, or the account is back. From the press that sends it, a comment or an edit is drawn
+// as the comment it is, in its thread (`./outbox.ts`) or the timeline (`./onpull.ts`), and its box
+// is closed, open again with its text if it doesn't go, or if nobody can say whether it did. The
+// box at the timeline's end is a new, empty one from then on. A draft goes as it's discarded; `Esc
+// Esc` closes its box and keeps it for the next box there. A box asked for on a thread's row in a
+// list, before the diff shows the thread, is written in over the middle view (`./BoxAhead.tsx`)
+// until it's put in the diff.
 // Files dropped on it, pasted into it or picked are attached (`./uploads.ts`). Sent while one is on
 // its way in, it's the comment it is from then, and goes once they all are, or is back in its box if
 // one didn't attach, or to edit it. Its uploads are given up as its draft goes.
@@ -55,6 +57,7 @@ import type {
 } from '@lo/ui/code';
 import {
   type BoxTarget,
+  cameUp,
   controlOf,
   type Handler,
   type HeaderTarget,
@@ -63,6 +66,7 @@ import {
   runControl,
   type Target,
 } from '@lo/ui/commands';
+import { z } from 'zod';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import { Answers } from '../../../window/answers.ts';
@@ -80,6 +84,7 @@ import { registry } from '../../../window/commands/registry.ts';
 import { explain, offlineLabel } from '../../../window/explain.ts';
 import { inputsSoFar } from '../../../window/inputs.ts';
 import { savesIn } from '../../../window/saving.ts';
+import { noteWriting, type TypedMeanwhile, writingBefore } from '../../../window/writing.ts';
 import { ACCOUNT_CHANGED } from '../../accounts/contract.ts';
 import {
   boxesChanged,
@@ -114,6 +119,7 @@ import {
   insteadShown,
   localCopyOf,
   namedIn,
+  onPullView,
   pullOf,
   runOf,
   sendsOff,
@@ -125,12 +131,15 @@ import {
 import {
   type ActOutcome,
   type Commentable,
+  draftHome,
   type DraftHomeRow,
+  draftPlace,
   type DraftPlaceRow,
   type DraftRow,
   type DraftsView,
   type GoesIn,
   type JoinedView,
+  numbered as numberedAs,
   type Numbered,
   type Numbering,
   onOldSide,
@@ -162,6 +171,7 @@ import { askedAgain, goesUnsaid, posting, waitsSince } from './posting.ts';
 import type { Missed } from './reviewing.ts';
 import { drawWritten, TreeAhead, wroteText } from './store.ts';
 import {
+  catchUp,
   comparedBy,
   held,
   layComment,
@@ -586,6 +596,11 @@ export class Box {
    * none since.
    */
   askedAt: number | undefined;
+  /**
+   * Whether a press now is too soon for it, where it came back open by itself as the window did, as
+   * after a crash.
+   */
+  tooSoon: (() => boolean) | undefined;
   /** How the last send was asked for, for one sent again once it's known not to have gone. */
   lastHow: Send;
   /** Whether main marked its draft sent, as after GitHub's answer to it was lost. */
@@ -732,6 +747,11 @@ export class Box {
   set(change: Partial<BoxState>): void {
     const was = this.#state;
     this.#state = { ...was, ...change };
+    if (change.focused === true) {
+      been.delete(this);
+      been.add(this);
+    }
+    noteSoon();
     follow(this);
     // Frozen as it's sent, it's written in again where it doesn't go.
     if (!drawing.has(this) && !sendingNow(this.#state)) this.composer?.freeze(false);
@@ -1412,7 +1432,7 @@ function eventsOf(box: Box): ComposerEvents {
       treeAhead(box, true);
     },
     submit(key) {
-      void send(box, sends(box, key));
+      pressedSend(box, sends(box, key));
     },
     close(keep) {
       box.composer = undefined;
@@ -1606,6 +1626,7 @@ function drew(box: Box, composer: Composer, where: 'diff' | 'block', block?: Wri
   box.focusOnOpen = false;
   box.kept = undefined;
   unsay(box);
+  cameBack(box);
 }
 
 /**
@@ -1816,6 +1837,7 @@ export function showKeptDrafts(view: string): void {
  * that it has nowhere to open.
  */
 export function restore(view: string): void {
+  openComing(view);
   const diff = writingDiff(view);
   const own = views.get(view);
   if (!diff || !own) return;
@@ -1852,7 +1874,7 @@ export function restore(view: string): void {
       else if (went === 'gone') {
         box.open = false;
         closed = true;
-      } else if (went === 'nowhere') nowhere.push(box);
+      } else if (went === 'nowhere' && !notComing(box)) nowhere.push(box);
     } else show(box, diff);
   }
   if (moved) queueMicrotask(() => reopen(view));
@@ -2146,6 +2168,7 @@ export function restoreBlock(block: WritingBlock): void {
           box.open = false;
           box.focusOnOpen = false;
           closed = true;
+          notComing(box);
         }
         continue;
       }
@@ -2195,6 +2218,8 @@ export function catchUpDrafts(view: string): void {
       // Unless the drafts came meanwhile. A box drawn before main said anything, as the timeline's
       // own is, takes its draft's text.
       if (drafts && !heard.has(view)) takeDrafts(drafts);
+      // It doesn't know yet who the view acts as: it's asked again.
+      if (!drafts) caught.delete(view);
     })
     .catch((error: unknown) => console.error("Lo couldn't ask about a view's drafts:", error));
 }
@@ -2345,6 +2370,7 @@ export function takeDrafts(given: DraftsView): void {
     takeRow(box, row);
     takeUploads(box);
   }
+  openComing(view);
   reopen(view);
   replyingChanged(view);
   openSought(view);
@@ -3823,6 +3849,15 @@ function unsent(view: string): Refusal | undefined {
 }
 
 /**
+ * Sends `box` as its keys or its buttons ask, but nothing pressed as it comes back by itself: that was
+ * for its text as it was, and what's back may lack the last words.
+ */
+export function pressedSend(box: Box, how: Send): void {
+  if (box.tooSoon?.() === true) return;
+  void send(box, how);
+}
+
+/**
  * Sends a box's text into the review, or `now`, as the button pressed says: an edit's saves it over
  * the comment, either way.
  */
@@ -4417,6 +4452,178 @@ function openDraft(
       console.error("Lo couldn't open a closed tab again:", error);
       notify(`Couldn’t open #${pull.number}`, '', { details: saidBy(error) });
     });
+}
+
+/** What {@link noteWriting} has a comment box by. */
+const COMMENT = 'comment';
+
+/** Where a comment box is, as the window's page tells the one after it. */
+const writtenBox = z.strictObject({
+  view: z.string(),
+  place: draftPlace,
+  /** The code block it was written on, if it was. */
+  home: draftHome.nullable(),
+  /** What numbers its lines on the diff's old side. */
+  on: numberedAs.optional(),
+  /** What its main button does. */
+  primary: z.enum(['review', 'now']),
+});
+
+/** The boxes the reader has been in since the window's page started, the last one last. */
+const been = new Set<Box>();
+
+/**
+ * Whether the reader sees box `box`, open in the tab on screen. The one at the timeline's end is open
+ * whatever's written, so it's only while they're in it.
+ */
+function openInSight(box: Box): boolean {
+  const { view, composer, drawnIn } = box;
+  if (activeTab()?.id !== view || views.get(view)?.get(box.key) !== box) return false;
+  if (!box.open || going(box)) return false;
+  if (drawnIn === 'timeline') {
+    if (composer === undefined || !insteadShown(view)) return false;
+    return box.state.focused || box.state.place.kind !== 'conversation';
+  }
+  if (drawnIn === 'block') return composer !== undefined && overviewOnScreen(view);
+  return (composer !== undefined || box.kept !== undefined) && diffOnScreen(view);
+}
+
+let noting = false;
+
+/**
+ * Notes the box the reader is writing in, or was last in while it's open in sight, for the window's page
+ * to open again if this one goes: once what's changing is done.
+ */
+export function noteSoon(): void {
+  if (noting) return;
+  noting = true;
+  queueMicrotask(() => {
+    noting = false;
+    for (const box of been) if (views.get(box.view)?.get(box.key) !== box) been.delete(box);
+    const box = [...been].findLast(openInSight);
+    noteWriting(COMMENT, box && whereWritten(box));
+  });
+}
+
+/** Where box `box` is, for the next page to open it again. */
+function whereWritten({ view, home, numbered: on, state }: Box): z.input<typeof writtenBox> {
+  return { view, place: state.place, home: homeRow(home), on, primary: state.primary };
+}
+
+/** The box the reader was in as the window's last page went, until it's open again or can't be. */
+let coming:
+  | {
+      readonly at: z.output<typeof writtenBox>;
+      readonly typed: TypedMeanwhile;
+      /** The box, once main has said its draft, if it has one. */
+      readonly box: Box | undefined;
+      /** Stops hearing of its view. */
+      readonly stop: () => void;
+    }
+  | undefined;
+
+/**
+ * Has the box the reader was writing in as the window's last page went, as in a crash, open again,
+ * focused, with what they type meanwhile in it: once its draft is here, as its line, its thread, its
+ * block or its timeline is drawn. Once, as the window starts.
+ */
+export function goOnInBox(): void {
+  const before = writingBefore(COMMENT, writtenBox);
+  if (!before) return;
+  const { at, typed } = before;
+  const { view, place } = at;
+  // As soon as it's known whose they are, for it to open with the first of its diff.
+  let asked = false;
+  const ask = () => {
+    if (asked || loginOf(view) === undefined) return;
+    asked = true;
+    catchUpDrafts(view);
+    if (inThread(place) !== undefined) catchUp(view);
+  };
+  const stop = onPullView(view, () => {
+    ask();
+    openComing(view);
+    if (coming?.box) reopen(view);
+  });
+  coming = { at, typed, box: undefined, stop };
+  ask();
+}
+
+/**
+ * Has {@link goOnInBox}'s box, in view `view`, open as it's drawn, once main has said its draft, who the
+ * view acts as is known, and so are its threads where it's in one. Main has none of a box with
+ * nothing typed, or just now: it opens empty.
+ */
+function openComing(view: string): void {
+  if (coming?.at.view !== view || coming.box) return;
+  if (!heard.has(view) || loginOf(view) === undefined) return;
+  const { place, home, on, primary } = coming.at;
+  const { threads } = held.get(view);
+  if (inThread(place) !== undefined && (!threads || threads.status === 'loading')) return;
+  const own = boxesOf(view);
+  // Main moves a draft whose lines are the same at a newer push there.
+  const kept =
+    own.get(placeKey(place)) ??
+    [...own.values()].find((each) => sameLines(each.state.place, place));
+  if (kept && going(kept)) {
+    notComing();
+    return;
+  }
+  const block: Home = home ? { kind: 'block', block: home } : IN_DIFF;
+  const box = kept ?? boxAtHome(view, block, place, primary, '', undefined);
+  if (!kept) {
+    box.numbered = on;
+    if (home) box.set({ where: whereOf(view, home, place) });
+  }
+  coming = { ...coming, box };
+  box.open = true;
+  if (box.composer) {
+    cameBack(box);
+    return;
+  }
+  const opens = opensAt(box).kind;
+  if (opens === 'timeline') asInTimeline(box);
+  else if (opens === 'diff') {
+    // It takes focus as it's there, at the end of its text ({@link cameBack}).
+    box.kept = {
+      box: { text: box.state.text, editor: undefined },
+      focused: false,
+      inputs: inputsSoFar(),
+    };
+  } else {
+    box.focusOnOpen = true;
+    box.askedAt = inputsSoFar();
+  }
+}
+
+/** Box `box` is drawn: where it's the one {@link goOnInBox} waits for, the reader goes on in it. */
+function cameBack(box: Box): void {
+  const { composer } = box;
+  if (coming?.box !== box || !composer) return;
+  const { typed, stop } = coming;
+  coming = undefined;
+  stop();
+  box.tooSoon = cameUp();
+  if (!typed.on) return;
+  typed.goesIn(composer);
+  // Its frame may hear focus only from its next move on.
+  box.set({ focused: true });
+}
+
+/**
+ * The box {@link goOnInBox} waits for can't open again, where that's `box`, or any with none given:
+ * with nothing in it, it's gone. Says whether it is.
+ */
+function notComing(box?: Box): boolean {
+  if (!coming || (box && coming.box !== box)) return false;
+  const { typed, stop } = coming;
+  coming = undefined;
+  stop();
+  typed.lost();
+  noteSoon();
+  if (!box || hasWords(box)) return false;
+  dropEmpty(box);
+  return true;
 }
 
 /** Opens the draft asked for in view `view`, opened again, once its box is there. */
@@ -5045,6 +5252,7 @@ export function draftsIn(view: string): number {
  * confirmed, where Lo is still looking for them.
  */
 export function leaveBoxes(view: string): void {
+  if (coming?.at.view === view) notComing();
   const own = views.get(view);
   const boxes = [...(own?.values() ?? [])];
   for (const box of boxes) {
@@ -5130,6 +5338,7 @@ function saySaved(pull: PostPull | undefined, boxes: readonly Box[]): void {
 
 /** Forgets the boxes of every view but those in `kept`, as their tabs close. */
 export function keepBoxesOf(kept: ReadonlySet<string>): void {
+  if (coming && !kept.has(coming.at.view)) notComing();
   for (const [view, own] of views) {
     if (kept.has(view)) continue;
     for (const box of own.values()) {
@@ -5335,7 +5544,7 @@ export function timelineEvents(box: Box, leave: () => void): ComposerEvents {
       treeAhead(box, true);
     },
     submit(key) {
-      void send(box, sends(box, key));
+      pressedSend(box, sends(box, key));
     },
     close(keep) {
       const { view } = box;
@@ -5407,6 +5616,7 @@ function drawnOutside(
   if (sendingNow(box.state)) composer.freeze(true);
   box.set({ mode: composer.mode });
   treeAhead(box, false);
+  cameBack(box);
 }
 
 /**
@@ -5430,6 +5640,7 @@ export function leftTimeline(box: Box, composer: Composer): void {
  * boxes its timeline draws, too.
  */
 function replyingChanged(view: string): void {
+  noteSoon();
   timelineChanged(view);
   marksSoon(view);
   boxesChanged(view);

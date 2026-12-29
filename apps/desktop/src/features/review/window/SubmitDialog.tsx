@@ -195,7 +195,7 @@ export function SubmitDialog() {
       size="md"
       over={open?.over}
       onStep={onStep}
-      unasked={open?.back === true}
+      unasked={open?.back === true || open?.again === true}
       state={problem ? 'failed' : 'ask'}
       leaves={ship && (ship.stoppable ? 'Cancel' : 'Close')}
       action={

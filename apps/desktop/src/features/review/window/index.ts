@@ -24,6 +24,7 @@ import {
 import keys from '../keys.ts';
 import {
   approvable,
+  followDialog,
   handingFrom,
   heard,
   leaveAccount,
@@ -111,6 +112,7 @@ export default {
     onClosed(leaveSummary);
     onClosing(handingFrom);
     onActiveTab(leftScreen);
+    followDialog();
     void readNonce();
     // What waits to be saved is saved as the window goes, and what was pressed goes.
     window.addEventListener('pagehide', leaveWindow);

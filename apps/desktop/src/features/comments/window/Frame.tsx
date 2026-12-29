@@ -34,7 +34,7 @@ import {
   linesChange,
   pullIn,
   replacedOf,
-  send,
+  pressedSend,
   sendingNow,
   takenDown,
 } from './boxes.ts';
@@ -121,7 +121,7 @@ function footOf(
     why: reason,
     busy: waiting,
     working,
-    onClick: () => void send(box, how),
+    onClick: () => pressedSend(box, how),
   });
   const button = (how: 'review' | 'now'): CommentBoxAction => ({
     label: how === 'review' ? 'Add to review' : 'Send now',
@@ -132,7 +132,7 @@ function footOf(
     why: reason,
     busy: waiting && box.lastHow === how,
     working: 'Sending…',
-    onClick: () => void send(box, how),
+    onClick: () => pressedSend(box, how),
   });
   const actions =
     kind === 'conversation'
