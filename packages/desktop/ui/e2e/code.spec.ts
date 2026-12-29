@@ -1249,11 +1249,16 @@ test('a whole file’s lines stay where they are on the page as a bar over it co
   await frames(page);
   const at = await under(0, 26);
   near([await under(12, 26), await under(34, 26), await under(0, 26)], [at, at, at]);
-  // The cursor's line at the top goes down with the bar, and the lines stay there as it goes.
+  // The cursor's line at the top goes down with the bar, and the lines stay there as it goes, though
+  // it starts a part of a pixel above the top, as where the screen scrolls by whole ones.
   await page.evaluate(() => window.harness.fileCursor(20));
   await frames(page);
-  const first = await under(0, 20);
-  near([await under(34, 20), await under(0, 20)], [first + 34, first + 34]);
+  for (const above of [0, 0.4]) {
+    await page.evaluate((part) => window.harness.fileScrollTo(20, -part), above);
+    await frames(page);
+    const first = await under(0, 20);
+    near([await under(34, 20), await under(0, 20)], [first + 34, first + 34]);
+  }
 });
 
 test('closing a comment box with `Esc` leaves its line where it is, above the screen', async () => {

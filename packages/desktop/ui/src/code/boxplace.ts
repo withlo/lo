@@ -79,5 +79,6 @@ export function hidesCursor(view: EditorView, box: HTMLElement, by: number): boo
   if (by <= 0) return false;
   const top = view.documentTop + view.lineBlockAt(view.state.selection.main.head).top;
   const screen = box.getBoundingClientRect();
-  return top >= screen.top && top < screen.bottom && top - by < screen.top;
+  // One put at the top may start a part of a pixel above it, as the scroll rounds.
+  return top > screen.top - 1 && top < screen.bottom && top - by < screen.top;
 }
