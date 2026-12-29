@@ -14,6 +14,7 @@
 
 import { sameLogin } from '@lo/github';
 import type { Composer } from '@lo/ui/code';
+import { z } from 'zod';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import { Answers } from '../../../window/answers.ts';
@@ -28,6 +29,7 @@ import {
 } from '../../../window/commands/notices.tsx';
 import { inputsSoFar } from '../../../window/inputs.ts';
 import { savesIn } from '../../../window/saving.ts';
+import { noteWriting, type TypedMeanwhile, writingBefore } from '../../../window/writing.ts';
 import {
   type Attachable,
   endUploads,
@@ -59,6 +61,7 @@ import {
 import {
   IN_A_LAYER,
   refusedAtOnce,
+  reviewEvent,
   SIGN_IN,
   SUBMIT_THERE,
   UPLOADING,
@@ -332,6 +335,49 @@ export function openDialog(tab: PullTab, event: ReviewEventRow, on = shownOn(tab
     },
   });
   readKept(view, true);
+}
+
+/** What {@link noteWriting} has the dialog's summary by. */
+const SUMMARY = 'summary';
+
+/** Which dialog is open, as the window's page tells the one after it. */
+const writtenDialog = z.strictObject({
+  view: z.string(),
+  event: reviewEvent,
+  on: z.string().optional(),
+});
+
+/** The dialog that was open as the window's last page went, until it's open again. */
+let coming:
+  { readonly at: z.output<typeof writtenDialog>; readonly typed: TypedMeanwhile } | undefined;
+
+/**
+ * Notes the dialog while it's open, for the window's page to open again if this one goes, as in a crash,
+ * and has the one the last page had open again as its pull request is drawn. Returns a function that
+ * stops noting it.
+ */
+export function followDialog(): () => void {
+  coming = writingBefore(SUMMARY, writtenDialog);
+  return reviewStore.subscribe(({ dialog }) => {
+    const at = dialog && { view: dialog.view, event: dialog.event, on: dialog.on };
+    noteWriting(SUMMARY, at, true);
+  });
+}
+
+/** Tab `tab`'s header is drawn: the dialog the last page had open on it opens again, as it was. */
+export function openAgain(tab: PullTab): void {
+  if (coming?.at.view !== tab.id || canSubmit(tab.id) !== true) return;
+  openDialog(tab, coming.at.event, coming.at.on);
+}
+
+/**
+ * The summary of the dialog on view `view` is drawn, as `composer`: it takes focus, with what was typed
+ * while it was on its way back after a crash.
+ */
+export function writeIn(view: string, composer: Composer): void {
+  if (coming?.at.view === view) coming.typed.goesIn(composer);
+  coming = undefined;
+  composer.focus();
 }
 
 /**

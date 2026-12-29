@@ -2132,15 +2132,15 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
   sign in to a proxy that needs NTLM or a password, for reads or writes.
 - **Unsent text.** Text in comment boxes is saved on this computer until it's posted: within a
   second of being typed, and at once as its box, its tab or the window closes, so none of them loses
-  it, nor a restart. After a restart, or a reload of the window, its box opens again where it was,
-  unfocused, saying when the draft was saved, with a button to discard it. When a tab closes with
-  drafts in it, a toast says they're saved ("Saved draft on #41", "Saved 2 drafts on #41"), or that
-  Lo couldn't save one, and its "Open draft" opens the PR again as the same account, with the draft
-  that was open on screen and focused. A file still uploading as the tab closes goes into the draft
-  as it stands once it's uploaded, in the PR's next tab too. Only the tab a draft was last written
-  in changes it, so an older one never brings back what was sent or discarded. A comment sent just
-  before its tab closes, or before another comes on screen, still goes. If it fails, doesn't go in
-  time or can't be confirmed after that, the toast names the PR.
+  it, nor a restart. After a restart its box opens again where it was, unfocused, saying when the
+  draft was saved, with a button to discard it. When a tab closes with drafts in it, a toast says
+  they're saved ("Saved draft on #41", "Saved 2 drafts on #41"), or that Lo couldn't save one, and
+  its "Open draft" opens the PR again as the same account, with the draft that was open on screen
+  and focused. A file still uploading as the tab closes goes into the draft as it stands once it's
+  uploaded, in the PR's next tab too. Only the tab a draft was last written in changes it, so an
+  older one never brings back what was sent or discarded. A comment sent just before its tab closes,
+  or before another comes on screen, still goes. If it fails, doesn't go in time or can't be
+  confirmed after that, the toast names the PR.
 - **Rate limit used up.** The header says so, and its details say when it resets. Polling pauses
   until then, and so does writing, as it does for a minute when GitHub turns a comment away as sent
   too fast. A comment, review or merge asked for meanwhile isn't sent, and says when it can be. A
@@ -2161,6 +2161,11 @@ outlive the window.
   box. A line says so: "Lo’s window crashed and reloaded". What you sent before it went, such as a
   comment or a merge, goes to GitHub all the same, once. A review or merge that then doesn't go is
   said once in the window that's back.
+- **It goes as you write.** The box you were in is open again with focus, the cursor at the end of
+  its text, so you go on typing: a comment's, the timeline's or a review's summary. Letters are
+  commands anywhere else, so until it's there none of them runs one, and what you type goes into the
+  box. If it can't come back, as with its line gone, they run commands again once you've stopped
+  typing for a second or clicked. The same goes for a window reloaded as it hung.
 - **It hangs.** Lo asks whether to reload it, in the system's own dialog, and takes the question
   back if it answers. It never reloads it by itself, since it may only be slow.
 - **It stops again on the same PR within a minute.** That PR comes back without its posts' pictures

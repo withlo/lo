@@ -23,7 +23,7 @@ import { useYourVerdict } from '../../merge/window/shared.ts';
 import { useHeadDrawn } from '../../revisions/window/shared.ts';
 import { usePull, useRun, useTabState, type PullTab } from '../../tab/window/shared.ts';
 import type { ReviewEventRow } from '../contract.ts';
-import { approvable, openDialog, OPENER, pullOnScreen, readKept } from './actions.ts';
+import { approvable, openAgain, openDialog, OPENER, pullOnScreen, readKept } from './actions.ts';
 import {
   cameAfter,
   counted,
@@ -152,10 +152,13 @@ export function ReviewButtons({ tab }: { tab: PullTab }) {
   const login = pull?.acting?.kind === 'account' ? pull.acting.login : undefined;
   useKeymap();
   const standing = useStanding(tab.id);
-  // What the dialog opens with is there before it's asked for.
+  // What the dialog opens with is there before it's asked for, and one open as the window crashed is
+  // open again.
   useEffect(() => {
-    if (login !== undefined && !run) readKept(tab.id);
-  }, [tab.id, login, run]);
+    if (login === undefined || run) return;
+    readKept(tab.id);
+    openAgain(tab);
+  }, [tab, login, run]);
   const header = pull?.header;
   const open = header?.state === 'open' || header?.state === 'draft';
   const takes = open && login !== undefined && !run && !ownPull(header.author, login);
