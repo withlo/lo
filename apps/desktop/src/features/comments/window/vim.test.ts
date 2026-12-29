@@ -42,8 +42,8 @@ const PLAIN: Readonly<Record<string, readonly [keys: string, does: number | 'top
 };
 
 /** Vim's own keys with nothing to do without Vim: lines are selected with Shift, or by dragging,
- * and a box has no mode to leave. */
-const VIM_ONLY = ['comments.leaveInsert', 'diff.select'];
+ * and copied by `⌘C` or `yy`, and a box has no mode to leave. */
+const VIM_ONLY = ['comments.leaveInsert', 'diff.select', 'diff.yank'];
 
 const isCode = (scope: string): boolean => (codeScopes as readonly string[]).includes(scope);
 

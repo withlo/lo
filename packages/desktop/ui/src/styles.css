@@ -758,14 +758,71 @@
 }
 
 /* The find bar (`FindBar`): at the top right of its view, over all the view pins there, and never
-   wider than it. `FIND_ROOM` in `find.ts` is the height it takes from the view's top, with the room
-   around it. */
+   wider than it. What it says besides which match the reader is at (`find-notes`) comes before the
+   row with its field (`find-row`), or in a view narrower than 680px under it, taking none of the
+   bar's width to itself, so the field keeps its place. `barRoom` in `find.ts` is the height it takes
+   from the view's top, with the room around it. */
 @utility find-bar {
   position: absolute;
   inset-block-start: var(--lo-sp-8);
   inset-inline-end: var(--lo-sp-16);
   z-index: calc(var(--lo-z-sticky) + 1);
+  display: flex;
+  align-items: center;
+  gap: var(--lo-sp-8);
   max-width: calc(100% - 2 * var(--lo-sp-16));
+  @container lo-middle (width < 680px) {
+    flex-direction: column-reverse;
+    align-items: stretch;
+    gap: var(--lo-sp-4);
+  }
+}
+/* As wide as all it says where the view has room for that beside a field of 160px, which with all
+   else in the bar and around it is under 412px, and as its short form (`whole-or-short`) where it
+   hasn't: never a width between, which would leave a gap. */
+@utility find-notes {
+  flex: none;
+  width: calc-size(max-content, clamp(0px, (100cqi - 412px - size) * 9999, size));
+  min-width: min-content;
+  @container lo-middle (width < 680px) {
+    justify-content: space-between;
+    width: 0;
+    min-width: 100%;
+    min-height: var(--lo-control-h-sm);
+  }
+}
+/* The field, the count and the buttons, of which the field alone gives up width. */
+@utility find-row {
+  display: grid;
+  grid-template-columns: minmax(0, var(--lo-field-w)) auto auto;
+}
+
+/* Words on one line that have a short form for where there's no room for them whole, and are never
+   cut. The first child is the short form, which only keeps its own room. The second draws both: the
+   words whole beside a short form with no width, or, where that's too wide, on a second line that's
+   out of sight, still heard, and the short form has the first line to itself. */
+@utility whole-or-short {
+  display: grid;
+  white-space: nowrap;
+  & > :first-child {
+    height: 0;
+    visibility: hidden;
+  }
+  & > :last-child {
+    display: flex;
+    flex-wrap: wrap;
+    height: 1lh;
+    overflow: hidden;
+    & > :first-child {
+      flex: 1 0 0;
+      width: 0;
+      min-width: 0;
+      overflow: hidden;
+    }
+    & > :last-child {
+      flex: none;
+    }
+  }
 }
 
 /* A thread's popover over the code (`ThreadPopover`): as wide as the code view places it, and as
@@ -1076,6 +1133,7 @@
   &[data-gave-up~='replies'] [data-gives='replies'][data-heard],
   &[data-gave-up~='tags'] [data-gives='tags'][data-heard],
   &[data-gave-up~='where'] [data-gives='where'][data-heard],
+  &[data-gave-up~='words'] [data-gives='words'][data-heard],
   &[data-gave-up~='closed'] [data-gives='closed'][data-heard] {
     position: absolute;
     width: 1px;
@@ -1441,35 +1499,22 @@
   min-width: calc-size(max-content, min(size, var(--lo-sp-48)));
 }
 
-/* A name cut at its start, "…view.test.ts", where its end is what tells it from the others. Its
-   letters are in a `<bdi dir="ltr">`, so they read as they do anywhere. */
+/* A name in code cut at its start, "…view.test.ts", where its end is what tells it from the others.
+   Its letters are in a `<bdi dir="ltr">`, so they read as they do anywhere. It's as wide as a whole
+   number of them, give or take the browser's own rounding, so its "…" starts where the names over
+   and under it do. */
 @utility cut-start {
   min-width: 0;
+  max-width: calc(round(down, 100% + 0.1px, 1ch) + 0.1px);
   overflow: hidden;
   direction: rtl;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* Words that take the room a row has to spare, cut at their end, and none of it where that's less
-   than what's cut short keeps (`min-w-cut`), rather than a letter: they wrap under a first line of
-   nothing, out of sight. */
-@utility cut-or-none {
-  display: flex;
-  flex-wrap: wrap;
-  height: 1lh;
-  overflow: clip;
-  &::before {
-    content: '';
-    height: 1lh;
-  }
-  & > * {
-    flex: 1 1 0;
-    min-width: calc-size(max-content, min(size, var(--lo-sp-48)));
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
+/* As wide as the least of it (`min-w-cut`), for words that grow into the room a row has to spare. */
+@utility w-cut {
+  width: calc-size(max-content, min(size, var(--lo-sp-48)));
 }
 
 /* A tab dragged along the strip, over the tabs it passes. */

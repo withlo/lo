@@ -363,7 +363,7 @@ class WholeFile implements FileView {
     if (
       top !== undefined &&
       bottom !== undefined &&
-      top >= screen + findRoom(view) - 1 &&
+      top >= screen + findRoom(view, this.dom.clientWidth) - 1 &&
       bottom + under <= screen + height + 1
     ) {
       return;
@@ -684,7 +684,9 @@ class WholeFile implements FileView {
   /** What a key or a click on document line `line` acts on: the line, or the header. */
   #targetAt(line: number, column?: number): LineTarget | HeaderTarget {
     const spot = this.#spot(line, column);
-    return spot.kind === 'line' ? { kind: 'line', at: spot.at } : spot;
+    if (spot.kind !== 'line') return spot;
+    const thread = this.#on.threadAt?.(line);
+    return { kind: 'line', at: spot.at, ...(thread !== undefined && { thread }) };
   }
 
   // Events -----------------------------------------------------------------------------------
