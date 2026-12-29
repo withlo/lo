@@ -999,7 +999,7 @@ describe('a tab’s diff in the window', () => {
     expect(loader.awaits('d1')).toBe(true);
     expect(loader.awaits('d2')).toBe(false);
     await settle(loader);
-    expect(asked.texts.flat().toSorted()).toEqual([0, 1]);
+    expect(asked.texts.flat().toSorted((a, b) => a - b)).toEqual([0, 1]);
     expect(loader.shown('d1')).toBeDefined();
     // It has as long as when they loaded it, there and as whitespace is hidden.
     const given = asked.jobs.at(-1)!.budget;
