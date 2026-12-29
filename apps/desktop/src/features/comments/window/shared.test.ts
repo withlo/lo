@@ -165,13 +165,16 @@ test('what goes with a review now has none whose delete Lo looks for, and names 
   expect(pendingIn(TAB.id, 'rozed-bot')).toEqual(['C1', sentId('s1')]);
   expect([...reviewNow(TAB.id).checked]).toEqual([]);
   layComment(TAB.id, { ...reply, pending: true, state: 'checking' });
-  expect([...reviewNow(TAB.id).checked]).toEqual([sentId('s1')]);
+  expect([...reviewNow(TAB.id).checked]).toEqual([[sentId('s1'), 'comment']]);
   const looked = { thread: 'T1', comment: 'C1', change: 'delete', stands: 'checking' } as const;
   takeActs({ id: TAB.id, login: 'rozed-bot', acts: [{ ...looked, back: true }] });
   // It's on its card, and in no review.
   expect(threadsOf(TAB.id)[0]?.comments.map(({ id }) => id)).toEqual(['C1', sentId('s1')]);
   expect(pendingIn(TAB.id, 'rozed-bot')).toEqual([sentId('s1')]);
-  expect([...reviewNow(TAB.id).checked]).toEqual([sentId('s1'), 'C1']);
+  expect([...reviewNow(TAB.id).checked]).toEqual([
+    [sentId('s1'), 'comment'],
+    ['C1', 'delete'],
+  ]);
 });
 
 test('a comment a review didn’t go for can be shown on its card, while there is one', () => {
