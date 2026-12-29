@@ -528,7 +528,11 @@ test('a comment a toast shows has the keyboard, on screen, and stays there as th
   expect(document.activeElement).toBe(host.querySelector('[role="listbox"]'));
   const { scrollTop } = pane;
   expect(scrollTop).toBeGreaterThan(0);
-  host.querySelector('[data-key="IC_1"] [data-lo-post]')!.innerHTML = '<p>1</p><p>2</p><p>3</p>';
+  const post = host.querySelector('[data-key="IC_1"] [data-lo-post]')!;
+  post.innerHTML = '<p>1</p><p>2</p><p>3</p>';
+  // Where it would go for that, which is somewhere else.
+  post.lastElementChild!.getBoundingClientRect = () =>
+    DOMRect.fromRect({ y: 250, width: 700, height: 20 });
   await settle();
   expect(pane.scrollTop).toBe(scrollTop);
 });
