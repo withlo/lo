@@ -160,6 +160,7 @@ import {
   addCodeEditor,
   clearVim,
   type Copied,
+  endSelection,
   handlingKey,
   idle,
   installVim,
@@ -170,6 +171,7 @@ import {
   passToVim,
   readsAround,
   selectedLines,
+  selectionOf,
   setVimKeys,
   vimCount,
   vimMode,
@@ -3471,6 +3473,17 @@ class View implements DiffView {
     return this.#beside.popoverPinned();
   }
 
+  selected(): string | undefined {
+    for (const pane of this.#panes()) {
+      const selection = selectionOf(this.#viewOf(pane));
+      if (!selection) continue;
+      const { anchor, head, vim } = selection;
+      const ends = [anchor, head].map(({ line, column }) => [this.#placeAt(pane, line), column]);
+      return JSON.stringify([pane, vim, ends]);
+    }
+    return undefined;
+  }
+
   closePopover(): boolean {
     return this.#beside.closePopover();
   }
@@ -3901,7 +3914,7 @@ class View implements DiffView {
     const { skipped } = this.#files[file]!;
     const drawn = this.#loaded.has(file) || this.#coming.has(file);
     if (skipped || !drawn || this.#closed.has(file) === collapsed) return;
-    if (collapsed) this.#closed.add(file);
+    if (collapsed) this.#close(file);
     else this.#closed.delete(file);
     this.#refresh(file, [], { inline: this.#inline && !collapsed ? this.#addInline(file) : [] });
   }
@@ -8333,6 +8346,18 @@ class View implements DiffView {
     };
   }
 
+  /** Closes file `file`, and ends what's selected in it alone, which nothing would show. */
+  #close(file: number): void {
+    this.#closed.add(file);
+    for (const pane of this.#panes()) {
+      const view = this.#viewOf(pane);
+      const selection = selectionOf(view);
+      if (!selection) continue;
+      const { anchor, head } = selection;
+      if ([anchor, head].every(({ line }) => this.#fileAt(pane, line) === file)) endSelection(view);
+    }
+  }
+
   /** `za`: loads a file kept out, or closes a file into one block, or opens it again. */
   #toggleFile(file: number): void {
     const note = this.#noteOf(file);
@@ -8348,7 +8373,7 @@ class View implements DiffView {
     }
     if (note && note !== 'closed' && !this.#coming.has(file)) return;
     if (this.#closed.has(file)) this.#closed.delete(file);
-    else this.#closed.add(file);
+    else this.#close(file);
     const opened = this.#inline && !this.#closed.has(file);
     this.#refresh(file, [], { inline: opened ? this.#addInline(file) : [] });
   }

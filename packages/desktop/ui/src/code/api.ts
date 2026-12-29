@@ -928,6 +928,11 @@ export interface DiffView extends KeySource {
   /** Whether the popover is pinned, with threads in it or a comment box alone. */
   popoverPinned(): boolean;
   /**
+   * What's selected in the code, if anything is, by its two ends: the same words until that's
+   * something else.
+   */
+  selected(): string | undefined;
+  /**
    * Closes the popover, as `Esc` does: focus in it goes to its line. A comment box open in it
    * closes first, keeping its draft. Says whether one was open.
    */

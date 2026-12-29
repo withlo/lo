@@ -1431,6 +1431,25 @@ describe('one selection at a time', () => {
     expect(litLines('After')).toEqual([]);
   });
 
+  test('its file closing ends it, unless more of it is in another, and it’s said by its ends', () => {
+    const shown = selecting();
+    const after = editorOf('After');
+    const { anchor } = after.state.selection.main;
+    const lines = shown.selected();
+    expect(lines).toBeDefined();
+    shown.setCollapsed('b', true);
+    expect(shown.selected()).toBe(lines);
+    shown.setCollapsed('a', true);
+    expect(shown.selected()).toBeUndefined();
+    expect(after.state.selection.main.empty).toBe(true);
+    shown.setCollapsed('a', false);
+    after.dispatch({ selection: { anchor, head: after.state.doc.length } });
+    const further = shown.selected();
+    expect(further).not.toBe(lines);
+    shown.setCollapsed('a', true);
+    expect(shown.selected()).toBe(further);
+  });
+
   test('a comment box beside the lines ends it too', () => {
     const shown = selecting(events(), { threads: 'beside' });
     shown.setThreads([], plain().render, { popover: slotted().render });

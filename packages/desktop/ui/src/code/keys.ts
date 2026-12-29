@@ -657,6 +657,37 @@ export function idle(view: EditorView): boolean {
   return vimMode(view) === 'normal' && !vimPending(view);
 }
 
+/** What's selected in an editor: its anchor and its head, by document line, from 1, and column. */
+export interface Selection {
+  readonly anchor: { readonly line: number; readonly column: number };
+  readonly head: { readonly line: number; readonly column: number };
+  /** How Vim has it, where it's Vim's. */
+  readonly vim?: 'characters' | 'lines' | 'block' | undefined;
+}
+
+/** An end of what Vim has selected, as {@link Selection} says it. */
+function endOf({ line, ch }: { line: number; ch: number }): Selection['head'] {
+  return { line: line + 1, column: ch };
+}
+
+/** What's selected in `view`, if anything is. */
+export function selectionOf(view: EditorView): Selection | undefined {
+  const state = vimOf(view);
+  if (state?.visualMode) {
+    const { anchor, head } = state.sel;
+    const as = state.visualLine ? 'lines' : state.visualBlock ? 'block' : 'characters';
+    return { anchor: endOf(anchor), head: endOf(head), vim: as };
+  }
+  const { doc, selection } = view.state;
+  const { anchor, head, empty } = selection.main;
+  if (empty) return undefined;
+  const end = (at: number) => {
+    const line = doc.lineAt(at);
+    return { line: line.number, column: at - line.from };
+  };
+  return { anchor: end(anchor), head: end(head) };
+}
+
 /**
  * Ends the selection in `view`, where there's one, wherever focus is, and scrolls nothing. The caret
  * goes to its end, on the last line it covers. In Vim's visual mode it goes where `Esc` puts it, and
