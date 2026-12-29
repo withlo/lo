@@ -617,6 +617,30 @@ describe('editing', () => {
     expect(await saved).toEqual({ kind: 'done' });
   });
 
+  test('one pressed again while it waits its turn goes once, and one discarded by then not at all', async () => {
+    for (const [discards, kind, edits] of [
+      [false, 'done', 1],
+      [true, 'refused', 0],
+    ] as const) {
+      let answered!: () => void;
+      const before = new Promise<undefined>((resolve) => {
+        answered = () => resolve(undefined);
+      });
+      const fake = poller([before, undefined]);
+      fake.comments.set(MINE, { body: 'Start higher?' });
+      const { made } = writer(fake);
+      await made.editing('t1', EDIT, 'Start higher?');
+      void made.resolve('t1', THREAD, true);
+      const editing = made.edit('t1', EDIT, 'Mine.');
+      const again = await made.edit('t1', EDIT, 'Mine.');
+      expect(again).toEqual({ kind: 'refused', refusal: { kind: 'busy' } });
+      if (discards) made.discard('t1', 'rozed-bot', EDIT);
+      answered();
+      expect(await editing).toMatchObject({ kind });
+      expect(fake.sent.filter((write) => write.kind === 'edit')).toHaveLength(edits);
+    }
+  });
+
   test('someone else’s comment, or one GitHub doesn’t let you edit, isn’t started', async () => {
     const fake = poller([]);
     fake.threads.held = {
@@ -682,6 +706,7 @@ describe('editing', () => {
       fake.comments.set(MINE, { body: 'Start higher?' });
       expect(await made.edit('t1', EDIT, 'Mine.')).toEqual({ kind: 'lost' });
       expect(last()).toMatchObject([{ sending: 'checking', sent: 'Mine.' }]);
+      expect(await made.edit('t1', EDIT, 'Mine.')).toMatchObject({ refusal: { kind: 'busy' } });
       if (now) fake.comments.set(MINE, now);
       else fake.comments.delete(MINE);
       await vi.advanceTimersByTimeAsync(10_000);
@@ -748,6 +773,20 @@ describe('deleting', () => {
     expect(fake.sent).toEqual([{ kind: 'delete', comment: { kind: 'thread', id: MINE } }]);
   });
 
+  test('of one posted just now, which a read may not have yet, looks for it again and goes', async () => {
+    vi.useFakeTimers();
+    const fake = poller([undefined]);
+    const held = thread([{ id: MINE, author: 'rozed-bot', body: 'Start higher?' }]);
+    held.comments.nodes![0]!.createdAt = new Date().toISOString();
+    fake.threads.held = { nodes: [held], missing: 0 };
+    const removing = writer(fake).made.remove('t1', THREAD, MINE, asked);
+    await vi.advanceTimersByTimeAsync(500);
+    fake.comments.set(MINE, { body: 'Start higher?' });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await removing).toEqual({ kind: 'done' });
+    expect(fake.sent).toHaveLength(1);
+  });
+
   test('of a pending comment has the next one planned from your pending review as it’s read then', async () => {
     const fake = poller([undefined, { review: 'PRR_2' }, { review: 'PRR_2', comment: 'C_2' }]);
     // Its review goes with it, which the poller doesn't have yet.
@@ -809,6 +848,11 @@ describe('deleting', () => {
     answer.resolve({ refusal: 'gone' });
     expect(await removing).toEqual({ kind: 'done' });
     expect(late.sent).toHaveLength(1);
+    // Still there, though GitHub said it wasn't, it isn't deleted.
+    const there = poller([{ refusal: 'gone' }]);
+    there.comments.set(MINE, { body: 'Start higher?' });
+    const kept = await writer(there).made.remove('t1', THREAD, MINE, asked);
+    expect(kept).toEqual({ kind: 'refused', refusal: { kind: 'gone' } });
   });
 
   test('of one the account can no longer see, with its pull request, is refused, saying so', async () => {
