@@ -889,26 +889,27 @@ describe('the approval of an approve and merge', () => {
 
   const autoMerge = { method: 'SQUASH', enabledBy: 'jun-park' };
   const checks = [{ kind: 'checkRun' as const, ...RUNNING }];
-  test.each<[how: string, press: Case, cancels: boolean, sent: string[]]>([
+  test.each<[how: string, press: Case, by: 'Cancel' | 'quitting' | undefined, sent: string[]]>([
     [
       'nothing followed',
       { ...CASES['auto-merge'], facts: waiting({ checksPending: true, checks, autoMerge }) },
-      false,
+      undefined,
       [],
     ],
-    ['was cancelled as it was on its way', CASES.merge, true, []],
-    ['the merge queue followed', CASES.queue, false, ['merge']],
-    ['auto-merge followed', CASES['auto-merge'], false, ['auto-merge']],
+    ['was cancelled as it was on its way', CASES.merge, 'Cancel', []],
+    ['a merge was still to follow', CASES.merge, 'quitting', []],
+    ['the merge queue followed', CASES.queue, undefined, ['merge']],
+    ['auto-merge followed', CASES['auto-merge'], undefined, ['auto-merge']],
   ])(
     'that %s isn’t offered again by a Lo started again, nor by the next, before a read shows it',
-    async (_how, press, cancels, sent) => {
+    async (_how, press, by, sent) => {
       const { github, offersAgain } = await joined(press);
       await pass(SOON);
       opens(false);
       while (github.sentAt('approval') === undefined) await pass(5);
-      if (cancels) leave('button');
-      // GitHub has answered all of it by now, which the window says.
-      await pass(10_000);
+      if (by === 'Cancel') leave('button');
+      // GitHub has answered all of it by now, but for a merge that waits until it counts the approval.
+      await pass(by === 'quitting' ? 400 + SOON : 10_000);
       saying();
       github.lags = true;
       for (const start of ['first', 'second']) {
