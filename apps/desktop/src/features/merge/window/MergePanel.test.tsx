@@ -1032,10 +1032,10 @@ it('leaves the panel open on `a`, saying auto-merge is on from the press, unless
   goes(jobOf({ kind: 'sending' }, waits));
   expect([header(page), titled()]).toEqual(['Turning on auto-merge…', 'Turning on…']);
   expect(button('Turn off auto-merge')).toBeUndefined();
-  // What it waits for is still listed.
-  expect(panel()?.textContent).toContain('e2e (chromium)');
   await later();
   expect([titled(), primary()]).toEqual(['Turning on…', null]);
+  // What it waits for is still listed.
+  expect(panel()?.textContent).toContain('e2e (chromium)');
   goes(jobOf({ kind: 'sending' }, { kind: 'autoMerge', stoppable: true }));
   expect(header(page)).toContain('Auto-merge is on');
   expect(panel()).not.toBeNull();
