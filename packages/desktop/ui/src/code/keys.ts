@@ -14,11 +14,13 @@
 // - Vim's jumplist goes (`jumps.ts`), and the keys that go by the screen go by the box that scrolls
 //   (`screen.ts`).
 // - A search that finds nothing waits for a diff's files still on their way (`search.ts`).
+// - What it yanks in a code view goes to the window to copy, as well as in a register (`yank.ts`).
 // - Each editor says its mode while it has focus, for the status bar (`mode.ts`).
 
 import {
   Annotation,
   Compartment,
+  EditorSelection,
   EditorState,
   type Extension,
   findClusterBreak,
@@ -27,13 +29,14 @@ import {
 import { EditorView, ViewPlugin } from '@codemirror/view';
 import { CodeMirror, type CodeMirrorV, getCM, vim, Vim } from '@replit/codemirror-vim';
 
-import type { JumpTo, Mode, VimKey } from './api.ts';
+import type { JumpTo, Mode, Unloaded, VimKey } from './api.ts';
 import { diffMotions } from './api.ts';
 import { installJumps, type JumpSink, sendJumps } from './jumps.ts';
 import { type ModeName, onVim, sayMode, switchWith, vimOn } from './mode.ts';
 import { passPlain, plainPending } from './plain.ts';
 import { defineScreenKeys } from './screen.ts';
 import { stillToCome, waitsForFiles } from './search.ts';
+import { yanked } from './yank.ts';
 
 export { onVim, setVim, vimOn } from './mode.ts';
 
@@ -45,6 +48,11 @@ export interface CodeEditor {
   jumped: JumpSink;
   /** Vim finished with a key, and anything it tried that a read-only editor refuses is undone. */
   settled(): void;
+  /**
+   * What `⌘C` takes of what's selected in `state`, its own, where it draws more than code: no `text`
+   * where there's no code in it, or none that's loaded.
+   */
+  copied?(state: EditorState): { text: string | undefined; without: Unloaded };
 }
 
 /** Where each editor has Vim, or its plain keys in Vim's place. */
@@ -95,6 +103,8 @@ function vimOf(view: EditorView): CodeMirrorV['state']['vim'] | undefined {
 const editors = new WeakMap<EditorView, CodeEditor>();
 /** The editors Vim is handling a key in, whose state is passing until it's done. */
 const busy = new WeakSet<EditorView>();
+/** The one of them Vim is handling a key or an Ex command in now, which what it yanks is from. */
+let current: EditorView | undefined;
 
 /**
  * Vim's jumps by what's around the cursor: a paragraph's ends, a bracket's other one, and lines on
@@ -224,11 +234,13 @@ function guardEx(view: EditorView, editor: CodeEditor, event: KeyboardEvent): vo
   const before = view.state.selection;
   const edits = editsText(input.value);
   busy.add(view);
+  current = view;
   let done = false;
   const after = (): void => {
     if (done) return;
     done = true;
     busy.delete(view);
+    current = undefined;
     const cm = getCM(view);
     if (cm && hasVim(cm) && cm.state.vim.insertMode) {
       delete cm.state.vim.insertModeRepeat;
@@ -285,6 +297,18 @@ export function installVim(): void {
     const line = editor.jump(to, motionArgs.forward ?? true, head.line + 1, motionArgs.repeat);
     return line === undefined ? head : { line: line - 1, ch: 0 };
   });
+  const registers = Vim.getRegisterController();
+  const push = registers.pushText.bind(registers);
+  registers.pushText = (name, operator, text, linewise, blockwise) => {
+    const view = current;
+    if (view === undefined || operator !== 'yank' || name === '_') {
+      push(name, operator, text, linewise, blockwise);
+      return;
+    }
+    // `"+` is the clipboard, which the window has none of its own of: Vim would try to write there.
+    push(name === '+' ? undefined : name, operator, text, linewise, blockwise);
+    yankedIn(view, text, linewise === true);
+  };
   // Every key Vim handles passes through here, typed, mapped, replayed or repeated with `.`.
   const handleKey = Vim.handleKey.bind(Vim);
   Vim.handleKey = (cm, key, origin) => {
@@ -299,14 +323,42 @@ export function installVim(): void {
       searchOn(view, cm);
     }
     busy.add(view);
+    current = view;
     try {
       return refuseEdits(view, cm, () => handleKey(cm, key, origin));
     } finally {
       busy.delete(view);
+      current = undefined;
       handling.delete(view);
       editor.settled();
     }
   };
+}
+
+/**
+ * Has the window copy what Vim yanks in `view`, one of a code view's own editors, whole `lines` or
+ * not: what's selected there meanwhile, or from `:y`, which selects nothing, `text`.
+ */
+function yankedIn(view: EditorView, text: string, lines: boolean): void {
+  const { selection } = view.state;
+  const taken = selection.ranges.every(({ empty }) => empty)
+    ? undefined
+    : editors.get(view)?.copied?.(lines ? withoutBreak(view.state) : view.state);
+  const { lines: missing, files } = taken?.without ?? { lines: 0, files: 0 };
+  const none = taken !== undefined && !taken.text && missing > 0;
+  const all = lines ? text.replace(/\n$/, '') : text;
+  const copied = none ? '' : (taken?.text ?? all);
+  if (copied === '' && !lines && !none) return;
+  yanked({ text: copied, lines, without: { lines: missing, files, none } });
+}
+
+/** `state` with what's selected in it, whole lines, without the last one's break. */
+function withoutBreak(state: EditorState): EditorState {
+  const { doc, selection } = state;
+  const ranges = selection.ranges.map(({ from, to }) =>
+    EditorSelection.range(from, to > from && doc.lineAt(to).from === to ? to - 1 : to),
+  );
+  return state.update({ selection: EditorSelection.create(ranges, selection.mainIndex) }).state;
 }
 
 /** The editors whose Vim stops at folds, and whose searches wait. */
@@ -315,13 +367,18 @@ const adapted = new WeakSet<object>();
 /** What Vim says where a search finds nothing starts with. */
 const NO_MATCH = 'No match found ';
 
+/** What Vim says of a yank: how many lines, however little it took of them. The window says its own. */
+const YANKED = /^\d+ lines yanked/;
+
 /**
  * Has a search of Vim's that finds nothing wait for the files still to come to `view`, where some
- * are, and say so, in place of saying there's no match: which is where Vim lets it be heard.
+ * are, and say so, in place of saying there's no match: which is where Vim lets it be heard. A yank
+ * it says nothing of.
  */
 function searchOn(view: EditorView, cm: Parameters<typeof Vim.handleKey>[0]): void {
   const say = cm.openNotification.bind(cm);
   cm.openNotification = (template, options) => {
+    if (YANKED.test(template.textContent ?? '')) return () => {};
     if (!template.textContent?.startsWith(NO_MATCH)) return say(template, options);
     // oxlint-disable-next-line no-underscore-dangle -- Vim's own name for it.
     const query = vimOf(view)?.searchState_?.getQuery();

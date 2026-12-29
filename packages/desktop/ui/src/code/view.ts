@@ -4246,7 +4246,7 @@ class View implements DiffView {
   }
 
   /**
-   * What `⌘C` takes of what's selected in `pane`: the code alone, cut where the selection starts and
+   * What `⌘C` takes of what's selected in `pane`, and a yank of Vim's: the code alone, cut where the selection starts and
    * ends, and with collapsed lines at either end whole, as they show. A file's header is no code, nor
    * is a line that isn't loaded, so each goes whole, its line break too. Where there's nothing but
    * headers, or nothing selected, there's no `text`, and the editor copies the headers' paths, or
@@ -6221,6 +6221,7 @@ class View implements DiffView {
       settled: () => {
         if (view.hasFocus) this.#tell(pane);
       },
+      copied: (state) => this.#copied(pane, state),
     });
     this.#stops.push(
       onVimMode(view, (mode) => {

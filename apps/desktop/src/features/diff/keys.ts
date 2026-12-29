@@ -281,8 +281,9 @@ export default defineCommands('diff', {
     when: { scope: 'file', mode: 'normal' },
   },
   /**
-   * The cursor's line, or the lines `v` selected, across files and sides too, onto the clipboard.
-   * A count copies that many from the cursor's, as Vim's `2yy` yanks two.
+   * The cursor's line, or the lines selected, across files and sides too, onto the clipboard. A count
+   * copies that many from the cursor's, as Vim's `2yy` yanks two. With Vim keys on, `y` copies what
+   * `v` selected, at once ({@link yank}).
    */
   copyLines: {
     label: 'Copy lines',
@@ -365,6 +366,14 @@ export default defineCommands('diff', {
   top: { label: 'Go to top', group: 'Go', keys: ['g g'], vim: 'own', when: code },
   bottom: { label: 'Go to bottom', group: 'Go', keys: ['G'], vim: 'own', when: code },
   select: { label: 'Select lines', group: 'Go', keys: ['v'], vim: 'own', when: code },
+  /** As any yank of Vim's in code, `yw` or `y$`, onto the clipboard as well as in a register. */
+  yank: {
+    label: 'Copy selected text',
+    group: 'Code',
+    keys: ['y'],
+    vim: 'own',
+    when: { scope: ['diff', 'file'], mode: 'visual' },
+  },
   /** Vim's own search, or with Vim keys off, the find bar (`features/find`). */
   search: { label: 'Find…', group: 'Go', keys: ['/'], vim: 'own', when: code },
   nextMatch: { label: 'Next match', group: 'Go', keys: ['n'], vim: 'own', when: code },
