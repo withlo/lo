@@ -274,18 +274,23 @@ class Github {
   refuses = false;
   /** Until when another write of the account's is ahead of the rest. */
   busyUntil = 0;
+  /** What's read of the merge is from before it was sent anything, as what Lo saved, or one that lags. */
+  lags = false;
   readonly #takes: () => Promise<void>;
+  readonly #before: MergeFacts;
   #facts: MergeFacts;
   /** When GitHub took the approval. */
   #took: number | undefined;
 
   constructor(facts: MergeFacts, takes: () => Promise<void>) {
+    this.#before = facts;
     this.#facts = facts;
     this.#takes = takes;
   }
 
   /** What decides the merge, as a read of it shows now. */
   get facts(): MergeFacts {
+    if (this.lags) return this.#before;
     if (this.#took !== undefined && Date.now() >= this.#took + COUNTS_AFTER) {
       const { pullRequest, ...rest } = this.#facts;
       const counted = {
@@ -882,30 +887,38 @@ describe('the approval of an approve and merge', () => {
     expect(github.writes.map(({ what }) => what)).toEqual(['approval', 'merge']);
   });
 
-  test('isn’t offered again by a Lo started again before a read shows it, where nothing followed it, or that was cancelled', async () => {
-    const autoMerge = { method: 'SQUASH', enabledBy: 'jun-park' };
-    const checks = [{ kind: 'checkRun', ...RUNNING }] as const;
-    const alone = waiting({ checksPending: true, checks: [...checks], autoMerge });
-    for (const [press, cancels] of [
-      [{ ...CASES['auto-merge'], facts: alone }, false],
-      [CASES.merge, true],
-    ] as const) {
+  const autoMerge = { method: 'SQUASH', enabledBy: 'jun-park' };
+  const checks = [{ kind: 'checkRun' as const, ...RUNNING }];
+  test.each<[how: string, press: Case, cancels: boolean, sent: string[]]>([
+    [
+      'nothing followed',
+      { ...CASES['auto-merge'], facts: waiting({ checksPending: true, checks, autoMerge }) },
+      false,
+      [],
+    ],
+    ['was cancelled as it was on its way', CASES.merge, true, []],
+    ['the merge queue followed', CASES.queue, false, ['merge']],
+    ['auto-merge followed', CASES['auto-merge'], false, ['auto-merge']],
+  ])(
+    'that %s isn’t offered again by a Lo started again, nor by the next, before a read shows it',
+    async (_how, press, cancels, sent) => {
       const { github, offersAgain } = await joined(press);
       await pass(SOON);
       opens(false);
       while (github.sentAt('approval') === undefined) await pass(5);
       if (cancels) leave('button');
-      // GitHub has answered by now, and doesn't show it yet.
-      await pass(400 + SOON);
-      const offers = await offersAgain();
-      expect(github.facts.pullRequest.reviews).toEqual([]);
-      expect(offers.ship).toEqual({ kind: 'status' });
+      // GitHub has answered all of it by now, which the window says.
       await pass(10_000);
-      expect(github.writes.map(({ what }) => what)).toEqual(['approval']);
+      saying();
+      github.lags = true;
+      for (const start of ['first', 'second']) {
+        expect([start, (await offersAgain()).ship]).toEqual([start, { kind: 'status' }]);
+        await pass(10_000);
+      }
+      expect(github.writes.map(({ what }) => what)).toEqual(['approval', ...sent]);
       expect(saying()).toEqual([]);
-      starts();
-    }
-  });
+    },
+  );
 
   test('that the merge queue has the pull request of already, closes the dialog as it last was', () => {
     asks['review.dialog'] = () => new Promise(() => undefined);
