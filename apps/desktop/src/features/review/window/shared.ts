@@ -1,11 +1,15 @@
 // What submitting reviews shares with other features' window code: the review you submitted from a
-// view, from the press, for its timeline to show before GitHub's is there.
+// view, from the press, for its timeline to show before GitHub's is there; and whether you approved
+// what's on screen, for what offers to.
 
 import { useMemo } from 'react';
 
 import { isUnnamed } from '../../comments/window/shared.ts';
+import { useReadsVerdict, useYourVerdict } from '../../merge/window/shared.ts';
+import { useHeadOnScreen } from '../../revisions/window/shared.ts';
 import { useTabState } from '../../tab/window/shared.ts';
 import type { ReviewEventRow, Submitting } from '../contract.ts';
+import { verdictOn } from './model.ts';
 import { goesOn, letGo, listReviewsWith, onTaken, type Sent, sents, submitting } from './store.ts';
 
 /** A review you submitted from a view, on its way or taken by GitHub. */
@@ -56,6 +60,20 @@ export function sentReview(
   const stands = stage === 'done' ? 'sent' : stage === 'going' ? 'sending' : 'checking';
   const pending = sent.pending && isUnnamed(sent.pending) ? undefined : sent.pending;
   return { ...wrote, event, on, pending, state: stands, at, id };
+}
+
+/**
+ * Whether you approved what's on screen in view `view`, or your approval of it is on its way: nothing
+ * while Lo doesn't know.
+ */
+export function useApproved(view: string): boolean | undefined {
+  const sent = useTabState(sents, view);
+  const read = useYourVerdict(view);
+  const reads = useReadsVerdict(view);
+  const on = useHeadOnScreen(view)?.toLowerCase();
+  if (sent?.stage === 'going' && sent.on === on) return sent.event === 'APPROVE';
+  const verdict = on === undefined ? undefined : verdictOn(on, sent, read);
+  return verdict === undefined && reads ? undefined : verdict === 'APPROVE';
 }
 
 /** View `view`'s timeline shows the review pressed at `wentAt`: it never comes back. */

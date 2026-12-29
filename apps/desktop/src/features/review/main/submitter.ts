@@ -852,7 +852,9 @@ export class Submitter {
           // Nothing in it is news.
           const says = body.trim() !== '' || review.pending !== undefined;
           if (event === 'APPROVE' && !says && (await this.#gave(target, at))) {
-            return refuse({ kind: 'approved' });
+            // The one before stands, so nothing failed: only who pressed it hears why.
+            if (!over) this.#settled(target, null, null);
+            return { kind: 'refused', refusal: { kind: 'approved' } };
           }
           const before = await this.#said(target, at);
           stillGoes();
@@ -1063,11 +1065,12 @@ export class Submitter {
   /**
    * Approves `head`, the revision on screen in view `id`, as approve and ship does: submitted as the
    * dialog submits, with the summary kept, and no pending comment that wasn't `shown`. Nor once Lo
-   * knows of a newer push, which the merge after it would refuse, nor right after GitHub took one of
-   * `head` ({@link Submitter.given}), nor while a file that goes with it may still be on its way in
-   * ({@link Submitter.uploading}). When GitHub's answer is lost, it resolves once a read of your
-   * reviews says how it went. It was pressed at `at`, `going` is called right before it goes, and it's
-   * taken back until then through `signal`. Who asks says what comes of it, so nothing here does.
+   * knows of a newer push, which the merge after it would refuse, nor while a file that goes with it
+   * may still be on its way in ({@link Submitter.uploading}). Where GitHub took one of `head` before
+   * ({@link Submitter.given}), or takes one on its way, that's it, and one with nothing new isn't sent.
+   * When GitHub's answer is lost, it resolves once a read of your reviews says how it went. It was
+   * pressed at `at`, `going` is called right before it goes, and it's taken back until then through
+   * `signal`. Who asks says what comes of it, so nothing here does.
    */
   async approve(id: string, head: string, asked: Approving): Promise<Approved> {
     const { at, shown, going, signal } = asked;
@@ -1077,11 +1080,10 @@ export class Submitter {
     if (uploading !== undefined) return notApproved(uploading);
     let outcome: SubmitOutcome;
     try {
+      const before = target && (await this.#onItsWay(target, head.toLowerCase(), signal));
+      if (before?.kind === 'unknown') return before;
       if (target && (await this.#pullOf(target)).head.toLowerCase() !== head.toLowerCase()) {
         return notApproved('A newer revision is on GitHub.');
-      }
-      if (target && (await this.#gave(target, head.toLowerCase()))) {
-        return notApproved(approvalRefusal({ kind: 'approved' }));
       }
       if (signal.aborted) return stoppedBy(CANCELED);
       const press = { page: undefined, at, shown, known: true, asker: { going, signal } };
@@ -1093,6 +1095,8 @@ export class Submitter {
       case 'submitted':
         return { kind: 'approved' };
       case 'refused':
+        // The one before stands.
+        if (outcome.refusal.kind === 'approved') return { kind: 'approved' };
         return stoppedBy(outcome.refusal);
       case 'takenBack':
         return notApproved(REMOVED);
@@ -1105,6 +1109,25 @@ export class Submitter {
         outcome satisfies never;
         return { kind: 'unknown', why: NO_ANSWER };
     }
+  }
+
+  /**
+   * How an approval of `head` on its way to `target`, as from the review dialog, settles, unless
+   * `signal` ends the wait first: nothing where none is.
+   */
+  async #onItsWay(
+    target: Target,
+    head: string,
+    signal: AbortSignal,
+  ): Promise<Approved | undefined> {
+    const key = keyOf(target);
+    const { event, on } = this.#pressed.get(key) ?? {};
+    if (this.#submitting.get(key) !== 'sending' || event !== 'APPROVE' || on !== head) {
+      return undefined;
+    }
+    const { promise: ended, resolve: ends } = Promise.withResolvers<undefined>();
+    signal.addEventListener('abort', () => ends(undefined), { once: true });
+    return Promise.race([this.settled(target.login, target.pull), ended]);
   }
 
   /**

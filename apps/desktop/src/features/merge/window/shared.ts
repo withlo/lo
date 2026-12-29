@@ -177,6 +177,15 @@ export function yourVerdict(view: string): VerdictRead | undefined {
   return verdictIn(statuses.getState().views.get(view));
 }
 
+/**
+ * Whether Lo is still to hear your verdict on view `view`'s pull request from GitHub, or from what it
+ * kept: with none, that isn't said yet.
+ */
+export function useReadsVerdict(view: string): boolean {
+  const now = useStore(statuses, ({ views }) => views.get(view));
+  return now === undefined || now.kind === 'loading';
+}
+
 function verdictIn(now: MergeView | undefined): VerdictRead | undefined {
   return now?.kind === 'known' ? { yours: now.state.yours, readAt: now.state.readAt } : undefined;
 }

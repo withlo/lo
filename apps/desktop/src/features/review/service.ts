@@ -73,7 +73,8 @@ export interface Submissions {
    * your pending review holds only comments the reader was `shown`, or wrote here since. Resolves once
    * Lo knows how it went: when GitHub's answer is lost, once a read of your reviews says, or that Lo
    * can't tell. Whoever asks says what comes of it, as nothing else does, and keeps that it never went
-   * for a Lo started again. A head the account just approved isn't approved again.
+   * for a Lo started again. One of that head GitHub took before, or takes on its way, is that
+   * approval, and one with nothing new isn't sent.
    */
   approve(id: string, head: string, press: Approving): Promise<Approved>;
   /** How the review `login` sent to `pull`, whose answer was lost, settles as an approval, once it does. */

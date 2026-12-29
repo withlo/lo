@@ -9,6 +9,7 @@ import { afterEach, beforeAll, expect, onTestFinished, test, vi } from 'vitest';
 
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
+import type * as MergeShared from '../../merge/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
 import feature from './index.ts';
@@ -35,6 +36,16 @@ vi.mock('../../tab/window/shared.ts', async (original) => {
   };
 });
 
+/** What the merge status has of your verdict, once it has been read. */
+const merge = vi.hoisted(() => ({
+  read: { yours: null, readAt: 0 } as MergeShared.VerdictRead | undefined,
+}));
+vi.mock('../../merge/window/shared.ts', async (original) => ({
+  ...(await original<typeof MergeShared>()),
+  useYourVerdict: () => merge.read,
+  useReadsVerdict: () => merge.read === undefined,
+}));
+
 installBridge({ 'review.kept': () => null });
 
 beforeAll(() => {
@@ -46,7 +57,8 @@ afterEach(() => {
   act(() => sents.set('v0', undefined));
 });
 
-test('a review that didn’t go says why without its dialog', () => {
+/** Draws the header's buttons, and again as `draw` is called. */
+function drawn() {
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
@@ -54,8 +66,35 @@ test('a review that didn’t go says why without its dialog', () => {
     act(() => root.unmount());
     host.remove();
   });
-  act(() => root.render(<ReviewButtons tab={TAB} />));
-  const approve = () => host.querySelector('button');
+  const draw = () => act(() => root.render(<ReviewButtons tab={{ ...TAB }} />));
+  draw();
+  return { host, draw, approve: () => host.querySelector('button') };
+}
+
+test('until Lo knows whether you approved, there’s only the room of "Approve…"', () => {
+  merge.read = undefined;
+  const { host, draw, approve } = drawn();
+  const isShown = () => approve()?.closest('.invisible') === null;
+  expect([approve()?.textContent, isShown()]).toEqual([expect.stringContaining('Approve…'), false]);
+  // "Submit review…" is there from the first.
+  expect(host.querySelectorAll('button')[1]?.closest('.invisible')).toBeNull();
+  const button = approve();
+  merge.read = { yours: { event: 'APPROVE', on: HEAD }, readAt: 0 };
+  draw();
+  expect([approve()?.textContent, isShown()]).toEqual(['You approved aaaaaaa', true]);
+  merge.read = { yours: null, readAt: 0 };
+  draw();
+  expect([approve()?.textContent, isShown()]).toEqual([expect.stringContaining('Approve…'), true]);
+  expect(approve()).toBe(button);
+  // What you sent from here is known from the press.
+  merge.read = undefined;
+  act(() => sents.set('v0', { event: 'APPROVE', on: HEAD, pending: undefined, stage: 'going' }));
+  expect([approve()?.textContent, isShown()]).toEqual(['You approved aaaaaaa', true]);
+  merge.read = { yours: null, readAt: 0 };
+});
+
+test('a review that didn’t go says why without its dialog', () => {
+  const { host, approve } = drawn();
   const describedBy = () =>
     document.getElementById(approve()?.getAttribute('aria-describedby') ?? '')?.textContent;
   expect(approve()?.textContent).toContain('Approve…');

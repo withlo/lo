@@ -130,10 +130,13 @@ const merges = vi.hoisted(() => ({
   /** The approve and merge on its way from each view, and the views it was stopped on. */
   ships: new Map<string, Ship>(),
   stopped: [] as string[],
+  /** Your verdict, as the merge status has it. */
+  read: undefined as MergeShared.VerdictRead | undefined,
 }));
 vi.mock('../../merge/window/shared.ts', async (original) => ({
   ...(await original<typeof MergeShared>()),
   shipIn: (id: string) => merges.ships.get(id),
+  yourVerdict: () => merges.read,
   stopShip: (id: string) => merges.stopped.push(id),
   saysApproval: (repo: string, number: number, head: string | undefined) =>
     merges.says.includes(`${repo}#${number} at ${head ?? 'any'}`),
@@ -198,6 +201,13 @@ function said(event: ReviewEventRow): void {
   heard({ ...standing(null), submitted: { event, on: HEAD, id: 'PRR_1' } });
 }
 
+/** Lets main refuse the review pressed, and say it had been on its way, and is no more. */
+async function mainRefuses(): Promise<void> {
+  await answered();
+  heard(standing('sending'));
+  heard(standing(null));
+}
+
 const dialog = () => reviewStore.getState().dialog;
 
 beforeEach(() => {
@@ -217,6 +227,7 @@ beforeEach(() => {
   merges.says = [];
   merges.ships.clear();
   merges.stopped = [];
+  merges.read = undefined;
   view.now = {};
   answers['review.submit'] = (input) => ({
     kind: 'submitted',
@@ -543,6 +554,57 @@ describe('a review pressed before Lo has read what goes with it', () => {
     typed('Ship it.');
     await answered();
     expect(dialog()?.text).toBe('Kept from before.\n\nShip it.');
+  });
+});
+
+describe('approving a revision you already approved', () => {
+  const WHY = 'You already approved this revision';
+  /** What the header would say of it: that you approved it. */
+  const stands = { event: 'APPROVE', on: HEAD, stage: 'done' };
+
+  test('sends nothing, and the dialog stays to say why, until a summary is written', async () => {
+    merges.read = { yours: { event: 'APPROVE', on: HEAD }, readAt: 0 };
+    open('APPROVE', '');
+    runPrimary();
+    expect([stepNow()?.off, dialog()?.tried]).toEqual([WHY, true]);
+    expect([sent(), sents.get('v0'), toasts()]).toEqual([[], undefined, []]);
+    typed('Still good.');
+    runPrimary();
+    await answered();
+    expect(sent()).toMatchObject([{ event: 'APPROVE', body: 'Still good.' }]);
+    said('APPROVE');
+  });
+
+  test('that only main knows of comes back to say why, and the header says you approved it', async () => {
+    answers['review.submit'] = () => ({ kind: 'refused', refusal: { kind: 'approved' } });
+    pendings.set('v0', { kind: 'loading' });
+    open('APPROVE', '');
+    submit();
+    expect(dialog()).toBeUndefined();
+    await mainRefuses();
+    expect(sents.get('v0')).toMatchObject(stands);
+    expect([dialog()?.event, dialog()?.tried, stepNow()?.off]).toEqual(['APPROVE', true, WHY]);
+    expect(stepNow()?.problem).toBeUndefined();
+    expect(toasts()).toEqual([]);
+  });
+
+  test('is never said as a failure to a reader who has gone on to something else', async () => {
+    const other: PullTab = { ...TAB, id: 'v1', number: 95 };
+    const goes: [() => void, string][] = [
+      [() => (written.typing = true), WHY],
+      [() => (tabs.active = other), 'You already approved #94'],
+    ];
+    for (const [onward, says] of goes) {
+      answers['review.submit'] = () => ({ kind: 'refused', refusal: { kind: 'approved' } });
+      open('APPROVE', '');
+      submit();
+      onward();
+      await mainRefuses();
+      expect(sents.get('v0')).toMatchObject(stands);
+      expect([dialog(), toasts().at(-1)]).toEqual([undefined, says]);
+      sents.set('v0', undefined);
+      vi.advanceTimersByTime(NOTICE_TIME * 2);
+    }
   });
 });
 

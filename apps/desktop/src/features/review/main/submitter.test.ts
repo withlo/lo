@@ -2276,10 +2276,7 @@ describe('an approval GitHub took', () => {
     ] as const) {
       yours = said;
       await vi.advanceTimersByTimeAsync(wait);
-      await expect(made.approve('t1', HEAD)).resolves.toEqual({
-        kind: 'refused',
-        why: 'You already approved this revision.',
-      });
+      await expect(made.approve('t1', HEAD)).resolves.toEqual({ kind: 'approved' });
       await vi.advanceTimersByTimeAsync(1);
       await expect(made.submit('t1', HEAD, 'APPROVE', ' ')).resolves.toEqual({
         kind: 'refused',
@@ -2291,6 +2288,66 @@ describe('an approval GitHub took', () => {
     await vi.advanceTimersByTimeAsync(1);
     await expect(made.approve('t1', HEAD)).resolves.toEqual({ kind: 'approved' });
     expect(sent).toHaveLength(2);
+  });
+
+  test('goes again with a summary written since, from approve and merge as from the dialog', async () => {
+    const { made, sent, summary } = setup({
+      answers: [{ review: 'PRR_3' }, { review: 'PRR_4' }],
+      yours: () => 'APPROVED',
+    });
+    await expect(made.approve('t1', HEAD)).resolves.toEqual({ kind: 'approved' });
+    expect(sent).toEqual([]);
+    made.draft('t1', 'rozed-bot', 'Still good.');
+    await expect(made.approve('t1', HEAD)).resolves.toEqual({ kind: 'approved' });
+    expect(sent).toMatchObject([{ variables: { event: 'APPROVE', body: 'Still good.' } }]);
+    expect(summary()).toBeUndefined();
+  });
+
+  test('is no failure as it’s pressed again: with its window closed, nobody is told of one', async () => {
+    const window = new TestWindow();
+    const { made, sent, state, pressed, told } = setup({ window, yours: () => 'APPROVED' });
+    const press = made.submit('t1', HEAD, 'APPROVE', '');
+    window.close();
+    await expect(press).resolves.toEqual({ kind: 'refused', refusal: { kind: 'approved' } });
+    expect([sent, state(), pressed.list(), told.times]).toEqual([[], null, [], 0]);
+  });
+
+  test('from the review dialog, on its way as approve and merge is pressed, is the approval that waits for', async () => {
+    vi.useFakeTimers();
+    const { made, sent } = setup({ takes: 1_000, answers: [{ review: 'PRR_3' }] });
+    void made.submit('t1', HEAD, 'APPROVE', '');
+    await vi.advanceTimersByTimeAsync(500);
+    const cancel = new AbortController();
+    const [merges, cancelled] = [{}, { signal: cancel.signal }].map((how) =>
+      made.approve('t1', HEAD, how),
+    );
+    await vi.advanceTimersByTimeAsync(100);
+    // Cancelled, it's over at once, whatever becomes of the other.
+    cancel.abort();
+    await expect(cancelled).resolves.toMatchObject({ kind: 'refused' });
+    await vi.advanceTimersByTimeAsync(400);
+    await expect(merges).resolves.toEqual({ kind: 'approved' });
+    expect(sent).toHaveLength(1);
+  });
+
+  test('that didn’t go after all, or that nobody can tell of, says so to an approve and merge pressed meanwhile', async () => {
+    vi.useFakeTimers();
+    const refused = setup({ takes: 1_000, answers: [ARCHIVED, { review: 'PRR_4' }] });
+    void refused.made.submit('t1', HEAD, 'APPROVE', '');
+    await vi.advanceTimersByTimeAsync(500);
+    const again = refused.made.approve('t1', HEAD);
+    await vi.advanceTimersByTimeAsync(2_000);
+    await expect(again).resolves.toEqual({ kind: 'approved' });
+    expect(refused.sent).toHaveLength(2);
+
+    const offline = new GithubError({ kind: 'network', failure: 'offline', message: 'ENOTFOUND' });
+    const unknown = setup({ takes: 1_000, answers: [lost()], reads: [offline] });
+    void unknown.made.submit('t1', HEAD, 'APPROVE', '');
+    await vi.advanceTimersByTimeAsync(500);
+    const waits = unknown.made.approve('t1', HEAD);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    await expect(waits).resolves.toMatchObject({ kind: 'unknown' });
+    expect(unknown.sent).toHaveLength(1);
   });
 
   test('is asked about once for each late read that shows none of yours, and says so once dismissed', async () => {
@@ -2371,7 +2428,7 @@ describe('an approval GitHub took', () => {
     // What Lo reads may still be from before the approval.
     expect([given(facts()), given(facts('CHANGES_REQUESTED'))]).toEqual([true, true]);
     expect(given(facts('DISMISSED'))).toBe(false);
-    await expect(next.made.approve('t1', HEAD)).resolves.toMatchObject({ kind: 'refused' });
+    await expect(next.made.approve('t1', HEAD)).resolves.toEqual({ kind: 'approved' });
     expect(next.sent).toEqual([]);
     // A comment leaves it as it is.
     await next.made.submit('t1', HEAD, 'COMMENT', 'Reads well.');
