@@ -2931,13 +2931,29 @@ for (const how of ['narrowed', 'asked to'] as const) {
   });
 }
 
+test('a block of code is as tall far down a page as once it’s seen, so what’s after it stays where it is', async () => {
+  app = await launch(await harness());
+  const page = await app.firstWindow();
+  await page.waitForFunction(() => 'harness' in window);
+  await page.evaluate(() => window.harness.openFarExcerpt(219));
+  await frames(page);
+  const after = () => page.evaluate(() => window.harness.afterExcerpt());
+  const before = await after();
+  // As far as its first lines, and then on through it.
+  for (const by of [5_800, 2_000, 2_000, 2_000]) {
+    await wheelBy(page, by, 300);
+    await frames(page);
+    near([await after()], [before]);
+  }
+});
+
 test('in a long block of code on a page, a comment box scrolled far away keeps its focus, and what’s typed goes in it, back on screen', async () => {
   app = await launch(await harness());
   const page = await app.firstWindow();
   await page.waitForFunction(() => 'harness' in window);
   await page.evaluate(() => {
-    window.harness.openExcerpt('between', 300);
-    window.harness.excerptBox(25);
+    window.harness.openExcerpt('between', { to: 600, added: 500 });
+    window.harness.excerptBox(21);
   });
   await frames(page);
   await wheelBy(page, 3_000, 580);
