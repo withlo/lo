@@ -683,6 +683,8 @@ interface PullState {
   runsAt?: number | undefined;
   /** The head GitHub doesn't say that of, or not for free. */
   runsUnsaid?: string | undefined;
+  /** The head it didn't know when last asked, as one of its servers can be behind with a push. */
+  runsUnknown?: string | undefined;
   /** The check that says the details changed, until they're fetched. */
   detailsDue?: PullRequestCheck | undefined;
   /**
@@ -3568,8 +3570,12 @@ export class Poller {
       } else if (job.kind === 'runs') {
         // Refused, as where the token may not read them, it would be again, for a point each time.
         const state = this.#pulls.get(job.pull.key);
-        const inTrouble = unreachable || (detail.kind === 'api' && detail.status >= 500);
-        if (state && !inTrouble) state.runsUnsaid = job.commit;
+        const status = detail.kind === 'api' ? detail.status : 0;
+        const inTrouble = unreachable || status >= 500;
+        const unknown = detail.kind === 'notFound' || status === 422;
+        // But a commit it doesn't know, it may by the next glance.
+        if (state && unknown && state.runsUnknown !== job.commit) state.runsUnknown = job.commit;
+        else if (state && !inTrouble) state.runsUnsaid = job.commit;
       } else if (!glance) {
         // Logged once while it keeps failing the same way. A glance that fails says nothing: the
         // poll due soon after fails as it did, and says so.
