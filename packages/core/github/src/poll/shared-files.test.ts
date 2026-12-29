@@ -240,12 +240,11 @@ test('files asked for again before the head is known cost nothing without a push
   expect(await again()).toEqual([]);
   expect(await read('one')).toMatchObject({ asked: ['1', '2', '3'] });
   expect(await again()).toEqual(['1 still', '2 still', '3 still']);
-  // Asked again while those may still be used, they aren't asked for twice.
-  expect(await again()).toEqual([]);
-  // A push nobody reads the files of costs them once.
-  await vi.advanceTimersByTimeAsync(BEGUN_KEPT_FOR);
+  // A refresh right after it, with a push in between: the files come as early.
   github.pages = ['two', 'two', 'two'];
   expect(await again()).toEqual(['1', '2', '3']);
+  // Nobody reads them, and asked again while they may still be used, they aren't asked for twice.
+  expect(await again()).toEqual([]);
   await vi.advanceTimersByTimeAsync(BEGUN_KEPT_FOR);
   expect(await again()).toEqual(['1 still', '2 still', '3 still']);
 });

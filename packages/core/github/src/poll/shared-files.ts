@@ -112,7 +112,7 @@ export class SharedPullFiles {
    * been a push since they were read: by their ETags, so a page that's as it was counts as no
    * request, and {@link SharedPullFiles.read} begins with those that aren't, as with a first page
    * ({@link SharedPullFiles.begin}). Nothing is asked for where Lo hasn't read them, is reading them
-   * now, or has more than {@link MOST_BEGUN_AGAIN}.
+   * now, has more than {@link MOST_BEGUN_AGAIN}, or still has some that weren't.
    */
   beginAgain(pull: PullRef, limits: ReadFiles, asker: FilesAsker): void {
     const etags = this.#etags.get(pull.key) ?? [];
@@ -143,11 +143,14 @@ export class SharedPullFiles {
     });
     const entry = { answer, askers };
     this.#begun.set(pull.key, entry);
-    void Promise.race(answer).then(() =>
-      setTimeout(() => {
-        if (this.#begun.get(pull.key) === entry) this.#begun.delete(pull.key);
-      }, BEGUN_KEPT_FOR),
-    );
+    const forget = () => {
+      if (this.#begun.get(pull.key) === entry) this.#begun.delete(pull.key);
+    };
+    void Promise.race(answer).then(() => setTimeout(forget, BEGUN_KEPT_FOR));
+    // Where they all came to nothing there's nothing to begin with, so the next ask goes at once.
+    void Promise.all(answer).then((pages) => {
+      if (pages.every((page) => page === undefined)) forget();
+    });
   }
 
   /** The first pages of `pull`'s files, if they've been asked for, each where it's at `head`. */
