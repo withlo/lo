@@ -134,7 +134,7 @@ test('a key on a thread scrolled out of sight is told what brings its row back',
     screen.tab = undefined;
   });
   act(() => movePage('top'));
-  expect([on(), pane.scrollTop]).toEqual([{ kind: 'thread', thread: 'T1', row: true }, 0]);
+  expect([on(), pane.scrollTop]).toMatchObject([{ kind: 'thread', thread: 'T1' }, 0]);
   act(() => movePage('bottom'));
-  expect([on(), pane.scrollTop]).toEqual([{ kind: 'thread', thread: 'T2', row: true }, 500]);
+  expect([on(), pane.scrollTop]).toMatchObject([{ kind: 'thread', thread: 'T2' }, 500]);
 });

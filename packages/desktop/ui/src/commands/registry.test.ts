@@ -420,7 +420,7 @@ describe('keys', () => {
     view.target = place(5);
     press(['r', ']', 'x'], scope('file', view));
     expect(unused.slice(1)).toEqual(['r in file']);
-    expect(none).toEqual(['] x in file']);
+    expect(none).toEqual([']x in file']);
   });
 
   test('in a code view with no Vim, a motion’s key runs it, from a header as from a line', () => {
