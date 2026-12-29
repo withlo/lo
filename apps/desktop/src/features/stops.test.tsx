@@ -56,7 +56,7 @@ import type { Lit } from './merge/window/lit.ts';
 import { MergeHeader } from './merge/window/MergeHeader.tsx';
 import { heardJob, pressLit } from './merge/window/merging.ts';
 import { merging as sentMerges, panels, statuses } from './merge/window/store.ts';
-import { owedOf, stateOf } from './merge/window/test/states.ts';
+import { jobOf, owedOf, stateOf } from './merge/window/test/states.ts';
 import { PressedStore as PressedReviews } from './review/main/pressed.ts';
 import { type ReviewNode, Submitter, type SubmitPoller } from './review/main/submitter.ts';
 import { heard, openDialog } from './review/window/actions.ts';
@@ -644,6 +644,8 @@ describe.each(['merge', 'queue', 'auto-merge', 'plain merge'] as const)('%s', (n
     const { github, pressedAt } = await joined(name);
     await pass(SOON);
     opens(plain);
+    const dialog = over();
+    let shown: string | null | undefined;
     const words: (string | undefined)[] = [];
     const lines = new Set<string>();
     const wrong: [at: number, says: string | undefined][] = [];
@@ -657,6 +659,7 @@ describe.each(['merge', 'queue', 'auto-merge', 'plain merge'] as const)('%s', (n
       if (now !== should) wrong.push([at, now]);
       if (now !== words.at(-1)) words.push(now);
       if (now === undefined) closed = at;
+      else shown = dialog?.textContent;
       const line = over()?.querySelector('[role="status"]')?.textContent;
       if (line && !plain) lines.add(line);
       await pass(5);
@@ -665,6 +668,8 @@ describe.each(['merge', 'queue', 'auto-merge', 'plain merge'] as const)('%s', (n
     expect(words).toEqual(['Cancel', 'Close', undefined]);
     expect(closed).toBeGreaterThan((github.sentAt(last) ?? 0) - pressedAt);
     expect([...lines]).toEqual(plain ? [] : ['Approving…', says]);
+    // As it goes, it shows what it last did.
+    expect(dialog?.textContent).toBe(shown);
     expect(saying()).toEqual([]);
   });
 
@@ -700,6 +705,19 @@ describe.each(['merge', 'queue', 'auto-merge', 'plain merge'] as const)('%s', (n
 });
 
 describe('the approval of an approve and merge', () => {
+  test('that the merge queue has the pull request of already, closes the dialog as it last was', () => {
+    asks['review.dialog'] = () => new Promise(() => undefined);
+    const goes = jobOf({ kind: 'sending' }, { kind: 'enqueue', approval: 'now' });
+    act(() => heardJob(goes));
+    opens(false);
+    const dialog = over();
+    const shown = dialog?.textContent;
+    expect(shown).toContain('Approving…');
+    act(() => heardJob({ ...goes, approval: 'done', state: { kind: 'enqueued' } }));
+    expect(over()).toBeNull();
+    expect(dialog?.textContent).toBe(shown);
+  });
+
   test.each([
     ['whose answer was lost, while Lo looks for it', { loses: true }, 5_000, 'approval'],
     ['that waits for Lo to read the pull request', { reads: 1_000 }, 500, undefined],

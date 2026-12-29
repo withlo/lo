@@ -4167,6 +4167,18 @@ describe('a chain’s bottom layer on a merged pull request’s branch', () => {
       }
     });
 
+    it('while that waits for another write of the account’s, is over at once, and nothing stays held', async () => {
+      const run = onMerged();
+      run.poller.runConversionStep = (_repo, _step, signal) => givenUp({ signal });
+      run.merging.list(run.window.page());
+      const offer = await run.offer();
+      run.confirm(offer);
+      await vi.waitFor(() => expect(run.under()).toHaveLength(1));
+      expect(run.merging.letGo(offer.key)).toBe('all');
+      expect(await run.merging.movedFirst(offer.key)).toBeNull();
+      await stopsThere(run);
+    });
+
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the run reads only its kind.
     const MOVED = { kind: 'retargeted', pull: {} as unknown as PullSummary } as const;
     it.each<[string, () => Promise<StepDone | MergeRefusal>, { sure: boolean } | null]>([
