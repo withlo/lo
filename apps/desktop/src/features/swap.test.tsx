@@ -979,9 +979,9 @@ test('the very same selected again by one drag since the push was asked for hold
   const { host } = await opened();
   selects(18, 20);
   const comes = loads();
-  // The press puts the caret there, and the drag selects from it.
-  const caret = vi.spyOn(drawnFor(TAB.id)!.view, 'selected').mockReturnValue(undefined);
   reader('pointerdown', { buttons: 1 });
+  // The press then puts the caret there, and the drag selects from it.
+  const caret = vi.spyOn(drawnFor(TAB.id)!.view, 'selected').mockReturnValue(undefined);
   await settled();
   caret.mockRestore();
   reader('pointerup');
