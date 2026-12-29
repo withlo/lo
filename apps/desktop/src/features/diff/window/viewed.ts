@@ -5,7 +5,7 @@
 // a run of them does nothing, so they never take the last mark back; a click on its viewed ball does.
 // A failed write takes back the mark alone, never where the cursor went or what's on screen, and its
 // file's header says what failed. Where `e` can't mark a file, its viewed control is dimmed, and says
-// why.
+// why. `]e` goes where `e` would and marks nothing, and `[e` the other way.
 
 import type { HeaderTarget, LineTarget } from '@lo/ui/code';
 
@@ -55,6 +55,43 @@ export function viewedEnabled(drawn: Drawn, target: LineTarget | HeaderTarget): 
   if (!entry) return 'Reading changed files…';
   const { path, previous } = entry.versions;
   return viewedRefusal(drawn.tab, { path, previous }) ?? true;
+}
+
+/**
+ * The next file that isn't viewed after the one at `target` in the diff drawn as `drawn`, or the one
+ * before it with `back`, round the end, past those `e` can't mark: none where every other is viewed.
+ */
+function unviewedFrom(
+  drawn: Drawn,
+  target: LineTarget | HeaderTarget,
+  back: boolean,
+): string | undefined {
+  const entries = new Map(
+    (drawn.loader.snapshot().ready?.entries ?? []).map((entry) => [entry.id, entry.versions]),
+  );
+  const marks = viewedMarksOf(drawn.tab);
+  return nextUnviewed(back ? drawn.order.toReversed() : drawn.order, fileOf(target), (other) => {
+    const versions = entries.get(other);
+    return versions === undefined || passedOver(marks, versions.path, versions.previous);
+  });
+}
+
+/** Whether `]e`, or `[e` with `back`, has a file to go to from `target`, or why not. */
+export function unviewedLeft(
+  drawn: Drawn,
+  target: LineTarget | HeaderTarget,
+  back: boolean,
+): true | string {
+  if (!drawn.loader.snapshot().ready) return 'Reading changed files…';
+  return unviewedFrom(drawn, target, back) !== undefined || 'No other unviewed files';
+}
+
+/** `]e`, or `[e` with `back`: the header of the file it goes to at the top of the screen. */
+export function goToUnviewed(drawn: Drawn, target: LineTarget | HeaderTarget, back: boolean): void {
+  const next = unviewedFrom(drawn, target, back);
+  if (next === undefined) return;
+  drawn.toTop(next);
+  drawn.view.focus();
 }
 
 /** Whether the file at `target` in the diff drawn as `drawn` shows as viewed, so `e` unmarks it. */

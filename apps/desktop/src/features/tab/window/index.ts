@@ -3,7 +3,7 @@ import { createElement } from 'react';
 
 import { menuStale } from '../../../window/commands/bar.ts';
 import { openMenuOf } from '../../../window/commands/menus.tsx';
-import { announce, fail, remark, saidBy } from '../../../window/commands/notices.tsx';
+import { remark } from '../../../window/commands/notices.tsx';
 import { registry } from '../../../window/commands/registry.ts';
 import type { WindowFeature } from '../../../window/features.ts';
 import { client } from '../../../window/ipc.ts';
@@ -68,7 +68,7 @@ import {
 import { keepPlaces } from './places.ts';
 import { PullRequestTab } from './PullRequestTab.tsx';
 import { refresh, refreshable, refreshingStore } from './refresh.ts';
-import { activeTab, kinds, middleShown, openOnGithub, viewsShown } from './shared.ts';
+import { activeTab, copy, kinds, middleShown, openOnGithub, viewsShown } from './shared.ts';
 import { pullsStore, showFiles, showLocal, showPull, showTabs, tabsStore } from './store.ts';
 
 declare global {
@@ -246,18 +246,6 @@ function branchOf(target: TabTarget | NoTarget): string | undefined {
   const tab = pullOf(target);
   if (typeof tab === 'string') return undefined;
   return pullsStore.getState().views.get(tab.id)?.header?.head.branch;
-}
-
-/** Copies `text`, `what` of a pull request, and says so, or what failed. */
-async function copy(text: string, what: 'link' | 'branch name'): Promise<void> {
-  try {
-    await main().copy({ text });
-  } catch (error) {
-    console.error(`Lo couldn't copy the ${what}:`, error);
-    fail(`Couldn’t copy the ${what}`, saidBy(error));
-    return;
-  }
-  announce(`Copied ${what}`);
 }
 
 /** Copies the link to `target`'s pull request. */

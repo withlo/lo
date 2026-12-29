@@ -7,7 +7,9 @@
 // looks, or, where a comment in it wasn't sent, with the way to that. One that waits for a comment in
 // it is taken back by the button that leaves; a click outside leaves it waiting. The dialog says so
 // before the press too, and what's left out. What can't go dims the button, or the verdict, with why.
-// `⇧⇥` goes from the summary to the button of what's wrong, and `⇥` back.
+// `⇧⇥` goes from the summary to the button of what's wrong, and `⇥` back. Opened on an approve and merge
+// on its way, it says what that does, and stays while it goes: the button that leaves says Cancel, and
+// stops it, for as long as main says something of it can still be stopped, and then Close.
 
 import { Button, Dialog, Problem, SegmentedControl } from '@lo/ui';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -17,7 +19,7 @@ import { loginImage } from '../../../window/images.ts';
 import { useAccounts } from '../../accounts/window/shared.ts';
 import { SHOW_COMMENT } from '../../comments/contract.ts';
 import { type ReviewNow, useReviewNow } from '../../comments/window/shared.ts';
-import { useYourVerdict } from '../../merge/window/shared.ts';
+import { useShip, useYourVerdict } from '../../merge/window/shared.ts';
 import { usePull, useTabState } from '../../tab/window/shared.ts';
 import { SUBMIT_THERE, type ReviewEventRow } from '../contract.ts';
 import {
@@ -28,6 +30,7 @@ import {
   leave,
   named,
   runPrimary,
+  shipIsOver,
   showRevision,
   showsMissing,
   stepNow,
@@ -124,7 +127,8 @@ export function SubmitDialog() {
   const open = useStore(reviewStore, (state) => state.dialog);
   const view = open?.view ?? '';
   // Read for their changes: how submitting stands, what goes with it, the revisions' labels, your
-  // verdict on GitHub, and the pull request, whose connection comes and goes.
+  // verdict on GitHub, the pull request, whose connection comes and goes, and an approve and merge.
+  useShip(view);
   useTabState(submitting, view);
   useTabState(sents, view);
   useTabState(pendings, view);
@@ -132,6 +136,11 @@ export function SubmitDialog() {
   useYourVerdict(view);
   usePull(view);
   const now = useReviewNow(view);
+  // Once the approve and merge it opened on is over it isn't drawn again, so it fades as it was.
+  const over = shipIsOver();
+  useEffect(() => {
+    if (over) closeDialog();
+  }, [over]);
   usePauseEnd(useTabState(kepts, view)?.pausedUntil);
   const accounts = useAccounts();
   const editor = useRef<HTMLElement>(null);
@@ -153,6 +162,7 @@ export function SubmitDialog() {
   const label = (head: string) => revisionLabel(comparison, head);
 
   const step = stepNow();
+  const ship = step?.ship;
   const subject = open && subjectOf(open.view);
   const on = subject?.on;
   useLayoutEffect(() => {
@@ -177,7 +187,7 @@ export function SubmitDialog() {
 
   return (
     <Dialog
-      open={open !== undefined}
+      open={open !== undefined && !over}
       onOpenChange={(next, by) => {
         if (next) return;
         if (by === 'leave') leave();
@@ -190,6 +200,7 @@ export function SubmitDialog() {
       onStep={onStep}
       unasked={open?.back === true || open?.again === true}
       state={problem ? 'failed' : 'ask'}
+      leaves={ship && (ship.stoppable ? 'Cancel' : 'Close')}
       action={
         step && {
           label: step.label,
@@ -223,14 +234,14 @@ export function SubmitDialog() {
               items={verdictsOf(subject, label)}
               value={event}
               onChange={choose}
-              disabled={isHeld(open.view)}
+              disabled={isHeld(open)}
               keys={NEXT}
             />
             <p
               role="status"
               className={`m-0 text-small ${why === undefined ? 'text-fg-muted' : 'text-warning'}`}
             >
-              {why === undefined ? verdictLine(subject, event, label) : `${why}.`}
+              {ship?.says ?? (why === undefined ? verdictLine(subject, event, label) : `${why}.`)}
             </p>
             {show !== undefined && (
               <div>
@@ -259,7 +270,7 @@ export function SubmitDialog() {
                 : undefined
             }
             account={account}
-            held={isHeld(open.view)}
+            held={isHeld(open)}
             editor={editor}
           />
           {subject && (
