@@ -200,6 +200,7 @@ const bridge = installBridge({
   // GitHub hasn't answered.
   'timeline.show': () => new Promise(() => {}),
   'tab.openExternal': () => undefined,
+  'tab.copy': () => undefined,
   'open.open': (asked) => {
     opened.push(asked);
     return { kind: 'browser' };
@@ -1137,13 +1138,14 @@ test('a review’s threads are lines under it, which `x` resolves', async () => 
     'comments.resolve',
     { id: VIEW, as: 'rozed-bot', thread: 'T1', resolved: true },
   ]);
-  // `gx` opens the comment there, not the review.
+  // `gx` opens the comment there, not the review, and `yl` copies its link.
   await act(async () => {
     await command('timeline.openOnGithub').run(target);
+    await command('timeline.copyLink').run(target);
   });
-  expect(went()).toEqual([
-    ['tab.openExternal', { url: 'https://github.com/rozed-dev/e2e/pull/94#discussion_T1' }],
-  ]);
+  const url = 'https://github.com/rozed-dev/e2e/pull/94#discussion_T1';
+  expect(went()).toEqual([['tab.openExternal', { url }]]);
+  expect(bridge.calls).toContainEqual(['tab.copy', { text: url }]);
 });
 
 /** Runs command `id` on row `on`, as its key does there. */
@@ -1195,7 +1197,7 @@ test('a thread’s line has the menu its row in the threads panel has', async ()
   const [open, resolved] = [...host.querySelectorAll<HTMLElement>('[role="option"]')].slice(2);
   expect(menuOf(open!)).toEqual([
     ['Show in diff', 'Reply', 'Resolve', 'Edit comment', 'Delete comment…'],
-    ['Open on GitHub'],
+    ['Copy link', 'Open on GitHub'],
   ]);
   expect(menuOf(resolved!)[0]?.[2]).toBe('Unresolve');
   // With no thread by it, as in the palette, it says what.

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type * as RevisionsShared from '../../revisions/window/shared.ts';
 import type { Drawn } from './tabs.ts';
-import { markViewed, marksFrom, nextUnviewed } from './viewed.ts';
+import { goToUnviewed, markViewed, marksFrom, nextUnviewed, unviewedLeft } from './viewed.ts';
 
 // The viewed marks, as `e` reads and toggles them, by path, and the last one there was for it to give.
 const marks = vi.hoisted(() => new Set<string>());
@@ -63,9 +63,10 @@ describe('what 3e marks', () => {
   });
 });
 
-/** A diff of `ids`, and where each mark it heard sends the cursor. */
+/** A diff of `ids`, where each mark it heard sends the cursor, and the files put at its top. */
 function diffOf(ids: readonly string[]) {
   const went: [string, boolean, string | undefined][] = [];
+  const tops: string[] = [];
   const entries = ids.map((id) => ({ id, versions: { path: { text: id }, previous: null } }));
   const fake = {
     tab: 't1',
@@ -74,10 +75,37 @@ function diffOf(ids: readonly string[]) {
     viewedHere: (id: string, marked: boolean, next: string | undefined) => {
       went.push([id, marked, next]);
     },
+    toTop: (id: string) => tops.push(id) > 0,
+    view: { focus: () => undefined },
   };
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only what `e` reads is here.
-  return { drawn: fake as unknown as Drawn, went };
+  return { drawn: fake as unknown as Drawn, went, tops };
 }
+
+describe(']e and [e in the diff', () => {
+  const header = { kind: 'header', file: 'd1', side: 'new' } as const;
+
+  it('go to the next file not viewed, or the one before, round the end, and mark none', () => {
+    marks.clear();
+    marks.add('d2');
+    const { drawn, tops } = diffOf(order);
+    goToUnviewed(drawn, header, false);
+    goToUnviewed(drawn, header, true);
+    goToUnviewed(drawn, { ...header, file: 'd3' }, false);
+    expect(tops).toEqual(['d3', 'd0', 'd0']);
+    expect([...marks]).toEqual(['d2']);
+  });
+
+  it('say so where no other file is left', () => {
+    marks.clear();
+    for (const id of ['d0', 'd2', 'd3']) marks.add(id);
+    const { drawn, tops } = diffOf(order);
+    expect(unviewedLeft(drawn, header, false)).toBe('No other unviewed files');
+    goToUnviewed(drawn, header, false);
+    expect(tops).toEqual([]);
+    expect(unviewedLeft(drawn, { ...header, file: 'd0' }, true)).toBe(true);
+  });
+});
 
 describe('e in the diff', () => {
   const line = { kind: 'line', at: { file: 'd1', side: 'new', line: 1 } } as const;
