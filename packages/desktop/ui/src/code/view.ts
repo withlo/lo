@@ -112,7 +112,6 @@ import type {
   Strayed,
   ThreadsMode,
   ThreadView,
-  Unloaded,
   Viewport,
   VimKey,
 } from './api.ts';
