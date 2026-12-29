@@ -194,6 +194,23 @@ test('files’ headers by themselves are their paths, as `⌘C` has them', () =>
   ]);
 });
 
+test.each([
+  { where: 'among others', lines: ['one', '', 'two'], next: 'two' },
+  { where: 'over a header', lines: ['one', ''], next: '' },
+])('a blank line $where is a line', ({ lines, next }) => {
+  show([
+    { ...files[0]!, change: 'added', gaps: undefined, lines: { old: [], new: lines } },
+    files[1]!,
+  ]);
+  const editor = editorOf('After');
+  const blank = [{ kind: 'lines', text: '', without: all }];
+  expect(typed(editor, '', ['V', 'y'])).toEqual(blank);
+  expect(typed(editor, '', ['Y'])).toEqual(blank);
+  // With what's after it: a header is no code.
+  const [two] = typed(editor, '', ['2', 'y', 'y']);
+  expect(two).toEqual({ ...blank[0], text: next === '' ? '' : `\n${next}` });
+});
+
 test('a yank is of code that’s loaded, across files too, and says what it’s without', () => {
   const editor = diff();
   // Lines collapsed at an end of it are taken whole, as `⌘C` takes them.

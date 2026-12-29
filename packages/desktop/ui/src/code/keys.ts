@@ -48,11 +48,18 @@ export interface CodeEditor {
   jumped: JumpSink;
   /** Vim finished with a key, and anything it tried that a read-only editor refuses is undone. */
   settled(): void;
-  /**
-   * What `⌘C` takes of what's selected in `state`, its own, where it draws more than code: no `text`
-   * where there's no code in it, or none that's loaded.
-   */
-  copied?(state: EditorState): { text: string | undefined; without: Unloaded };
+  /** What `⌘C` takes of what's selected in `state`, its own, where it draws more than code. */
+  copied?(state: EditorState): Copied;
+}
+
+/** What `⌘C` takes of what's selected in a view that draws more than code. */
+export interface Copied {
+  /** The code alone: none where nothing is selected, or no code that's loaded. */
+  readonly text: string | undefined;
+  /** What of it isn't loaded. */
+  readonly without: Unloaded;
+  /** Files' headers are all that's selected. */
+  readonly headers: boolean;
 }
 
 /** Where each editor has Vim, or its plain keys in Vim's place. */
@@ -366,11 +373,12 @@ function yankedIn(view: EditorView, text: string, lines: boolean): void {
     if (taken.text === '' && !lines) return;
     yanked({ kind, text: taken.text, without: { ...taken.without, none: false } });
   } else {
+    // A blank line by itself too, which has nothing to select.
     const all = lines ? text.replace(/\n$/, '') : text;
     if (all === '' && !lines) return;
     const paths = all.includes('\n') ? 'paths' : 'path';
     const without = { lines: 0, files: 0, none: false };
-    yanked({ kind: taken && lines ? paths : kind, text: all, without });
+    yanked({ kind: taken?.headers === true && lines ? paths : kind, text: all, without });
   }
 }
 
