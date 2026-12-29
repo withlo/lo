@@ -965,6 +965,94 @@ describe('a change shows as done from the press', () => {
   });
 });
 
+describe('a delete Lo looks for', () => {
+  /** Main says of the delete of T1's comment that it's looked for. */
+  const looked = { thread: 'T1', comment: 'C1', change: 'delete', stands: 'checking' } as const;
+
+  beforeEach(async () => {
+    said.remove = () => Promise.resolve({ kind: 'lost' });
+    await deleteIn('T1', 'C1');
+    mainSays(looked);
+    said.told = [];
+  });
+
+  test('has its comment back once a look found it, says so, and lets nothing else be asked of it', () => {
+    expect(shownT1()).toBeUndefined();
+    mainSays({ ...looked, back: true });
+    expect(shownT1()).toEqual(row());
+    expect(said.told).toEqual(['Delete not confirmed yet']);
+    for (const change of ['edit', 'delete'] as const) {
+      expect(whyNotOn(VIEW, onT1('C1'), change)).toBe('Deleting…');
+    }
+    // Said once, however often main says it.
+    mainSays({ ...looked, back: true });
+    expect(said.told).toHaveLength(1);
+  });
+
+  test('that went after all takes the comment again, and says so', () => {
+    mainSays({ ...looked, back: true });
+    mainSays();
+    expect(shownT1()).toBeUndefined();
+    expect(said.told).toEqual(['Delete not confirmed yet', 'Deleted comment']);
+    mainHas();
+    expect(acting.get(VIEW).size).toBe(0);
+  });
+
+  test.each([
+    ['says so in a toast, with its card off screen', undefined, 1],
+    ['says nothing where the review that waited for it does', 'C1', 0],
+    ['says so where that didn’t go for another', 'C2', 1],
+  ])('that didn’t go %s', (_, without, says) => {
+    if (without !== undefined) layPosting(VIEW, { id: 'R1', stands: 'left', without: [without] });
+    onTestFinished(() => layPosting(VIEW, undefined));
+    const drawn = clocked();
+    mainSays({ ...looked, back: true });
+    mainSays({ ...looked, stands: 'notDone' });
+    drawn();
+    expect(shownT1()).toEqual(row());
+    expect(toasts()).toHaveLength(says);
+    // Its card says it whichever.
+    expect(failedOn()).toBe('couldn’t delete the comment');
+  });
+});
+
+/** Main says how the delete of T1's comment stands. */
+function deleteStands(stands: ActRow['stands']): void {
+  mainSays({ thread: 'T1', comment: 'C1', change: 'delete', stands });
+}
+
+describe('a delete that a review didn’t go for, said by the review', () => {
+  beforeEach(async () => {
+    said.remove = () => Promise.resolve({ kind: 'lost' });
+    await deleteIn('T1', 'C1');
+    deleteStands('checking');
+    layPosting(VIEW, { id: 'R1', stands: 'left', without: ['C1'] });
+    return () => layPosting(VIEW, undefined);
+  });
+
+  test('says it itself once it’s asked again, and refused again, with its card off screen', async () => {
+    const drawn = clocked();
+    deleteStands('notDone');
+    drawn();
+    expect(toasts()).toEqual([]);
+    said.remove = () => Promise.resolve(REFUSED);
+    await deleteIn('T1', 'C1');
+    drawn();
+    expect(toasts()).toEqual(['Couldn’t delete the comment: GitHub refused it.']);
+  });
+
+  test('says it itself once Lo looks again', () => {
+    const drawn = clocked();
+    deleteStands('unknown');
+    drawn();
+    expect(toasts()).toEqual([]);
+    deleteStands('checking');
+    deleteStands('unknown');
+    drawn();
+    expect(toasts()).toHaveLength(1);
+  });
+});
+
 describe('what main’s acts said of a change before its answer, coming after it', () => {
   test('a resolve refused before they said it was on its way shows nothing of it', async () => {
     const main = answerLater();

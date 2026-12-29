@@ -1,10 +1,10 @@
 // Where the mouse submits a review, beside the merge status: the header's "Approve…", on a pull
 // request that takes your approval, whose place your verdict takes from the press, "You approved r5",
-// with a ring while GitHub takes a while to answer, or what went wrong, and "You approved r5. r6 is
-// new" once a newer revision is on screen; and "Submit review…", always there, and dimmed with why
-// while the view can't submit. And the status bar's item for your pending review, "3 pending
-// comments", while it holds comments, whose tooltip names the command and its key. Each runs its
-// command, as its key does.
+// with a ring while GitHub takes a while to answer, or what went wrong, with why in its tooltip, and
+// "You approved r5. r6 is new" once a newer revision is on screen; and "Submit review…", always
+// there, and dimmed with why while the view can't submit. And the status bar's item for your pending
+// review, "3 pending comments", while it holds comments, whose tooltip names the command and its key.
+// Each runs its command, as its key does.
 
 import {
   Button,
@@ -202,14 +202,15 @@ function Opener({
   const control = controlOf(command);
   if (!control) return null;
   const off = standing === undefined && control.off !== undefined;
+  const reason = off ? control.off : standing?.why;
   return (
     <>
       <Button
         variant={standing ? 'ghost' : 'secondary'}
         aria-disabled={off || undefined}
-        aria-describedby={off ? why : undefined}
-        hint={off ? control.off : standing ? control.label : null}
-        hintKeys={standing ? control.keys : undefined}
+        aria-describedby={reason === undefined ? undefined : why}
+        hint={reason ?? (standing ? control.label : null)}
+        hintKeys={standing && reason === undefined ? control.keys : undefined}
         hintShortcut={standing ? control.shortcut : undefined}
         {...(standing ? {} : keyAria(control.keys, control.shortcut))}
         {...opens(event)}
@@ -226,14 +227,14 @@ function Opener({
           </>
         )}
       </Button>
-      {off && (
+      {reason !== undefined && (
         <span id={why} className="sr-only">
-          {control.off}
+          {reason}
         </span>
       )}
       {event === 'APPROVE' && (
         <span role="status" className="sr-only">
-          {standing?.text}
+          {standing?.why === undefined ? standing?.text : `${standing.text}. ${standing.why}.`}
         </span>
       )}
     </>

@@ -27,7 +27,10 @@ import {
   drawnTree,
   focus,
   folders,
+  isUnread,
   onScreen,
+  outdated,
+  place,
   reveal,
   shown,
   states,
@@ -150,14 +153,10 @@ export function Files({
   const focused = useTabState(focus, tab.id);
   const current = useTabState(onScreen, tab.id);
   const revealed = useTabState(reveal, tab.id);
+  const old = useTabState(outdated, tab.id);
 
   useEffect(() => {
     if (states.get(tab.id) === undefined) catchUp(tab.id);
-    // After a restart, on the file the tab was left on, whichever view it opens on.
-    const file = onScreen.get(tab.id);
-    if (file !== undefined && reveal.get(tab.id) === undefined) {
-      reveal.set(tab.id, { key: file, count: 1 });
-    }
   }, [tab.id]);
 
   // While the panel is drawn, main reads its list right after what the view on screen waits on.
@@ -213,7 +212,7 @@ export function Files({
     [model, hits, counts],
   );
   const viewedCount = useViewedCount(tab.id);
-  const loading = !state || (state.listing.kind === 'loading' && state.changes === null);
+  const loading = !state || isUnread(state);
   // A pull request the tab can't show has no files to wait for.
   const none = useBlocked(tab.id);
   useLayoutEffect(() => {
@@ -239,8 +238,8 @@ export function Files({
         <FileTree
           treeRef={treeRef}
           data-lo-scope="tree"
-          data-lo-held={holding ? true : undefined}
-          aria-busy={holding ? true : undefined}
+          data-lo-held={holding || old ? true : undefined}
+          aria-busy={holding || old ? true : undefined}
           aria-label={mode === 'review' ? 'Changed files in review order' : 'Files'}
           rows={rows}
           empty={<EmptyState fit="panel" icon="file-diff" title="No files changed" />}
@@ -248,6 +247,8 @@ export function Files({
           focused={focused}
           current={current}
           reveal={revealed}
+          place={place.get(tab.id)}
+          onPlace={(at) => place.set(tab.id, at)}
           onRowClick={(key, twisty) => {
             // The row clicked is the keyboard's, in the tree, as a press on it focuses it; a click
             // that came without one, as a screen reader's, focuses it too.

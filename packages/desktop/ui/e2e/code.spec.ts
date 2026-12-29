@@ -1416,6 +1416,30 @@ for (const [layout, mode] of [
   ['split', 'beside'],
   ['inline', 'beside'],
 ] as const) {
+  test(`${layout}, threads ${mode} lines, a comment box being written in stays where it is as a push comes with more lines over it, and then fewer, the cursor above them`, async () => {
+    app = await launch(await harness());
+    const page = await app.firstWindow();
+    await page.waitForFunction(() => 'harness' in window);
+    const draw = (lines: number, push: boolean) =>
+      page.evaluate(
+        ([shown, threads, count, next]) => {
+          window.harness.openTwo(shown, threads, count, next);
+        },
+        [layout, mode, lines, push] as const,
+      );
+    const box = () => page.evaluate(() => window.harness.top('.lo-diffcomposer'));
+    await draw(12, false);
+    await frames(page);
+    const before = await box();
+    expect(before).toBeGreaterThan(200);
+    for (const lines of [30, 20]) {
+      await draw(lines, true);
+      near([await box()], [before]);
+      await frames(page);
+      near([await box()], [before]);
+    }
+  });
+
   test(`${layout}, threads ${mode} lines, a view drawn anew has its line and the box under it where they were, whatever the reader does before its first frame, and as the note over it goes`, async () => {
     app = await launch(await harness());
     const page = await app.firstWindow();
@@ -1892,6 +1916,29 @@ test('a row the new side alone has, first under the pinned header, stays where i
     near([await first()], [before]);
     expect(await page.evaluate(() => window.harness.misalignment())).toBeLessThan(1);
   }
+});
+
+test('over the end of 3,000 lines the new side alone has, the wheel moves what’s on screen as far as it turns, both ways, the sides level', async () => {
+  const page = await open('split', { added: 3000 });
+  // The lines after them, line 20 at the top.
+  await page.evaluate(() => window.harness.scrollTo(3020));
+  await frames(page);
+  const { top } = await viewBox(page);
+  const before = await lineTop(page, 22);
+  expect(before).toBeGreaterThan(0);
+  const wheel = async (by: number) => {
+    await wheelBy(page, by, top + 200);
+    expect(await page.evaluate(() => window.harness.misalignment())).toBeLessThan(1);
+  };
+  await wheel(-300);
+  near([await lineTop(page, 22)], [before! + 300]);
+  // On until no line both sides have is drawn, each step within what's drawn off screen, and back.
+  for (let step = 0; step < 8; step += 1) await wheel(-400);
+  expect(await lineTop(page, 22)).toBeUndefined();
+  for (let step = 0; step < 8; step += 1) await wheel(400);
+  near([await lineTop(page, 22)], [before! + 300]);
+  await wheel(300);
+  near([await lineTop(page, 22)], [before]);
 });
 
 test('what’s drawn under the edge between the sides keeps the pointer and the press, even arriving under a pointer at rest, and code gives them to the edge', async () => {

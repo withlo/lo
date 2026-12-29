@@ -73,6 +73,7 @@ import {
   CANT_READ,
   CATCHES_UP,
   holdsUnseen,
+  changesIn,
   howComments,
   IN_A_LAYER,
   LATE,
@@ -347,6 +348,9 @@ const REMOVED = 'The account was removed.';
 /** Why an approval isn't settled yet, or didn't go, once a read of your reviews was made. */
 const NOT_SHOWN = 'GitHub doesn’t show your approval yet.';
 
+/** Why an approval for approve and ship didn't go that was taken back in the dialog. */
+const CANCELED: SubmitRefusal = { kind: 'github', message: 'The approval was canceled.' };
+
 /** Why a review didn't go that Lo quit before. */
 const QUITTING: SubmitRefusal = { kind: 'quit' };
 
@@ -373,7 +377,7 @@ export function approvalRefusal(refusal: SubmitRefusal): string {
     case 'uploading':
       return `${UPLOADING}.`;
     case 'comments':
-      return `${howComments(refusal.why, refusal.count)}.`;
+      return `${howComments(refusal.why, refusal.comments.length, refusal)}.`;
     case 'ownPullRequest':
       return 'Authors can’t approve their own pull request.';
     case 'approved':
@@ -751,7 +755,6 @@ export class Submitter {
       return { kind: 'refused', refusal: { kind: 'uploading' } };
     }
     this.#press(target, { event, on: at, pending: undefined }, press);
-    this.#settled(target, 'sending', null);
     // Its tab may close before its turn comes, and the poller lets go of the pull request then.
     const identity = this.#pullOf(target);
     // Said once its turn comes.
@@ -770,8 +773,13 @@ export class Submitter {
       goesNot(new NeverLeft());
       if (refusal) this.#options.log(`submitting a review: ${approvalRefusal(refusal)}`);
       try {
-        if (refusal) this.#unsent(target, refusal);
-        else this.#settled(target, null, null);
+        if (refusal) {
+          this.#unsent(target, refusal);
+          return;
+        }
+        // It's marked as sent right before it goes.
+        this.#unmark(target);
+        this.#settled(target, null, null);
       } catch (error) {
         this.#options.log(`keeping why a review didn't go: ${describe(error)}`);
       }
@@ -788,19 +796,23 @@ export class Submitter {
     goesBy(press.at + GOES_IN);
     this.#staying.set(key, never);
     let waited = false;
-    const heard = ({ left, checking, not }: GoesWith): void => {
+    const heard = ({ left, checking, not, changes }: GoesWith): void => {
+      const stopped = (why: NotWith | 'checking', ids: readonly string[]) => {
+        const of = changesIn(ids.map((comment) => changes.get(comment)));
+        never({ kind: 'comments', why, comments: [...ids], ...of });
+      };
       const waits = this.#submitting.get(key) === 'waiting';
-      const stays = waited || checking > 0;
+      const looks = checking.length > 0;
+      const stays = waited || looks;
       const why = WITHOUT.find((each) => not[each].length > 0 && (stays || !SINCE.has(each)));
-      if (why) never({ kind: 'comments', why, count: not[why].length });
-      else if (checking > 0 && press.asker) {
-        never({ kind: 'comments', why: 'checking', count: checking });
-      } else if (checking > 0 && this.#stopped) never(QUITTING);
-      else if (checking > 0 && !waits) {
+      if (why) stopped(why, not[why]);
+      else if (looks && press.asker) stopped('checking', checking);
+      else if (looks && this.#stopped) never(QUITTING);
+      else if (looks && !waits) {
         waited = true;
         goesBy(press.at + WAITS_IN);
         this.#settled(target, 'waiting', null);
-      } else if (checking === 0 && waits) {
+      } else if (!looks && waits) {
         goesBy(Math.min(this.#now() + GOES_IN, press.at + WAITS_IN));
         this.#settled(target, 'sending', null);
       }
@@ -813,6 +825,8 @@ export class Submitter {
       goesWith.stop();
       if (this.#staying.get(key) === never) this.#staying.delete(key);
     };
+    // One that waits from the press never says it's on its way first.
+    if (goesWith.now.checking.length === 0) this.#settled(target, 'sending', null);
     heard(goesWith.now);
     const stillGoes = () => {
       if (over) throw new NeverLeft();
@@ -893,15 +907,24 @@ export class Submitter {
     }
   }
 
+  /** The number of view `id`'s pull request, while the review pressed on it is `waiting`. */
+  waitingOn(id: string): number | undefined {
+    const target = this.#targetOf(id);
+    const waits = target && this.#submitting.get(keyOf(target)) === 'waiting';
+    return waits ? target.pull.number : undefined;
+  }
+
   /**
-   * Takes back the review pressed on view `id`'s pull request, while it's `waiting`: it never goes, and
-   * its summary stays, as a draft. Says whether there was one: any other is on its way, or over.
+   * Takes back the review pressed on view `id`'s pull request, up to the moment it leaves: it never
+   * goes, and its summary stays, as a draft. Says whether it was in time: where it wasn't, it has left,
+   * or is over. An approval for approve and ship is refused instead, so nothing merges after it.
    */
   takeBack(id: string): boolean {
     const target = this.#targetOf(id);
     const key = target && keyOf(target);
-    if (key === undefined || this.#submitting.get(key) !== 'waiting') return false;
-    this.#staying.get(key)?.();
+    const never = key === undefined ? undefined : this.#staying.get(key);
+    if (key === undefined || !never) return false;
+    never(this.#askers.get(key) === ITSELF ? CANCELED : undefined);
     return true;
   }
 
@@ -1081,7 +1104,6 @@ export class Submitter {
       case 'refused':
         return stoppedBy(outcome.refusal);
       case 'takenBack':
-        // It never waits, for the reader to take it back.
         return notApproved(REMOVED);
       case 'lost':
         // Nothing looks for it once its account was removed.

@@ -5,7 +5,10 @@
 // Electron.
 
 import {
-  changedPath,
+  type ChangedEntry,
+  type ChangedFile,
+  type Comparison,
+  type ComparisonRefused,
   GitError,
   linguistBoolean,
   MAX_ENTRIES,
@@ -44,7 +47,15 @@ import {
   type TreeState,
   type TreeProblem,
 } from '../contract.ts';
-import { githubChanged, listedAt, localChange, longAtHead } from './changes.ts';
+import {
+  githubChanged,
+  listedAt,
+  localChange,
+  type LocalFile,
+  localPath,
+  longAtHead,
+  mayRename,
+} from './changes.ts';
 import { find, type Searched } from './find.ts';
 import { Files, fromGithub, fromLocal } from './listing.ts';
 import { changeKey } from './paths.ts';
@@ -62,6 +73,12 @@ export const KEEP_ANONYMOUS = 10;
 export function retryWait(failures: number): number {
   return Math.min(5_000 * 2 ** Math.max(0, failures - 1), 5 * 60_000);
 }
+
+/**
+ * How long the tree waits to hear which files were renamed, which takes their contents, before it shows
+ * each as one gone and another come, in ms.
+ */
+const RENAMES_WAIT = 3_000;
 
 /** What a tab's tree reads with. */
 export interface TreeReads {
@@ -95,6 +112,8 @@ export interface TreeTabOptions {
   readonly listingBytes?: number | undefined;
   /** How long to wait to read again after failures in a row: {@link retryWait} unless said. */
   readonly retryWait?: ((failures: number) => number) | undefined;
+  /** How long to wait to hear which files were renamed: `RENAMES_WAIT` unless said. */
+  readonly renamesWait?: number | undefined;
 }
 
 /** What's known of the commit on screen. */
@@ -112,6 +131,7 @@ interface At {
   listing: Listing;
   from: Source | undefined;
   changes: Changed[] | undefined;
+  /** Who said what changed: nobody, while a renamed file may show as one gone and another come. */
   changesFrom: Source | undefined;
   partial: boolean;
   problem: TreeProblem | undefined;
@@ -119,6 +139,10 @@ interface At {
   listedOmitted: number;
   /** What's been started for it, so nothing starts twice. */
   readonly started: Set<Read>;
+  /** How many reads of it are under way. */
+  reading: number;
+  /** Whether every read of it once ended with what changed unknown: its files show without it. */
+  unsaid: boolean;
   /** Where the local copy said the head meets what it's compared with, as it was asked. */
   meets: Oid | undefined;
   /** Whether to read from GitHub: the local copy isn't ready, or couldn't say what changed. */
@@ -142,6 +166,24 @@ class TooLarge extends Error {
 
 /** Where a tree is read from. */
 type Read = 'local' | 'github';
+
+/** Whether each of some files is marked generated, and whether the clone lacks files that say. */
+interface Attributes {
+  readonly of: ReadonlyMap<LocalFile, boolean | undefined>;
+  readonly lacks: boolean;
+}
+
+const NO_ATTRIBUTES: Attributes = { of: new Map(), lacks: false };
+
+/** What changed from `from` to `head`, by the comparison the diff asks for too, made once for both. */
+function compareWhole(repo: Repo, from: Oid, head: Oid): Promise<Comparison | ComparisonRefused> {
+  return repo.compareRevisions({ base: from, head: from }, { base: from, head });
+}
+
+/** The files a comparison lists as changed. */
+function filesOf(compared: Comparison): ChangedFile[] {
+  return compared.files.flatMap(({ change }) => (change ? [change] : []));
+}
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -190,13 +232,17 @@ export class TreeTab {
     this.id = options.id;
   }
 
-  /** The tree as the window gets it. */
+  /**
+   * The tree as the window gets it. Its files wait for what changed, since folders with changes
+   * start open, for as long as a read that could say it is under way.
+   */
   state(): TreeState {
     const at = this.#at;
+    const listed = at !== undefined && (at.changes !== undefined || at.unsaid);
     return {
       id: this.id,
       at: at?.head ?? null,
-      listing: at?.listing ?? { kind: 'loading' },
+      listing: listed ? at.listing : { kind: 'loading' },
       from: at?.from ?? null,
       changes: at?.changes ?? null,
       changesFrom: at?.changesFrom ?? null,
@@ -260,6 +306,8 @@ export class TreeTab {
         problem: undefined,
         listedOmitted: kept?.listedOmitted ?? 0,
         started: new Set(),
+        reading: 0,
+        unsaid: false,
         meets: undefined,
         wantsGithub: false,
         failures: { local: 0, github: 0 },
@@ -272,7 +320,7 @@ export class TreeTab {
     if (comparing) {
       if (!at.started.has('local')) {
         at.started.add('local');
-        void this.#fromLocal(at, comparing.new.base);
+        void this.#read(at, this.#fromLocal(at, comparing.new.base));
       }
       return;
     }
@@ -286,7 +334,7 @@ export class TreeTab {
       const moved = at.started.has('local') && at.meets !== mergeBase;
       if (local.from?.commit === compareFrom && (moved || !at.started.has('local'))) {
         at.started.add('local');
-        void this.#fromLocal(at, mergeBase);
+        void this.#read(at, this.#fromLocal(at, mergeBase));
       }
     } else {
       at.wantsGithub = true;
@@ -406,7 +454,7 @@ export class TreeTab {
     // The files, unless they're listed already, for another comparison at the same commit.
     let failed = at.from === 'local' ? false : await this.#list(repo, at);
     if (!current()) return;
-    this.#publish();
+    if (at.changes !== undefined) this.#publish();
     // What changed, from where the head branched off the base. With no history in common, the
     // copy can't say, and GitHub's list stands.
     if (mergeBase === undefined) {
@@ -414,80 +462,158 @@ export class TreeTab {
       if (failed) this.#retry(at, 'local');
       return;
     }
+    let entries: readonly ChangedEntry[] | undefined;
     try {
-      const compared = await repo.compareRevisions(
-        { base: mergeBase, head: mergeBase },
-        { base: mergeBase, head: at.head },
-      );
+      // The commits' trees say it with nothing to download, unless a file may have been renamed.
+      entries = await repo.changedEntries(mergeBase, at.head);
+      if (!current()) return;
+      const files = mayRename(entries)
+        ? await this.#renamed(repo, at, mergeBase, entries, current)
+        : entries;
       if (!current()) return;
       // The diff says the changes are too large to read here, and GitHub's list stands.
-      if ('refused' in compared) {
-        this.#publish();
+      if (files === undefined) {
+        await this.#sayUnsure(repo, at, entries, current);
+        if (!current()) return;
         this.#fallBackToGithub(at);
         if (failed) this.#retry(at, 'local');
         return;
       }
-      const files = compared.files.flatMap((file) => (file.change ? [file.change] : []));
       // Between two revisions, what changed from one to the other.
-      const between = at.comparing ? await at.comparing.compared() : undefined;
+      const compared = at.comparing ? await at.comparing.compared() : undefined;
       if (!current()) return;
-      if (between && 'refused' in between) throw new TooLarge(between.limit);
-      const betweenFiles = (between?.files ?? []).flatMap((file) =>
-        file.change ? [file.change] : [],
-      );
-      // `.gitattributes` is asked only about paths short enough to key a map by.
-      const all = [...files, ...betweenFiles];
-      const short = all.filter((file) => changedPath(file).length <= PATH_LIMIT);
-      const generated = await this.#generated(repo, at.head, short.map(changedPath));
+      if (compared && 'refused' in compared) throw new TooLarge(compared.limit);
+      const between = compared && filesOf(compared);
+      const all = [...files, ...(between ?? [])];
+      const had = await this.#generated(repo, at.head, all);
       if (!current()) return;
-      const attributes = new Map(short.map((file, index) => [file, generated[index]]));
-      const changes = files.map((file) => localChange(file, attributes.get(file)));
-      if (between) {
-        const hits = betweenFiles.map((file) => localChange(file, attributes.get(file)));
-        // A file that changed between the revisions shows, though the pull request as a whole
-        // doesn't change it, as when the newer revision put it back.
-        const listed = new Set(changes.map((change) => changeKey(change.path)));
-        changes.push(...hits.filter((change) => !listed.has(changeKey(change.path))));
-        at.compared = hits;
+      this.#say(at, files, between, had);
+      // What the copy lacks of `.gitattributes`, GitHub has, which may be slow to answer, or never
+      // do: what changed shows without it meanwhile. The comparison the diff asks for brings it with
+      // the files themselves, in one download.
+      if (had.lacks && !repo.offline) {
+        this.#publish();
+        await compareWhole(repo, mergeBase, at.head).catch(() => undefined);
+        const now = await this.#generated(repo, at.head, all, true);
+        if (!current()) return;
+        this.#say(at, files, between, now);
       }
-      at.changes = changes;
-      at.changesFrom = 'local';
-      at.partial = false;
     } catch (error) {
       if (!current()) return;
       this.#options.log(`finding what changed at ${at.head}: ${describe(error)}`);
-      at.problem =
-        error instanceof TooLarge
-          ? { what: 'changes', why: { kind: 'tooLarge', limit: error.limit } }
-          : localProblem(error, 'changes');
+      if (entries && !at.comparing) {
+        await this.#sayUnsure(repo, at, entries, current);
+        if (!current()) return;
+      } else {
+        at.problem =
+          error instanceof TooLarge
+            ? { what: 'changes', why: { kind: 'tooLarge', limit: error.limit } }
+            : localProblem(error, 'changes');
+      }
       this.#fallBackToGithub(at);
       failed = true;
     }
     if (failed) this.#retry(at, 'local');
     else at.failures.local = 0;
-    this.#publish();
   }
 
   /**
-   * What each of `paths`' `linguist-generated` attribute is in `head`, from the `.gitattributes`
-   * files that apply, downloaded first. Nothing for each when they can't be read.
+   * What changed from `from` to `at`'s commit, with the files among `entries` that were renamed: it
+   * reads what's in them, which the copy may have to download first. `entries` show meanwhile, once
+   * that takes a while. Nothing where the changes are too large to read.
+   */
+  async #renamed(
+    repo: Repo,
+    at: At,
+    from: Oid,
+    entries: readonly ChangedEntry[],
+    current: () => boolean,
+  ): Promise<readonly ChangedFile[] | undefined> {
+    const meanwhile = async () => {
+      if (at.comparing || at.changes !== undefined) return;
+      await this.#sayUnsure(repo, at, entries, () => current() && at.changes === undefined);
+      if (current()) this.#publish();
+    };
+    const timer = setTimeout(() => void meanwhile(), this.#options.renamesWait ?? RENAMES_WAIT);
+    at.timers.add(timer);
+    try {
+      const compared = await compareWhole(repo, from, at.head);
+      return 'refused' in compared ? undefined : filesOf(compared);
+    } finally {
+      clearTimeout(timer);
+      at.timers.delete(timer);
+    }
+  }
+
+  /**
+   * Has `at` say `files` changed, and `between` its two revisions while it compares two, each marked
+   * generated as `attributes` say.
+   */
+  #say(
+    at: At,
+    files: readonly LocalFile[],
+    between: readonly LocalFile[] | undefined,
+    attributes: Attributes,
+  ): void {
+    const marked = (file: LocalFile) => localChange(file, attributes.of.get(file));
+    const changes = files.map(marked);
+    if (between) {
+      const hits = between.map(marked);
+      // A file that changed between the revisions shows, though the pull request as a whole
+      // doesn't change it, as when the newer revision put it back.
+      const listed = new Set(changes.map((change) => changeKey(change.path)));
+      changes.push(...hits.filter((change) => !listed.has(changeKey(change.path))));
+      at.compared = hits;
+    }
+    at.changes = changes;
+    at.changesFrom = 'local';
+    at.partial = false;
+    if (at.problem?.what === 'changes') at.problem = undefined;
+  }
+
+  /**
+   * Has `at` say `entries` changed until someone says which of them were renamed, unless GitHub has,
+   * or by then it's no longer `current`.
+   */
+  async #sayUnsure(
+    repo: Repo,
+    at: At,
+    entries: readonly ChangedEntry[],
+    current: () => boolean,
+  ): Promise<void> {
+    if (at.changesFrom === 'github') return;
+    const attributes = await this.#generated(repo, at.head, entries);
+    if (!current()) return;
+    this.#say(at, entries, undefined, attributes);
+    at.changesFrom = undefined;
+  }
+
+  /**
+   * Whether each of `files` is marked `linguist-generated` in `head`, by the `.gitattributes` files
+   * that apply that the clone has, or with `download`, by all of them. Nothing for each when they
+   * can't be read.
    */
   async #generated(
     repo: Repo,
     head: Oid,
-    paths: readonly Uint8Array[],
-  ): Promise<(boolean | undefined)[]> {
-    const none = paths.map(() => undefined);
-    if (paths.length === 0) return none;
+    files: readonly LocalFile[],
+    download = false,
+  ): Promise<Attributes> {
+    // `.gitattributes` is asked only about paths short enough to key a map by.
+    const short = files.filter((file) => localPath(file).length <= PATH_LIMIT);
+    if (short.length === 0) return NO_ATTRIBUTES;
+    const paths = short.map(localPath);
     try {
-      await repo.downloadAttributes(head, paths);
-      const attributes = await repo.attribute(head, 'linguist-generated', paths);
-      return attributes.map((attribute) =>
-        attribute === undefined ? undefined : linguistBoolean(attribute),
-      );
+      if (download) await repo.downloadAttributes(head, paths);
+      const said = await repo.attribute(head, 'linguist-generated', paths);
+      const each = said.map((attribute) => attribute && linguistBoolean(attribute));
+      return {
+        of: new Map(short.map((file, index) => [file, each[index]])),
+        lacks: said.includes(undefined),
+      };
     } catch (error) {
       this.#options.log(`reading .gitattributes at ${head}: ${describe(error)}`);
-      return none;
+      return NO_ATTRIBUTES;
     }
   }
 
@@ -518,7 +644,17 @@ export class TreeTab {
     if (!info || !at.wantsGithub || at.started.has('github')) return;
     if (info.acting === undefined || info.provisional || info.start?.kind === 'again') return;
     at.started.add('github');
-    void this.#fromGithub(at, info.acting);
+    void this.#read(at, this.#fromGithub(at, info.acting));
+  }
+
+  /** Sends the tree as `read`, of `at`, ends, with what it found. */
+  async #read(at: At, read: Promise<void>): Promise<void> {
+    at.reading += 1;
+    await read;
+    at.reading -= 1;
+    if (!this.#current(at)) return;
+    if (at.reading === 0 && at.changes === undefined) at.unsaid = true;
+    this.#publish();
   }
 
   async #fromGithub(at: At, acting: Acting): Promise<void> {
@@ -578,13 +714,15 @@ export class TreeTab {
       } else if (files.status === 'rejected') {
         this.#options.log(`reading the changed files from GitHub: ${describe(files.reason)}`);
         const { cause, details } = githubProblem(files.reason, acting, repository.owner);
-        at.problem ??= { what: 'changes', why: { kind: 'github', cause }, details };
+        // The local copy may have said it, but for which files were renamed.
+        if (at.changes === undefined) {
+          at.problem ??= { what: 'changes', why: { kind: 'github', cause }, details };
+        }
         failed = true;
       }
     }
     if (failed) this.#retry(at, 'github');
     else at.failures.github = 0;
-    this.#publish();
   }
 
   /**

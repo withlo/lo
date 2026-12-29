@@ -214,6 +214,8 @@ export const placePart = z.enum([
   'timelineRow',
   'revisions',
   'file',
+  'folders',
+  'treeRow',
   'comparison',
 ]);
 export type PlacePart = z.output<typeof placePart>;
@@ -617,12 +619,13 @@ export type PullView = z.output<typeof pull>;
 /**
  * How an account stands with a tab's repository, as its menu says it: it can be switched to
  * (`can`), or whether it can isn't known yet (`checking`); it can't, with why and GitHub's link to
- * fix it, if it has one (`cant`); or not while something is on its way as `login` (`sending`).
+ * fix it, if it has one (`cant`); or not while something is on its way as `login` (`sending`), the
+ * review of pull request `review` where that waits for a comment before it goes.
  */
 export const accountStanding = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('can') }),
   z.strictObject({ kind: z.literal('checking') }),
-  z.strictObject({ kind: z.literal('sending'), login }),
+  z.strictObject({ kind: z.literal('sending'), login, review: pullNumber.optional() }),
   z.strictObject({ kind: z.literal('cant'), cause, link: helpLink.nullable() }),
 ]);
 export type AccountStanding = z.output<typeof accountStanding>;
@@ -644,12 +647,13 @@ export type TabAccounts = z.output<typeof tabAccounts>;
 
 /**
  * What came of switching a tab's repository's account: its tabs act as `login` now; or they don't,
- * since something is on its way as `login` (`sending`), or for `cause`, with GitHub's link to fix it
- * and what it said, for Details (`refused`).
+ * since something is on its way as `login` (`sending`), a review that waits where it says so, as for
+ * {@link accountStanding}, or for `cause`, with GitHub's link to fix it and what it said, for Details
+ * (`refused`).
  */
 export const switched = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('switched'), login }),
-  z.strictObject({ kind: z.literal('sending'), login }),
+  z.strictObject({ kind: z.literal('sending'), login, review: pullNumber.optional() }),
   z.strictObject({
     kind: z.literal('refused'),
     cause,

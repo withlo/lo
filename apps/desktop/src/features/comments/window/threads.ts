@@ -319,11 +319,20 @@ export function takeThreads(view: ThreadsView): boolean {
   return changed;
 }
 
+/** What follows main's pending review of a view, as it comes: given by the window feature. */
+let afterReview: (view: string) => void = () => {};
+
+/** Takes `given` as what follows main's pending review of a view, once it's held. */
+export function whenReviewComes(given: (view: string) => void): void {
+  afterReview = given;
+}
+
 /** Takes the pending review main sent. */
 export function takeReview(view: ReviewView): void {
   said.update(view.id, (now) => ({ ...now, review: view }));
   holdReview(view.id, view, said.get(view.id).threads);
   layOver(view.id);
+  afterReview(view.id);
 }
 
 /** What draws a view's threads again, wherever they're drawn: given by the window feature. */

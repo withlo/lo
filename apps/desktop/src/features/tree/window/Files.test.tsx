@@ -23,7 +23,17 @@ import {
 import { Files } from './Files.tsx';
 import feature from './index.ts';
 import { fileOrder, followFile, holdTree, onShowFile } from './shared.ts';
-import { choices, focus, onScreen, reveal, setOpen, showState, shown, states } from './store.ts';
+import {
+  choices,
+  focus,
+  onScreen,
+  place,
+  reveal,
+  setOpen,
+  showState,
+  shown,
+  states,
+} from './store.ts';
 
 // The tab on screen, for the keys that act on it; the tab feature isn't loaded.
 const screen = vi.hoisted(() => ({ tab: undefined as unknown }));
@@ -146,7 +156,7 @@ const LOCAL: TreeState = {
 };
 
 afterEach(() => {
-  for (const store of [states, focus, onScreen, reveal]) store.set(TAB.id, undefined);
+  for (const store of [states, focus, onScreen, place, reveal]) store.set(TAB.id, undefined);
   choices.set(TAB.id, { changedOnly: false, opened: new Set(), closed: new Set() });
   setting.mode = 'tree';
 });
@@ -227,6 +237,9 @@ describe('the files panel', () => {
 
   it('keeps the file it marks in view as the next files come in, in the frame they do', () => {
     onScreen.set(TAB.id, 'src/parser.ts');
+    // Ten rows show.
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(10 * ROW_HEIGHT);
+    onTestFinished(() => void vi.restoreAllMocks());
     const { container, row } = render();
     const at = () => container.querySelector('[role="tree"]')!.scrollTop;
     const was = at();

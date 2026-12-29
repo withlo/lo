@@ -94,8 +94,8 @@ export interface ListOptions {
   readonly filter: PanelFilter;
   /** The reader's login, whose threads are theirs: none for nobody. */
   readonly viewer: string | undefined;
-  /** The files, by path, in the order the left panel lists them. */
-  readonly order: readonly string[];
+  /** The files the threads are in, by path, in the order they go. */
+  readonly order: (paths: readonly string[]) => readonly string[];
   /** A revision's label, `r2`, by its head, if it's one of the pull request's. */
   readonly label: RevisionLabel;
   /** A comment's opening as one line of plain text, from its Markdown. */
@@ -105,23 +105,15 @@ export interface ListOptions {
 }
 
 /**
- * `rows` by file, in the order `order` lists the files, then the files it doesn't, by path. In a
- * file its own threads come first, then the rest by line, the old side before the new on one line,
- * and otherwise in GitHub's order.
+ * `rows` by file, in the order `order` puts all their files. In a file its own threads come first,
+ * then the rest by line, the old side before the new on one line, and otherwise in GitHub's order.
  */
 export function byFile(
   rows: readonly ThreadRow[],
-  order: readonly string[],
+  order: (paths: readonly string[]) => readonly string[],
 ): { readonly path: string; readonly rows: readonly ThreadRow[] }[] {
   const byPath = Map.groupBy(rows, (row) => row.path);
-  const place = new Map(order.map((path, index) => [path, index]));
-  const paths = [...byPath.keys()].toSorted((a, b) => {
-    const at = place.get(a) ?? Infinity;
-    const bt = place.get(b) ?? Infinity;
-    if (at !== bt) return at - bt;
-    return a < b ? -1 : a > b ? 1 : 0;
-  });
-  return paths.map((path) => ({
+  return order([...byPath.keys()]).map((path) => ({
     path,
     rows: (byPath.get(path) ?? []).toSorted(
       (a, b) => sortLine(a) - sortLine(b) || (a.side === b.side ? 0 : a.side === 'LEFT' ? -1 : 1),

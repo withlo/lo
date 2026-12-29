@@ -4,6 +4,7 @@
 import {
   findScope,
   isKeySource,
+  keyLabels,
   Registry,
   SCOPE_ATTRIBUTE,
   textKind,
@@ -13,7 +14,7 @@ import {
 } from '@lo/ui/commands';
 import { useSyncExternalStore } from 'react';
 
-import { asksField, refuse } from './notices.tsx';
+import { asksField, onlyBroughtBack, refuse } from './notices.tsx';
 
 /** The view in the middle of the window, as keys see it. */
 export interface Middle {
@@ -138,7 +139,13 @@ export function createRegistry(commands: readonly Command[], system: System): Re
     onRefused: (reason) => {
       if (reason !== '') refuse(reason);
     },
-    onAsked: ({ opensField }) => asksField(opensField === true),
+    onAsked: ({ opensField }) => asksField(opensField !== undefined),
+    onBroughtBack: ({ id, opensField }) => {
+      const [keys] = created.keysOf(id);
+      if (opensField === undefined || keys === undefined) return;
+      const to = opensField === true ? '' : ` to ${opensField}`;
+      onlyBroughtBack(`Press \`${keyLabels(keys, system).join('')}\` again${to}`);
+    },
   });
   current = created;
   return current;

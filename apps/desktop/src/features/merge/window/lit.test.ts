@@ -35,7 +35,7 @@ function panelOf(state: MergeState, change: Partial<PanelNow>): PanelNow {
     sent: undefined,
     checking: false,
     off: undefined,
-    uploading: false,
+    held: undefined,
     old: undefined,
     ...change,
   };
@@ -176,7 +176,7 @@ describe('the merge panel’s main button', () => {
   });
 
   it('approves nothing while a comment that goes with your approval waits for a file, and merges as ever', () => {
-    const uploading = { uploading: true };
+    const uploading = { held: 'A file is still uploading' };
     expect(nowOf(owedOf(), { ...held({ ship: true }), ...uploading })).toEqual({
       kind: 'off',
       why: 'A file is still uploading',
