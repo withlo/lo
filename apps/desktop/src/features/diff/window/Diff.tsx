@@ -20,7 +20,7 @@
 // (`drawing.ts`). The tree follows the file on screen, and asks the diff to show the files it picks.
 // Under it, once every file it shows is viewed, a line says so, with what's next (`AllViewed.tsx`).
 
-import { EmptyState, Problem, motionReduced, swapIn, useSlow, whenSettled } from '@lo/ui';
+import { EmptyState, Glyphs, Problem, motionReduced, swapIn, useSlow, whenSettled } from '@lo/ui';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 
@@ -410,7 +410,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
             <WaitNote
               tab={tab.id}
               waits={saysWait}
-              at={snapshot.state?.at}
+              at={snapshot.state?.at ?? undefined}
               range={rangeOf(snapshot.state?.comparison ?? null, revisionsOf)}
               drawn={again?.ready.at}
               onShow={show}

@@ -101,12 +101,12 @@ function barAt(room: number, waits?: ReactNode): HTMLElement {
 function drawn(bar: HTMLElement): number {
   const gave = (bar.getAttribute('data-gave-up') ?? '').split(' ');
   const shown = (element: Element): boolean =>
-    !gave.includes(element.getAttribute('data-gives') ?? '');
-  const [compares, ...facts] = bar.querySelector('[data-fit]')!.children;
+    !gave.includes(element.getAttribute('data-gives') ?? 'nothing');
+  const [compares, ...facts] = bar.querySelector('[role="note"] [data-fit]')?.children ?? [];
   const hint = bar.querySelector('[data-gives="hint"]');
   const chips = hint?.querySelector('kbd') && !gave.includes('keys') ? 40 : 0;
   const says =
-    (shown(compares!) ? 80 : 0) +
+    (compares && shown(compares) ? 80 : 0) +
     100 * facts.filter(shown).length +
     (bar.querySelector('[role="status"]') ? 200 : 0);
   return says + (hint && shown(hint) ? 140 + chips : 0);
