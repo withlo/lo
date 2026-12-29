@@ -170,7 +170,6 @@ function say(...resolved: string[]): void {
       ['R2', linesOf('T2', 8)],
     ]),
     replies: new Map(),
-    ordered: true,
   };
   said.threads = threads;
   for (const listener of said.hears) listener();
