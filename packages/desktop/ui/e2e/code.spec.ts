@@ -1020,20 +1020,22 @@ test('a push’s lines come and go above the screen in the whole file, and what�
   }
 });
 
-test('a push that puts many long lines far above the screen in the whole file, of long lines too, leaves what’s read where it is', async () => {
-  const page = await openWhole();
-  await page.evaluate(() => window.harness.openFile(80, 300));
-  await frames(page);
-  for (const added of [30, 90, 150, 0]) {
-    await page.evaluate(() => window.harness.fileScrollTo(80, -8));
+test('a push that puts long lines among short ones above the cursor in the whole file, low on the screen, leaves its line where it is', async () => {
+  const page = await openWhole(600);
+  for (const added of [30, 60]) {
+    await page.evaluate(() => window.harness.openFile(38, true));
     await frames(page);
-    const before = await lineTop(page, 81);
+    await page.evaluate(() => window.harness.fileCursor(38));
+    await frames(page);
+    await page.evaluate(() => window.harness.fileScrollTo(38, 540));
+    await frames(page);
+    near([await lineTop(page, 38)], [540]);
     const at = await page.evaluate((more) => {
-      window.harness.pushFile(more, 2, 300);
-      return window.harness.lineTop(81);
+      window.harness.pushFile(more, 38, true);
+      return window.harness.lineTop(38);
     }, added);
     await frames(page);
-    near([at, await lineTop(page, 81)], [before, before]);
+    near([at, await lineTop(page, 38)], [540, 540]);
   }
 });
 

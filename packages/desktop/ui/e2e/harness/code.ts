@@ -64,19 +64,23 @@ let changed: string[] = [];
 /**
  * The file's lines: `line 1` to `line 300`, the first `wrapped` of them with words after that wrap,
  * onto more rows the narrower the view; and `added` lines that wrap the same, `added 1` and on,
- * only on the new side, before line `before`.
+ * only on the new side, before line `before`. With `mixed`, every third of all of them wraps, each
+ * onto another number of rows.
  */
-function setLines(wrapped: number, added = 0, before = 20): void {
-  const more = ' and more words'.repeat(20);
+function setLines(wrapped: number, added = 0, before = 20, mixed = false): void {
+  const more = (nth: number) => {
+    const words = nth % 3 === 0 ? 20 + ((nth * 7) % 30) : 0;
+    return ' and more words'.repeat(mixed ? words : 20);
+  };
   old = Array.from({ length: 300 }, (_, index) =>
-    index < wrapped ? `line ${index + 1}${more}` : `line ${index + 1}`,
+    mixed || index < wrapped ? `line ${index + 1}${more(index + 1)}` : `line ${index + 1}`,
   );
   // Lines 1, 5, 9 and on: three unchanged lines between changes, which none collapse.
   changed = old.map((text, index) => (index % 4 === 0 ? `${text}, changed` : text));
   changed.splice(
     before - 1,
     0,
-    ...Array.from({ length: added }, (_, index) => `added ${index + 1}${more}`),
+    ...Array.from({ length: added }, (_, index) => `added ${index + 1}${more(index + 1)}`),
   );
 }
 
@@ -1100,21 +1104,21 @@ const harness = {
     return { path: head?.dataset.path, transform: pin.style.transform };
   },
   /**
-   * Draws the file's new version whole, new line `line` at the top of the screen, the first `wrapped`
-   * of its lines long enough to wrap.
+   * Draws the file's new version whole, new line `line` at the top of the screen, with `mixed`, every
+   * third of its lines long enough to wrap.
    */
-  openFile(line: number, wrapped = 0): void {
-    setLines(wrapped);
+  openFile(line: number, mixed = false): void {
+    setLines(0, 0, 20, mixed);
     drawFile();
     file().scrollTo({ line, offset: 0 });
   },
   /**
-   * A push has `added` lines that wrap before line `before` of the whole file, in place of any there,
-   * and its first `wrapped` others wrap.
+   * A push has `added` lines that wrap before line `before` of the whole file, in place of any there:
+   * with `mixed`, every third of them, as of the file's others.
    */
-  pushFile(added: number, before = 20, wrapped = 0): void {
+  pushFile(added: number, before = 20, mixed = false): void {
     const was = changed;
-    setLines(wrapped, added, before);
+    setLines(0, added, before, mixed);
     pushedFrom(was);
   },
   /** A push leaves the whole file its first `count` lines alone. */
