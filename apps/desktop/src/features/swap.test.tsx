@@ -279,11 +279,18 @@ const FILES = [versions('src/a.ts'), versions('src/b.ts')];
 /** The first bytes of a PNG, by which it's told. */
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
-/** Lets what's under way end: React's effects, promises and frames. */
+/**
+ * Lets what's under way end: React's effects, promises and frames. What it changes in one turn is
+ * drawn as that ends, which the next goes on from.
+ */
 async function settled(): Promise<void> {
-  await act(async () => {
-    for (let round = 0; round < 8; round++) await new Promise((resolve) => setTimeout(resolve, 5));
-  });
+  for (let turn = 0; turn < 2; turn++) {
+    await act(async () => {
+      for (let round = 0; round < 4; round++)
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+  }
 }
 
 /** No boxes on the page, as jsdom lays out nothing. */
