@@ -161,8 +161,9 @@ interface Case {
   readonly state: (change: Partial<MergeState>) => MergeState;
   /** What GitHub is sent last. */
   readonly last: 'merge' | 'auto-merge';
-  /** What it says while that's on its way, or waits to be. */
+  /** What the dialog says while that's on its way, or waits to be, and the header until it leaves. */
   readonly says: string;
+  readonly header: string;
   /** What it's titled cancelled in time, and too late. */
   readonly stopped: string;
   readonly late: string;
@@ -170,6 +171,7 @@ interface Case {
 
 const MERGE = {
   last: 'merge',
+  header: 'Merging…',
   stopped: 'Cancelled the merge of #138',
   late: 'Couldn’t cancel the merge of #138',
 } as const;
@@ -190,6 +192,7 @@ const CASES = {
     state: owedOf,
     last: 'merge',
     says: 'Approved. Adding to the merge queue…',
+    header: 'Adding to merge queue…',
     stopped: 'Cancelled adding #138 to the merge queue',
     late: 'Couldn’t cancel adding #138 to the merge queue',
   },
@@ -199,6 +202,7 @@ const CASES = {
     state: owedOf,
     last: 'auto-merge',
     says: 'Approved. Turning on auto-merge…',
+    header: 'Turning on auto-merge…',
     stopped: 'Didn’t turn on auto-merge for #138',
     late: 'Couldn’t cancel turning on auto-merge for #138',
   },
@@ -460,10 +464,10 @@ async function joined(name: keyof typeof CASES, { loses = false, reads = 0 } = {
       return merges.confirm(key, choice);
     });
   asks['merge.letGo'] = (input) =>
-    asking(async () => {
+    asking(() => {
       const key = String(Reflect.get(Object(input), 'key'));
       const went = merges.letGo(key);
-      return { went, moved: await merges.movedFirst(key) };
+      return { went, moved: merges.movesFirst(key) };
     });
 
   // What the panel offers, and that pressed in it.
@@ -502,6 +506,9 @@ const over = () =>
   );
 
 const leaves = () => over()?.querySelector<HTMLButtonElement>('[data-lo-leave]') ?? null;
+
+/** What the header says of the merge, before why. */
+const verdict = () => document.querySelector('[data-gives="title"]')?.textContent;
 
 /** What the button that leaves it says, as a screen reader hears it: nothing with none open. */
 function word(): string | undefined {
@@ -617,7 +624,7 @@ const SOON = 20;
 
 describe.each(['merge', 'queue', 'auto-merge', 'plain merge'] as const)('%s', (name) => {
   const plain = name === 'plain merge';
-  const { last, says, stopped, late } = CASES[name];
+  const { last, says, header, stopped, late } = CASES[name];
   const all = plain ? [last] : ['approval', last];
 
   /** What GitHub has, and what's said, by how leaving it ended. */
@@ -648,10 +655,12 @@ describe.each(['merge', 'queue', 'auto-merge', 'plain merge'] as const)('%s', (n
     let shown: string | null | undefined;
     const words: (string | undefined)[] = [];
     const lines = new Set<string>();
+    const headers = new Set<string | null | undefined>();
     const wrong: [at: number, says: string | undefined][] = [];
     let closed: number | undefined;
     for (let at = SOON; at < 10_000 && closed === undefined; at += 5) {
       const gone = github.sentAt(last);
+      if (gone === undefined) headers.add(verdict());
       // What main said as it left has come by 5 ms after.
       const now = word();
       const known = gone !== undefined && now !== undefined && Date.now() >= gone + 5;
@@ -668,6 +677,8 @@ describe.each(['merge', 'queue', 'auto-merge', 'plain merge'] as const)('%s', (n
     expect(words).toEqual(['Cancel', 'Close', undefined]);
     expect(closed).toBeGreaterThan((github.sentAt(last) ?? 0) - pressedAt);
     expect([...lines]).toEqual(plain ? [] : ['Approving…', says]);
+    // Nothing is said to be so before it has left.
+    expect([...headers]).toEqual(plain ? [header] : ['Approving…', header]);
     // As it goes, it shows what it last did.
     expect(dialog?.textContent).toBe(shown);
     expect(saying()).toEqual([]);
@@ -705,6 +716,21 @@ describe.each(['merge', 'queue', 'auto-merge', 'plain merge'] as const)('%s', (n
 });
 
 describe('the approval of an approve and merge', () => {
+  test('pressed right before the dialog opened, is what that says as the window hears of it, until all of it is over', async () => {
+    const { github } = await joined('merge');
+    opens(false);
+    expect(over()?.textContent).not.toContain('Approving…');
+    await pass(SOON);
+    const words: (string | undefined)[] = [];
+    for (let at = SOON; at < 10_000 && over() !== null; at += 5) {
+      const now = word();
+      if (now !== words.at(-1)) words.push(now);
+      await pass(5);
+    }
+    expect(words).toEqual(['Cancel', 'Close']);
+    expect(github.writes.map(({ what }) => what)).toEqual(['approval', 'merge']);
+  });
+
   test('that the merge queue has the pull request of already, closes the dialog as it last was', () => {
     asks['review.dialog'] = () => new Promise(() => undefined);
     const goes = jobOf({ kind: 'sending' }, { kind: 'enqueue', approval: 'now' });

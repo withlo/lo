@@ -134,11 +134,20 @@ describe('the header’s line for a merge Lo sent', () => {
     expect(line(owedOf(), refused)?.verdict).toBe('Couldn’t approve');
   });
 
-  it('says a queue entry, and auto-merge on or off, as they were asked for, at once', () => {
+  it('says a queue entry, and auto-merge on or off, as they were asked for, from when they leave', () => {
     const joins = stateOf({
       action: { kind: 'enqueue', method: 'SQUASH' },
       queue: { required: true, method: 'SQUASH' },
     });
+    const doing = { kind: 'ready', detail: undefined, opens: true, busy: true };
+    for (const [state, kind, verdict] of [
+      [joins, 'enqueue', 'Adding to merge queue…'],
+      [waitingOf(), 'autoMerge', 'Turning on auto-merge…'],
+      [waitingOf(), 'whenReady', 'Turning on auto-merge…'],
+    ] as const) {
+      const waits = jobOf({ kind: 'sending' }, { kind, stoppable: true });
+      expect(line(state, waits)).toEqual({ ...doing, verdict });
+    }
     expect(line(joins, jobOf({ kind: 'sending' }, { kind: 'enqueue' }))).toMatchObject({
       kind: 'queued',
       verdict: 'Queued',
@@ -261,7 +270,8 @@ describe('what the panel shows of a status while a write is on its way', () => {
     expect(shownState(state, sentAs(job, { needs: true }))).toBe(state);
     expect(shownState(state, sentAs(job, { going: true }))).toEqual(asAsked(state, job));
     expect(asAsked(state, job)).toMatchObject({ verdict: 'queued', offers: none });
-    // Until the approval that goes first is taken, nothing has changed.
+    // Until it leaves, or the approval that goes first is taken, nothing has changed.
+    expect(asAsked(state, { ...job, stoppable: true })).toEqual({ ...state, offers: none });
     const first = jobOf({ kind: 'sending' }, { kind: 'autoMerge', approval: 'now' });
     expect(asAsked(waitingOf(), first)).toEqual({ ...waitingOf(), offers: none });
     // Auto-merge it turned on can be turned off again, and the other way round.

@@ -34,6 +34,7 @@ import type {
   JobView,
   MergeState,
   MergeView,
+  Moved,
   Progress,
   Refusal,
   TakenBack,
@@ -142,6 +143,9 @@ let trying: () => boolean | Promise<boolean> = () => true;
 /** How main answers a press taken back: that none of it had left, unless a test says. */
 let letsGo: TakenBack = { went: 'all', moved: null };
 
+/** What main answers of a base branch that was moving then, once GitHub has. */
+let moves: Promise<Moved | null> = Promise.resolve(null);
+
 /** The commit's text main kept for #138 before. */
 let kept: TypedText | undefined;
 
@@ -153,6 +157,7 @@ const bridge = installBridge({
   'merge.confirm': () => confirming(),
   'merge.hold': () => holding(),
   'merge.letGo': () => letsGo,
+  'merge.moved': () => moves,
   'merge.tryAgain': () => trying(),
   'merge.typed': () => kept,
   'merge.keepTyped': () => undefined,
@@ -1007,11 +1012,15 @@ it('turns on auto-merge as its main button while waits are all that’s in the w
   ]);
 });
 
-it('leaves the panel open on `a`, saying auto-merge is on from the press', async () => {
+it('leaves the panel open on `a`, saying auto-merge is on from when it leaves', async () => {
   const page = await opened(waitingOf());
   expect(canAutoMerge()).toBe(true);
   act(() => autoMergeFromPanel());
   await until(() => asked('merge.confirm').length === 1);
+  goes(jobOf({ kind: 'sending' }, { kind: 'autoMerge', stoppable: true }));
+  expect([header(page), titled()]).toEqual(['Turning on auto-merge…', 'Turning on…']);
+  expect(button('Turn off auto-merge')).toBeUndefined();
+  expect(primary()).toBeNull();
   goes(jobOf({ kind: 'sending' }, { kind: 'autoMerge' }));
   expect(header(page)).toContain('Auto-merge is on');
   expect(panel()).not.toBeNull();
@@ -1137,6 +1146,31 @@ describe('left with `Esc` before main has answered, it’s cancelled', () => {
       expect(saying()).toEqual([said]);
     },
   );
+});
+
+it('a merge cancelled as its base branch moves is said at once, and that branch once GitHub has answered', async () => {
+  const title = 'Cancelled the merge of #138';
+  const main = { pr: 138, to: 'main', sure: true };
+  const unsure = '#138’s base branch move isn’t confirmed.';
+  for (const [answers, said] of [
+    [() => Promise.resolve(main), [[title, '#138’s base branch is now main.']]],
+    [() => Promise.resolve({ ...main, sure: false }), [[title, unsure]]],
+    [() => Promise.reject(new Error('Main went away.')), [[title, unsure]]],
+    [() => Promise.resolve(null), []],
+  ] as const) {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    letsGo = { went: 'all', moved: 'moving' };
+    moves = promise.then(answers);
+    await opened(stateOf());
+    goes(jobOf({ kind: 'sending' }, { stoppable: true }));
+    escape();
+    await until(() => notices().length > 0);
+    expect(saying()).toEqual([[title, '']]);
+    await act(async () => resolve());
+    await later();
+    expect(saying()).toEqual(said);
+    merging.setState({ jobs: new Map() });
+  }
 });
 
 it('stays on approving first where what it named has changed, and closes back to merging', async () => {

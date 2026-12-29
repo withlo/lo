@@ -97,12 +97,11 @@ import {
 import { joinLine, panelRows, queueHead, shownRows } from './places.ts';
 import { aheads, forgetAhead, readAhead } from './queued.ts';
 import { seen, sentOf } from './sent.ts';
-import { approving, merges, needsVerdict, shownState, type Sent } from './standing.ts';
+import { isDoing, merges, needsVerdict, shownState, workingOf, type Sent } from './standing.ts';
 import { merging, panels, type Panel } from './store.ts';
 import { Going, Shipping, Taking } from './together.tsx';
 import { typeCommit } from './typed.ts';
 import {
-  APPROVING,
   CANT_CHECK,
   cantOverride,
   detailsOf,
@@ -941,8 +940,9 @@ export function MergePanel({
   const merged = line.kind === 'merged';
   // As it's pressed, the panel stays as it was until it goes.
   const pressing = panel.sending !== undefined;
-  const goingNow = sent?.going === true && (merges(sent.job) || approving(sent.job));
-  const going = goingNow && !pressing ? sent.job : undefined;
+  const doing = !pressing && sent?.going === true && isDoing(sent.job) ? sent.job : undefined;
+  // A queue entry, or auto-merge, leaves within moments: until then the panel is as it was pressed.
+  const going = doing && (merges(doing) || doing.approval !== undefined) ? doing : undefined;
   const held = sent?.held === true || panel.sending === 'hold';
   const state = view?.kind === 'known' ? shownState(view.state, sent) : undefined;
   const asked = state && askedOf(state, panel);
@@ -995,11 +995,9 @@ export function MergePanel({
   const goes = { revision: revision(goesAt), login };
   const shown = state && asked && pressShown(state, asked, { who, head: on, chosen: panel.method });
   const head = ((): PanelHead => {
-    if (going) {
-      const { base: branch } = going;
-      const into = goesInto({ revision: revision(going.head), login: going.login });
-      const verdict = approving(going) ? APPROVING : 'Merging…';
-      return { kind: 'ready', verdict, ...into, branch };
+    if (doing) {
+      const into = goesInto({ revision: revision(doing.head), login: doing.login });
+      return { kind: 'ready', verdict: workingOf(doing), ...into, branch: doing.base };
     }
     const press = held ? (sent?.held ? sent.job : shown) : undefined;
     if (press) {

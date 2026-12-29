@@ -4173,9 +4173,11 @@ describe('a chain’s bottom layer on a merged pull request’s branch', () => {
         await vi.waitFor(() => expect(run.moves).toHaveLength(1));
         expect(run.merging.letGo(offer.key)).toBe('all');
         expect(run.published.at(-1)?.state).toEqual(TAKEN_BACK);
+        expect(run.merging.movesFirst(offer.key)).toBe('moving');
         const said = run.merging.movedFirst(offer.key);
         answered.resolve();
         expect(await said).toEqual(moved && { pr: 138, to: 'main', ...moved });
+        expect(run.merging.movesFirst(offer.key)).toEqual(await said);
         await stopsThere(run);
       },
     );
@@ -4188,8 +4190,10 @@ describe('a chain’s bottom layer on a merged pull request’s branch', () => {
       await vi.waitFor(() =>
         expect(run.published.at(-1)?.together).toMatchObject({ phase: 'merging' }),
       );
+      expect(run.merging.movesFirst(offer.key)).toBeNull();
       expect(run.merging.letGo(offer.key)).toBe('all');
       const moved = { pr: 138, to: 'main', sure: true };
+      expect(run.merging.movesFirst(offer.key)).toEqual(moved);
       expect(await run.merging.movedFirst(offer.key)).toEqual(moved);
       await stopsThere(run);
     });

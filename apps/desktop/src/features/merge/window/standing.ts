@@ -1,7 +1,8 @@
 // How a merge write Lo sent changes what the header and the merge panel say, from the press: a merge
-// is "Merging…" until GitHub has answered, and a queue entry, and auto-merge on or off, are already
-// what was asked for, with a ring while GitHub takes a while. With your approval first, all of them
-// are "Approving…" until GitHub has taken it. One that's held until Lo has read what it takes is
+// is "Merging…" until GitHub has answered. A queue entry is "Adding to merge queue…", and auto-merge
+// "Turning on auto-merge…", until it leaves. From then on both, and auto-merge turned off, are what was
+// asked for already, with a ring while GitHub takes a while. With your approval first, all of them are
+// "Approving…" until GitHub has taken it. One that's held until Lo has read what it takes is
 // "Checking…". One that didn't go, or whose end isn't known, stays said until the reader has seen why.
 // Nothing here draws or reads a store.
 
@@ -49,14 +50,21 @@ export function approving(job: Pick<JobView, 'approval'>): boolean {
   return job.approval === 'now';
 }
 
+/**
+ * Whether nothing `job`, on its way, asks for is so yet: a merge, until GitHub says it merged, and a
+ * queue entry, or auto-merge turned on, until it has left.
+ */
+export function isDoing(job: Pick<JobView, 'kind' | 'approval' | 'stoppable'>): boolean {
+  return merges(job) || approving(job) || job.stoppable === true;
+}
+
 /** `state` once GitHub has done what `job`, on its way, asks: in the queue, or auto-merge on or off. */
 export function asAsked(state: MergeState, job: JobView): MergeState {
-  // Nothing but the approval has gone.
-  if (approving(job)) return { ...state, offers: LATER };
+  if (isDoing(job)) return { ...state, offers: LATER };
   switch (job.kind) {
     case 'merge':
     case 'override':
-      return { ...state, offers: LATER };
+      return state;
     case 'enqueue':
       return {
         ...state,
@@ -232,6 +240,10 @@ export function standingLine(
       const detail =
         at.kind === 'pending' && at.trouble !== null ? troubleLine() : `into ${job.base}`;
       return { kind: 'ready', verdict: 'Merging…', detail, opens: true, busy };
+    }
+    if (isDoing(job)) {
+      const verdict = job.kind === 'enqueue' ? 'Adding to merge queue…' : 'Turning on auto-merge…';
+      return { kind: 'ready', verdict, detail: undefined, opens: true, busy };
     }
     if (!state) return line;
     const asked = headerLine({ kind: 'known', state: asAsked(state, job) }, queue);

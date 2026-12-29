@@ -126,6 +126,7 @@ import type {
   LetGo,
   MergePlan,
   Method,
+  Moved,
   Named,
   Off,
   Offering,
@@ -1520,10 +1521,16 @@ export class Merging {
   }
 
   /**
-   * What stays of the press named `key` once the reader took it back: the base branch its chain's bottom
-   * layer moved onto first, once GitHub has answered that, if it had left.
+   * What stays of the press named `key`, now that the reader took it back: the base branch its chain's
+   * bottom layer moved onto first, if that had left.
    */
-  async movedFirst(key: string): Promise<TakenBack['moved']> {
+  movesFirst(key: string): TakenBack['moved'] {
+    const sent = this.#byKey(key);
+    return sent?.takenBack.signal.aborted ? (sent.chain?.run.first ?? null) : null;
+  }
+
+  /** What {@link movesFirst} says once GitHub has answered. */
+  async movedFirst(key: string): Promise<Moved | null> {
     const sent = this.#byKey(key);
     if (!sent?.takenBack.signal.aborted) return null;
     return (await sent.chain?.run.movedFirst()) ?? null;
