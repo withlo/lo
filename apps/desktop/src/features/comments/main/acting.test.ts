@@ -1482,7 +1482,8 @@ describe('a change whose window has gone', () => {
       const refusal = { kind: 'github', message: 'The account was removed.' };
       expect(await waiting).toEqual({ kind: 'refused', refusal });
       await vi.advanceTimersByTimeAsync(30_000);
-      expect([undone.times, made.unsaidActs()]).toEqual([0, []]);
+      // Nor is anything asked as an account that's gone.
+      expect([undone.times, made.unsaidActs(), fake.readAt]).toEqual([0, [], []]);
       expect(new PressedStore(database).list()).toEqual([]);
       expect(fake.sent).toHaveLength(1);
     }
