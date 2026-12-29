@@ -332,13 +332,14 @@ where the action's target is.
   to it then does nothing, and nothing says so. So does Go to view with focus already where the
   middle view puts it and nothing there to close: each middle view says where its focus goes
   (`holds`) and what `Esc` closes there (`escape`), without closing it. Any other with a key gives a
-  reason, as Back does with nowhere to go. One asked for on something it doesn't act on needs none
-  of its own: the command engine says what to go to first, from its `targets`. The palette and
-  keyboard shortcuts' "Here" leave out a command that refuses, so a command that can't act where
-  it's asked refuses from `enabled`, not only in `run`, and neither lists it: a tab by its place
-  with no tab there, or with that tab on screen; `j` in Recent with no rows; Open pull request with
-  none highlighted. Only what Lo can't know until the command runs, as whether the clipboard holds a
-  link, is left to `run` to say.
+  reason. Where its label, dimmed, says it all, as Back's does with nowhere to go, it's declared
+  `why: 'key'`: its key gives the reason, and its menu row and controls dim with none. One asked for
+  on something it doesn't act on needs none of its own: the command engine says what to go to first,
+  from its `targets`. The palette and keyboard shortcuts' "Here" leave out a command that refuses,
+  so a command that can't act where it's asked refuses from `enabled`, not only in `run`, and
+  neither lists it: a tab by its place with no tab there, or with that tab on screen; `j` in Recent
+  with no rows; Open pull request with none highlighted. Only what Lo can't know until the command
+  runs, as whether the clipboard holds a link, is left to `run` to say.
 - **Anything with a right-click menu has a `⋯` button.** `MoreButton` goes inside the element whose
   right-click opens the menu, at the end of its row (before a chevron that opens or closes the row,
   as on a thread's card), and opens that same menu under itself (`openMenuUnder`), so the two can

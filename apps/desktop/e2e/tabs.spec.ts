@@ -441,7 +441,8 @@ test('⌃o and ⌃i walk the history of the tab on screen, and each tab keeps it
   await page.keyboard.press('Control+O');
   await expect.poll(revealed).toEqual(['first two.ts', 'first one.ts']);
 
-  // The second tab has been nowhere: its Back and Forward are dimmed, and their keys do nothing.
+  // The second tab has been nowhere: its Back and Forward are dimmed, with no reason under them,
+  // which their keys give.
   await page.keyboard.press(`${cmd}+Digit2`);
   await expect(shown(page)).toHaveText('b #2');
   await page.keyboard.press('Control+O');

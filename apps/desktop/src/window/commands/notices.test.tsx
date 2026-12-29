@@ -756,9 +756,9 @@ describe('a command that did nothing', () => {
     expect(status()?.textContent).toBe('');
   });
 
-  it('dims Back and Forward with nowhere to go, and their keys say so', () => {
-    expect(registry().enabled('keys.back', NO_TARGET)).toBe('Nowhere to go back to');
-    expect(registry().enabled('keys.forward', NO_TARGET)).toBe('Nowhere to go forward to');
+  it('dims Back and Forward with nowhere to go, no reason with them, and their keys say so', () => {
+    expect(registry().enabled('keys.back', NO_TARGET)).toBe('');
+    expect(registry().enabled('keys.forward', NO_TARGET)).toBe('');
     act(() => {
       registry().run('keys.back', NO_TARGET);
     });
@@ -776,12 +776,12 @@ describe('a command that did nothing', () => {
     });
     history.record({ view: 'diff', at: { kind: 'file', file: 'a.ts' } });
     expect(registry().enabled('keys.back', NO_TARGET)).toBe(true);
-    expect(registry().enabled('keys.forward', NO_TARGET)).toBe('Nowhere to go forward to');
+    expect(registry().enabled('keys.forward', NO_TARGET)).toBe('');
     act(() => {
       registry().run('keys.back', NO_TARGET);
     });
     expect(shown).toEqual([{ kind: 'file', file: 'a.ts' }]);
-    expect(registry().enabled('keys.back', NO_TARGET)).toBe('Nowhere to go back to');
+    expect(registry().enabled('keys.back', NO_TARGET)).toBe('');
   });
 
   it('skips a place that’s gone, and with none left, dims Back', () => {
@@ -806,7 +806,7 @@ describe('a command that did nothing', () => {
     });
     expect(shown).toEqual(['a.ts']);
     // Forward from a.ts has only b.ts, which is gone.
-    expect(registry().enabled('keys.forward', NO_TARGET)).toBe('Nowhere to go forward to');
+    expect(registry().enabled('keys.forward', NO_TARGET)).toBe('');
     act(() => {
       registry().run('keys.forward', NO_TARGET);
     });
@@ -823,7 +823,7 @@ describe('a command that did nothing', () => {
     expect(registry().enabled('keys.back', NO_TARGET)).toBe(true);
     // The cursor goes back to the place by hand: Back from there has nowhere to go.
     cursor = at;
-    expect(registry().enabled('keys.back', NO_TARGET)).toBe('Nowhere to go back to');
+    expect(registry().enabled('keys.back', NO_TARGET)).toBe('');
     stop();
   });
 });

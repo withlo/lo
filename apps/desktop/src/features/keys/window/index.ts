@@ -142,7 +142,8 @@ export default {
     // With focus already where the middle view puts it, and nothing there to close, `Esc` has
     // nowhere to go: it does nothing and says nothing, and the palette leaves it out.
     escape: { run: escapeToMiddle, enabled: () => canEscape(askedFrom()) || '' },
-    // A place that's gone, or that's where the cursor is, isn't somewhere to go.
+    // A place that's gone, or that's where the cursor is, isn't somewhere to go. Only their keys say
+    // so (`why`): in every right-click menu, and most of the time dimmed, the label says it all.
     back: {
       run() {
         cameBack(registry().history.back(here()));
