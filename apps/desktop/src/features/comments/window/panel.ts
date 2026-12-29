@@ -23,6 +23,7 @@ import {
   type AskedThere,
   diffDrawn,
   diffFailure,
+  diffOnScreen,
   diffStateOf,
   goToThread as goInDiff,
   noMore,
@@ -460,6 +461,31 @@ function comparedNext(view: string): Compared | undefined {
   return comparisonComing(view) ?? comparedIn(revisionsOf(view));
 }
 
+/** The views whose next thread is to be an unresolved one, whatever the panel lists, until it is. */
+const unresolvedNext = tabState<boolean>(() => false);
+
+/** Which threads `]t` goes to in view `view`: those the panel lists, but for {@link goToUnresolved}. */
+function goesTo(view: string): PanelFilter {
+  return unresolvedNext.get(view) ? 'unresolved' : filters.get(view).filter;
+}
+
+/**
+ * Goes to the next unresolved thread of `tab`'s, whatever the panel lists, round to the first after
+ * the last: from the diff's cursor, as `next` has `]t` do, which says whether that may be waiting at
+ * a file's header for its lines; and from a view with no diff on screen, to the first, in the diff.
+ */
+export function goToUnresolved(tab: PullTab, next: () => boolean): void {
+  if (diffOnScreen(tab.id)) {
+    unresolvedNext.set(tab.id, true);
+    // Refused, or gone wrong, it's over, and the reader's next `]t` goes by the panel's list.
+    if (!next()) unresolvedNext.set(tab.id, false);
+    return;
+  }
+  const [first] = rowKeys(groupsIn(tab.id, 'unresolved'));
+  if (first === undefined) refuse('No unresolved threads');
+  else enterThread(tab, first);
+}
+
 /**
  * Whether `]t` stops at thread `id` of view `view`'s diff: as the panel's filter lists it, on screen
  * or not. Beyond the diff it walked, it goes by the panel's list instead, and stops at none.
@@ -468,7 +494,7 @@ export function stopsAt(view: string, id: string): boolean {
   if (beyondNow(view)) return false;
   const row = held.get(view).threads?.threads.find((each) => each.id === id);
   // One main hasn't sent yet, as a comment just sent, is there to be stopped at.
-  return !row || panelShows(filters.get(view).filter, threadOf(row), viewerOf(view) ?? '');
+  return !row || panelShows(goesTo(view), threadOf(row), viewerOf(view) ?? '');
 }
 
 /**
@@ -490,17 +516,20 @@ export function stoppedOn(view: string, id: string | undefined): void {
   }
   putKeyboard(view, id);
   shownRows.set(view, id);
-  const said = stopSays(view, id, filters.get(view).filter);
+  const said = stopSays(view, id, goesTo(view));
   if (said !== undefined) tell(said);
+  unresolvedNext.set(view, false);
 }
 
 /**
- * The reader went elsewhere in view `view`'s diff than `]t` took them: it goes on from the cursor.
+ * The reader went elsewhere in view `view`'s diff than `]t` took them, or it stopped `short` at the
+ * header of a file whose lines are on their way: it goes on from the cursor.
  * Beyond the diff it walked, it goes by the panel's list, where moving the cursor by hand keeps its
  * place, so those still to come do; a jump loses it.
  */
 export function strayed(view: string, by: Strayed): void {
   lastStops.set(view, undefined);
+  if (by !== 'short') unresolvedNext.set(view, false);
   if (by === 'jump') beyond.set(view, undefined);
 }
 
@@ -523,7 +552,9 @@ function canShow(view: string, id: string): boolean {
 export function threadsSpent(view: string, forward: boolean, out: number): void {
   const tab = pullOnScreen();
   if (typeof tab === 'string' || tab.id !== view) return;
-  const { filter } = filters.get(view);
+  const filter = goesTo(view);
+  const round = unresolvedNext.get(view);
+  unresolvedNext.set(view, false);
   const keys = rowKeys(groupsIn(view, filter));
   const now = beyondNow(view);
   if (
@@ -555,6 +586,11 @@ export function threadsSpent(view: string, forward: boolean, out: number): void 
   }
   if (now && !forward) {
     goBack(tab, now);
+    return;
+  }
+  const first = round ? keys.find((id) => canShow(view, id)) : undefined;
+  if (first !== undefined) {
+    showThread(tab, first);
     return;
   }
   const { one, more } = COUNTED[filter];

@@ -22,10 +22,14 @@ export const SAVING = 'Saving…';
 export const DELETING = 'Deleting…';
 
 /**
- * The comment on the pull request `row` is, to edit or delete, or why it isn't one Lo changes.
+ * The comment on the pull request `row` is, to make `change` to, or why it isn't one Lo changes.
  * `hidden` says it's a hidden comment the reader hasn't shown, which they see first.
  */
-export function commentIn(row: Row, hidden: boolean): PullComment | string {
+export function commentIn(
+  row: Row,
+  hidden: boolean,
+  change: 'edit' | 'delete' = 'edit',
+): PullComment | string {
   switch (row.kind) {
     case 'comment':
       if (hidden) return 'Show this comment first';
@@ -37,9 +41,9 @@ export function commentIn(row: Row, hidden: boolean): PullComment | string {
         viewerCanDelete: row.canDelete,
       };
     case 'description':
-      return 'Edit the description on GitHub';
+      return change === 'edit' ? 'Edit the description on GitHub' : 'Descriptions can’t be deleted';
     case 'review':
-      return 'Edit a review on GitHub';
+      return change === 'edit' ? 'Edit a review on GitHub' : 'Submitted reviews can’t be deleted';
     case 'sent':
       return SENT;
     case 'push':
@@ -67,7 +71,7 @@ export function changeTarget(
   login: string | undefined,
   change: 'edit' | 'delete',
 ): PullComment | string {
-  const comment = commentIn(row, hidden);
+  const comment = commentIn(row, hidden, change);
   if (typeof comment === 'string') return comment;
   const why = whyNotChange(comment, login, change);
   if (why !== undefined) return why;
