@@ -116,8 +116,10 @@ function cursorAt(shown: FileView) {
   return shown.keyState().target;
 }
 
+/** The thread a caller has on line 4. */
+const threadAt = (line: number) => (line === 4 ? 't1' : undefined);
+
 test('a key on a line its caller has a thread on acts on that thread too', () => {
-  const threadAt = (line: number) => (line === 4 ? 't1' : undefined);
   const shown = open({ ...events(), threadAt });
   shown.reveal(onLine(4));
   expect(cursorAt(shown)).toMatchObject({ kind: 'line', at: at(4), thread: 't1' });
