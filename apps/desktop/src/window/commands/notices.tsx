@@ -244,7 +244,15 @@ export function refuse(reason: string, action?: ToastAction): void {
   const id = action
     ? show({ title: reason, body: '', action })
     : show({ title: reason, body: '' }, refusalNow(reason));
-  if (forField) takeWords(id, forField.key);
+  if (forField) takeWords(forField.key, reason, id);
+}
+
+/**
+ * The field the reader asked for didn't open, since what it's for was out of sight, and is back now.
+ * It's nothing they need told, but if they type on, not looking, `reason` says what to press.
+ */
+export function onlyBroughtBack(reason: string): void {
+  takeWords(forField?.key, reason);
 }
 
 /**
@@ -275,14 +283,20 @@ export function asksField(opens: boolean): void {
 
 /**
  * Keeps what the reader types on, having asked for a field that didn't open, from running commands,
- * and note `id`, which says why, there meanwhile. A key held down is no typing, nor is `asked`, the key
- * that asked for the field: again, in a word or on purpose, it opens that or says why it can't.
+ * and `reason`, which says why, there meanwhile: note `id`, or from the first of it. A key held down is
+ * no typing, nor is `asked`, the key that asked for the field: again, in a word or on purpose, it opens
+ * that or says why it can't.
  */
-function takeWords(id: string, asked: string | undefined): void {
+function takeWords(asked: string | undefined, reason: string, id?: string): void {
+  let said = id;
   takeTyping({
     pause: TYPING,
     typed: (event) => typesText(event) && !event.repeat && event.key !== asked,
-    take: () => startOver(id),
+    take: () => {
+      pressed = Date.now();
+      if (said === undefined) said = show({ title: reason, body: '' }, refusalNow(reason));
+      else startOver(said);
+    },
   });
 }
 

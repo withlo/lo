@@ -214,6 +214,8 @@ export const placePart = z.enum([
   'timelineRow',
   'revisions',
   'file',
+  'folders',
+  'treeRow',
   'comparison',
 ]);
 export type PlacePart = z.output<typeof placePart>;

@@ -325,9 +325,15 @@ and the whole-file view.
   only edited, or a file marked viewed on github.com, moves nothing GitHub says of the PR, so the
   details are read again as Lo comes back in front after a minute or more away, and every 5 minutes:
   each shows then. Nor does GitHub say when it has gone over your marks for a push, so they're read
-  once more about 20 seconds after one. A PR in another tab is asked about every 30 seconds. A merge
-  GitHub is running for you is asked about after half a second, then each time a quarter as long
-  again has gone by, half a second at least and 10 at most, for 10 minutes. A repo's stacks are
+  once more about 20 seconds after one. A PR in another tab is asked about every 30 seconds. Once
+  that finds a change, Lo reads again what the change touched, so the PR is up to date when you come
+  back to it, if it has been on screen since Lo started. It does that 5 seconds later, since not all
+  of GitHub's servers have a change at once, one request at a time over all the tabs, and only while
+  nothing on screen waits. A read that fails there isn't tried again until the PR changes again or
+  you come back to it. While less than half of the hour's limit is left, or once Lo has been out of
+  front for 3 minutes, tabs behind are only asked about, and what changed is read after that. A
+  merge GitHub is running for you is asked about after half a second, then each time a quarter as
+  long again has gone by, half a second at least and 10 at most, for 10 minutes. A repo's stacks are
   checked every 2 minutes while one of its PRs is on screen and for 10 minutes after, and otherwise
   once one is shown again. Everything slows to every 5 minutes while Lo is off screen: minimized,
   hidden or behind a locked screen.
@@ -605,7 +611,9 @@ same in every tab, and kept when Lo restarts.
 ### What it shows
 
 - **The whole repo.** Folders that contain changes start open, and the rest start closed. A closed
-  folder shows how many changed files it holds.
+  folder shows how many changed files it holds. One you open or close stays as you left it, for as
+  long as the tab is open. The tree is first drawn once Lo knows what changed, so no folder opens by
+  itself, and while the next one is read, as after a push, the last one goes on.
 - **Changed files** carry their marks: added, modified, deleted or renamed, plus viewed state and
   comment counts.
   - A deleted file appears where it used to be.
@@ -638,7 +646,12 @@ same in every tab, and kept when Lo restarts.
 ### Where it comes from
 
 The tree is read from the local copy, or from GitHub's API until the copy is ready. In very large
-repos, a folder's contents load when it's opened.
+repos, a folder's contents load when it's opened, and those of the folders that start open come with
+the tree.
+
+What changed takes no download once the copy has the commits, but for one thing: telling a renamed
+file from one deleted and another added takes what's in them. Where that takes GitHub longer than
+three seconds, or fails, the tree shows both files, and the one renamed file once it's known.
 
 ## 6. Diffs
 
@@ -673,15 +686,16 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
 - **While the next one loads.** Another push or comparison takes a moment to work out. Until it's
   ready, the diff on screen and the file tree go on as they were, marked as at work: you can move,
   comment and approve, and everything goes by the revision you see. Then the next takes their place
-  all at once, where you are by then. A comment box open goes on in it, with every letter you type.
-  It waits for the lines of the file you're in, and for a comment you're writing on lines it doesn't
-  have, until you close it, or GitHub has it: one GitHub doesn't take is in its box again, on its
-  lines. The note says so, "r5 waits for your comment", with "Show r5", which `⌘R` does too, as does
-  "Show r5" anywhere else: the comment is kept as a draft. Going to a thread or a place that only
-  the next one has shows it as well. A definition or a reference found in the code on screen opens
-  there, and the next goes on waiting; one found in another revision opens at the same code. Code
-  beside a reading view follows to the same code where the diff on screen has it, stays where it is
-  otherwise, and brings the next one in no sooner.
+  all at once, where you are by then. A comment box open goes on in it, with every letter you type,
+  and stays where it is on the screen while you write in it. It waits for the lines of the file
+  you're in, and for a comment you're writing on lines it doesn't have, until you close it, or
+  GitHub has it: one GitHub doesn't take is in its box again, on its lines. The note says so, "r5
+  waits for your comment", with "Show r5", which `⌘R` does too, as does "Show r5" anywhere else: the
+  comment is kept as a draft. Going to a thread or a place that only the next one has shows it as
+  well. A definition or a reference found in the code on screen opens there, and the next goes on
+  waiting; one found in another revision opens at the same code. Code beside a reading view follows
+  to the same code where the diff on screen has it, stays where it is otherwise, and brings the next
+  one in no sooner.
 - **Going to what's on its way.** A jump to the next change, thread or note stops at the header of a
   file still on its way, so it passes nothing you haven't seen. The same key there waits, and goes
   on to the file's first, or its last going back, once the file is in. A jump to a line or a thread
@@ -1238,15 +1252,16 @@ trust.
 - **Where.** `c` comments on the current line, and `v` then `c` on a range of lines, on either side
   of the diff. By the mouse, a click on a line's number, or on the `+` the pointer brings beside it,
   comments on it, a drag from there on the lines it crosses, Shift with the click on the lines from
-  the cursor's, and a right-click inside lines selected on those lines. `c` on a file's header, or
-  on its row in the file tree, leaves a file-level comment, its box under the header, in the
-  header's popover beside lines. GitHub takes line comments only on lines in the PR's diff, so on
-  any other line Lo says so at once, and `⏎` then comments on the file instead. The box opens at
-  once and the next key goes in it, before Lo has asked which lines take a comment: if it finds that
-  these don't, the box says so and offers the file, the text kept. On lines whose last comment is
-  still being sent, `c` opens another box. Otherwise it opens the draft kept on that line, or, where
-  a comment there goes on the file or the PR itself, the newest draft kept for it. Comments can also
-  be written on an overview's code blocks (section 8), by the mouse as in the diff.
+  the cursor's, and a right-click inside lines selected on those lines. `c` on a file's header,
+  selected or not, or on its row in the file tree, leaves a file-level comment, its box under the
+  header, in the header's popover beside lines. GitHub takes line comments only on lines in the PR's
+  diff, so on any other line Lo says so at once, and `⏎` then comments on the file instead. The box
+  opens at once and the next key goes in it, before Lo has asked which lines take a comment: if it
+  finds that these don't, the box says so and offers the file, the text kept. On lines whose last
+  comment is still being sent, `c` opens another box. Otherwise it opens the draft kept on that
+  line, or, where a comment there goes on the file or the PR itself, the newest draft kept for it.
+  Comments can also be written on an overview's code blocks (section 8), by the mouse as in the
+  diff.
 - **In the diff.** A thread is its mark beside the code, and opens over the code in a popover under
   its last line: the pointer resting on the mark previews it, and a click, `⏎` on its line or `]t`
   pins it. A reply's, an edit's and a new comment's box open in the popover too, so no line moves
@@ -1273,9 +1288,11 @@ trust.
   comment's first line that isn't a quote, whether it leaves your pending review and whether its
   thread goes with it: `⌘⏎` deletes it and `Esc` leaves it. Lo changes only your own comments, even
   where GitHub would let you change someone else's: theirs are for GitHub's page, which `gx` in the
-  popover opens at the comment you're on. `c` there comments on the thread's line again. Between
-  lines, a reply box and a comment box on the same line can both be open; beside lines the popover
-  holds one box at a time, and the one open closes as another opens, keeping its draft.
+  popover opens at the comment you're on. On a comment that isn't yours, or a thread with none of
+  yours, the menu dims Edit and Delete, with why, and the keys say the same. `c` there comments on
+  the thread's line again. Between lines, a reply box and a comment box on the same line can both be
+  open; beside lines the popover holds one box at a time, and the one open closes as another opens,
+  keeping its draft.
 - **Edits and deletes.** An edit keeps the text it started from with its draft, through a restart.
   GitHub's edit doesn't check what it replaces, so before saving Lo reads the comment again, and
   saves only if GitHub's text is still the one the edit started from. If it was edited elsewhere
@@ -1481,11 +1498,13 @@ shows. What a line leaves out is in a tooltip, and a screen reader still hears i
 
 It lists the threads of the view on screen, so each layer of a stack shows its own. A run of layers
 has none of its own, and the panel says to show one of its layers. Threads are grouped by file in
-the file tree's order, each file's own threads first and then by line. Each row shows who started
-the thread, where it is, its replies, whether it's resolved, and the opening of its first comment as
-plain words, with none of its Markdown, as a collapsed thread in the diff does. Outdated threads are
-labeled with the revision and line they were written on. It lists the unresolved threads at first,
-and `f` steps to all threads, then to yours: the ones you started or replied in.
+the file tree's order, from the first they're drawn, and a file the pull request no longer changes
+is where the tree would have it. A file's own threads come first, then the rest by line. Each row
+shows who started the thread, where it is, its replies, whether it's resolved, and the opening of
+its first comment as plain words, with none of its Markdown, as a collapsed thread in the diff does.
+Outdated threads are labeled with the revision and line they were written on. It lists the
+unresolved threads at first, and `f` steps to all threads, then to yours: the ones you started or
+replied in.
 
 `j` and `k` move through it, and `x` resolves or unresolves the thread the keyboard is on. `⏎` or a
 click shows the thread in the diff, opened, where a jump lands, and focus stays in the panel; with
@@ -1970,6 +1989,8 @@ letters typed on at once were meant for that, so they run no commands: each that
 of the one before, or of the reason. The reason is still there when you look up, until the next key
 or click. A key pressed after a look acts as always, and so does any that types nothing, as `Esc`.
 The key you asked with always acts: again, in a word or not, `c` opens the box or says why it can't.
+It's the same where the key only brought its line back on screen: once you type on, the status bar
+says "Press `c` again to comment".
 
 A count typed before a key repeats it, as in Vim, for `e`, `yy`, `]s` and `[s`, and `j` and `k` in
 the file tree: `3e` marks three files viewed, and `2yy` copies two lines as they show. A count
@@ -2034,13 +2055,13 @@ tab isn't one of those, as its other layers may be open.
 
 The tabs come back in their order after a restart, each PR where you left it, layer by layer: the
 view on screen; the line at the top of the diff, or of a file shown whole, and your cursor's; the
-file the tree marks, whichever view is on screen; your place in the overview and on the timeline;
-the sections you folded; and the revisions you compared. An overview you haven't read opens at its
-top, and a push you haven't seen shows what changed since you last looked. A line a push has moved
-is found again by short hashes of it and the lines around it, so none of the code is kept. In a post
-or a block of an overview, your place is by the paragraph, item or picture at the top of the screen,
-so the same words are there though a picture above them is another height by then. A run of layers
-isn't kept.
+tree beside it, with the folders you opened and closed, its filter, its place and the file it marks;
+your place in the overview and on the timeline; the sections you folded; and the revisions you
+compared. An overview you haven't read opens at its top, and a push you haven't seen shows what
+changed since you last looked. A line a push has moved is found again by short hashes of it and the
+lines around it, so none of the code is kept. In a post or a block of an overview, your place is by
+the paragraph, item or picture at the top of the screen, so the same words are there though a
+picture above them is another height by then. A run of layers isn't kept.
 
 `⌘⇧T` opens the tab closed last again, where it was in the strip, at the layer it showed and where
 you were in it, or shows that layer in the tab whose stack has it, and then the one closed before

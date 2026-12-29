@@ -24,6 +24,8 @@ function setup(
   const ran: Ran[] = [];
   const errors: [unknown, string][] = [];
   const refused: [string, string][] = [];
+  /** Each command asked for, and then, where it only brought back what it acts on, that. */
+  const asked: string[] = [];
   let time = 0;
   const registry = new Registry({
     system: options.system ?? 'mac',
@@ -32,6 +34,8 @@ function setup(
     now: () => time,
     onError: (error, command) => errors.push([error, command?.id ?? 'view']),
     onRefused: (reason, id) => refused.push([reason, id]),
+    onAsked: ({ id }) => asked.push(id),
+    onBroughtBack: ({ id }) => asked.push(`${id} brought back`),
   });
   /** Presses each key, written in Lo's notation, at `where`, 10 ms apart. */
   const press = (keys: readonly string[], where: KeyPlace, repeat = false) =>
@@ -46,7 +50,7 @@ function setup(
     const read = strokes.map((text) => systemStrokes(parseKeys(text), registry.system)[0]!);
     return registry.handle({ strokes: read, repeat: false, composing: false }, where).kind;
   };
-  return { registry, ran, errors, refused, press, pressRead };
+  return { registry, ran, errors, refused, asked, press, pressRead };
 }
 
 describe('a target out of sight', () => {
@@ -106,14 +110,16 @@ describe('a target out of sight', () => {
   }
 
   test('is brought back by a key on it, which acts at the next press', () => {
-    const { press, ran, refused, brought, at } = scrolledAway('line', 'thread');
+    const { press, ran, refused, asked, brought, at } = scrolledAway('line', 'thread');
     press(['c'], at);
     expect(ran).toEqual([]);
     expect(refused).toEqual([]);
     expect(brought).toEqual(['line']);
+    expect(asked).toEqual(['diff.comment', 'diff.comment brought back']);
     press(['c'], at);
     expect(ran.map(([id]) => id)).toEqual(['diff.comment']);
     expect(brought).toEqual(['line']);
+    expect(asked.slice(2)).toEqual(['diff.comment']);
   });
 
   test('is brought back by a key only a thread has, too', () => {

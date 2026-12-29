@@ -40,8 +40,8 @@ export function resetTime(limit: RateLimit): Date {
 }
 
 /** The share of the limit left, from 0 to 1. */
-export function fractionLeft(limit: RateLimit): number {
-  return limit.limit === 0 ? 0 : limit.remaining / limit.limit;
+export function fractionLeft({ limit, remaining }: Pick<RateLimit, 'limit' | 'remaining'>): number {
+  return limit === 0 ? 0 : remaining / limit;
 }
 
 /** GraphQL's `rateLimit { cost limit remaining used resetAt }`. */

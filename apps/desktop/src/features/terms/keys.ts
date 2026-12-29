@@ -28,7 +28,7 @@ export default defineCommands('terms', {
     group: 'Review',
     keys: ['i'],
     targets: ['term'],
-    opensField: true,
+    opensField: 'edit the term',
     when: anywhere,
     control: 'Edit… in a term’s card',
     menu: { on: 'term', order: 10 },

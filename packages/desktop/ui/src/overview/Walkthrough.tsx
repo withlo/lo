@@ -16,9 +16,10 @@ const STEP_ON = 'overview.nextStep';
 
 /**
  * A walkthrough: its numbered steps beside a code view that follows the current one, `code`, which
- * whoever has the code draws. Its height comes from its steps' words alone, since the code view's
- * box is the same height whatever it holds, so the code coming moves nothing. A step clicked,
- * Previous and Next, or the block keys through `stepIn`, ask for another with `step`.
+ * whoever has the code draws. Its height comes from its title's and its steps' words alone, since the
+ * code view's box is the same height whatever it holds, and its head is at every step, so neither the
+ * code coming nor another step moves anything. A step clicked, Previous and Next, or the block keys
+ * through `stepIn`, ask for another with `step`.
  */
 export function Walkthrough({
   node,
@@ -56,10 +57,14 @@ export function Walkthrough({
     <div ref={own} className="lo-walk">
       <div className="lo-walk__head">
         <span className="lo-walk__title">{node.title}</span>
-        <span>
-          Step {current + 1} of {count}
-        </span>
         <span className="lo-walk__nav">
+          <span
+            className="lo-walk__count lo-num"
+            // The digits the last step's has and this one's doesn't, for their room.
+            data-pad={'0'.repeat(String(count).length - String(current + 1).length)}
+          >
+            Step {current + 1} of {count}
+          </span>
           {/* Dimmed at either end, each says why as its tooltip. */}
           <Button
             variant="ghost"

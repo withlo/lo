@@ -3886,6 +3886,11 @@ class View implements DiffView {
     return { at: this.#spot(this.#placeAt(pane, line)), offset };
   }
 
+  writing(): Viewport | undefined {
+    const writing = this.#writing();
+    return writing && this.#lineKept(writing);
+  }
+
   /**
    * Has the editors on screen do the measuring they have waiting, as the next frame would, so what
    * a reading finds on screen is what that frame shows. A cursor a key or `reveal` moves comes on
@@ -4496,17 +4501,18 @@ class View implements DiffView {
     const other = this.#placeAt(pane, anchorLine);
     const taken = this.#takes(pane, anchorLine, end);
     const { across, ...missing } = taken;
+    const [top] = across;
+    const bottom = across.at(-1);
+    // Only headers: the cursor's, as with nothing selected.
+    if (!top || !bottom) return target;
     if (other.file === last.file && other.side === last.side) {
       const from = Math.max(1, Math.min(last.line, other.line));
       const to = Math.max(1, last.line, other.line);
       const span: Span = { file: this.#ids[last.file]!, side: last.side, from, to };
-      return across.length === 0 || isOnly(across, span)
+      return isOnly(across, span)
         ? { kind: 'line', at: span, ...missing }
         : { kind: 'line', at: span, ...taken };
     }
-    const [top] = across;
-    const bottom = across.at(-1);
-    if (!top || !bottom) return target;
     // From a line to a header: the lines of one file on one side after all.
     if (across.length === 1) return { kind: 'line', at: top, ...missing };
     if (target.kind === 'line') return { ...target, ...taken };
@@ -8351,15 +8357,26 @@ function sameCounts(
   return before.old.length === after.old.length && before.new.length === after.new.length;
 }
 
-/** Whether two files' rows draw alike: as many, each collapsed or not, with the same sides. */
+/**
+ * Whether two files' rows draw alike: as many, each collapsed or not, with the same sides, and as
+ * many lines where only one side has any.
+ */
 function sameShape(a: FileRows, b: FileRows): boolean {
   if (a.collapsed.length !== b.collapsed.length) return false;
   for (let row = 0; row < a.collapsed.length; row++) {
     if (a.collapsed[row] !== b.collapsed[row]) return false;
     if (a.oldFirst[row]! < 0 !== b.oldFirst[row]! < 0) return false;
     if (a.newFirst[row]! < 0 !== b.newFirst[row]! < 0) return false;
+    const paired = a.oldFirst[row]! >= 0 && a.newFirst[row]! >= 0;
+    if (!paired && linesIn(a, row) !== linesIn(b, row)) return false;
   }
   return true;
+}
+
+/** How many lines row `row` has, both sides' together: a side with none is -1 at both ends. */
+function linesIn(rows: FileRows, row: number): number {
+  const old = rows.oldLast[row]! - rows.oldFirst[row]!;
+  return old + rows.newLast[row]! - rows.newFirst[row]! + 1;
 }
 
 /** The moves at each file's ends, by file, written out to compare. */

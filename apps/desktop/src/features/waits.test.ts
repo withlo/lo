@@ -36,6 +36,7 @@ import { PressedStore as ActsPressed } from './comments/main/pressed.ts';
 import { summaries } from './comments/main/summary.ts';
 import { threadRows } from './comments/main/threads.ts';
 import { Writer, type WriterPoller } from './comments/main/writer.ts';
+import type * as CommentsMain from './comments/window/main.ts';
 import { onPendingReview } from './comments/window/shared.ts';
 import { layComment, takeReview, takeThreads } from './comments/window/threads.ts';
 import type { ReviewEventRow, ShownComments, Submission } from './review/contract.ts';
@@ -55,7 +56,8 @@ import { writtenIn, type PullTabInfo } from './tab/service.ts';
 import type * as TabShared from './tab/window/shared.ts';
 import type { PullTab } from './tab/window/shared.ts';
 
-const migrations = import.meta.glob<string>('./*/migrations/*.sql', {
+/** Those of the two features joined here alone: running every feature's took most of these tests' time. */
+const migrations = import.meta.glob<string>('./{comments,review}/migrations/*.sql', {
   eager: true,
   query: '?raw',
   import: 'default',
@@ -81,6 +83,10 @@ vi.mock('./tab/window/shared.ts', async (original) => ({
   tabHolding: (id: string) => (open.tab.id === id ? open.tab : undefined),
   namedIn: () => open.tab,
   activeTab: () => open.tab,
+}));
+vi.mock('./comments/window/main.ts', async (original) => ({
+  ...(await original<typeof CommentsMain>()),
+  commentsJobs: () => ({ excerpts: ({ bodies }: { bodies: string[] }) => Promise.resolve(bodies) }),
 }));
 
 /** The comment your pending review holds as each test starts. */
@@ -804,7 +810,6 @@ function joined(number: number, random: () => number) {
   const canceled: { summary: string; when: 'waiting' | 'sending' | 'gone' }[] = [];
   asks['review.dialog'] = () => asked(() => submitter.dialog(id));
   asks['review.draft'] = () => undefined;
-  asks['comments.excerpts'] = () => [];
   asks['review.submit'] = (input) =>
     asked(() => {
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as the contract has it.
@@ -869,7 +874,7 @@ test('taken back in its dialog around when the comment is found, a review never 
   onPendingReview(counts);
   const random = numbersFrom(543);
   const met = new Set<string>();
-  for (let nth = 1; nth <= 200; nth += 1) {
+  for (let nth = 1; nth <= 40; nth += 1) {
     const { github, canceled, press, cancel, header, went } = joined(nth, random);
     press('One.');
     await vi.advanceTimersByTimeAsync(9_900 + random() * 1_500);

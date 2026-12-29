@@ -8,6 +8,7 @@ import {
   namesInOrder,
   panelOrder,
   parentRow,
+  pathsInOrder,
   type Row,
   type Viewed,
 } from './model.ts';
@@ -336,6 +337,25 @@ describe('namesInOrder', () => {
         'review',
       ),
     ).toEqual(['src/b.ts', 'src/b.test.ts', 'src/a.test.ts', 'a.json', 'pnpm-lock.yaml']);
+  });
+});
+
+describe('pathsInOrder', () => {
+  it('is the panel’s order, with a file it doesn’t list after the one before it by name', () => {
+    const paths = ['src/gone.ts', 'src/a.ts', 'b.ts', 'gone.ts', 'old/gone.ts', 'also.ts'];
+    const named = ['old/gone.ts', 'src/a.ts', 'src/gone.ts', 'also.ts', 'b.ts', 'gone.ts'];
+    // None is known yet.
+    expect(pathsInOrder(paths, [], 'tree')).toEqual(named);
+    expect(pathsInOrder(paths, ['src/a.ts', 'src/z.ts', 'also.ts', 'b.ts'], 'tree')).toEqual(named);
+    // As the panel has them in another order than their names say, as for a file marked generated.
+    expect(pathsInOrder(paths, ['b.ts', 'also.ts', 'src/a.ts'], 'review')).toEqual([
+      'b.ts',
+      'gone.ts',
+      'old/gone.ts',
+      'also.ts',
+      'src/a.ts',
+      'src/gone.ts',
+    ]);
   });
 });
 

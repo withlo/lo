@@ -751,7 +751,22 @@ describe('a comment’s own menu', () => {
     expect(whyNotOn(VIEW, onT1('C2'), 'edit')).toMatch(/\byours\b/);
     expect(whyNotOn(VIEW, onT1('C2'), 'delete')).toMatch(/\byours\b/);
     expect(whyNotOn(VIEW, onT1('C9'), 'delete')).toMatch(/\bdeleted\b/);
-    // Naming no comment, its key acts on your newest, which it finds as it runs.
+    // Naming no comment, its key acts on your newest.
+    expect(whyNotOn(VIEW, onT1(), 'edit')).toBeUndefined();
+  });
+
+  test('dims them on a thread with none of yours, unless one of yours may not have been read', () => {
+    const [second, third] = ['C2', 'C3'].map((id) => comment({ id, author: 'mira-chen' }));
+    mainHas(row({ comments: [second!] }));
+    expect(whyNotOn(VIEW, onT1(), 'edit')).toBe('This comment isn’t yours');
+    const thread = row({ comments: [second!, third!] });
+    mainHas(thread);
+    expect(whyNotOn(VIEW, onT1(), 'edit')).toBe('None of these comments are yours');
+    expect(whyNotOn(VIEW, onT1(), 'delete')).toBe('None of these comments are yours');
+    const view = { id: VIEW, threads: [thread], compared: null, problem: null };
+    takeThreads({ ...view, status: 'ready', missing: 1 });
+    expect(whyNotOn(VIEW, onT1(), 'edit')).toBeUndefined();
+    takeThreads({ ...view, status: 'loading', missing: 0 });
     expect(whyNotOn(VIEW, onT1(), 'edit')).toBeUndefined();
   });
 
