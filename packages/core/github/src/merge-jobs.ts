@@ -41,7 +41,6 @@ import {
   type Submitted,
 } from './merge-writes.ts';
 import { asEnqueued, asMerged } from './merge.ts';
-import type { MergeSendOptions } from './poll/merge-writes.ts';
 import type { ReadPriority } from './poll/queue.ts';
 import { MERGE_FACTS } from './poll/reads.ts';
 import { took, type Took } from './poll/took.ts';
@@ -78,7 +77,7 @@ export interface MergePoller {
   mergeAsync(
     pull: PullRef,
     request: MergeRequest,
-    options?: MergeSendOptions,
+    checks?: MergeChecks,
   ): Promise<Submitted | MergeRefusal>;
   mergeAsyncResult(pull: PullRef, uuid: string, signal?: AbortSignal): Promise<AsyncMerge>;
   readOnce<T>(
@@ -253,9 +252,10 @@ export class MergeJobs {
 
   /**
    * Asks GitHub to merge `pull` as `request` says, as `poller`'s account, in its queue, and follows
-   * the merge until it ends; `going` is called right before the merge itself goes, and `bypass` is
-   * what one past the rules was confirmed for. Refused while a job for `pull` is running, and once
-   * the jobs are stopped; an ended one is replaced.
+   * the merge until it ends; `going` is called right before the merge itself goes, `bypass` is what
+   * one past the rules was confirmed for, and given up on through `signal` before it goes, it never
+   * does. Refused while a job for `pull` is running, and once the jobs are stopped; an ended one is
+   * replaced.
    */
   merge(
     poller: MergePoller,
@@ -388,11 +388,12 @@ export class MergeJobs {
     let ending: Outcome | undefined;
     if (sending) {
       const { request, checks } = sending;
+      const either = checks.signal ? AbortSignal.any([signal, checks.signal]) : signal;
       let submitted: { ok: true; value: Submitted | MergeRefusal } | { ok: false; error: unknown };
       try {
         submitted = {
           ok: true,
-          value: await poller.mergeAsync(pull, request, { ...checks, signal }),
+          value: await poller.mergeAsync(pull, request, { ...checks, signal: either }),
         };
       } catch (error) {
         submitted = { ok: false, error };

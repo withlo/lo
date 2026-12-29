@@ -43,7 +43,7 @@ import { keepPlaces, openWhole, showTreeFiles } from './places.ts';
 import { DiffStatus } from './Status.tsx';
 import { drawnFor, keepOnly, loaderOf, takeState, type Drawn } from './tabs.ts';
 import { threader } from './threads.ts';
-import { markViewed, viewedAt, viewedEnabled } from './viewed.ts';
+import { goToUnviewed, markViewed, unviewedLeft, viewedAt, viewedEnabled } from './viewed.ts';
 import { sidesEdge } from './sides.ts';
 import { spansOf } from './spans.ts';
 import { WholeFile } from './WholeFile.tsx';
@@ -86,6 +86,17 @@ function withDiff<T = undefined>(
 function changeJump(by: 1 | -1) {
   return ({ view }: Drawn, target: Target): void =>
     view.jump('change', by, target.kind === 'header' ? target.file : undefined);
+}
+
+/** `]e`, or `[e` with `back`: to the next file that isn't viewed, marking none. */
+function unviewed(back: boolean) {
+  return {
+    run: withDiff((drawn, target: LineTarget | HeaderTarget) => goToUnviewed(drawn, target, back)),
+    enabled: (target: LineTarget | HeaderTarget): true | string => {
+      const drawn = onScreen();
+      return typeof drawn === 'string' ? drawn : unviewedLeft(drawn, target, back);
+    },
+  };
 }
 
 function drawnNow(): true | string {
@@ -335,6 +346,8 @@ export default {
     previousChange: { run: withDiff(changeJump(-1)), enabled: drawnNow },
     nextFile: { run: withDiff(({ view }) => view.jump('file', 1)), enabled: drawnNow },
     previousFile: { run: withDiff(({ view }) => view.jump('file', -1)), enabled: drawnNow },
+    nextUnviewed: unviewed(false),
+    previousUnviewed: unviewed(true),
     nextThread: { run: withDiff(({ view }) => view.jump('thread', 1)), enabled: threadStops },
     previousThread: { run: withDiff(({ view }) => view.jump('thread', -1)), enabled: threadStops },
     nextNote: { run: withDiff(({ view }) => view.jump('note', 1)), enabled: noteStops },

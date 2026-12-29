@@ -5842,6 +5842,22 @@ async function reviewed() {
   return { drawn, box, id: sentId(box.send!) };
 }
 
+/** The box on line 7 with 'Open' in it is open as the tab goes, and the tab is back where it was. */
+async function comesBack(): Promise<void> {
+  fakeDiff();
+  takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [] });
+  await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 7 } }, 'review');
+  await marked();
+  keepBoxesOf(new Set());
+  diff.current = undefined;
+}
+
+/** The drafts main has as it's back: one closed as the tab went, and the open one. */
+const BACK = [
+  row(onLines(null, 5), 'Closed', { restored: true, savedAt: 9 }),
+  row(onLines(null, 7), 'Open', { restored: true, savedAt: 1 }),
+];
+
 describe('beside lines', () => {
   beforeEach(() => {
     threadsShow.mode = 'beside';
@@ -5867,6 +5883,45 @@ describe('beside lines', () => {
     // Open, a new comment's box still has its mark, where its popover is.
     await marked();
     expect(drafts.current).toHaveLength(1);
+  });
+
+  test('the draft whose box was open is open again as its tab comes back and its lines do, unfocused, the others their marks', async () => {
+    await comesBack();
+    let coming = true;
+    const { drawn, drafts } = fakeDiff(() => coming);
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: BACK });
+    await marked();
+    expect(drawn).toEqual([]);
+    coming = false;
+    restore(VIEW);
+    expect(drawn).toMatchObject([{ composer: { text: 'Open', focused: 0 } }]);
+    expect(boxIn(drawn[0]!).state.restored).toBe(1);
+    await marked();
+    expect(drafts.current.map(({ words, shown }) => [words, shown])).toEqual([
+      ['line 5', false],
+      ['line 7', true],
+    ]);
+    // Closed, it's its mark the next time.
+    shut(drawn[0]!, true);
+    await marked();
+    keepBoxesOf(new Set());
+    const { drawn: next } = fakeDiff();
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: BACK });
+    await marked();
+    expect(next).toEqual([]);
+  });
+
+  test('the draft whose box was open is its mark where the reader has a thread open by then', async () => {
+    await comesBack();
+    const { drawn, drafts, pinned } = fakeDiff();
+    pinned.push('t1');
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: BACK });
+    await marked();
+    expect(drawn).toEqual([]);
+    expect(drafts.current).toMatchObject([
+      { words: 'line 5', shown: false },
+      { words: 'line 7', shown: false },
+    ]);
   });
 
   test('a draft asked for whose lines are on their way opens as they come', async () => {
@@ -6396,6 +6451,33 @@ describe('beside lines, on a code block', () => {
     expect(drawn).toHaveLength(1);
     expect(drawn[0]).toMatchObject({ options: { focus: true } });
     expect(drawn[0]!.composer.text).toBe('Kept');
+  });
+
+  test('the draft whose box was open is open again on its line as its tab comes back, unfocused', async () => {
+    const { writing: last } = fakeBlock();
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [] });
+    await onBlockLine(last, 5);
+    await marked();
+    keepBoxesOf(new Set());
+    const { drawn, writing, marks } = fakeBlock();
+    takeDrafts({
+      id: VIEW,
+      login: 'rozed-bot',
+      drafts: [
+        row(onLines(null, 5), 'Open', { restored: true, home: blockHome(5) }),
+        row(onLines(null, 7), 'Closed', { restored: true, home: blockHome(7) }),
+      ],
+    });
+    restoreBlock(writing);
+    await marked();
+    await marked();
+    expect(drawn).toMatchObject([
+      { at: { file: 'x0', side: 'new', line: 5 }, composer: { text: 'Open', focused: 0 } },
+    ]);
+    expect(marks.map(({ words, shown }) => [words, shown])).toEqual([
+      ['line 5', true],
+      ['line 7', false],
+    ]);
   });
 
   test('a reply asked for there is written in its thread, and kept with the block, on the thread’s line', async () => {

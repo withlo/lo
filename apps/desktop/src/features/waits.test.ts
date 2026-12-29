@@ -885,7 +885,7 @@ test('taken back in its dialog around when the comment is found, a review never 
       await vi.advanceTimersByTimeAsync(random() * 1_500);
       if (random() < 0.5) cancel();
     }
-    // Before the toast has gone by itself.
+    // Before what's said has gone by itself.
     await vi.advanceTimersByTimeAsync(20);
     const toasts = notices().map(({ title }) => title);
     await vi.advanceTimersByTimeAsync(10_000);
@@ -895,7 +895,11 @@ test('taken back in its dialog around when the comment is found, a review never 
     for (const { summary } of kept) expect(github.summaries).not.toContain(summary);
     expect(new Set(github.summaries).size).toBe(github.summaries.length);
     expect(header()).toEqual([went() ? 'done' : undefined, null]);
-    expect(toasts).toEqual(gone.length > 0 ? [`Couldn’t cancel the approval of #${nth}`] : []);
+    const says = [
+      ...(kept.length > 0 ? ['Cancelled your approval'] : []),
+      ...(gone.length > 0 ? [`Couldn’t cancel the approval of #${nth}`] : []),
+    ];
+    expect(toasts.toSorted()).toEqual(says);
   }
   expect(met).toEqual(new Set(['waiting', 'sending', 'gone']));
 });
