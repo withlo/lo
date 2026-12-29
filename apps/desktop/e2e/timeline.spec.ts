@@ -61,7 +61,7 @@ async function open(page: Page): Promise<string> {
 function keptDescription(page: Page, id: string): Promise<string> {
   return page.evaluate(async (tab) => {
     const shown = JSON.stringify(
-      await window.lo.invoke('timeline.show', { id: tab, waited: true }),
+      await window.lo.invoke('timeline.show', { id: tab, waited: true, shown: true }),
     );
     const description: unknown = JSON.parse(shown).value.timeline.timeline.description.body;
     const asked = { id: tab, posts: [], description };

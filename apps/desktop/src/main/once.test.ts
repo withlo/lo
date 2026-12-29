@@ -1,12 +1,14 @@
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { once } from 'node:events';
 import { createServer as createHttpServer, type IncomingMessage, type Server } from 'node:http';
+import { createSecureServer } from 'node:http2';
 import { createServer as createHttpsServer } from 'node:https';
 import { connect, createServer as createNetServer, Socket } from 'node:net';
 
-import { classifyNetworkError, neverSent, type FetchInit } from '@lo/github';
+import { classifyNetworkError, classifyProxy, neverSent, type FetchInit } from '@lo/github';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { UPLOAD_PROGRESS_EVERY } from './fetch.ts';
 import { authorities, onceFetch, routeOf, writesOnce } from './once.ts';
 import { AUTHORITY, LOCALHOST } from './test/tls.ts';
 
@@ -106,15 +108,20 @@ async function httpProxy(
   return { port: await listening(server), asked };
 }
 
-/** A SOCKS5 proxy that connects without asking who's asking, by the name it's given. */
-async function socksProxy(): Promise<{ port: number; asked: string[] }> {
+/**
+ * A SOCKS5 proxy that connects without asking who's asking, by the name it's given, or stops at its
+ * greeting or its reply with what `says` gives for that.
+ */
+async function socksProxy(
+  says: { greeting?: number; reply?: number } = {},
+): Promise<{ port: number; asked: string[] }> {
   const asked: string[] = [];
   const server = createNetServer((client) => {
     let held = Buffer.alloc(0);
     client.on('data', (chunk: Buffer) => {
       held = Buffer.concat([held, chunk]);
       if (held.length === 3) {
-        client.write(Buffer.from([5, 0]));
+        client.write(Buffer.from([5, says.greeting ?? 0]));
         held = Buffer.alloc(0);
         return;
       }
@@ -124,6 +131,10 @@ async function socksProxy(): Promise<{ port: number; asked: string[] }> {
       const host = held.subarray(5, 5 + length).toString();
       const port = held.readUInt16BE(5 + length);
       asked.push(`${host}:${port}`);
+      if (says.reply !== undefined) {
+        client.write(Buffer.from([5, says.reply, 0, 1, 0, 0, 0, 0, 0, 0]));
+        return;
+      }
       const onward = connect(port, host === 'localhost' ? '127.0.0.1' : host, () => {
         client.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0]));
         onward.pipe(client).pipe(onward);
@@ -190,7 +201,7 @@ describe('a write', () => {
     const answer = await writes()(`${origin}/repos/o/r/pulls/1/comments?x=1`, comment());
 
     expect(answer.status).toBe(200);
-    expect(answer.headers.get('x-seen')).toBe('1');
+    expect(answer.headers.get('content-type')).toBe('application/json');
     expect(await answer.json()).toEqual({ ok: true });
     expect(arrivals).toEqual([
       expect.objectContaining({
@@ -204,6 +215,40 @@ describe('a write', () => {
         }) as unknown,
       }),
     ]);
+  });
+
+  it('goes without a body where it has none', async () => {
+    const { origin, arrivals } = await serving();
+
+    await writes()(`${origin}/x`, { ...comment(), method: 'DELETE', body: null });
+
+    expect(arrivals).toEqual([expect.objectContaining({ method: 'DELETE', body: '' })]);
+  });
+
+  it('goes over HTTP/1.1, straight or through a proxy, though GitHub has HTTP/2', async () => {
+    const versions: string[] = [];
+    const server = createSecureServer({ ...LOCALHOST, allowHTTP1: true }, (asked, reply) => {
+      versions.push(asked.httpVersion);
+      reply.end();
+    });
+    const port = await listening(server);
+    const proxy = await httpProxy();
+
+    await writes()(`https://localhost:${port}/x`, comment());
+    await writes(`PROXY 127.0.0.1:${proxy.port}`)(`https://localhost:${port}/x`, comment());
+
+    expect(versions).toEqual(['1.1', '1.1']);
+  });
+
+  it('leaves no connection open once it’s answered', async () => {
+    const server = createHttpServer((_, reply) => reply.end('{}'));
+    let closed = 0;
+    server.on('connection', (socket) => socket.on('close', () => (closed += 1)));
+    const port = await listening(server);
+
+    await writes()(`http://localhost:${port}/x`, comment());
+
+    await vi.waitFor(() => expect(closed).toBe(1));
   });
 
   it('whose connection drops before its answer is never sent again, and fails as lost', async () => {
@@ -343,21 +388,40 @@ describe('a write', () => {
     const down = await closedPort();
     const fail = async (proxy: string) => {
       const error = await thrown(writes(`${proxy}; DIRECT`)(`${origin}/x`, comment()));
-      return [classifyNetworkError(error), error instanceof Error ? error.message : error];
+      return [
+        classifyNetworkError(error),
+        classifyProxy(error),
+        error instanceof Error ? error.message : error,
+      ];
     };
 
     expect(await fail(`PROXY 127.0.0.1:${asking.port}`)).toEqual([
       'refused',
+      'signIn',
       // Only where the proxy is, and what it answered, for Details.
       `127.0.0.1:${asking.port}\n407`,
     ]);
     expect(await fail(`PROXY 127.0.0.1:${refusing.port}`)).toEqual([
       'tunnel',
+      'refused',
       `127.0.0.1:${refusing.port}\n502`,
     ]);
     expect(await fail(`PROXY 127.0.0.1:${down}`)).toEqual([
       'offline',
+      'refused',
       `127.0.0.1:${down}\nECONNREFUSED`,
+    ]);
+    const signIn = await socksProxy({ greeting: 0xff });
+    expect(await fail(`SOCKS5 127.0.0.1:${signIn.port}`)).toEqual([
+      'refused',
+      'signIn',
+      `127.0.0.1:${signIn.port}\nUND_ERR_SOCKS5_AUTH_REJECTED`,
+    ]);
+    const unruly = await socksProxy({ reply: 2 });
+    expect(await fail(`SOCKS5 127.0.0.1:${unruly.port}`)).toEqual([
+      'tunnel',
+      'refused',
+      `127.0.0.1:${unruly.port}\nUND_ERR_SOCKS5_REPLY_2`,
     ]);
     expect(arrivals).toEqual([]);
     expect([asking.asked, refusing.asked]).toEqual([
@@ -377,17 +441,24 @@ describe('a write', () => {
         timeout: 250,
       });
       const error = await thrown(timing(`https://localhost:${github}/graphql`, comment()));
-      return [classifyNetworkError(error), error instanceof Error ? error.message : error];
+      return [
+        classifyNetworkError(error),
+        classifyProxy(error),
+        error instanceof Error ? error.message : error,
+      ];
     };
 
+    expect((await fail('DIRECT')).slice(0, 2)).toEqual(['offline', undefined]);
     expect(await fail(`PROXY 127.0.0.1:${tunnel.port}; DIRECT`)).toEqual([
       'offline',
+      undefined,
       `127.0.0.1:${tunnel.port}\nUND_ERR_CONNECT_TIMEOUT`,
     ]);
     expect(tunnel.asked).toEqual([`localhost:${github}`]);
     // An HTTPS proxy whose own handshake stalls is the proxy's.
     expect(await fail(`HTTPS localhost:${stalled}`)).toEqual([
       'offline',
+      'refused',
       `localhost:${stalled}\nUND_ERR_CONNECT_TIMEOUT`,
     ]);
   });
@@ -422,6 +493,24 @@ describe('a write', () => {
     expect(arrivals).toHaveLength(1);
   });
 
+  it('given up before it goes never goes', async () => {
+    const { origin, arrivals } = await serving();
+    const why = new Error('given up');
+    const giveUp = new AbortController();
+    const asking = onceFetch({
+      proxy: () => {
+        giveUp.abort(why);
+        return Promise.resolve('DIRECT');
+      },
+      ca: () => [AUTHORITY],
+    });
+    const given = { ...comment(), signal: giveUp.signal };
+
+    expect(await thrown(asking(`${origin}/x`, given))).toBe(why);
+    expect(await thrown(writes()(`${origin}/x`, given))).toBe(why);
+    expect(arrivals).toEqual([]);
+  });
+
   it('tells how much of its body has gone, once more as the answer starts', async () => {
     const { origin, arrivals } = await serving();
     const uploadProgress = vi.fn<(sent: number, total: number) => void>();
@@ -432,7 +521,28 @@ describe('a write', () => {
     await writes()(`${origin}/upload`, upload);
 
     expect(arrivals[0]?.body).toBe(body);
+    // Said ahead, though it goes a piece at a time.
+    expect(arrivals[0]?.headers['content-length']).toBe('200000');
     expect(uploadProgress).toHaveBeenLastCalledWith(200_000, 200_000);
+  });
+
+  it('tells of its body only as more of it has gone, and no longer once it fails', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    closers.push(() => vi.useRealTimers());
+    const breaks = breaking();
+    const { origin } = await serving(() => 'hold');
+    const uploadProgress = vi.fn<(sent: number, total: number) => void>();
+    const upload: FetchInit = { ...comment(), body: 'x'.repeat(200_000), uploadProgress };
+
+    const answer = thrown(writes()(`${origin}/upload`, upload));
+    await vi.waitFor(() => expect(uploadProgress).toHaveBeenLastCalledWith(200_000, 200_000));
+    vi.advanceTimersByTime(3 * UPLOAD_PROGRESS_EVERY);
+    const told = uploadProgress.mock.calls.map(([sent]) => sent);
+    expect(told).toEqual([...new Set(told)]);
+
+    breaks('ECONNRESET');
+    await answer;
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 
@@ -450,9 +560,10 @@ it('a write takes the first way Chromium names, and only one it can take', () =>
     uri: `socks5://${ipv6}:1081`,
     shown: `${ipv6}:1081`,
   });
-  for (const answer of ['SOCKS s:1080', 'SOCKS4 s:1080', 'QUIC proxy:443', 'PROXY nowhere', '']) {
-    expect(routeOf(answer).kind).toBe('unsupported');
+  for (const answer of ['SOCKS s:1080', 'SOCKS4 s:1080', 'QUIC proxy:443', 'PROXY nowhere']) {
+    expect(routeOf(answer)).toEqual({ kind: 'unsupported', shown: answer });
   }
+  expect(routeOf('')).toEqual({ kind: 'unsupported', shown: 'no way at all' });
 });
 
 it('writes go the way that sends them once, and reads the usual way', async () => {

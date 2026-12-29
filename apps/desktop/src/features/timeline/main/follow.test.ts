@@ -151,15 +151,17 @@ function tabOf(poller: TimelinePoller, readWait?: number) {
   const sidebars: SidebarView[] = [];
   const asked = vi.fn<(login: string) => Promise<TimelinePoller>>(() => Promise.resolve(poller));
   const screen: { on: string | undefined } = { on: 't1' };
+  const described = vi.fn<() => Promise<void>>(() => Promise.resolve());
   const tab = new TimelineTab({
     id: 't1',
     github: { poller: asked },
     onScreen: () => screen.on,
+    describe: described,
     publish: { timeline: (view) => timelines.push(view), sidebar: (view) => sidebars.push(view) },
     log: () => undefined,
     readWait,
   });
-  return { tab, timelines, sidebars, asked, screen };
+  return { tab, timelines, sidebars, asked, screen, described };
 }
 
 /** A read's priority as it stands now, as the poller takes it whenever the queue comes free. */
@@ -255,6 +257,46 @@ describe('TimelineTab', () => {
     tab.close();
   });
 
+  it('has the description’s HTML read beside a first timeline on screen, once GitHub has the pull request', async () => {
+    const polled = pollerOf(timeline('First'));
+    polled.empty();
+    const { tab, described } = tabOf(polled.poller);
+    tab.update(info({ state: undefined }));
+    tab.show(true);
+    tab.shown();
+    await vi.waitFor(() => expect(polled.poller.timeline).toHaveBeenCalled());
+    expect(described).not.toHaveBeenCalled();
+    tab.update(info());
+    expect(described).toHaveBeenCalledTimes(1);
+    // Once is enough: the window asks for what it draws.
+    tab.update(info({ state: 'draft' }));
+    tab.shown();
+    expect(described).toHaveBeenCalledTimes(1);
+    // Another account may see another one.
+    tab.update(info({ acting: { kind: 'account', login: 'rozed' } }));
+    await vi.waitFor(() => expect(described).toHaveBeenCalledTimes(2));
+  });
+
+  it('leaves the description’s HTML to the window until it’s on screen, though the reader may be about to come, and once a timeline is in', async () => {
+    const polled = pollerOf(timeline('First'));
+    polled.empty();
+    const { tab, described } = tabOf(polled.poller);
+    tab.update(info());
+    tab.show(true);
+    await vi.waitFor(() => expect(polled.poller.timeline).toHaveBeenCalled());
+    expect(described).not.toHaveBeenCalled();
+
+    const other = tabOf(pollerOf(timeline('First')).poller);
+    other.tab.update(info());
+    other.tab.show(true);
+    await vi.waitFor(() => expect(other.timelines.at(-1)?.status).toBe('ready'));
+    other.tab.shown();
+    // Nor as another account while what the last one read is still on screen.
+    other.tab.update(info({ acting: { kind: 'account', login: 'rozed' } }));
+    await vi.waitFor(() => expect(other.asked).toHaveBeenCalledTimes(2));
+    expect(other.described).not.toHaveBeenCalled();
+  });
+
   it('loads again at once as the reader comes to one that failed before, unless GitHub can’t be reached', async () => {
     const failing = pollerOf(new Error('GitHub is down'));
     const { tab, timelines } = tabOf(failing.poller);
@@ -292,7 +334,7 @@ describe('TimelineTab', () => {
   it('draws a long timeline’s newest page while its older pages are read', async () => {
     const polled = pollerOf(timeline('First'));
     polled.empty();
-    const { tab, timelines } = tabOf(polled.poller);
+    const { tab, timelines, described } = tabOf(polled.poller);
     tab.update(info());
     tab.show(true);
     await vi.waitFor(() => expect(polled.poller.timeline).toHaveBeenCalled());
@@ -302,6 +344,9 @@ describe('TimelineTab', () => {
       status: 'loading',
       timeline: { leftOut: 120, description: { body: 'First' } },
     });
+    // The window has the description from it, and asks for its HTML itself.
+    tab.shown();
+    expect(described).not.toHaveBeenCalled();
     // The whole timeline takes its place.
     polled.read(timeline('First'));
     expect(timelines.at(-1)).toMatchObject({ status: 'ready', timeline: { leftOut: 0 } });

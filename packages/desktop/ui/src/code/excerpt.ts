@@ -85,7 +85,6 @@ import { type FileTokens, highlighting, lineStarts, tokensChanged } from './high
 import {
   addCodeEditor,
   clearVim,
-  endSelection,
   handlingKey,
   installVim,
   onVimMode,
@@ -117,7 +116,7 @@ import {
   setLit,
   UNLIT,
 } from './ranges.ts';
-import { lineInSight, lineOn } from './sight.ts';
+import { cursorBox, lineInSight, lineOn } from './sight.ts';
 import { commentIn, named, newNames, rangeNamed, type ThreadHost, Threads } from './threads.ts';
 import { type Tip, tips } from './tip.ts';
 import { FileNoteWidget, ThreadSizes, ThreadWidget } from './widgets.ts';
@@ -1201,8 +1200,6 @@ class Excerpt implements ExcerptView {
             );
       this.#boxSpans.set(box, { from: Math.min(span?.from ?? line, line), to: line });
     }
-    // The lines `v` selected are the box's now.
-    if (focus) endSelection(this.#view);
     this.#drawBlocks();
     this.#show(line, box.dom);
     if (focus) box.focus();
@@ -2067,6 +2064,10 @@ class Excerpt implements ExcerptView {
   /** Whether the block is laid out, not hidden with the view it's in. */
   #showing(): boolean {
     return this.dom.isConnected && this.dom.getClientRects().length > 0;
+  }
+
+  atCursor(): DOMRect | undefined {
+    return cursorBox(this.#view);
   }
 
   passKeys(keys: readonly string[]): void {

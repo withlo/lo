@@ -80,8 +80,10 @@ const first = Decoration.mark({ class: 'lo-first' });
 function hangs(view: EditorView): DecorationSet {
   const builder = new RangeSetBuilder<Decoration>();
   const { doc, tabSize } = view.state;
+  // Ranges either side of a collapsed block can meet on one line, which is marked once.
+  let pos = 0;
   for (const { from, to } of view.visibleRanges) {
-    for (let pos = from; pos <= to;) {
+    for (pos = Math.max(from, pos); pos <= to;) {
       const line = doc.lineAt(pos);
       builder.add(line.from, line.from, markOf(indentOf(line.text, tabSize)));
       const word = longFirst(line.text, tabSize);

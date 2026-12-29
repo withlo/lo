@@ -123,6 +123,8 @@ import {
   endsAbove,
   keepPlace,
   movesNothing,
+  openAt,
+  placeLeft,
   readingPlace,
   type ReadingPlace,
   seenIn,
@@ -679,11 +681,15 @@ function useLastPlace(
     const last = places.get(tab);
     // On a thread's line that isn't read yet, at its review.
     const at = last && { ...last, key: rowFor(rows, last.key)?.key ?? last.key };
-    if (at && !ahead) keepPlace(own, at, rows);
-    const keep = () => places.set(tab, readingPlace(own, focusedRows.get(tab)));
+    const opening = at && !ahead ? openAt(own, at, rows) : undefined;
+    const keep = () => {
+      // Until the post they were in is drawn, they're where they left it still.
+      if (!opening?.coming()) places.set(tab, placeLeft(own, focusedRows.get(tab)));
+    };
     own.addEventListener('scrollend', keep);
     return () => {
       own.removeEventListener('scrollend', keep);
+      opening?.stop();
       keep();
     };
     // Only as they come: `rows` are those, and `ahead` says how the box was then.
@@ -809,7 +815,8 @@ function Rows({
         const timeline = latest.current;
         const there = viewsShown(tab.id).includes(TIMELINE_VIEW);
         const row = at.kind === 'row' ? rowFor(timeline.rows, at.row) : undefined;
-        if (row) focusRow(timeline, row.key);
+        // With the keyboard on it still, the timeline is as the tab left it, scrolled where it was.
+        if (row && row.key !== focusedRows.get(tab.id)) focusRow(timeline, row.key);
         showMiddle(tab.id, TIMELINE_VIEW);
         // On screen already, beside the code, it takes focus back itself.
         if (there) timeline.list()?.focus({ preventScroll: true });

@@ -5,8 +5,9 @@
 // the diff splits it; long lines wrapped, each continuing past its own indent (`hang.ts`); the
 // matches of a search highlighted (`find.ts`); their style elements carrying the window's nonce,
 // which its content security policy lets in; the scroll Lo's screen keys leave alone (`screen.ts`);
-// and the cursor's row of text said to be shown each time the cursor moves (`askToShow`), so a block
-// around the editor that cut it off shows it whole.
+// the cursor's row of text said to be shown each time the cursor moves (`askToShow`), so a block
+// around the editor that cut it off shows it whole; and one selection at a time among all of them
+// (`single.ts`).
 
 import { EditorState, type Extension } from '@codemirror/state';
 import { EditorView, highlightActiveLineGutter } from '@codemirror/view';
@@ -19,6 +20,7 @@ import { landings } from './landing.ts';
 import { plainCode } from './plain.ts';
 import { bodyOf, caretOf, leaveOnScreen } from './screen.ts';
 import { stillSelection } from './selection.ts';
+import { oneSelection } from './single.ts';
 
 /**
  * A code view's editor, whose view hears through `moved` when its cursor moves, its text changes
@@ -29,6 +31,7 @@ export function codeEditor(nonce: string, moved: () => void): Extension {
   return [
     switchVim(plainCode()),
     stillSelection,
+    oneSelection(),
     highlightActiveLineGutter(),
     EditorState.lineSeparator.of('\n'),
     readOnly(),

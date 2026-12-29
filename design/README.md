@@ -284,27 +284,29 @@ where the action's target is.
   is in it, so the row gives a step up as soon as it overflows, and have it cut what it holds
   (`overflow-hidden`) for when nothing is left to give up, as a thread's head's words do. What's cut
   only at a step of its own is marked `data-cuts`, and drawn whole until the row gives up `cut`. The
-  PR header's first row gives up the key chips of "Approve…" and "Submit review…", then the merge
-  status's detail, then the account's "as", then cuts its title, then gives up the status's words,
-  which leave its ball with the verdict and the reasons as its tooltip, and your review's, which
-  leave its mark, then the account's name, which leaves its picture with the name as its tooltip, so
-  nothing overlaps them. The diff's note, there only while it says something the PR header doesn't,
-  is what's compared, then Compare revisions, 16 px apart, one `HintRow`: narrow, it drops the
-  hint's chips, then the hint, then the note's facts after its first `·`, last first, so "r1 → r2"
-  never cuts and no two groups touch. The line under a diff whose files are all viewed is one
-  `HintRow` as tall as the note, its words and then its buttons, 16 px apart: narrow, it drops the
-  chips, then the buttons from the last, and keeps the first. A diff's file header gives up what
-  follows its name (the counts, where a rename was, the tags), then cuts its folders, then drops
-  them, leaving the name with the whole path as its tooltip, and only then cuts the name at its end;
-  its end, from the threads to the `⋯`, is never cut. A thread's head is one line on its card and in
-  a popover: as soon as its tags, lines and count don't fit, lines or none, the card's gives up its
-  count, then Resolve's words for its icon, and the popover's Resolve's words, then its count,
-  before either cuts its lines. With nothing left to give up, it cuts its words at their end: never
-  under its buttons. A row that a list can have hundreds of, as a thread's line under a review in
-  the timeline, takes `useGiveUpInList`, which measures them all together. That line gives up who
-  wrote the last reply, then "replies", then its tags, each for its mark, then its lines, and cuts
-  its file's name last, at its start (`cut-start`), since a name's end tells it from the others. Its
-  words take the room it has to spare, and none under 48 px (`cut-or-none`).
+  PR header's second row gives up its branches, then why the revisions compared start where they do,
+  then cuts its author's name, and never the revisions. Its first row gives up the key chips of
+  "Approve…" and "Submit review…", then the merge status's detail, then the account's "as", then
+  cuts its title, then gives up the status's words, which leave its ball with the verdict and the
+  reasons as its tooltip, and your review's, which leave its mark, then the account's name, which
+  leaves its picture with the name as its tooltip, so nothing overlaps them. The diff's note, there
+  only while it says something the PR header doesn't, is what's compared, then Compare revisions, 16
+  px apart, one `HintRow`: narrow, it drops the hint's chips, then the hint, then the note's facts
+  after its first `·`, last first, so "r1 → r2" never cuts and no two groups touch. The line under a
+  diff whose files are all viewed is one `HintRow` as tall as the note, its words and then its
+  buttons, 16 px apart: narrow, it drops the chips, then the buttons from the last, and keeps the
+  first. A diff's file header gives up what follows its name (the counts, where a rename was, the
+  tags), then cuts its folders, then drops them, leaving the name with the whole path as its
+  tooltip, and only then cuts the name at its end; its end, from the threads to the `⋯`, is never
+  cut. A thread's head is one line on its card and in a popover: as soon as its tags, lines and
+  count don't fit, lines or none, the card's gives up its count, then Resolve's words for its icon,
+  and the popover's Resolve's words, then its count, before either cuts its lines. With nothing left
+  to give up, it cuts its words at their end: never under its buttons. A row that a list can have
+  hundreds of, as a thread's line under a review in the timeline, takes `useGiveUpInList`, which
+  measures them all together. That line gives up who wrote the last reply, then "replies", then its
+  tags, each for its mark, then its lines, and cuts its file's name last, at its start
+  (`cut-start`), since a name's end tells it from the others. Its words take the room it has to
+  spare, and none under 48 px (`cut-or-none`).
 - **A choice of two to four is one `SegmentedControl`,** never buttons or pills drawn by hand: the
   header's view switch, the Files panel's Tree and Review order, the threads' filter, a comment
   box's Write and Preview, and Settings' choices are all one. Its thumb slides to the segment
@@ -764,9 +766,10 @@ that floats.
   from the menu, a toast that has gone, or a key pressed with no control for it on screen, such as
   `ya` from the diff. Keep each toast the same object while it shows. To show one again, as a second
   "Copied path", put a new object with the same `id` in `toasts`: it stays in its place and its time
-  starts over. What else floats at the window's foot, with buttons a toast would cover, calls
-  `toastsOver` while it shows: toasts go over it, and back down after, once the pointer and focus
-  are off them.
+  starts over. Toasts keep clear of the comment box being written in, the `box` scope that has
+  focus: they go over it, or to its left where its pane has no room over it. Once over it they go up
+  as it grows, and down only as it goes, and none moves while the pointer or focus is on it. A box
+  that has focus before it shows calls `keepToastsClear` as it does.
 - **`Problem`** is something that went wrong, in one shape: what failed, why, the one thing to do,
   and the raw text behind Details with Copy. The action's label starts with a verb, and is a node,
   so a name that's code stays code in it: "Open `settings.json`". `layout="view"` takes a failed
@@ -1092,6 +1095,10 @@ by its address: the empty disc, then the Swap, once.
   smaller and dimmer than code. Only a run of space three lines tall or less is hatched, so a line
   missing on one side still reads as missing, and a run is hatched or flat throughout. A side with
   none of a file's lines, as an added or deleted file's, is flat: a missing file isn't a gap.
+- **Only code is painted as selected.** What's between its lines, as a header or a thread, keeps its
+  own ground while the lines around it are selected. So that ground is opaque, filler too:
+  `--filler` is `lo-diff-filler` over `lo-code-bg`. A fold is code: its row takes the ground of
+  picked lines, whole, as soon as the selection reaches into it.
 - **A fold opens from its ends.** Its row says how many lines it holds. A click shows 20 of them at
   the end it's nearer, and the code at that end stays where it is on screen. Under the pointer, or
   with the cursor on it, the row offers `First 20`, `Last 20` and `All`, the one a click runs picked

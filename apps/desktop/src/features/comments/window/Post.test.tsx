@@ -10,12 +10,12 @@ import { afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } fr
 
 import { IpcError } from '../../../ipc/contract.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
-import type { AskedPosts, Bodies, KeptBodies } from '../contract.ts';
+import { READY_WITHIN, type AskedPosts, type Bodies, type KeptBodies } from '../contract.ts';
 import { HTML_LIMIT, type RenderInput, type Rendered, type WrittenInput } from '../jobs.ts';
 import { FIRST_WAIT } from './bodies.ts';
 import { sentId } from './outbox.ts';
 import { FIRST_RETRY, Post, RETRIES } from './Post.tsx';
-import { keepOnly, keepWrittenTree, READY_WITHIN, readyPosts, wroteText } from './store.ts';
+import { keepOnly, keepWrittenTree, readyPosts, wroteText } from './store.ts';
 
 /**
  * What the test does with each ask for posts' HTML, each tree asked of the background, what a tree's

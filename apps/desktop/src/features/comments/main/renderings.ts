@@ -46,6 +46,11 @@ export class Renderings {
     return new TextDecoder().decode(bytes.subarray(HASH));
   }
 
+  /** Whether any HTML account `login` read for `post` is kept, whatever the post says now. */
+  async has(login: string, post: string): Promise<boolean> {
+    return (await this.#files.read(postPlace(login, post))) !== undefined;
+  }
+
   /**
    * What keeps the HTML a read as account `login`, begun now, brings for each of its posts: nothing,
    * if the account has been removed by then, or the cache cleared.

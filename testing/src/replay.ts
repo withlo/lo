@@ -23,6 +23,7 @@ import {
   type RecordedResponse,
 } from './cassette.ts';
 import { RecordedLists } from './neighbours.ts';
+import { FinishedRuns } from './runs.ts';
 import { emptyTimeline } from './timelines.ts';
 
 /** A request the replayer received. */
@@ -45,8 +46,9 @@ export class ReplayError extends Error {
  * validator of the last state it recorded, gets a `304`, as GitHub answers a poll of a state that
  * hasn't changed. So does one with the ETag of the state the replay gave last. What Lo asks about
  * the pull requests around one is answered from the whole lists of them the recording has
- * ({@link RecordedLists}), and about a timeline it recorded nothing of, as an empty one
- * ({@link emptyTimeline}). A test can have something change on GitHub after all that
+ * ({@link RecordedLists}), about a timeline it recorded nothing of, as an empty one
+ * ({@link emptyTimeline}), and about check runs that go on, as none finishing
+ * ({@link FinishedRuns}). A test can have something change on GitHub after all that
  * ({@link Replay.now}). A request with no response, or a GraphQL query that changed since it was
  * recorded, throws a {@link ReplayError}.
  */
@@ -67,6 +69,7 @@ export class Replay {
   #changes = 0;
   readonly #recorded: readonly Interaction[];
   readonly #lists: RecordedLists;
+  readonly #runs = new FinishedRuns();
 
   constructor(name: string, interactions: Iterable<Interaction>) {
     this.name = name;
@@ -160,7 +163,7 @@ export class Replay {
         ? (this.#lists.answer(graphql.operationName, graphql.variables) ??
           emptyTimeline(graphql.operationName, graphql.variables, this.#recorded))
         : request.method === 'GET'
-          ? this.#lists.changes(new URL(request.url), request.headers.get('if-none-match'))
+          ? this.#ofLists(new URL(request.url), request.headers.get('if-none-match'))
           : undefined;
       if (listed) return toResponse(listed);
       throw new ReplayError(this.#unknown(key, request));
@@ -186,9 +189,16 @@ export class Replay {
       }
     }
     const change = graphql && this.#changed.get(graphql.operationName)?.change;
-    return toResponse(
-      change ? { ...interaction.response, body: made(interaction, change) } : interaction.response,
-    );
+    const response = change
+      ? { ...interaction.response, body: made(interaction, change) }
+      : interaction.response;
+    if (graphql?.operationName === 'PullRequestCheck') this.#runs.checked(response.body);
+    return toResponse(response);
+  }
+
+  /** The answer to a `GET` nothing recorded answers, from what else was, if anything says. */
+  #ofLists(url: URL, ifNoneMatch: string | null): RecordedResponse | undefined {
+    return this.#lists.changes(url, ifNoneMatch) ?? this.#runs.answer(url, ifNoneMatch);
   }
 
   /** The answer to a read of a resource that changed since the recording, if it did. */

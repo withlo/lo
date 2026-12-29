@@ -1235,6 +1235,463 @@ describe('targets', () => {
   });
 });
 
+/** The CodeMirror editor labelled `label`. */
+function editorOf(label: string): EditorView {
+  return EditorView.findFromDOM(vimIn(label).content)!;
+}
+
+/** What's selected in the editor labelled `label`. */
+function selectedIn(label: string): string {
+  const { doc, selection } = editorOf(label).state;
+  return doc.sliceString(selection.main.from, selection.main.to);
+}
+
+/** Selects from `from` up to `to` in the editor labelled `label`, by what's written there. */
+function select(label: string, from: string, to: string): void {
+  const editor = editorOf(label);
+  editor.focus();
+  const text = editor.state.doc.toString();
+  editor.dispatch({ selection: { anchor: text.indexOf(from), head: text.indexOf(to) } });
+}
+
+/**
+ * What `⌘C` in the editor labelled `label`, or `⌘X` with `cut`, puts on a clipboard that stands in
+ * for the system's.
+ */
+function copiedFrom(label: string, does: 'copy' | 'cut' = 'copy'): string | undefined {
+  const { content } = vimIn(label);
+  let copied: string | undefined;
+  const clipboardData = {
+    clearData: () => void (copied = undefined),
+    setData: (_: string, text: string) => void (copied = text),
+  };
+  const event = new Event(does, { bubbles: true, cancelable: true });
+  content.dispatchEvent(Object.assign(event, { clipboardData }));
+  expect(event.defaultPrevented).toBe(true);
+  return copied;
+}
+
+/** The page's selection as the browser moves it, from `from` to `to` in `node`'s text. */
+function pageSelects(node: Node, from: number, to: number): Selection {
+  const selection = document.getSelection()!;
+  selection.setBaseAndExtent(node, from, node, to);
+  document.dispatchEvent(new Event('selectionchange'));
+  return selection;
+}
+
+/** Presses the mouse at `offset` in the text of thread `id`'s card, and gives its text. */
+function pressCard(id: string, offset: number): Promise<Node> {
+  return pressWords(`[data-thread-id="${id}"]`, offset);
+}
+
+/**
+ * Presses the mouse at `offset` in the text of what `selector` finds first, or twice, which selects
+ * up to `to`, and gives its text.
+ */
+async function pressWords(selector: string, offset: number, to = offset): Promise<Node> {
+  let text: Node = parent!.querySelector(selector)!;
+  while (text.firstChild) text = text.firstChild;
+  // An editor that took focus updates for it 10 ms later.
+  await new Promise((resolve) => {
+    setTimeout(resolve, 15);
+  });
+  text.parentElement!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  document.getSelection()!.setBaseAndExtent(text, offset, text, to);
+  await new Promise((resolve) => {
+    setTimeout(resolve);
+  });
+  return text;
+}
+
+/** Lines 20 to 22 of `a` selected on the new side, which has focus. */
+function selecting(on: DiffEvents = events(), init: Partial<DiffInit> = {}): DiffView {
+  const shown = open(on, init);
+  shown.reveal(onLine('a', 'new', 20));
+  shown.focus();
+  vimIn('After').keys('V', '2', '3', 'G', '3', 'l');
+  expect(selectedIn('After')).toBe('line 20\nadded one\nadded two');
+  return shown;
+}
+
+describe('one selection at a time', () => {
+  test('focus on the other side ends the one before, its cursor where Esc leaves it', () => {
+    const shown = selecting();
+    const after = editorOf('After');
+    expect(after.dom.classList.contains('lo-selects')).toBe(true);
+    const scrolled = vi.spyOn(after, 'dispatch');
+    vimIn('Before').content.focus();
+    expect(selectedIn('After')).toBe('');
+    expect(vimIn('After').mode).toBe('normal');
+    expect(after.dom.classList.contains('lo-selects')).toBe(false);
+    // Off screen by then or not, it's scrolled to nothing.
+    for (const [spec] of scrolled.mock.calls) expect(spec).not.toHaveProperty('scrollIntoView');
+    expect(shown.keyState().target).toMatchObject({ side: 'old' });
+    // Selected again as it was, by the line.
+    vimIn('After').content.focus();
+    expect(shown.probe.cursor()?.at).toEqual(onLine('a', 'new', 22, 3));
+    vimIn('After').keys('g', 'v');
+    expect(selectedIn('After')).toBe('line 20\nadded one\nadded two');
+  });
+
+  test('a comment box on the lines ends it, and they stay marked while it’s open', async () => {
+    const shown = selecting();
+    // The diff's own: a box is an editor among its lines.
+    const after = editorOf('After');
+    const lines = { file: 'a', side: 'new', from: 20, to: 22 } as const;
+    const box = shown.compose(lines, '', composerEvents());
+    expect(after.state.selection.main.empty).toBe(true);
+    // Focus going into a box lights its lines once it's there.
+    await Promise.resolve();
+    const marked = ['line 20 picked', 'added one picked', 'added two picked'];
+    expect(litLines('After')).toEqual(marked);
+    vimIn('Before').content.focus();
+    await Promise.resolve();
+    expect(litLines('After')).toEqual(marked);
+    box.close();
+    expect(litLines('After')).toEqual([]);
+  });
+
+  test('a comment box beside the lines ends it too', () => {
+    const shown = selecting(events(), { threads: 'beside' });
+    shown.setThreads([], plain().render, { popover: slotted().render });
+    const after = editorOf('After');
+    const lines = { file: 'a', side: 'new', from: 20, to: 22 } as const;
+    shown.compose(lines, '', composerEvents());
+    expect(vimIn('Comment').content.contains(document.activeElement)).toBe(true);
+    expect(after.state.selection.main.empty).toBe(true);
+  });
+
+  test('the one in a comment box ends as focus goes back to the code, and typing goes on in it', () => {
+    const shown = open();
+    shown.compose(at('a', 'new', 10), 'one word', composerEvents());
+    const box = editorOf('Comment');
+    vimIn('Comment').keys('i');
+    box.dispatch({ selection: { anchor: 0, head: 3 } });
+    expect(vimIn('Comment').mode).toBe('insert');
+    vimIn('After').content.focus();
+    expect(selectedIn('Comment')).toBe('');
+    expect(vimIn('Comment').mode).toBe('insert');
+    expect(vimIn('Comment').cursor).toBe(3);
+  });
+
+  test('a press in a thread’s card ends it, the page’s caret staying there', async () => {
+    const shown = selecting();
+    shown.setThreads([thread('right', at('a', 'new', 10))], plain().render);
+    const text = await pressCard('right', 7);
+    expect(selectedIn('After')).toBe('');
+    const { anchorNode, anchorOffset, isCollapsed } = document.getSelection()!;
+    expect([anchorNode, anchorOffset, isCollapsed]).toEqual([text, 7, true]);
+  });
+
+  test('a word double-clicked there ends it too, and is selected', async () => {
+    const shown = selecting();
+    shown.setThreads([thread('right', at('a', 'new', 10))], plain().render);
+    await pressWords('[data-thread-id="right"]', 7, 11);
+    document.dispatchEvent(new Event('selectionchange'));
+    expect(selectedIn('After')).toBe('');
+    expect(document.getSelection()!.toString()).toBe('open');
+  });
+
+  test('so does a press in the threads’ popover, but for one that puts the caret nowhere, as on a button', async () => {
+    const shown = selecting(events(), { threads: 'beside' });
+    shown.setThreads([ranged('one', at('a', 'new', 8), undefined)], plain().render, {
+      popover: popped().render,
+    });
+    vi.useFakeTimers();
+    newBubble().dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
+    vi.advanceTimersByTime(REST);
+    vi.useRealTimers();
+    expect(layer().hidden).toBe(false);
+    const button = document.createElement('button');
+    layer().append(button);
+    // The caret where a field in the find bar left it, focus gone on from there.
+    button.focus();
+    document.getSelection()!.collapse(parent!, 0);
+    button.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    await new Promise((resolve) => {
+      setTimeout(resolve);
+    });
+    expect(selectedIn('After')).not.toBe('');
+    await pressWords('.lo-threadpop [data-comment]', 1);
+    expect(selectedIn('After')).toBe('');
+  });
+
+  test('a press in the code lets go of words selected in a card, a right-click too', async () => {
+    const shown = open();
+    shown.focus();
+    shown.setThreads([thread('right', at('a', 'new', 10))], plain().render);
+    pageSelects(await pressCard('right', 7), 7, 11);
+    const line = parent!.querySelector('.cm-content[aria-label="After"] .cm-line')!;
+    line.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 2 }));
+    await new Promise((resolve) => {
+      setTimeout(resolve);
+    });
+    editorOf('After').dispatch({ selection: { anchor: 3 } });
+    document.dispatchEvent(new Event('selectionchange'));
+    expect(document.getSelection()!.toString()).toBe('');
+  });
+
+  test('a key half typed on the lines goes with it', () => {
+    const shown = selecting();
+    vimIn('After').keys('f');
+    expect(shown.keyState().pending).toBe(true);
+    vimIn('Before').content.focus();
+    vimIn('After').content.focus();
+    expect(shown.keyState().pending).toBe(false);
+  });
+
+  test('words selected in a card stay selected as the editor updates, until the next key but `⌘C`', async () => {
+    const shown = open();
+    shown.focus();
+    shown.setThreads([thread('right', at('a', 'new', 10))], plain().render);
+    const text = await pressCard('right', 7);
+    const selection = pageSelects(text, 7, 11);
+    expect(selection.toString()).toBe('open');
+    // The editor has focus, and takes the page's selection as its own changes.
+    const updated = (anchor: number): string => {
+      editorOf('After').dispatch({ selection: { anchor } });
+      expect(selection.toString()).toBe('');
+      document.dispatchEvent(new Event('selectionchange'));
+      return selection.toString();
+    };
+    expect(updated(3)).toBe('open');
+    const { content } = vimIn('After');
+    press(content, 'Meta', { metaKey: true });
+    expect(updated(5)).toBe('open');
+    press(content, 'c', { metaKey: true });
+    expect(updated(3)).toBe('open');
+    // The reader's next key moves it as the code's cursor goes.
+    press(content, 'x');
+    expect(updated(5)).toBe('');
+  });
+
+  test.each([
+    ['a problem', 'old', '.lo-fileproblem', 'Couldn’t read big.json'],
+    ['a thread', 'new', '[data-thread-id="whole"]', 'whole: open, version 1'],
+  ] as const)(
+    'the words of %s under a file’s header stay selected, and the editor leaves them alone',
+    async (_, side, selector, words) => {
+      const shown = open();
+      shown.fold(onHeader('d', 'old'), 'toggle');
+      shown.loadFailed('d');
+      shown.setThreads([onFile('whole', 'a')], plain().render);
+      // The side that draws them, down to the last file.
+      shown.reveal(onHeader('d', side));
+      shown.reveal(onLine('a', side, 5));
+      shown.focus();
+      const label = side === 'old' ? 'Before' : 'After';
+      const text = await pressWords(`.cm-content[aria-label="${label}"] ${selector}`, 0);
+      const moved = vi.spyOn(editorOf(label), 'dispatch');
+      const selection = pageSelects(text, 0, words.length);
+      for (let again = 0; again < 3; again++) {
+        document.dispatchEvent(new Event('selectionchange'));
+        expect(selection.toString()).toBe(words);
+      }
+      expect(moved).not.toHaveBeenCalled();
+      expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', side, 5));
+    },
+  );
+
+  test('a drag in a card goes on from its press, wherever its editor put the cursor since', async () => {
+    const shown = open();
+    shown.setThreads([thread('right', at('a', 'new', 10))], plain().render);
+    await pressCard('right', 7);
+    // Again, where the caret already is.
+    const text = await pressCard('right', 7);
+    // Focus comes to the editor with the press, and the browser drags on from where its cursor is.
+    shown.focus();
+    editorOf('After').dispatch({ selection: { anchor: 3 } });
+    document.dispatchEvent(new Event('selectionchange'));
+    expect(pageSelects(text, 9, 9).toString()).toBe('op');
+    expect(pageSelects(text, 11, 11).toString()).toBe('open');
+  });
+
+  test('a field that takes focus, or has its words selected, leaves it, and so does a view out of sight', () => {
+    selecting();
+    const field = document.createElement('input');
+    field.value = 'found';
+    parent!.append(field);
+    field.focus();
+    field.select();
+    // The page's own is around the field then.
+    pageSelects(parent!, 0, 1);
+    expect(selectedIn('After')).not.toBe('');
+    // Another tab's code, as this one's goes out of sight.
+    const other = document.createElement('div');
+    parent!.after(other);
+    parent!.setAttribute('inert', '');
+    const elsewhere = createDiffView(
+      other,
+      { files, layout: 'inline', vimKeys: motions, nonce: 'n', renderProblem: problemTitle },
+      events(),
+    );
+    const content = other.querySelector<HTMLElement>('.cm-content[aria-label="Changes"]')!;
+    content.tabIndex = 0;
+    content.focus();
+    expect(selectedIn('After')).not.toBe('');
+    elsewhere.destroy();
+    other.remove();
+  });
+});
+
+/** The folds drawn in the editor labelled `label`, once a frame has passed: whether each is marked. */
+async function foldsMarked(label: string): Promise<boolean[]> {
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  return [...parent!.querySelectorAll(`.cm-content[aria-label="${label}"] > .lo-collapsed`)].map(
+    (fold) => fold.classList.contains('is-selected'),
+  );
+}
+
+describe('a fold in what’s selected', () => {
+  test('is marked, wherever it is in it, on that side alone', async () => {
+    open();
+    // Ending on one of the lines of the first, which hides new lines 9 to 17.
+    select('After', 'line 8', '11\nline 12');
+    expect(await foldsMarked('After')).toEqual([true, false, false]);
+    expect(await foldsMarked('Before')).toEqual([false, false, false]);
+    // From one of its lines, over the second to a line of the third.
+    select('After', 'line 12', '39');
+    expect(await foldsMarked('After')).toEqual([true, true, true]);
+    select('After', 'line 18', 'line 19');
+    expect(await foldsMarked('After')).toEqual([false, false, false]);
+  });
+
+  test('is marked, copied and commented on whole from a blank line in it too, where `V` selects nothing', async () => {
+    const lines = { old: aOld.with(11, ''), new: aNew.with(11, '') };
+    const shown = open(events(), { files: [{ ...files[0]!, lines }] });
+    shown.reveal(onLine('a', 'new', 8));
+    shown.focus();
+    const after = vimIn('After');
+    // The header's line is the document's first.
+    after.keys('1', '3', 'G');
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 12));
+    expect(await foldsMarked('After')).toEqual([false, false, false]);
+    after.keys('V');
+    expect(editorOf('After').state.selection.main.empty).toBe(true);
+    expect(await foldsMarked('After')).toEqual([true, false, false]);
+    expect(shown.keyState().target).toMatchObject({ at: { from: 9, to: 17 } });
+    expect(copiedFrom('After')).toBe(lines.new.slice(8, 17).join('\n'));
+    after.keys('<Esc>');
+    expect(await foldsMarked('After')).toEqual([false, false, false]);
+    // Out of its fold, it's a line like any other.
+    shown.fold(onLine('a', 'new', 12), 'open');
+    after.keys('1', '3', 'G', 'V');
+    expect(shown.keyState().target).toMatchObject({ at: { from: 12, to: 12 } });
+    expect(copiedFrom('After')).toBe('');
+  });
+
+  test('is marked as it closes over what’s selected, and not once that ends', async () => {
+    const shown = open();
+    shown.fold(onLine('a', 'new', 12), 'open');
+    select('After', 'line 11', 'line 13');
+    expect(await foldsMarked('After')).toEqual([false, false]);
+    shown.fold(onLine('a', 'new', 12), 'close');
+    expect(await foldsMarked('After')).toEqual([true, false, false]);
+    expect(copiedFrom('After')).toBe(aNew.slice(8, 17).join('\n'));
+    vimIn('Before').content.focus();
+    expect(await foldsMarked('After')).toEqual([false, false, false]);
+  });
+});
+
+describe('copying what’s selected', () => {
+  test('takes the code alone, past files’ headers, cut where it starts and ends', () => {
+    const shown = open();
+    shown.fold(onLine('a', 'new', 40), 'open');
+    select('After', 'ne 40', '2\nb 3');
+    expect(copiedFrom('After')).toBe('ne 40\nb 1\nb ');
+    // The old side's document has only the header of file `b`, which was added.
+    select('Before', '40\nsrc', 'c 2');
+    expect(copiedFrom('Before')).toBe('40\nc 1\n');
+  });
+
+  test('a whole last line goes with its line break, though a header is what’s after it', () => {
+    open();
+    select('After', 'b 9', 'src/c.ts');
+    expect(copiedFrom('After')).toBe('b 9\nb 10\n');
+    select('After', 'b 8', 'b 10');
+    expect(copiedFrom('After')).toBe('b 8\nb 9\n');
+  });
+
+  test('a header it starts or ends in leaves the code whole, and a line’s end up to one is nothing', () => {
+    const on = { ...events(), copied: vi.fn<NonNullable<DiffEvents['copied']>>() };
+    open(on);
+    select('After', '/b.ts', 'b 3');
+    expect(copiedFrom('After')).toBe('b 1\nb 2\n');
+    select('After', 'b 9', '/c.ts');
+    expect(copiedFrom('After')).toBe('b 9\nb 10');
+    // It isn't left to the browser, which would take what's drawn.
+    select('After', '\nsrc/c', '/c.ts');
+    expect(copiedFrom('After')).toBeUndefined();
+    expect(on.copied).not.toHaveBeenCalled();
+  });
+
+  test('takes as many lines as there are', () => {
+    const long = numbered(65_000);
+    const lines = { old: [], new: long };
+    open(events(), {
+      layout: 'inline',
+      files: ['y', 'z'].map((id) => ({ ...files[1]!, id, path: `${id}.ts`, lines })),
+    });
+    vimIn('Changes').content.focus();
+    vimIn('Changes').keys('V', 'G');
+    // Said by itself: what differs would be all 130,000.
+    expect(copiedFrom('Changes') === [...long, ...long].join('\n')).toBe(true);
+  });
+
+  test('on a header it’s the file’s path, by the cursor alone or selected', () => {
+    const shown = open();
+    shown.reveal(onHeader('b', 'new'));
+    shown.focus();
+    expect(copiedFrom('After')).toBe('src/b.ts');
+    vimIn('After').keys('V');
+    expect(copiedFrom('After')).toBe('src/b.ts');
+  });
+
+  test('takes collapsed lines too, whole at an end of what’s selected', () => {
+    const on = { ...events(), copied: vi.fn<NonNullable<DiffEvents['copied']>>() };
+    const shown = open(on);
+    shown.reveal(onLine('a', 'new', 8));
+    shown.focus();
+    // Onto the fold of new lines 9 to 17, by one of its lines.
+    vimIn('After').keys('V', '1', '1', 'G');
+    expect(copiedFrom('After')).toBe(aNew.slice(7, 17).join('\n'));
+    // Cut at neither end, though the line it ends in, and the one it starts in, are.
+    select('After', 'line 8', '11\nline 12');
+    expect(copiedFrom('After')).toBe(aNew.slice(7, 17).join('\n'));
+    select('After', '11\nline 12', 'line 19');
+    expect(copiedFrom('After')).toBe(`${aNew.slice(8, 18).join('\n')}\n`);
+    select('After', 'line 8', 'line 19');
+    expect(copiedFrom('After')).toBe(`${aNew.slice(7, 18).join('\n')}\n`);
+    expect(on.copied).not.toHaveBeenCalled();
+  });
+
+  test.each(['split', 'inline'] as const)(
+    'a file that isn’t loaded is said, and not a binary one, or one with nothing on that side, %s',
+    (layout) => {
+      const on = { ...events(), copied: vi.fn<NonNullable<DiffEvents['copied']>>() };
+      const image: DiffFile = { ...files[3]!, id: 'i', path: 'logo.png', skip: 'binary' };
+      const shown = open(on, { layout, files: [...files, image] });
+      const label = layout === 'split' ? 'After' : 'Changes';
+      shown.reveal(onLine('b', 'new', 10));
+      shown.focus();
+      vimIn(label).keys('V', 'G');
+      const deleted = layout === 'split' ? [] : numbered(8, 'c');
+      expect(copiedFrom(label)).toBe(['b 10', ...deleted].join('\n'));
+      expect(on.copied.mock.lastCall).toEqual([{ lines: 0, files: 1 }, false]);
+      expect(shown.keyState().target).toMatchObject({ unloaded: 1 });
+      // As a count takes them too, and on its header alone.
+      vimIn(label).keys('<Esc>');
+      shown.reveal(onLine('b', 'new', 10));
+      vimIn(label).keys('2', '0');
+      expect(shown.keyState().target).toMatchObject({ unloaded: 1 });
+      vimIn(label).keys('<Esc>');
+      shown.reveal(onHeader('d', 'new'));
+      vimIn(label).keys('V');
+      expect(shown.keyState().target).toMatchObject({ unloaded: 1 });
+    },
+  );
+});
+
 /** Presses `keys` on a line of a diff, and says what became of it. */
 function pressing(keys: string[]) {
   const on = events();
@@ -3611,6 +4068,28 @@ describe('gaps', () => {
     shown.fold(onLine('e', 'new', 12), 'open');
     shown.fold(onLine('e', 'new', 1), 'file');
     expect(runs()).toHaveLength(1);
+  });
+
+  test('a copy has no blank rows for them, and says how many it’s without', () => {
+    const on = { ...events(), copied: vi.fn<NonNullable<DiffEvents['copied']>>() };
+    const shown = open(on, { files: [gapped] });
+    const kept = [...eNew.slice(4, 6), ...eNew.slice(24, 25)];
+    select('After', 'e 5', 'e 26');
+    expect(copiedFrom('After')).toBe(`${kept.join('\n')}\n`);
+    expect(on.copied.mock.lastCall).toEqual([{ lines: 18, files: 0 }, false]);
+    const span = { file: 'e', side: 'new', from: 5, to: 25 } as const;
+    expect(shown.loaded([span])).toEqual({ lines: kept, without: 18 });
+    // Those alone, by the cursor or selected: nothing's copied, over what was before.
+    shown.reveal(onLine('e', 'new', 12));
+    for (const keys of [[], ['V']]) {
+      on.copied.mockClear();
+      vimIn('After').keys(...keys);
+      for (const does of ['copy', 'cut'] as const) {
+        on.copied.mockClear();
+        expect(copiedFrom('After', does)).toBeUndefined();
+        expect(on.copied.mock.lastCall).toEqual([{ lines: 18, files: 0 }, true]);
+      }
+    }
   });
 
   test('a gap of one line, or one next to a change, collapses on both sides', () => {

@@ -37,7 +37,7 @@ import { openAgain, tabs } from '../../tab/service.ts';
 import { contract, type UnsaidComment } from '../contract.ts';
 import { bodies, drafts, type KeptBodies, reviews } from '../service.ts';
 import { threads as threadsSetting, vim } from '../settings.ts';
-import { type BodiesSources, keptBodies, readBodies } from './bodies.ts';
+import { Ahead, type BodiesSources, keptBodies, readAhead, readBodies } from './bodies.ts';
 import { CommentableReads } from './commentable.ts';
 import { DraftStore } from './drafts.ts';
 import { Landing } from './landing.ts';
@@ -74,6 +74,8 @@ let uploads: Uploads | undefined;
 let keeping: Kept | undefined;
 /** The addresses GitHub signed in the posts read last, for the images and videos in them. */
 const signatures = new Signatures();
+/** Descriptions' HTML read before the window could ask for it. */
+const ahead = new Ahead();
 const stops: (() => void)[] = [];
 
 /** What `start` made, for a handler: the window asks nothing before main has started. */
@@ -89,6 +91,7 @@ function bodiesSources({ use }: Pick<FeatureContext<typeof contract>, 'use'>): B
     poller: (login) => use(github).poller(login),
     signatures,
     renderings: started(keeping).renderings,
+    ahead,
   };
 }
 
@@ -104,6 +107,7 @@ export default defineFeature(contract, {
     provides(bodies, {
       kept: (id, asked) => keptBodies(bodiesSources(context), id, asked),
       read: (id, asked) => readBodies(bodiesSources(context), id, asked),
+      ahead: (id) => readAhead(bodiesSources(context), id),
     }),
     // For the submit dialog: your pending review, a turn among the writes, and its summary.
     provides(reviews, {
