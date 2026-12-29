@@ -1117,6 +1117,8 @@ class View implements DiffView {
    * row don't walk it away a fraction of a pixel at a time.
    */
   #holdEnds = 0;
+  /** The scroll, and the view's own, as the line held was last put back, to tell the reader's since. */
+  #heldFrom = { scroll: 0, own: 0 };
   /** The scroll when the line held last settled, to tell a scroll since that the view didn't make. */
   #heldScroll = 0;
   /**
@@ -1138,14 +1140,16 @@ class View implements DiffView {
   #noting = false;
 
   /** The reader moves: what's at the top is theirs to choose again. */
-  readonly #letGo = (): void => {
+  readonly #letGo = (event: Event): void => {
+    // The input acts on what they see: what the text changing width moved goes back first, and so
+    // does a line the view has yet to put back, as in the frame a file's lines land over it.
+    this.#unwrap();
+    this.#settleHeld(event.type === 'wheel');
     // What they act on is where it is now, wherever its box was going.
-    if (this.#seen === 'settling') {
+    if (this.#seen === 'next' || this.#seen === 'settling') {
       this.#seen = 'yes';
       this.#takePlace();
     }
-    // The input acts on what they see: what the text changing width moved goes back first.
-    this.#unwrap();
     this.#holding = undefined;
     this.#jumped = undefined;
     // What changes while the input is handled is the reader's doing.
@@ -1208,6 +1212,7 @@ class View implements DiffView {
     // Where the content is in that frame is its place, taken before the frame's resizes are told,
     // so a box that moved before then isn't made up for.
     this.#seenFrame = requestAnimationFrame(() => {
+      if (this.#seen !== 'next') return;
       this.#seen = 'settling';
       this.#takePlace();
       this.#followBox(this.dom.getBoundingClientRect(), 0);
@@ -3937,6 +3942,10 @@ class View implements DiffView {
     // it: brought back on screen, it would take the line away again each frame the hold puts it
     // back.
     this.#aligner.unfollow();
+    // It's there at once: what comes before the next frame finds it there, as a comment box opened
+    // under a line, whose popover goes over the line or under it by where that is.
+    if (this.#showing()) this.#putBack(viewport);
+    this.#heldFrom = this.#scrollNow();
     return true;
   }
 
@@ -4055,6 +4064,7 @@ class View implements DiffView {
     }
     const roomy = room || this.#jumped !== undefined;
     this.#holdEnds = Infinity;
+    this.#heldFrom = this.#scrollNow();
     const run = ++this.#holds;
     let still = 0;
     let frames = 0;
@@ -4069,6 +4079,7 @@ class View implements DiffView {
       } else {
         still += 1;
       }
+      this.#heldFrom = this.#scrollNow();
       frames += 1;
       // Put back, it stays for a while; one that can't be, as past the end, is let go.
       if (still >= 2) {
@@ -6511,6 +6522,26 @@ class View implements DiffView {
     const { doc } = this.#viewOf(kept.side).state;
     const line = doc.lineAt(Math.min(kept.pos, doc.length)).number;
     return { at: this.#spot(this.#placeAt(kept.side, line)), offset: -kept.offset };
+  }
+
+  /** The scroll now, and how much of it the view, its editors and the spacer pass made themselves. */
+  #scrollNow(): { scroll: number; own: number } {
+    return { scroll: this.dom.scrollTop, own: this.#ownScroll + this.#aligner.kept };
+  }
+
+  /**
+   * Puts the line the view holds where it goes now, if it isn't settled there yet, as input comes.
+   * A `wheel` may have scrolled the box before the view hears of it: the line goes as far from its
+   * place as that took it.
+   */
+  #settleHeld(wheel: boolean): void {
+    const held = this.#holding;
+    if (!held || this.#holdEnds !== Infinity) return;
+    const now = this.#scrollNow();
+    const { scroll, own } = this.#heldFrom;
+    const scrolled = wheel ? now.scroll - scroll - (now.own - own) : 0;
+    this.#putBack(held);
+    if (scrolled !== 0) this.dom.scrollTop += scrolled;
   }
 
   /**

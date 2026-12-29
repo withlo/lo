@@ -428,6 +428,9 @@ class WholeFile implements FileView {
 
   scrollTo({ line, offset }: FileViewport): void {
     this.#showAt(this.#docLine(line), -offset);
+    // It's there at once, as the editor measures now, so what the reader does before the next frame
+    // starts from there.
+    if (this.#showing()) this.#view.lineBlockAtHeight(0);
   }
 
   /** Scrolls the box, and nothing around it, to put line `number` `down` pixels under its top. */
