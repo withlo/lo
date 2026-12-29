@@ -9,6 +9,7 @@ import type { DiffState, FileVersions } from '../contract.ts';
 import { codeViewsOf, hintsShown } from './code.ts';
 import { keyOf, Loader } from './loader.ts';
 import type * as Tabs from './tabs.ts';
+import { opened, reads, setWholeDrawn } from './whole.ts';
 
 const seen = vi.hoisted(() => ({
   loader: undefined as unknown,
@@ -148,6 +149,24 @@ describe('codeViewsOf', () => {
       commit: BASE,
       change: 'renamed',
     });
+  });
+
+  it('goes by what a file shown whole was read at only while that’s on screen, not behind the diff', () => {
+    const diff = loader();
+    diff.take(state([renamed]));
+    const key = keyOf(renamed);
+    const id = diff.ids.of(key);
+    const ask = { at: undefined, focus: false, count: 1 };
+    opened.set('t3', { key, id, path: renamed.path, version: 'new', ask });
+    const content = { kind: 'text', lines: ['a'], tokens: undefined } as const;
+    reads.set('t3', { key, version: 'new', at: OLDER, from: null, large: false, content });
+    const views = codeViewsOf('t3');
+    const commit = () => views.fileAt({ file: id, side: 'new', line: 1 })?.commit;
+    expect(commit()).toBe(HEAD);
+    const stop = setWholeDrawn('t3', () => undefined);
+    expect(commit()).toBe(OLDER);
+    stop();
+    expect(commit()).toBe(HEAD);
   });
 
   it('knows no commit on the base’s side before the local copy has worked out where it starts', () => {

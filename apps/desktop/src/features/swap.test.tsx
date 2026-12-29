@@ -103,9 +103,9 @@ const work = vi.hoisted(() => ({
   leaves: false,
   /** What a file read whole at a push waits for. */
   whole: undefined as Promise<void> | undefined,
-  /** Whether that's larger than Lo loads at once, or not in the local copy yet. */
+  /** Whether that's larger than Lo loads at once, or why there's none of it. */
   large: false,
-  gone: undefined as 'waiting' | 'failed' | undefined,
+  gone: undefined as 'waiting' | 'failed' | 'missing' | undefined,
   /** Whether main has only GitHub's diff so far, with the lines around the changes alone. */
   github: false,
   /** What the first file's newer side says at a head, in place of what follows. */
@@ -172,6 +172,7 @@ const answers: Record<string, (input: unknown) => unknown> = {
     const { at, version, large } = contract.requests.whole.input.parse(input);
     if (at !== R4) await work.whole;
     if (work.gone === 'failed') throw new Error('It can’t be read.');
+    if (work.gone === 'missing') return { kind: 'refused', why: 'missing' };
     if (work.gone) return { kind: 'waiting' };
     if (version === 'old') return { kind: 'text', text: OLD.join('\n') };
     if (work.large && !large) return { kind: 'large', size: 2_000_000 };
@@ -2186,10 +2187,12 @@ async function openedWhole(file: Partial<Asked> = {}) {
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
-  /** Draws it on screen, or, with another tab on screen, nothing. */
-  const draw = (isGone = false) =>
+  /** Draws it on screen, or behind the diff, or, with another tab on screen, nothing. */
+  const draw = (isGone = false, shown = true) =>
     act(() =>
-      root.render(<Slots views={featureViews()}>{!isGone && <WholeFile tab={TAB} shown />}</Slots>),
+      root.render(
+        <Slots views={featureViews()}>{!isGone && <WholeFile tab={TAB} shown={shown} />}</Slots>,
+      ),
     );
   draw();
   onTestFinished(() => {
@@ -2328,6 +2331,76 @@ test('a large file the reader loaded whole loads at the push too', async () => {
   act(() => mainAt(R5, FILES));
   await settled();
   expect(wholeOnScreen(host)).toMatchObject({ commit: R5.slice(0, 7), line: 33 });
+});
+
+test('a second large file asks before it loads, though the reader had the first load', async () => {
+  work.large = true;
+  const { host } = await openedWhole();
+  const { id } = wholeOpened.get(TAB.id)!;
+  act(() => void runControl('diff.loadWhole', { kind: 'header', file: id, side: 'new' }));
+  await settled();
+  expect(host.querySelector('.lo-fileview')).not.toBeNull();
+  act(() => asksWhole({ text: 'src/b.ts' }));
+  await settled();
+  expect(host.querySelector('.lo-fileview')).toBeNull();
+  expect(host.textContent).toContain('MB file');
+});
+
+test('a push while a file shown whole is behind the diff is there as it’s back, whatever was selected', async () => {
+  const { host, draw } = await openedWhole();
+  wholeAt(22);
+  pressIn(document.activeElement, { key: 'ArrowDown', shiftKey: true });
+  draw(false, false);
+  act(() => mainAt(R7, FILES));
+  await settled();
+  draw();
+  expect(wholeOnScreen(host)).toMatchObject({ commit: R7.slice(0, 7), note: undefined });
+});
+
+test('a push that drops a file shown whole waits for what’s selected there, the bar saying what it is to the push on screen', async () => {
+  const { host } = await openedWhole();
+  wholeAt(22);
+  pressIn(document.activeElement, { key: 'ArrowDown', shiftKey: true });
+  const { target } = whole().keyState();
+  work.gone = 'missing';
+  act(() => mainAt(R7, FILES.slice(1)));
+  await noteSaysIn(host, 'r7 waits for your selection');
+  expect(wholeOnScreen(host)).toMatchObject({ commit: R4.slice(0, 7), tag: 'Changed' });
+  expect(whole().keyState().target).toEqual(target);
+  await act(() => refresh());
+  await settled();
+  expect(host.textContent).toContain('It isn’t in this revision.');
+  expect(host.textContent).toContain('Unchanged');
+});
+
+test('lines marked in a file shown whole go on where the push has them all, and go where it rewrote one of them', async () => {
+  const { host } = await openedWhole();
+  const marked = (from: number, to: number) =>
+    act(() => wholeOpened.update(TAB.id, (open) => open && { ...open, marked: { from, to } }));
+  marked(19, 21);
+  act(() => mainAt(R7, FILES));
+  await settled();
+  expect(wholeOnScreen(host).marked).toEqual(['line 19', 'line 20, changed', 'line 21']);
+  // Line 22, which r7 rewrote, is line 25 there.
+  marked(23, 25);
+  act(() => mainAt(R4, FILES));
+  await settled();
+  expect(wholeOnScreen(host).marked).toEqual([]);
+});
+
+test('a file shown whole has its inline hints at the push from the first, before the reader’s next input', async () => {
+  const { host } = await openedWhole();
+  const { id } = wholeOpened.get(TAB.id)!;
+  const hint = { kind: 'hint', at: { file: id, side: 'new', line: 23 }, label: 'a hint' } as const;
+  act(() => hintsShown.update(TAB.id, (all) => ({ ...all, file: [hint] })));
+  const hinted = () => [...host.querySelectorAll('.lo-inlay')].map((each) => each.textContent);
+  expect(hinted()).toEqual(['a hint']);
+  // On screen, one that comes later waits for that.
+  Object.defineProperty(host.querySelector('.lo-fileview'), 'clientHeight', { value: 600 });
+  act(() => mainAt(R7, FILES));
+  await settled();
+  expect(wholeOnScreen(host).commit).toBe(R7.slice(0, 7));
+  expect(hinted()).toEqual(['a hint']);
 });
 
 test('a file shown whole as the base has it is said to be at that commit until it’s read at another', async () => {

@@ -1,10 +1,11 @@
 import { diffText } from '@lo/diff';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import { fileKey, type TreePath } from '../../tree/contract.ts';
 import type { FileVersions, WholeText } from '../contract.ts';
 import { fileLink } from './links.ts';
+import type * as Main from './main.ts';
 import { nearby } from './carried.ts';
 import {
   changeAt,
@@ -22,7 +23,23 @@ import {
   versionOf,
   wholeFrom,
   type WholeWork,
+  wholeWork,
 } from './whole.ts';
+
+/** What the background process was asked to compare. */
+const jobs = vi.hoisted(() => ({ asked: [] as unknown[] }));
+
+vi.mock('./main.ts', async (original) => ({
+  ...(await original<typeof Main>()),
+  diffJobs: () => ({
+    files: (input: { files: { old: string; new: string }[] }) => {
+      jobs.asked.push(input);
+      return Promise.resolve(
+        input.files.map((file) => ({ ok: true, diff: diffText(file.old, file.new), tokens: {} })),
+      );
+    },
+  }),
+}));
 
 const HEAD = 'a'.repeat(40);
 const PUSH = 'b'.repeat(40);
@@ -385,6 +402,16 @@ describe('a file opened at a line of another revision', () => {
     expect(openedAt(same, WAS)).toBe(same);
     const unknown = openedNear(undefined);
     expect(openedAt(unknown, ['zero', ...WAS])).toBe(unknown);
+  });
+});
+
+describe('a file compared with a newer push’s', () => {
+  it('has the changes of its spaces too, which it draws', async () => {
+    const compared = await wholeWork('t1').compare('src/a.ts', ['a', 'b'], ['  a', 'b']);
+    expect(compared.changes).toMatchObject([
+      { old: { start: 1, end: 2 }, new: { start: 1, end: 2 } },
+    ]);
+    expect(jobs.asked).toMatchObject([{ whitespace: true, highlight: true }]);
   });
 });
 

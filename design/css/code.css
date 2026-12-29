@@ -334,7 +334,7 @@
 .lo-filehead__toggle:hover { background: var(--lo-hover); color: var(--lo-fg); }
 .lo-filehead__toggle.is-closed .lo-i { transform: rotate(-90deg); }
 .lo-path {
-  min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  min-width: 0; overflow: hidden;
   font: 400 12px/1 var(--lo-font-mono);
   font-variant-ligatures: none;
   color: var(--lo-fg-muted);

@@ -98,6 +98,9 @@ const STILL_AFTER = 150;
 /** The last ask each tab's view answered, so it answers each once. */
 const answered = tabState<number>(() => 0);
 
+/** What each tab's file is to its pull request, as of the push it's on screen at. */
+const changesShown = tabState<FileVersions | undefined>(() => undefined);
+
 /** Whether what `open` asks of tab `tab`'s view has yet to be answered. */
 function asks(tab: string, open: Opened | undefined): open is Opened {
   return open !== undefined && answered.get(tab) !== open.ask.count;
@@ -482,8 +485,12 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
     };
   }, [tab.id, page, shown]);
 
-  // The commit it's at: what's on screen's, until it's read anew.
+  // The commit it's at, and what it is to the pull request there: what's on screen's, until it's
+  // read anew.
   const held = shows !== undefined && (shows.at !== head || shows.from !== from);
+  useLayoutEffect(() => {
+    if (!held) changesShown.set(tab.id, change);
+  }, [tab.id, held, change]);
   const base = local?.kind === 'ready' ? local.mergeBase : null;
   const commit = open?.version === 'old' ? (held ? shows.from : base) : (shows?.at ?? head);
   const loads = useSlow(next !== undefined && !(next.content.kind === 'waiting' && stuck));
@@ -500,7 +507,7 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
         <Bar
           open={open}
           path={path}
-          change={change}
+          change={held ? changesShown.get(tab.id) : change}
           commit={commit}
           end={
             saysWait ? (
@@ -611,7 +618,9 @@ function Bar({
         <Tag>{tagOf(change, open.version)}</Tag>
       </span>
       <span className="min-w-8 flex-1" />
-      {end}
+      <span data-cuts className="flex min-w-0">
+        {end}
+      </span>
       <span data-gives="drop3" className="flex flex-none">
         <HintButton command="diff.copyPath" target={header}>
           Copy path
