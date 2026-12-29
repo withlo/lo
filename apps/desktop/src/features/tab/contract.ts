@@ -202,6 +202,7 @@ export type Kind = Tab['kind'];
  * - `file`, the one the file tree marks, `folders`, those opened and closed in it by hand, with its
  *   filter, and `treeRow`, the row at the top of it;
  * - `threads`, the threads panel's filter;
+ * - `box`, the comment box open;
  * - `comparison`, the revisions compared.
  */
 export const placePart = z.enum([
@@ -219,6 +220,7 @@ export const placePart = z.enum([
   'folders',
   'treeRow',
   'threads',
+  'box',
   'comparison',
 ]);
 export type PlacePart = z.output<typeof placePart>;

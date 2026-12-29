@@ -17,6 +17,7 @@ import {
   type FakeBitmap,
   type FakeWindow,
 } from '../../test/figures.ts';
+import { UNSEARCHED_ATTRIBUTE } from '../find.ts';
 import { decodes } from './decodes.ts';
 import { Figure, type FigureProps } from './Figure.tsx';
 import { TALLEST } from './image.ts';
@@ -104,6 +105,19 @@ const PARTS = ['bucket', 'limiter', 'timeout'];
 function svgFigure(parts: string[] = PARTS): FigureState {
   return { state: 'kept', type: 'svg', svg: flow, parts };
 }
+
+test('a figure drawn, or still to be, says its words aren’t searched, and one that’s a note doesn’t', () => {
+  const png = { state: 'kept', type: 'png', width: 320, height: 180 } as const;
+  render(
+    { path: 'figures/flow.svg', figure: svgFigure(), number: 1 },
+    { path: 'figures/shot.png', figure: png, number: 2 },
+    { path: 'figures/a.png', figure: { state: 'unread', why: 'failed' }, reading: true, number: 3 },
+    { path: 'figures/b.png', figure: { state: 'leftOut', why: 'missing' }, number: 4 },
+  );
+  expect(
+    [...host.querySelectorAll('figure')].map((each) => each.getAttribute(UNSEARCHED_ATTRIBUTE)),
+  ).toEqual(['figure', 'figure', 'figure', null]);
+});
 
 describe('an SVG figure', () => {
   test('is drawn in its frame, with its number and caption', () => {

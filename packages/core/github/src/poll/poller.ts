@@ -301,9 +301,11 @@ export interface WriteOptions<T> {
    * What it changes of each pull request it names. A run of one of those sent before the write ended
    * may have read it as it was, so what it answers of that is never put in place of what's shown:
    * it's read again. What a poll or a run brings of everything else is kept, whenever the write went,
-   * so a push, or someone else's comment, shows as soon as it would have.
+   * so a push, or someone else's comment, shows as soon as it would have. Where only its answer says
+   * what it changed, it's worked out from that: `nothing`, as of a merge GitHub took to run later,
+   * has nothing read again. One that failed may have changed it all.
    */
-  changes: Changes;
+  changes: Changes | ((answer: T) => Changes | 'nothing');
   /**
    * What its answer says of the reads {@link Poller.readCached} keeps for each pull request it
    * names, which hold it, and say so, before the write answers. It's laid over what a run sent
@@ -2238,8 +2240,10 @@ export class Poller {
     options: WriteOptions<T>,
   ): Promise<Settled<T>> {
     const { changes, took, again, whilePaused, content, signal, followUp } = options;
-    const wrote = (said?: readonly Took[]) => {
-      for (const target of targets) this.#wrote(target, changes, said);
+    /** What it changed: of all it may have, what its answer, `ended`, says it did. */
+    const changedBy = (ended: Settled<T>): Changes | 'nothing' => {
+      if (typeof changes !== 'function') return changes;
+      return ended.ok ? changes(ended.value) : 'all';
     };
     let result: Settled<T> | undefined;
     while (result === undefined) {
@@ -2275,6 +2279,11 @@ export class Poller {
           // the write after it sees what this one's answer said. What fails here is no answer to it.
           let said: readonly Took[] | undefined;
           if (answer.ok) this.#safely(() => (said = took?.(answer.value)));
+          const wrote = (left?: readonly Took[]) => {
+            const changed = changedBy(answer);
+            if (changed === 'nothing') return;
+            for (const target of targets) this.#wrote(target, changed, left);
+          };
           this.#safely(() => wrote(said));
           this.#safely(() => {
             this.#answeredWith(client, answer);
@@ -2300,7 +2309,10 @@ export class Poller {
         }
       }
     });
-    await Promise.all(targets.map((target) => this.#invalidate(target, changes)));
+    const changed = changedBy(ended);
+    if (changed !== 'nothing') {
+      await Promise.all(targets.map((target) => this.#invalidate(target, changed)));
+    }
     return ended;
   }
 

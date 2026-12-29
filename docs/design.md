@@ -817,6 +817,8 @@ says so. The same applies to a stacked layer when the layer below it gets a new 
   does nothing, rather than taking back the mark it just made: `e` within a second of that mark,
   where the mark came within a second of the one before. A click on the file's viewed ball always
   clears its mark, as does `e` after a mark that wasn't one of such a run, as in a PR of one file.
+  `]e` goes to the next unviewed file and marks nothing, past one to come back to, and `[e` the
+  other way, both round the end, as `e` does.
 - **Once they're all viewed,** a line under the diff says so, "All 7 files viewed", or "All 3 files
   in r3 → r5 viewed" where it compares revisions, with what's next as buttons: "Approve…", unless
   you've approved the revision on screen, "Submit review…" and "Merge panel". One you can't use, as
@@ -965,7 +967,7 @@ A repo's or a user's instructions can drop, add or reorder everything except the
   finds only then that it would go elsewhere, nothing is sent, and the box says where it goes now.
   Once sent, a comment that won't show under the block says where it went. A comment on the PR
   itself is posted at once, since it joins no review. A draft keeps the block it was written from,
-  and reopens there after a restart while the overview still has that block; otherwise it opens
+  and is there after a restart too, while the overview still has that block; otherwise it opens
   where it would have without one, in the diff for lines and files, and in the timeline's box for
   the PR. A draft opens in one box only, and an open box keeps its draft, whatever the overview
   does. When the diff is drawn again without your asking, as once the local copy's files replace
@@ -1294,11 +1296,11 @@ trust.
   comment's first line that isn't a quote, whether it leaves your pending review and whether its
   thread goes with it: `⌘⏎` deletes it and `Esc` leaves it. Lo changes only your own comments, even
   where GitHub would let you change someone else's: theirs are for GitHub's page, which `gx` in the
-  popover opens at the comment you're on. On a comment that isn't yours, or a thread with none of
-  yours, the menu dims Edit and Delete, with why, and the keys say the same. `c` there comments on
-  the thread's line again. Between lines, a reply box and a comment box on the same line can both be
-  open; beside lines the popover holds one box at a time, and the one open closes as another opens,
-  keeping its draft.
+  popover opens at the comment you're on, and whose link `yl` there copies. On a comment that isn't
+  yours, or a thread with none of yours, the menu dims Edit and Delete, with why, and the keys say
+  the same. `c` there comments on the thread's line again. Between lines, a reply box and a comment
+  box on the same line can both be open; beside lines the popover holds one box at a time, and the
+  one open closes as another opens, keeping its draft.
 - **Edits and deletes.** An edit keeps the text it started from with its draft, through a restart.
   GitHub's edit doesn't check what it replaces, so before saving Lo reads the comment again, and
   saves only if GitHub's text is still the one the edit started from. If it was edited elsewhere
@@ -1556,10 +1558,10 @@ comes on screen, and keeps it current from then on: at once while it's on screen
 finds out whether there's an overview to open on, and otherwise once what's on screen is in. A long
 one shows its newest events while the older ones are read. `j` and `k` move between its events, the
 one you're on with a dot at its left, and a ring around it once a key has moved you there. `⇥` goes
-through the links and buttons of the one you're on, `Esc` goes back to the list, and `gx` opens it
-on GitHub. What an event's buttons do is also in its menu, from a right-click or the `⋯` that shows
-on the event under the pointer or the keyboard. A tab acting as nobody asks you to sign in to see
-it, and a run of a stack's layers has none of its own.
+through the links and buttons of the one you're on, `Esc` goes back to the list, `gx` opens it on
+GitHub, and `yl` copies its link. What an event's buttons do is also in its menu, from a right-click
+or the `⋯` that shows on the event under the pointer or the keyboard. A tab acting as nobody asks
+you to sign in to see it, and a run of a stack's layers has none of its own.
 
 What changes on GitHub while you read the timeline shows as it comes where that moves nothing on
 screen. Anything else, such as a comment above the comment box you're looking at, is held, and a
@@ -1939,13 +1941,13 @@ the keymap file, `~/.config/lo/keymap`. `?` shows every key.
 | What            | Keys                                                                                                                                                                                                                                                                                                                                                                  |
 | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Move            | `j`/`k` line, `w`/`b` word, `gg`/`G` top and bottom                                                                                                                                                                                                                                                                                                                   |
-| Jump            | `]c`/`[c` change, `]f`/`[f` file, `]t`/`[t` thread, `]s`/`[s` stack layer, `gm` the other end of moved code                                                                                                                                                                                                                                                           |
+| Jump            | `]c`/`[c` change, `]f`/`[f` file, `]e`/`[e` unviewed file, `]t`/`[t` thread, `]s`/`[s` stack layer, `gm` the other end of moved code                                                                                                                                                                                                                                  |
 | Act             | `v` select lines, `c` comment, `C` comment right away, `s` suggest, `e` mark viewed, `⇥` switch side                                                                                                                                                                                                                                                                  |
 | Threads         | In the diff, a thread's popover, the threads panel and the timeline: `r` reply, `x` resolve or unresolve, `i` edit your comment, `dd` delete your comment                                                                                                                                                                                                             |
 | Code            | `gd` definition, `gr` references, `K` type hover, `gh` inline type hints, `gO` outline, `⌃o`/`⌃i` back and forward                                                                                                                                                                                                                                                    |
 | Peek            | `j`/`k` pick an answer, `⏎` go to it, `gr` the references of the same name, `Esc` close it                                                                                                                                                                                                                                                                            |
 | References      | In the references panel, which `gr` opens: `j`/`k` move, `⏎` go there, `Esc` back to the threads, or close the panel                                                                                                                                                                                                                                                  |
-| Copy and open   | `yy` the line, `yl` a link to it, `yp` the file's path, `gf` the whole file, `gx` on GitHub: what you're on, or the PR itself where nothing smaller has focus                                                                                                                                                                                                         |
+| Copy and open   | `yy` the line, `yl` a link to it, or to a comment or an event you're on, `yp` the file's path, `gf` the whole file, `gx` on GitHub: what you're on, or the PR itself where nothing smaller has focus                                                                                                                                                                  |
 | Review          | `A` approve, `⌘⏎` submit review, in its dialog `⇥`/`⇧⇥` next and previous verdict, `m` merge panel, `⌘⇧⏎` approve and merge, `gq` the merge queue, `gS` make this a GitHub stack                                                                                                                                                                                      |
 | Find            | `⌘L` open PR (`⌘T` and `⌘O` too on macOS), `⌘P` files, `⌘⇧P` command palette (`⌘K` too), `⌘F` text in the view on screen, `⏎`/`⇧⏎` next and previous match in its bar, `/` and `n`/`N` the same from code                                                                                                                                                             |
 | View            | `g1` overview, `g2` diff, `g3` timeline, `` ` `` the next of the three, `~` previous, `o` code beside, `\` the other view, `gv` compare revisions, `>`/`<` widen and narrow what has focus, `=` reset its width                                                                                                                                                       |
@@ -2039,10 +2041,11 @@ of it.
   folds in Markdown. `⌘⏎` opens what has a match in it: of unchanged code, three lines around each,
   or the whole of a run with matches all over it.
 - **What it can't look in** it says too: "2 files still to come", "1 file too large", "Older events
-  not read", "1 section collapsed". While some of it is on its way it's "No matches so far", not "No
-  matches", and the first match takes you there as its file comes, unless you've done something else
-  since. A diff's bar finds code, and not the comments on it or the files' names, so there it's "No
-  matches in code".
+  not read", "1 section collapsed". A figure's caption is searched, and the words drawn in it
+  aren't: "1 figure not searched". While some of the view is on its way it's "No matches so far",
+  not "No matches", and the first match takes you there as its file comes, unless you've done
+  something else since. A diff's bar finds code, and not the comments on it or the files' names, so
+  there it's "No matches in code".
 - **However much there is,** it's searched from where you are on, a few milliseconds at a time, so
   typing waits for nothing, and every match is counted. `⏎`, `⇧⏎` or `⌘⏎` pressed before it's done
   goes where it would have, as soon as that's known. Until a view that comes back has been searched,
@@ -2195,14 +2198,16 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
   sign in to a proxy that needs NTLM or a password, for reads or writes.
 - **Unsent text.** Text in comment boxes is saved on this computer until it's posted: within a
   second of being typed, and at once as its box, its tab or the window closes, so none of them loses
-  it, nor a restart. After a restart its box opens again where it was, unfocused, saying when the
-  draft was saved, with a button to discard it. When a tab closes with drafts in it, a toast says
-  they're saved ("Saved draft on #41", "Saved 2 drafts on #41"), or that Lo couldn't save one, and
-  its "Open draft" opens the PR again as the same account, with the draft that was open on screen
-  and focused. A file still uploading as the tab closes goes into the draft as it stands once it's
-  uploaded, in the PR's next tab too. Only the tab a draft was last written in changes it, so an
-  older one never brings back what was sent or discarded. A comment sent just before its tab closes,
-  or before another comes on screen, still goes. If it fails, doesn't go in time or can't be
+  it, nor a restart. The box that was open is open again, unfocused, wherever a tab comes back to
+  your place in it, as after a restart or with "Reopen closed tab". Other drafts are marks on their
+  lines. With threads between the lines, where there are no marks, their boxes open too. A box says
+  when its draft was saved, with a button to discard it. When a tab closes with drafts in it, a
+  toast says they're saved ("Saved draft on #41", "Saved 2 drafts on #41"), or that Lo couldn't save
+  one, and its "Open draft" opens the PR again as the same account, with the draft that was open on
+  screen and focused. A file still uploading as the tab closes goes into the draft as it stands once
+  it's uploaded, in the PR's next tab too. Only the tab a draft was last written in changes it, so
+  an older one never brings back what was sent or discarded. A comment sent just before its tab
+  closes, or before another comes on screen, still goes. If it fails, doesn't go in time or can't be
   confirmed after that, the toast names the PR.
 - **Rate limit used up.** The header says so, and its details say when it resets. Polling pauses
   until then, and so does writing, as it does for a minute when GitHub turns a comment away as sent

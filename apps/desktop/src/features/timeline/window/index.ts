@@ -23,6 +23,7 @@ import {
 } from '../../comments/window/shared.ts';
 import { onReviewTaken, readReviewsListed } from '../../review/window/shared.ts';
 import {
+  copy,
   middle,
   namedIn,
   onViewsShown,
@@ -36,6 +37,7 @@ import {
   enterName,
   enterRow,
   hasCode,
+  linkOf,
   move,
   nextLink,
   nextNew,
@@ -53,6 +55,7 @@ import {
   threadIn,
   toggleName,
   toggleRow,
+  whyNoLink,
   whyNotEnter,
   whyNotExpand,
 } from './actions.ts';
@@ -220,6 +223,7 @@ export default {
       () => undefined,
       (row, { tab }) => openOnGithub(tab, row),
     ),
+    copyLink: onRow(whyNoLink, (row, { tab }) => copy(linkOf(tab, row), 'link')),
   }),
   views: [
     // The third middle view, after the overview (10), the diff (20) and the whole file (25).
