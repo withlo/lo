@@ -8,9 +8,10 @@
 // left is read: a removal from before it joined the queue, or none yet, is read once more after a
 // short wait, and then Lo can't tell why. It joined when the last read of the queue that listed it
 // says, or else no later than the first status saying it's queued was read, which for a status kept
-// from before Lo started is long before. A view off screen reads nothing and keeps what it had, as
-// does one whose account is signed out, until it's back. A queue is a branch's and read only while
-// shown, so none of it goes through the poller's cache. Nothing here calls Electron.
+// from before Lo started is long before. A view off screen reads only why it left, behind what's on
+// screen, and keeps the place it had, and one whose account is signed out reads nothing, until it's
+// back. A queue is a branch's and read only while shown, so none of it goes through the poller's
+// cache. Nothing here calls Electron.
 
 import { GithubError, PullRef, queueRemoval, queueView, type Poller } from '@lo/github';
 import { leftSince } from '@lo/review';
@@ -460,7 +461,7 @@ export class QueueReads {
       const removal = await poller.readOnce(
         (client) => queueRemoval(client, watched.pull),
         watched.abort.signal,
-        'next',
+        () => (this.#options.onScreen() === watched.id ? 'next' : 'background'),
       );
       if (!ongoing()) return;
       if (leftSince(removal, leaving.since)) {
