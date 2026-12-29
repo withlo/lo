@@ -817,6 +817,8 @@ says so. The same applies to a stacked layer when the layer below it gets a new 
   does nothing, rather than taking back the mark it just made: `e` within a second of that mark,
   where the mark came within a second of the one before. A click on the file's viewed ball always
   clears its mark, as does `e` after a mark that wasn't one of such a run, as in a PR of one file.
+  `]e` goes to the next unviewed file and marks nothing, past one to come back to, and `[e` the
+  other way, both round the end, as `e` does.
 - **Once they're all viewed,** a line under the diff says so, "All 7 files viewed", or "All 3 files
   in r3 → r5 viewed" where it compares revisions, with what's next as buttons: "Approve…", unless
   you've approved the revision on screen, "Submit review…" and "Merge panel". One you can't use, as
@@ -1294,11 +1296,11 @@ trust.
   comment's first line that isn't a quote, whether it leaves your pending review and whether its
   thread goes with it: `⌘⏎` deletes it and `Esc` leaves it. Lo changes only your own comments, even
   where GitHub would let you change someone else's: theirs are for GitHub's page, which `gx` in the
-  popover opens at the comment you're on. On a comment that isn't yours, or a thread with none of
-  yours, the menu dims Edit and Delete, with why, and the keys say the same. `c` there comments on
-  the thread's line again. Between lines, a reply box and a comment box on the same line can both be
-  open; beside lines the popover holds one box at a time, and the one open closes as another opens,
-  keeping its draft.
+  popover opens at the comment you're on, and whose link `yl` there copies. On a comment that isn't
+  yours, or a thread with none of yours, the menu dims Edit and Delete, with why, and the keys say
+  the same. `c` there comments on the thread's line again. Between lines, a reply box and a comment
+  box on the same line can both be open; beside lines the popover holds one box at a time, and the
+  one open closes as another opens, keeping its draft.
 - **Edits and deletes.** An edit keeps the text it started from with its draft, through a restart.
   GitHub's edit doesn't check what it replaces, so before saving Lo reads the comment again, and
   saves only if GitHub's text is still the one the edit started from. If it was edited elsewhere
@@ -1556,10 +1558,10 @@ comes on screen, and keeps it current from then on: at once while it's on screen
 finds out whether there's an overview to open on, and otherwise once what's on screen is in. A long
 one shows its newest events while the older ones are read. `j` and `k` move between its events, the
 one you're on with a dot at its left, and a ring around it once a key has moved you there. `⇥` goes
-through the links and buttons of the one you're on, `Esc` goes back to the list, and `gx` opens it
-on GitHub. What an event's buttons do is also in its menu, from a right-click or the `⋯` that shows
-on the event under the pointer or the keyboard. A tab acting as nobody asks you to sign in to see
-it, and a run of a stack's layers has none of its own.
+through the links and buttons of the one you're on, `Esc` goes back to the list, `gx` opens it on
+GitHub, and `yl` copies its link. What an event's buttons do is also in its menu, from a right-click
+or the `⋯` that shows on the event under the pointer or the keyboard. A tab acting as nobody asks
+you to sign in to see it, and a run of a stack's layers has none of its own.
 
 What changes on GitHub while you read the timeline shows as it comes where that moves nothing on
 screen. Anything else, such as a comment above the comment box you're looking at, is held, and a
@@ -1938,13 +1940,13 @@ the keymap file, `~/.config/lo/keymap`. `?` shows every key.
 | What            | Keys                                                                                                                                                                                                                                                                                                                                                                  |
 | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Move            | `j`/`k` line, `w`/`b` word, `gg`/`G` top and bottom                                                                                                                                                                                                                                                                                                                   |
-| Jump            | `]c`/`[c` change, `]f`/`[f` file, `]t`/`[t` thread, `]s`/`[s` stack layer, `gm` the other end of moved code                                                                                                                                                                                                                                                           |
+| Jump            | `]c`/`[c` change, `]f`/`[f` file, `]e`/`[e` unviewed file, `]t`/`[t` thread, `]s`/`[s` stack layer, `gm` the other end of moved code                                                                                                                                                                                                                                  |
 | Act             | `v` select lines, `c` comment, `C` comment right away, `s` suggest, `e` mark viewed, `⇥` switch side                                                                                                                                                                                                                                                                  |
 | Threads         | In the diff, a thread's popover, the threads panel and the timeline: `r` reply, `x` resolve or unresolve, `i` edit your comment, `dd` delete your comment                                                                                                                                                                                                             |
 | Code            | `gd` definition, `gr` references, `K` type hover, `gh` inline type hints, `gO` outline, `⌃o`/`⌃i` back and forward                                                                                                                                                                                                                                                    |
 | Peek            | `j`/`k` pick an answer, `⏎` go to it, `gr` the references of the same name, `Esc` close it                                                                                                                                                                                                                                                                            |
 | References      | In the references panel, which `gr` opens: `j`/`k` move, `⏎` go there, `Esc` back to the threads, or close the panel                                                                                                                                                                                                                                                  |
-| Copy and open   | `yy` the line, `yl` a link to it, `yp` the file's path, `gf` the whole file, `gx` on GitHub: what you're on, or the PR itself where nothing smaller has focus                                                                                                                                                                                                         |
+| Copy and open   | `yy` the line, `yl` a link to it, or to a comment or an event you're on, `yp` the file's path, `gf` the whole file, `gx` on GitHub: what you're on, or the PR itself where nothing smaller has focus                                                                                                                                                                  |
 | Review          | `A` approve, `⌘⏎` submit review, in its dialog `⇥`/`⇧⇥` next and previous verdict, `m` merge panel, `⌘⇧⏎` approve and merge, `gq` the merge queue, `gS` make this a GitHub stack                                                                                                                                                                                      |
 | Find            | `⌘L` open PR (`⌘T` and `⌘O` too on macOS), `⌘P` files, `⌘⇧P` command palette (`⌘K` too), `⌘F` text in the view on screen, `⏎`/`⇧⏎` next and previous match in its bar, `/` and `n`/`N` the same from code                                                                                                                                                             |
 | View            | `g1` overview, `g2` diff, `g3` timeline, `` ` `` the next of the three, `~` previous, `o` code beside, `\` the other view, `gv` compare revisions, `>`/`<` widen and narrow what has focus, `=` reset its width                                                                                                                                                       |
