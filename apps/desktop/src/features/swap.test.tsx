@@ -126,7 +126,6 @@ const answers: Record<string, (input: unknown) => unknown> = {
   'comments.draft': () => undefined,
   'comments.sizes': () => [],
   'comments.unsaid': () => [],
-  'tab.copy': () => undefined,
   'revisions.list': () => undefined,
   'revisions.compare': () => undefined,
   'revisions.markViewed': () => ({ kind: 'done' }),
