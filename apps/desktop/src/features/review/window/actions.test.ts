@@ -1620,7 +1620,7 @@ test('the dialog open as the window crashed opens again as it was, what’s type
   openAgain(TAB);
   expect(dialog()).toBeUndefined();
   await answered();
-  expect(dialog()).toMatchObject({ view: 'v0', event: 'APPROVE', on: OLDER, text: 'Ship' });
+  expect(dialog()).toMatchObject({ event: 'APPROVE', on: OLDER, text: 'Ship', again: true });
   const box = {
     text: dialog()!.text,
     replace: (_from: number, _to: number, text: string) => void (box.text = text),

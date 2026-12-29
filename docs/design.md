@@ -2190,8 +2190,9 @@ outlive the window.
 - **It goes as you write.** The box you were in is open again with focus, the cursor at the end of
   its text, so you go on typing: a comment's, the timeline's or a review's summary. Letters are
   commands anywhere else, so until it's there none of them runs one, and what you type goes into the
-  box. If it can't come back, as with its line gone, they run commands again once you've stopped
-  typing for a second or clicked. The same goes for a window reloaded as it hung.
+  box. Nothing sends in its first 350 ms back, since its last words may not have been saved. If it
+  can't come back, as with its line gone, letters run commands again once you've stopped typing for
+  a second or clicked. The same goes for a window reloaded as it hung.
 - **It hangs.** Lo asks whether to reload it, in the system's own dialog, and takes the question
   back if it answers. It never reloads it by itself, since it may only be slow.
 - **It stops again on the same PR within a minute.** That PR comes back without its posts' pictures

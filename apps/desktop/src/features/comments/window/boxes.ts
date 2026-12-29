@@ -56,13 +56,16 @@ import type {
   ThreadView,
 } from '@lo/ui/code';
 import {
+  answering,
   type BoxTarget,
   controlOf,
   type Handler,
   type HeaderTarget,
   type LinesTarget,
   type LineTarget,
+  now,
   runControl,
+  SEEN,
   type Target,
 } from '@lo/ui/commands';
 import { z } from 'zod';
@@ -594,6 +597,8 @@ export class Box {
    * none since.
    */
   askedAt: number | undefined;
+  /** When it came back open by itself as the window did, as after a crash. */
+  cameBackAt: number | undefined;
   /** How the last send was asked for, for one sent again once it's known not to have gone. */
   lastHow: Send;
   /** Whether main marked its draft sent, as after GitHub's answer to it was lost. */
@@ -1424,7 +1429,7 @@ function eventsOf(box: Box): ComposerEvents {
       treeAhead(box, true);
     },
     submit(key) {
-      void send(box, sends(box, key));
+      pressedSend(box, sends(box, key));
     },
     close(keep) {
       box.composer = undefined;
@@ -3837,6 +3842,15 @@ function unsent(view: string): Refusal | undefined {
 }
 
 /**
+ * Sends `box` as its keys or its buttons ask, but nothing pressed as it comes back by itself: that was
+ * for its text as it was, and what's back may lack the last words.
+ */
+export function pressedSend(box: Box, how: Send): void {
+  if (box.cameBackAt !== undefined && (answering() ?? now()) - box.cameBackAt < SEEN) return;
+  void send(box, how);
+}
+
+/**
  * Sends a box's text into the review, or `now`, as the button pressed says: an edit's saves it over
  * the comment, either way.
  */
@@ -4587,6 +4601,7 @@ function cameBack(box: Box): void {
   const { typed, stop } = coming;
   coming = undefined;
   stop();
+  box.cameBackAt = now();
   if (!typed.on) return;
   typed.goesIn(composer);
   // Its frame may hear focus only from its next move on.
@@ -5531,7 +5546,7 @@ export function timelineEvents(box: Box, leave: () => void): ComposerEvents {
       treeAhead(box, true);
     },
     submit(key) {
-      void send(box, sends(box, key));
+      pressedSend(box, sends(box, key));
     },
     close(keep) {
       const { view } = box;

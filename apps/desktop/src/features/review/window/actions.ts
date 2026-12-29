@@ -324,13 +324,17 @@ function openerOf(event: ReviewEventRow): Element | null {
  * Opens the submit dialog on view `tab`, its verdict `event`: `A` and the header's "Approve…" on
  * Approve, and `⌘⏎`, "Submit review…" and the status item on Comment, so a comment typed in haste
  * never approves. It's there at once, with the summary as it stands, for the revision on screen, or
- * for `on`, the one a review was for that comes `back` as it didn't go. On one that waits to go, it
- * shows that.
+ * for `on`, the one a review was for that comes `back` as it didn't go, or that it was for as the window
+ * went, where it opens `again`. On one that waits to go, it shows that.
  */
 export function openDialog(
   tab: PullTab,
   event: ReviewEventRow,
-  { on = shownOn(tab.id), back }: { on?: string | undefined; back?: boolean } = {},
+  {
+    on = shownOn(tab.id),
+    back,
+    again,
+  }: { on?: string | undefined; back?: boolean; again?: boolean } = {},
 ): void {
   const view = tab.id;
   if (reviewStore.getState().dialog) return;
@@ -349,6 +353,7 @@ export function openDialog(
       text: box.state.text,
       tried: false,
       back,
+      again,
     },
   });
   readKept(view, true);
@@ -392,7 +397,7 @@ export function openAgain(tab: PullTab, said = summaryBox(tab.id).known): void {
   if (coming?.at.view !== tab.id) return;
   waiting = said ? undefined : tab;
   if (!said || canSubmit(tab.id) !== true) return;
-  openDialog(tab, coming.at.event, { on: coming.at.on });
+  openDialog(tab, coming.at.event, { on: coming.at.on, again: true });
 }
 
 /**

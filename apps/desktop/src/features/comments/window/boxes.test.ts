@@ -1498,6 +1498,49 @@ describe('the box being written in as the window crashes', () => {
     expect(drawBox().composer).toMatchObject({ text: 'Ship it', focused: 1 });
   });
 
+  test.each(['diff', 'timeline'] as const)(
+    'sends nothing pressed in the %s’s box until it’s been back a moment',
+    async (where) => {
+      const clock = vi.spyOn(Event.prototype, 'timeStamp', 'get').mockReturnValue(1_000);
+      onTestFinished(() => clock.mockRestore());
+      const inTimeline = () => {
+        const box = timelineBox(VIEW, { kind: 'conversation' })!;
+        const on = timelineEvents(box, () => {});
+        drawnInTimeline(box, composerOf(box.state.text, on), () => {});
+        return { box, on };
+      };
+      const inDiff = (drawn: Drawn[]) => ({ box: boxIn(drawn[0]!), on: drawn[0]!.on });
+      const { drawn: before } = fakeDiff();
+      said.timeline = where === 'timeline';
+      if (where === 'diff') {
+        await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'now');
+      }
+      const { box, on } = where === 'timeline' ? inTimeline() : inDiff(before);
+      answers['comments.send'] = () => ({ kind: 'refused', refusal: { kind: 'signIn' } });
+      const sent = () => asked('comments.send').length;
+      // Opened by the reader, it sends as soon as they ask.
+      on.change('Ship');
+      on.submit('main');
+      await vi.waitFor(() => expect(box.state.refusal).toEqual({ kind: 'signIn' }));
+      expect(sent()).toBe(1);
+      await writesIn(box);
+      await crash([row(box.state.place, 'Ship')]);
+      const { drawn } = fakeDiff();
+      if (where === 'diff') restore(VIEW);
+      const back = where === 'timeline' ? inTimeline() : inDiff(drawn);
+      for (const ms of [10, 340]) {
+        clock.mockReturnValue(1_000 + ms);
+        back.on.submit('main');
+        back.on.submit('other');
+      }
+      await marked();
+      expect(sent()).toBe(1);
+      clock.mockReturnValue(1_360);
+      back.on.submit('main');
+      await vi.waitFor(() => expect(sent()).toBe(2));
+    },
+  );
+
   test('leaves letters doing nothing until they stop, where its line has gone, its words kept', async () => {
     const { drawn: before } = fakeDiff();
     await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'review');
