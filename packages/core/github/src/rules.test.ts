@@ -1,6 +1,50 @@
 import { expect, test } from 'vitest';
 
-import { branchPath, branchRuleFromRest } from './rules.ts';
+import type { BaseRulesFragment } from './generated/graphql.ts';
+import { branchPath, branchRuleFromRest, protectionFrom } from './rules.ts';
+
+/** What anyone sees of a classic protection that asks for nothing, with `fields` over it. */
+function visible(
+  fields: Partial<NonNullable<BaseRulesFragment['refUpdateRule']>>,
+): BaseRulesFragment['refUpdateRule'] {
+  return {
+    requiredApprovingReviewCount: 0,
+    requiredStatusCheckContexts: [],
+    requiresCodeOwnerReviews: false,
+    requiresConversationResolution: false,
+    requiresLinearHistory: false,
+    requiresSignatures: false,
+    viewerCanPush: true,
+    ...fields,
+  };
+}
+
+/** All of a classic protection that requires a pull request, or not, and asks for no approval. */
+function whole(requiresApprovingReviews: boolean): BaseRulesFragment['branchProtectionRule'] {
+  return {
+    requiresApprovingReviews,
+    requiredApprovingReviewCount: 0,
+    requiresCodeOwnerReviews: false,
+    dismissesStaleReviews: false,
+    requireLastPushApproval: false,
+    requiresConversationResolution: false,
+    requiresStatusChecks: false,
+    requiresStrictStatusChecks: false,
+    requiredStatusChecks: [],
+    requiresLinearHistory: false,
+    requiresCommitSignatures: false,
+    requiresDeployments: false,
+    lockBranch: false,
+  };
+}
+
+/** The protection read as anyone sees it, and as an admin does where it's given `whole`. */
+function read(
+  refUpdateRule: BaseRulesFragment['refUpdateRule'],
+  branchProtectionRule: BaseRulesFragment['branchProtectionRule'] = null,
+) {
+  return protectionFrom({ refUpdateRule, branchProtectionRule });
+}
 
 test('rules are read from rest and any lo does not model is other', () => {
   expect(
@@ -60,6 +104,16 @@ test('rules are read from rest and any lo does not model is other', () => {
     kind: 'other',
     type: 'required_status_checks',
   });
+});
+
+test('a protection that requires a pull request may ask for no approval, which only its whole says', () => {
+  const taken = { complete: true, pullRequest: true, requiredApprovals: 0 };
+  expect(read(visible({}), whole(true))).toMatchObject(taken);
+  expect(read(visible({}), whole(false))).toMatchObject({ ...taken, pullRequest: false });
+  const part = { complete: false, pullRequest: true };
+  expect(read(visible({ requiredApprovingReviewCount: 1 }))).toMatchObject(part);
+  expect(read(visible({ requiresCodeOwnerReviews: true }))).toMatchObject(part);
+  expect(read(visible({}))).toMatchObject({ ...part, pullRequest: false });
 });
 
 test('branch names are encoded for the path', () => {

@@ -391,7 +391,8 @@ function knownLine(state: MergeState): HeaderLine {
       return {
         kind: 'queued',
         verdict: state.position === null ? 'Queued' : `Queued, ${ordinal(state.position)}`,
-        detail: undefined,
+        // They don't take it out of the queue.
+        detail: changesIn(state),
         opens: true,
       };
     case 'ready': {
@@ -420,17 +421,40 @@ function knownLine(state: MergeState): HeaderLine {
         detail: inTheWay(state.blockers),
         opens: true,
       };
-    case 'blocked':
+    case 'blocked': {
+      const changes = state.autoMerge && onlyChanges(state) ? changesIn(state) : undefined;
+      if (changes !== undefined) {
+        const verdict = capitalized(changes);
+        return { kind: 'auto', verdict, detail: 'auto-merge is on', opens: true };
+      }
       return {
         kind: 'blocked',
         verdict: 'Can’t merge',
         detail: `${inTheWay(state.blockers)}${state.autoMerge ? ' · auto-merge is on' : ''}`,
         opens: true,
       };
+    }
     default:
       state.verdict satisfies never;
       return { kind: 'blocked', verdict: 'Can’t merge', detail: undefined, opens: true };
   }
+}
+
+/** "changes requested", where they are. */
+function changesIn({ blockers }: MergeState): string | undefined {
+  const changes = blockers.find(({ kind }) => kind === 'changesRequested');
+  return changes && shortOf(changes, checksOf(blockers));
+}
+
+/**
+ * Whether GitHub merges `state`'s pull request past any changes requested, once what waiting clears
+ * has: nothing else is in the way.
+ */
+function onlyChanges(state: MergeState): boolean {
+  const others = state.blockers.filter(({ kind }) => kind !== 'changesRequested');
+  return (
+    state.pastChanges && rowsOf({ ...state, blockers: others }).every(({ kind }) => kind !== 'fail')
+  );
 }
 
 /**
@@ -456,11 +480,13 @@ function queuedLine(line: HeaderLine, state: MergeState, queue: InQueue | undefi
       detail: names.length > 0 ? `${listed(names)} failed` : undefined,
     };
   }
+  const merges =
+    place.timeToMerge === null ? undefined : `merges in ${about(place.timeToMerge * 1000)}`;
+  const said = [line.detail, merges].filter((part) => part !== undefined);
   return {
     ...line,
     verdict: `Queued, ${ordinal(place.position)}`,
-    detail:
-      place.timeToMerge === null ? line.detail : `merges in ${about(place.timeToMerge * 1000)}`,
+    detail: said.length > 0 ? said.join(' · ') : undefined,
   };
 }
 
@@ -519,7 +545,7 @@ export function panelHead(state: MergeState, goes: Goes = {}): PanelHead {
   if (state.verdict === 'queued') {
     return { ...head, before: 'In the merge queue for', branch: state.base, after: undefined };
   }
-  if (state.verdict === 'waiting' && state.autoMerge) {
+  if (line.kind === 'auto' && state.autoMerge) {
     const { method, by } = state.autoMerge;
     // The line starts at its first word, in sentence case: "Squash · turned on by rozed-bot".
     const said = [
@@ -1554,6 +1580,9 @@ export function layerLine(layer: Pick<StackLayer, 'review' | 'checks'>): string 
       break;
     case 'changesRequested':
       said.push('Changes requested');
+      break;
+    case 'youRequestedChanges':
+      said.push('You requested changes');
       break;
     case 'reviewRequired':
       said.push('Review required');

@@ -859,7 +859,9 @@ test('changes you requested read as github has them once it shows them', () => {
       [{ kind: 'approvals', more: 0, codeOwners: [team.reviewer] }],
     ],
     [reviewing({ mergeState: 'DIRTY' }), 'DIRTY', [approvals(1)]],
-    // None is, so GitHub lets it merge all the same.
+    // Only a pull request is, which is enough.
+    [{ ...free, rules: reviewRules({ pullRequest: true }) }, 'BLOCKED', []],
+    // Nothing is, so GitHub lets it merge all the same.
     [free, 'CLEAN', []],
     [{ ...free, reviews: yours, mergeState: 'UNSTABLE' }, 'UNSTABLE', []],
   ];

@@ -142,6 +142,13 @@ function sameLogin(a: string | undefined, b: string | undefined): boolean {
   return a?.toLowerCase() === b?.toLowerCase();
 }
 
+/** Whether the merge of a view of `pull`, as `view` last said it, takes `layer` with it. */
+function takes({ pull, view }: { pull: PullRef; view: MergeView }, layer: PullRef): boolean {
+  const place = view.kind === 'known' ? view.state.place : undefined;
+  if (place?.kind !== 'stack' || !pull.repo.equals(layer.repo)) return false;
+  return place.below.includes(layer.number);
+}
+
 /**
  * Why no read can be answered now for `login`, as `status` says, for the window to word: GitHub
  * gives no answer, by why, the account is signed out, or the rate limit holds every read. Nothing
@@ -234,12 +241,13 @@ export class MergeReads<P extends MergePoller> {
   }
 
   /**
-   * Where `pull` sits, as `login` has it, was worked out, or what its panel offers changed: the views
-   * of it say so.
+   * Where `pull` sits, as `login` has it, was worked out, or what its panel offers changed, or your
+   * review of it: the views of it say so, and those whose merge takes it.
    */
   placed(pull: PullRef, login: string): void {
     for (const followed of this.#views.values()) {
-      if (followed.pull.equals(pull) && sameLogin(followed.login, login)) this.#again(followed);
+      if (!sameLogin(followed.login, login)) continue;
+      if (followed.pull.equals(pull) || takes(followed, pull)) this.#again(followed);
     }
   }
 

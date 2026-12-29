@@ -1027,6 +1027,15 @@ export class Submitter {
     return asked?.pressedAt !== undefined && asked.pressedAt >= since;
   }
 
+  /** {@link Submissions.stands}. */
+  stands(login: string, pull: PullRef, shown: boolean, readAt: number): boolean {
+    const target = { login, pull };
+    if (this.#asks(target)) return true;
+    const taken = this.#taken.get(keyOf(target));
+    if (!taken || verdictOf(taken) !== 'REQUEST_CHANGES') return false;
+    return shown || readAt <= taken.at + CATCHES_UP;
+  }
+
   /**
    * Asks GitHub whether `taken`, `target`'s verdict, was dismissed, or a later one took its place,
    * once for each read of what the merge needs that shows none, sent at `readAt`, and one at a time:

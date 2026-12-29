@@ -49,6 +49,7 @@ export default defineFeature(contract, {
       },
       verdict: (login, pull, read) => submitter?.verdict(login, pull, read),
       requested: (login, pull, since) => submitter?.requested(login, pull, since) ?? false,
+      stands: (...asking) => submitter?.stands(...asking) ?? false,
       onItsWay: (login, pull) => submitter?.onItsWay(login, pull),
       unsure: (login, pull) => submitter?.unsure(login, pull) ?? false,
       approve: (...asking) => started().approve(...asking),

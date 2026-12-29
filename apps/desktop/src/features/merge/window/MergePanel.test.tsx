@@ -868,6 +868,27 @@ it('names the revision that’s compared, and merges it where it’s the newest'
   await until(() => asked('merge.confirm').length === 1);
 });
 
+it('warns of a layer under it that you requested changes on, and not of what others think', async () => {
+  const state = stateOf({ place: { kind: 'stack', stack: 90, below: [136, 137] } });
+  const { merge } = state.offers;
+  const together = merge.kind === 'goes' ? merge.offer.together : undefined;
+  if (merge.kind !== 'goes' || together?.kind !== 'stack') throw new Error('No stack');
+  const reviews = { 136: 'changesRequested', 137: 'youRequestedChanges' } as const;
+  const below = ([136, 137] as const).map((number, at) => ({
+    ...together.below[at]!,
+    review: reviews[number],
+  }));
+  const offer = { ...merge.offer, together: { ...together, below } };
+  await opened({ ...state, offers: { ...state.offers, merge: { kind: 'goes', offer } } });
+  expect([...(panel()?.querySelectorAll('li') ?? [])].map((row) => row.textContent)).toEqual([
+    expect.stringContaining('Changes requested · checks passed'),
+    expect.stringContaining('You requested changes · checks passed'),
+    expect.stringContaining('#138'),
+  ]);
+  const warned = [...(panel()?.querySelectorAll('li .text-warning') ?? [])];
+  expect(warned.map((line) => line.textContent)).toEqual(['You requested changes · checks passed']);
+});
+
 it('follows a stack’s merge layer by layer, opened again while it runs', async () => {
   const page = draw(<MergeHeader tab={TAB} />);
   says(stateOf({ place: { kind: 'stack', stack: 90, below: [136, 137] } }));

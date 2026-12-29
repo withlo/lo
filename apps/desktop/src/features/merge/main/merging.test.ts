@@ -14,6 +14,7 @@ import {
   MergeJobs,
   noBranchRules,
   PullRef,
+  STACK_LAYERS,
   type AsyncMerge,
   type AutoMergeRequest,
   type AutoMergeState,
@@ -242,6 +243,9 @@ function setup(options: Setup = {}) {
   let given: { head: string; was: string | undefined } | undefined;
   /** The pull request you've requested changes on, and when, as the review feature has it, if you have. */
   let requested: { pr: number; at: number } | undefined;
+  /** What GitHub last said of #137, the layer below, and each time Lo asked whether your request stands. */
+  let below: Cached<unknown> | undefined;
+  const stood: [pr: number, shown: boolean, readAt: number][] = [];
   /** Whether Lo can't tell of the last approval sent. */
   let unsure = options.unsure ?? false;
   /** The last approval sent stands as `now` says, as the review feature has it from then on. */
@@ -378,6 +382,8 @@ function setup(options: Setup = {}) {
   const poller: MergingPoller = {
     login: 'rozed-bot',
     cachedRead<T>(_pull: PullRef, kind: ReadKind<T>): Cached<T> | undefined {
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- what STACK_LAYERS reads.
+      if (kind.name === STACK_LAYERS.name) return below as Cached<T> | undefined;
       if (kind.name !== MERGE_FACTS.name || !readKept) return undefined;
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- what MERGE_FACTS reads.
       return cached as Cached<T>;
@@ -593,6 +599,10 @@ function setup(options: Setup = {}) {
       },
       requested: (login, pull, since) =>
         login === 'rozed-bot' && requested?.pr === pull.number && requested.at >= since,
+      stands: (login, pull, shown, readAt) => {
+        stood.push([pull.number, shown, readAt]);
+        return login === 'rozed-bot' && requested?.pr === pull.number;
+      },
       onItsWay: () => onItsWay,
       unsure: () => unsure,
       settled: () => new Promise((resolve) => settling.push(resolve)),
@@ -724,6 +734,11 @@ function setup(options: Setup = {}) {
       requested: (now: boolean, pr = 138) => {
         requested = now ? { pr, at: clock } : undefined;
       },
+      /** GitHub says of #137, the layer below, that its reviews are at `reviewDecision`. */
+      below: (reviewDecision: string, fetchedAt = NOW) => {
+        const lower = { number: 137, reviewDecision, statusCheckRollup: { state: 'SUCCESS' } };
+        below = { value: { layers: [lower] }, fetchedAt };
+      },
       /** A poll lands, and the poller keeps what it read. */
       facts: (facts: MergeFacts) => {
         cached = { value: facts, fetchedAt: NOW };
@@ -790,6 +805,7 @@ function setup(options: Setup = {}) {
     },
     /** How many times the merge facts were asked to be read again. */
     factsReadAgain: () => factsReadAgain,
+    stood,
     /** The repository's stacks, as the stacks feature has them now. */
     get forest(): Forest {
       if (forestNow === undefined) throw new Error('no forest');
@@ -3592,6 +3608,35 @@ describe('once you request changes', () => {
     chain.confirm(await chain.offer());
     await vi.waitFor(() => expect(chain.moves.map(({ pr }) => pr)).toEqual([138, 139]));
     expect(chain.sent).toHaveLength(1);
+  });
+
+  it('a layer under a stack’s merge says so, and asks again of a press made before it did', async () => {
+    const run = stacked();
+    run.set.below('APPROVED', 1_000);
+    const [offer, reviews] = [
+      () => run.offer(),
+      ({ together }: Offer) => together?.kind === 'stack' && together.below.map((at) => at.review),
+    ];
+    const before = await offer();
+    expect(reviews(before)).toEqual(['approved']);
+    expect(run.stood.at(-1)).toEqual([137, false, 1_000]);
+    run.set.requested(true, 137);
+    run.set.slept(1);
+    expect(reviews(await offer())).toEqual(['youRequestedChanges']);
+    const again = { kind: 'again', why: 'Changes were requested on #137.' };
+    expect(run.confirm(before)).toEqual(again);
+    // Seen, it goes.
+    expect(run.confirm(await offer())).toEqual({ kind: 'sent' });
+
+    // Someone else's, once GitHub says so.
+    const theirs = stacked();
+    theirs.set.below('APPROVED');
+    const shown = await theirs.offer();
+    theirs.set.below('CHANGES_REQUESTED');
+    expect(reviews(await theirs.offer())).toEqual(['changesRequested']);
+    expect(theirs.stood.at(-1)).toEqual([137, true, NOW]);
+    expect(theirs.confirm(shown)).toEqual(again);
+    expect(theirs.confirm(await theirs.offer())).toEqual({ kind: 'sent' });
   });
 
   it('what has left goes on, and an approval after it merges', async () => {

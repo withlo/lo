@@ -570,6 +570,7 @@ function connected(github: Github, wait: Wait, reads = 0) {
       uploading: (id) => submitter.uploading(id),
       verdict: (...read) => submitter.verdict(...read),
       requested: (...since) => submitter.requested(...since),
+      stands: (...layer) => submitter.stands(...layer),
       onItsWay: (...goes) => submitter.onItsWay(...goes),
       unsure: (...unsure) => submitter.unsure(...unsure),
       approve: (...approve) => submitter.approve(...approve),

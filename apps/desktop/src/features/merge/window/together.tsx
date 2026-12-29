@@ -108,7 +108,12 @@ export function Taking({
           number: layer.number,
           title: layer.title,
           state: 'todo' as const,
-          detail: layerLine(layer),
+          detail:
+            layer.review === 'youRequestedChanges' ? (
+              <span className="text-warning">{layerLine(layer)}</span>
+            ) : (
+              layerLine(layer)
+            ),
         })),
         { number, title, state: 'now' },
       ];

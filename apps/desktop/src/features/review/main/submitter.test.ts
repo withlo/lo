@@ -2821,6 +2821,30 @@ describe('a request for changes', () => {
     }
   });
 
+  test('stands from its press where only whether anyone’s does is read, until a late read shows none', async () => {
+    vi.useFakeTimers();
+    const answers = [{ review: 'PRR_3' }, { review: 'PRR_4' }];
+    const { made } = setup({ answers, takes: 1_000 });
+    const stands = (shown: boolean, after = 0, login = 'rozed-bot') =>
+      made.stands(login, PULL, shown, Date.now() + after);
+    // Someone else's isn't yours.
+    expect(stands(true)).toBe(false);
+    const asked = made.submit('t1', HEAD, 'REQUEST_CHANGES', 'Hold on.');
+    const late = CATCHES_UP + 1;
+    expect([stands(false), stands(false, late), stands(true, 0, 'elle-kzn')]).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await asked;
+    expect([stands(false), stands(false, late), stands(true, late)]).toEqual([true, false, true]);
+    const approved = made.submit('t1', HEAD, 'APPROVE', 'Fine now.');
+    await vi.advanceTimersByTimeAsync(1_000);
+    await approved;
+    expect(stands(true)).toBe(false);
+  });
+
   test('was made since a time once main had it then, until an approval takes its place', async () => {
     vi.useFakeTimers();
     const taken = new TakenStore(reviewsDatabase());

@@ -321,15 +321,17 @@ export type Named = z.output<typeof named>;
 /**
  * A layer of a GitHub stack that merges with the pull request: its title as GitHub has it, and its
  * head as GitHub's Stacks API last gave it, which GitHub merges only while it's still the layer's
- * head. `review` and `checks` are its review decision and how its checks
- * stand together, as the stack's layers were last read: `null` before they were, or when it has
- * none.
+ * head. `review` and `checks` are its review decision and how its checks stand together, as the
+ * stack's layers were last read: `null` before they were, or when it has none. Your own request for
+ * changes counts from its press.
  */
 export const stackLayer = z.strictObject({
   number,
   title: text,
   head: oid,
-  review: z.enum(['approved', 'changesRequested', 'reviewRequired']).nullable(),
+  review: z
+    .enum(['approved', 'changesRequested', 'youRequestedChanges', 'reviewRequired'])
+    .nullable(),
   checks: z.enum(['passing', 'running', 'failing']).nullable(),
 });
 export type StackLayer = z.output<typeof stackLayer>;
@@ -526,6 +528,7 @@ export type Offers = z.output<typeof offers>;
  * - `auto`, `override`: whether auto-merge, and a merge past the rules, go now, as `action` says of
  *   the merge; `afterPush`, what a push before it merges does to the approvals, which auto-merge's
  *   offer warns of.
+ * - `pastChanges`: GitHub merges it though changes are requested, as far as Lo sees every rule.
  * - `ship`: whether approve and ship goes now.
  * - `place`: where it sits, which decides what merges with it, or none until Lo has worked it out.
  * - `commits`: whether Lo knows whose commits merge with it.
@@ -543,6 +546,7 @@ export const mergeState = z.strictObject({
   override: overrideAction,
   ship: shipAction,
   afterPush,
+  pastChanges: z.boolean(),
   picked: method.nullable(),
   methods: z.strictObject({ merge: z.boolean(), squash: z.boolean(), rebase: z.boolean() }),
   signedCommits: z.boolean(),

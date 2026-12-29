@@ -150,6 +150,7 @@ async function pushed() {
       uploading: () => undefined,
       verdict: () => undefined,
       requested: () => false,
+      stands: () => false,
       onItsWay: () => undefined,
       unsure: () => false,
       approve: () => Promise.resolve({ kind: 'refused', why: '' }),

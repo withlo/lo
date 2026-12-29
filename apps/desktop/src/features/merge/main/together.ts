@@ -260,6 +260,18 @@ export function togetherOf(taking: Taking): Together | null {
   }
 }
 
+/** `together`, whose layers below say so where your request for changes on them `stands`. */
+export function withYours(
+  together: Together | null,
+  stands: (layer: StackLayer) => boolean,
+): Together | null {
+  if (together?.kind !== 'stack') return together;
+  const below = together.below.map((layer) =>
+    stands(layer) ? { ...layer, review: 'youRequestedChanges' as const } : layer,
+  );
+  return { ...together, below };
+}
+
 /** Where the pull request sits, as its merge status says it, once Lo has tried `tries` times. */
 export function placementOf(taking: Taking, tries: number): Placement {
   switch (taking.kind) {
@@ -339,6 +351,11 @@ function foundWith(together: Together | null): string | undefined {
   }
 }
 
+/** Whether changes are requested on `layer`, yours or not. */
+function wantsChanges(layer: StackLayer | undefined): boolean {
+  return layer?.review === 'changesRequested' || layer?.review === 'youRequestedChanges';
+}
+
 /** A chain's base branch moves, to compare. */
 function movesOf(together: Together | null): string {
   return together?.kind === 'chain'
@@ -362,6 +379,8 @@ export function togetherChanged(was: Together | null, now: Together | null): str
           layer.number === after[index]?.number && layer.head === after[index]?.head,
       );
     if (!same) return 'The layers that merge have changed.';
+    const asked = after.find((layer, at) => wantsChanges(layer) && !wantsChanges(before[at]));
+    if (asked) return `Changes were requested on #${asked.number}.`;
     return aboveOf(was) === aboveOf(now) ? undefined : 'The layers above it have changed.';
   }
   return movesOf(was) === movesOf(now) ? undefined : 'The layers that move have changed.';

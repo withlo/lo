@@ -81,6 +81,7 @@ function state(change: Partial<MergeState> = {}): MergeState {
     override: { kind: 'notPossible', reason: 'nothingToSkip' },
     ship: { kind: 'notPossible', reason: 'own' },
     afterPush: 'noReview',
+    pastChanges: false,
     picked: 'SQUASH',
     methods: { merge: true, squash: true, rebase: true },
     signedCommits: false,
@@ -204,6 +205,54 @@ test('the header says each kind in one line, and opens the panel while it can me
       }),
     ),
   ).toMatchObject({ verdict: 'Ready for merge queue', detail: 'Merge queue for main' });
+});
+
+test('the header says what merges it past changes requested, where no rule stops that', () => {
+  const asked: Blocker = { kind: 'changesRequested', by: ['mira-chen'] };
+  const running: Blocker = { kind: 'check', check: { name: 'ci', state: 'running', url: null } };
+  const failed: Blocker = { kind: 'check', check: { name: 'lint', state: 'failed', url: null } };
+  const auto = state({
+    verdict: 'blocked',
+    autoMerge: { method: 'SQUASH', by: 'jun-park' },
+    blockers: [asked, running],
+    pastChanges: true,
+  });
+  expect(known(auto)).toEqual({
+    kind: 'auto',
+    verdict: 'Changes requested',
+    detail: 'auto-merge is on',
+    opens: true,
+  });
+  expect(panelHead(auto)).toMatchObject({
+    kind: 'auto',
+    verdict: 'Changes requested',
+    after: 'Squash · turned on by jun-park',
+  });
+  // Where one may, or something else is in the way, it can't merge.
+  const blocked = { kind: 'blocked', verdict: 'Can’t merge' };
+  expect(known({ ...auto, pastChanges: false })).toMatchObject({
+    ...blocked,
+    detail: 'Changes requested · 1 check running · auto-merge is on',
+  });
+  expect(known({ ...auto, blockers: [asked, failed] })).toMatchObject(blocked);
+  expect(known({ ...auto, blockers: [failed] })).toMatchObject(blocked);
+  expect(known({ ...auto, blockers: [] })).toMatchObject(blocked);
+  expect(known({ ...auto, autoMerge: null })).toMatchObject(blocked);
+  // In the queue, whatever the rules, the request comes before when it merges.
+  const queued = state({ verdict: 'queued', position: 2, blockers: [asked] });
+  const place: QueuePlace = {
+    kind: 'listed',
+    position: 2,
+    state: 'QUEUED',
+    timeToMerge: 720,
+    failed: [],
+    partial: false,
+  };
+  expect(known(queued)).toMatchObject({ verdict: 'Queued, 2nd', detail: 'changes requested' });
+  expect(headerLine({ kind: 'known', state: queued }, { place, left: null })).toMatchObject({
+    verdict: 'Queued, 2nd',
+    detail: 'changes requested · merges in about 12 min',
+  });
 });
 
 test('the header says it’s checking before the first read, and that it can’t when that fails', () => {
@@ -960,6 +1009,9 @@ test('what’s next after a merge is the pull request above it, where one sat on
 
 test('a GitHub stack’s layer says where it stands as it merges, once its state was read', () => {
   expect(layerLine({ review: 'approved', checks: 'passing' })).toBe('Approved · checks passed');
+  expect(layerLine({ review: 'youRequestedChanges', checks: 'passing' })).toBe(
+    'You requested changes · checks passed',
+  );
   expect(layerLine({ review: 'changesRequested', checks: 'failing' })).toBe(
     'Changes requested · checks failed',
   );

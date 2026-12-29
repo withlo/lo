@@ -12,6 +12,7 @@ import { installBridge } from '../../../window/test/bridge.ts';
 import type { ThreadRow } from '../../comments/contract.ts';
 import type * as CommentsShared from '../../comments/window/shared.ts';
 import type { ReviewNow } from '../../comments/window/shared.ts';
+import type * as MergeShared from '../../merge/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { ReviewEventRow, SubmitRefusal } from '../contract.ts';
 import { summaryBox } from './actions.ts';
@@ -52,6 +53,13 @@ vi.mock('../../comments/window/shared.ts', async (original) => ({
   },
 }));
 
+/** What merges the pull request though changes are requested, if anything. */
+const merges = vi.hoisted(() => ({ past: undefined as MergeShared.MergesItself | undefined }));
+vi.mock('../../merge/window/shared.ts', async (original) => ({
+  ...(await original<typeof MergeShared>()),
+  useMergesPast: () => merges.past,
+}));
+
 // The summary's editor is the comment box's, tested with it.
 vi.mock('./Summary.tsx', () => ({
   Summary: ({ editor }: { editor: Ref<HTMLTextAreaElement> }) => (
@@ -75,6 +83,7 @@ afterEach(() => {
   written.now = { threads: [], checked: new Map(), left: NONE_LEFT };
   written.unsent = [];
   written.shown = [];
+  merges.past = undefined;
   act(() => {
     reviewStore.setState({ dialog: undefined });
     sents.set('v0', undefined);
@@ -173,6 +182,17 @@ test('someone else’s pull request offers every verdict, and `⇥` goes round t
   press('Enter', { metaKey: true });
   expect(reviewStore.getState().dialog).toBeUndefined();
   expect(sents.get('v0')).toMatchObject({ event: 'APPROVE', on: HEAD, stage: 'going' });
+});
+
+test('Request changes warns of auto-merge that would merge it all the same, and still takes one press', () => {
+  merges.past = 'autoMerge';
+  render('COMMENT');
+  const warns = '[role="status"].text-warning';
+  expect(dialog()?.querySelector(warns)).toBeNull();
+  press('Tab');
+  expect(dialog()?.querySelector(warns)?.textContent).toContain('Auto-merge is on');
+  press('Enter', { metaKey: true });
+  expect(sents.get('v0')).toMatchObject({ event: 'REQUEST_CHANGES', stage: 'going' });
 });
 
 test('a press made while it’s checked goes at once, so nothing that closes the dialog loses it', () => {

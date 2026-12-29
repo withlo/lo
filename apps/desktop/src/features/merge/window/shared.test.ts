@@ -9,7 +9,13 @@ import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
 import type { MergeState, MergeView, QueuePlace } from '../contract.ts';
 import { forgetQueued, takeQueued } from './queued.ts';
-import { autoMergeAsked, queuedPull, saysApproval } from './shared.ts';
+import {
+  autoMergeAsked,
+  mergesPast,
+  queuedPull,
+  saysApproval,
+  type MergesItself,
+} from './shared.ts';
 import { merging, pullKey, statuses } from './store.ts';
 import { HEAD, jobOf, KEYS, waitingOf } from './test/states.ts';
 
@@ -69,6 +75,52 @@ describe('asking to turn on auto-merge from outside the panel', () => {
 function reads(view: MergeView): void {
   statuses.setState({ views: new Map([[TAB.id, view]]) });
 }
+
+/**
+ * What merges a pull request past changes requested, with `change` and at `place` in its queue, where
+ * no rule stops it.
+ */
+function past(change: Partial<MergeState>, place?: QueuePlace): MergesItself | undefined {
+  return mergesPast({ kind: 'known', state: state({ pastChanges: true, ...change }) }, place);
+}
+
+describe('what merges a pull request past changes requested', () => {
+  it('is its queue, or auto-merge where no rule stops it', () => {
+    const auto = {
+      autoMerge: { method: 'SQUASH', by: 'jun-park' },
+      auto: { kind: 'off' },
+    } satisfies Partial<MergeState>;
+    expect(past({})).toBeUndefined();
+    expect(past(auto)).toBe('autoMerge');
+    const kept = { kind: 'notPossible', reason: 'cantTurnOff' } as const;
+    expect(past({ ...auto, auto: kept })).toBe('autoMergeKept');
+    expect(past({ ...auto, pastChanges: false })).toBeUndefined();
+    const queued = { verdict: 'queued', position: 3 } as const;
+    expect(past({ ...auto, ...queued })).toBe('queue');
+    expect(past({ ...queued, pastChanges: false })).toBe('queue');
+    // Merged or closed, GitHub may still name it.
+    expect(past({ ...auto, verdict: 'merged' })).toBeUndefined();
+    expect(past({ ...auto, verdict: 'closed' })).toBeUndefined();
+    expect(mergesPast({ kind: 'loading' }, undefined)).toBeUndefined();
+  });
+
+  it('is no queue that it’s leaving, or left', () => {
+    const queued = { verdict: 'queued', position: 3 } as const;
+    const place = {
+      kind: 'listed',
+      position: 3,
+      state: 'AWAITING_CHECKS',
+      timeToMerge: null,
+      failed: [],
+      partial: false,
+    } satisfies QueuePlace;
+    expect(past(queued, place)).toBe('queue');
+    expect(past(queued, { ...place, state: 'UNMERGEABLE' })).toBeUndefined();
+    expect(past(queued, { kind: 'unlisted', partial: false })).toBeUndefined();
+    // Where Lo can't see all of the queue, it may be in it.
+    expect(past(queued, { kind: 'unlisted', partial: true })).toBe('queue');
+  });
+});
 
 describe('the pull request on screen in its merge queue', () => {
   beforeEach(() => {

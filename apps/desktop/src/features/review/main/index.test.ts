@@ -14,14 +14,16 @@ import { submissions, type Submissions } from '../service.ts';
 import feature from './index.ts';
 import type * as Submitting from './submitter.ts';
 
-const { requested, nothing } = vi.hoisted(() => ({
+const { requested, stands, nothing } = vi.hoisted(() => ({
   requested: vi.fn<Submissions['requested']>(() => true),
+  stands: vi.fn<Submissions['stands']>(() => true),
   nothing: () => undefined,
 }));
 
 vi.mock('./submitter.ts', async (original) => {
   class Submitter {
     requested = requested;
+    stands = stands;
     resume = nothing;
     stop = nothing;
   }
@@ -38,7 +40,7 @@ const migrations = Object.fromEntries(
   ).map(([path, sql]) => [path.replace(/^\.\.\//, '/src/features/review/'), sql]),
 );
 
-it('says whether you requested changes since a time, once it has started', async () => {
+it('says whether you requested changes since a time, and whether they stand, once it has started', async () => {
   const database = openDatabase(':memory:');
   onTestFinished(() => database.close());
   migrate(database, migrations);
@@ -59,10 +61,13 @@ it('says whether you requested changes since a time, once it has started', async
   const provided = feature.provide?.(context).find(({ service }) => service === submissions);
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as `provides` pairs them.
   const service = provided?.value as Submissions;
-  const asked = ['rozed-bot', new PullRef('rozed-dev', 'e2e', 138), 1_000] as const;
-  expect(service.requested(...asked)).toBe(false);
+  const pull = new PullRef('rozed-dev', 'e2e', 138);
+  const since = ['rozed-bot', pull, 1_000] as const;
+  const read = ['rozed-bot', pull, false, 2_000] as const;
+  const says = () => [service.requested(...since), service.stands(...read)];
+  expect(says()).toEqual([false, false]);
   feature.start?.(context);
-  expect(service.requested(...asked)).toBe(true);
-  expect(requested.mock.calls).toEqual([asked]);
+  expect(says()).toEqual([true, true]);
+  expect([requested.mock.calls, stands.mock.calls]).toEqual([[since], [read]]);
   await feature.stop?.(context);
 });

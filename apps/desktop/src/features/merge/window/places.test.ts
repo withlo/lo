@@ -36,6 +36,7 @@ function state(change: Partial<MergeState> = {}): MergeState {
     override: { kind: 'notPossible', reason: 'nothingToSkip' },
     ship: { kind: 'notPossible', reason: 'own' },
     afterPush: 'noReview',
+    pastChanges: false,
     picked: 'MERGE',
     methods: { merge: true, squash: true, rebase: true },
     signedCommits: false,

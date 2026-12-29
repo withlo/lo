@@ -215,6 +215,11 @@ test('a push before auto-merge merges keeps the approvals unless the rules dismi
   );
 });
 
+test('it merges past changes requested only where the base’s rules require no pull request', () => {
+  expect(stateFor().pastChanges).toBe(true);
+  expect(stateFor({}, rulesWith({ ...REVIEW, requiredApprovals: 0 })).pastChanges).toBe(false);
+});
+
 test('either goes alone, or from a GitHub stack’s bottom layer, never with layers below it', () => {
   expect(aloneOrBottom({ kind: 'alone' }, 138, true)).toBeUndefined();
   expect(aloneOrBottom({ kind: 'githubStack', stack: 7, below: [] }, 138, false)).toBeUndefined();
