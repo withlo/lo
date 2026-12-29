@@ -294,9 +294,13 @@ and the whole-file view.
 - **A push's files.** `⌘R` on a diff asks for all the PR's files again beside the PR itself, by the
   ETags GitHub gave them, where Lo has read them from GitHub since it started. With no push, GitHub
   answers that they're as they were, and none of it counts against the rate limit. With one, the
-  diff comes a round trip sooner, for the requests it would have taken anyway. A push can land
-  between any two answers, so Lo uses only the pages whose files name the head GitHub gives, and
-  asks for the others again. Past ten pages, 1,000 files, it waits for the head first.
+  diff comes a round trip sooner, unless the push adds a page. It takes the requests it would have
+  taken anyway, and a few for nothing where the push takes pages away, or only the base changed. A
+  push can land between any two answers, so Lo uses only the pages whose files name the head GitHub
+  gives, and asks for the others again. A page with only deleted files names none, so once it's in
+  Lo asks GitHub which head the PR is at, and drops the list if that's another. While GitHub has a
+  newer head than the diff's, the diff waits for the local copy, or for you to load the push. Past
+  ten pages, 1,000 files, Lo waits for the head first.
 - **GitHub's limits.** The queue keeps to them: 100 requests at once, and 60 seconds of GraphQL's
   own time in a minute. Once GraphQL has taken 20 seconds of the last minute, its reads that nobody
   waits for hold off, at 40 so do those of the rest of the tab, and at 60 its reads go one at a
