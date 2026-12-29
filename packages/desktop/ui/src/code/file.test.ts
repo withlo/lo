@@ -749,6 +749,38 @@ describe('a push', () => {
     expect(cursorAt(shown)).toMatchObject({ at: at(8) });
   });
 
+  test('a search begun after it goes back to its line, and to the end of that where a later one cut it short', () => {
+    const shown = open();
+    shown.setFile({ lines: pushed, changes, marks: [] });
+    shown.reveal(onLine(14, 2));
+    shown.finder.find('line 35');
+    shown.finder.find('');
+    expect(cursorAt(shown)).toEqual({ kind: 'line', at: { ...at(14), column: 2 } });
+
+    const last = pushed.length;
+    shown.reveal(onLine(last, 5));
+    shown.finder.find('line 35');
+    const run = { start: last, end: last + 1 };
+    shown.setFile({
+      lines: pushed.with(last - 1, 'li'),
+      changes: [{ old: run, new: run }],
+      marks: [],
+    });
+    shown.finder.find('');
+    expect(cursorAt(shown)).toEqual({ kind: 'line', at: { ...at(last), column: 2 } });
+  });
+
+  test('what’s selected up to the very top of the file goes on as lines come above it', () => {
+    const shown = open();
+    shown.focus();
+    shown.reveal(onLine(2, 3));
+    vim().keys('v', 'g', 'g');
+    const added = [{ old: { start: 1, end: 1 }, new: { start: 1, end: 3 } }];
+    expect(shown.keepsSelected(added)).toBe(true);
+    shown.setFile({ lines: ['one more', 'two more', ...lines], changes: added, marks: [] });
+    expect(shown.keyState()).toMatchObject({ mode: 'visual', target: { at: { from: 3, to: 4 } } });
+  });
+
   test('a peek open closes, and focus in it goes to the code', () => {
     const shown = open();
     shown.focus();
