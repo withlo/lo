@@ -43,7 +43,7 @@ import { keepPlaces, openWhole, showTreeFiles } from './places.ts';
 import { DiffStatus } from './Status.tsx';
 import { drawnFor, keepOnly, loaderOf, takeState, type Drawn } from './tabs.ts';
 import { threader } from './threads.ts';
-import { markViewed, viewedAt, viewedEnabled } from './viewed.ts';
+import { goToUnviewed, markViewed, unviewedLeft, viewedAt, viewedEnabled } from './viewed.ts';
 import { sidesEdge } from './sides.ts';
 import { spansOf } from './spans.ts';
 import { WholeFile } from './WholeFile.tsx';
@@ -86,6 +86,17 @@ function withDiff<T = undefined>(
 function changeJump(by: 1 | -1) {
   return ({ view }: Drawn, target: Target): void =>
     view.jump('change', by, target.kind === 'header' ? target.file : undefined);
+}
+
+/** `]e`, or `[e` with `back`: to the next file that isn't viewed, marking none. */
+function unviewed(back: boolean) {
+  return {
+    run: withDiff((drawn, target: LineTarget | HeaderTarget) => goToUnviewed(drawn, target, back)),
+    enabled: (target: LineTarget | HeaderTarget): true | string => {
+      const drawn = onScreen();
+      return typeof drawn === 'string' ? drawn : unviewedLeft(drawn, target, back);
+    },
+  };
 }
 
 function drawnNow(): true | string {
@@ -246,6 +257,16 @@ function foldNow(how: 'open' | 'all' | 'close') {
   };
 }
 
+/** Whether `zR` has lines to show in the file `target` is in, or why not. */
+function fileFoldNow(target: LineTarget | HeaderTarget): true | string {
+  const drawn = onScreen();
+  if (typeof drawn === 'string') return drawn;
+  if (drawn.view.canFold(target, 'file')) return true;
+  const now = drawn.view.foldOf(lineOf(target).file);
+  if (now === 'expand') return 'Expand the file first';
+  return now === 'show' ? 'Show the file first' : 'No hidden lines here';
+}
+
 /** Opens or closes what a target is on, the reader's own say over how its file shows. */
 function fold(how: Fold) {
   return (drawn: Drawn, target: LineTarget | HeaderTarget): void => {
@@ -335,6 +356,8 @@ export default {
     previousChange: { run: withDiff(changeJump(-1)), enabled: drawnNow },
     nextFile: { run: withDiff(({ view }) => view.jump('file', 1)), enabled: drawnNow },
     previousFile: { run: withDiff(({ view }) => view.jump('file', -1)), enabled: drawnNow },
+    nextUnviewed: unviewed(false),
+    previousUnviewed: unviewed(true),
     nextThread: { run: withDiff(({ view }) => view.jump('thread', 1)), enabled: threadStops },
     previousThread: { run: withDiff(({ view }) => view.jump('thread', -1)), enabled: threadStops },
     nextNote: { run: withDiff(({ view }) => view.jump('note', 1)), enabled: noteStops },
@@ -380,7 +403,7 @@ export default {
     openRun: { run: withDiff(fold('open')), enabled: foldNow('open') },
     openAll: { run: withDiff(fold('all')), enabled: foldNow('all') },
     closeRun: { run: withDiff(fold('close')), enabled: foldNow('close') },
-    openFile: { run: withDiff(fold('file')), enabled: drawnNow },
+    openFile: { run: withDiff(fold('file')), enabled: fileFoldNow },
     toggleFile: {
       run: withDiff(fold('toggle')),
       enabled: drawnNow,

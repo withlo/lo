@@ -20,12 +20,14 @@ import type {
 } from '../contract.ts';
 import { NO_OFFERS, jobOf } from './test/states.ts';
 import {
+  cancelledMerge,
   cantAutoMerge,
   cantMerge,
   cantOverride,
   cantShip,
   chainSteps,
   confirmLabel,
+  couldntCancel,
   doneLine,
   headerLine,
   layerLine,
@@ -49,6 +51,7 @@ import {
   shipWarning,
   shownMethod,
   skipsOf,
+  stays,
   steppedMethod,
   thenGoes,
   type Said,
@@ -1164,4 +1167,36 @@ test('your approval that went first is said with how what followed it ended', ()
   expect(outcomeTitle(job({ kind: 'unknown', ...lost }, { approval: 'unknown' }))).toBe(
     'Approval not confirmed',
   );
+});
+
+/** What's said of a press with `change`, cancelled before it merged anything, and once all of it had left. */
+function cancels(change: Partial<JobView>): string[] {
+  const press = jobOf({ kind: 'sending' }, change);
+  return [cancelledMerge(press), couldntCancel(press)];
+}
+
+test('a press that’s cancelled is named by what follows the approval, or as that where nothing does', () => {
+  expect(cancels({})).toEqual(['Cancelled the merge of #138', 'Couldn’t cancel the merge of #138']);
+  expect(cancels({ kind: 'enqueue' })).toEqual([
+    'Cancelled adding #138 to the merge queue',
+    'Couldn’t cancel adding #138 to the merge queue',
+  ]);
+  for (const kind of ['autoMerge', 'whenReady'] as const) {
+    expect(cancels({ kind })).toEqual([
+      'Didn’t turn on auto-merge for #138',
+      'Couldn’t cancel turning on auto-merge for #138',
+    ]);
+  }
+  for (const kind of ['enqueue', 'autoMerge'] as const) {
+    expect(cancels({ kind, already: true })).toEqual([
+      'Cancelled the approval of #138',
+      'Couldn’t cancel the approval of #138',
+    ]);
+  }
+});
+
+test('what stays of a press that’s cancelled is named by its number: a base branch it moved, or may have', () => {
+  const moved = { pr: 138, to: 'main' };
+  expect(stays({ ...moved, sure: true })).toBe('#138’s base branch is now main.');
+  expect(stays({ ...moved, sure: false })).toBe('#138’s base branch move isn’t confirmed.');
 });

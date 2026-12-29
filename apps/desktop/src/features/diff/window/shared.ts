@@ -37,6 +37,7 @@ import { problemSays } from './loader.ts';
 import { diffJobs } from './main.ts';
 import {
   goToThread as goToThreadAt,
+  leave,
   showPlace as showCode,
   showThread as showThreadAt,
   type LineOf,
@@ -419,6 +420,11 @@ export function showThread(
   stays = false,
 ): boolean {
   return showThreadAt(tab, thread, when, asked, stays);
+}
+
+/** Puts where the reader is in the history, as a jump does first: before one to another revision. */
+export function recordHere(): void {
+  leave();
 }
 
 /** What {@link showThread} was `asked` in tab `tab` is given up: the diff no longer waits for it. */

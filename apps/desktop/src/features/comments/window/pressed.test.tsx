@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 // Changes asked from what's drawn, each by its key or its button: `x` in the threads panel's list,
 // which acts on the thread the keyboard was put on however often it's pressed; a command from what
-// opens over the list, which acts on the thread it opened on; and "Try again" on a card whose change
-// was refused, which asks for it once, and keeps saying so where it can't.
+// opens over the list, which acts on the thread it opened on; `x` on a thread's line, which only opens
+// the thread at first; and "Try again" on a card whose change was refused, which asks for it once, and
+// keeps saying so where it can't.
 
 import { listen, menuSections, NO_TARGET, type Target } from '@lo/ui/commands';
 import { act, type ReactNode } from 'react';
@@ -30,6 +31,7 @@ import { cancelDelete, deleteAsking, leaveActs } from './acts.ts';
 import { Card } from './Card.tsx';
 import feature from './index.ts';
 import { focusedRows, leftRows } from './panel.ts';
+import type * as Popover from './popover.ts';
 import { takeThreads } from './threads.ts';
 import { ThreadsPanel } from './ThreadsPanel.tsx';
 
@@ -56,6 +58,15 @@ vi.mock('../../tab/window/shared.ts', async (original) => ({
   runOf: () => undefined,
   sendsOff: () => (connection === 'live' ? undefined : 'Offline'),
 }));
+
+/** What `x` on a thread's line finds of the thread's popover, where a test says. */
+let pins: ReturnType<typeof Popover.pinFirst> | undefined;
+
+vi.mock('./popover.ts', async (original) => {
+  const real = await original<typeof Popover>();
+  const pinFirst: typeof real.pinFirst = (...at) => pins ?? real.pinFirst(...at);
+  return { ...real, pinFirst };
+});
 
 let stopKeys: () => void = () => {};
 
@@ -215,6 +226,31 @@ test('`x` twice in the panel resolves a thread and takes it back, though its fil
   expect(listed(list)).toBe('[T1] T2');
   await pressX();
   expect(asked()).toEqual(['T1', 'un T1']);
+});
+
+/** Presses `x` on the line thread `thread` is on. */
+function pressXOn(thread: string) {
+  const at = { file: 'd0', side: 'new', line: 4 } as const;
+  return pressed(() =>
+    registry().run('comments.resolve', { kind: 'line', at, thread }, undefined, true),
+  );
+}
+
+test('`x` on a thread’s line opens the thread, and says the next press resolves it, or unresolves it', async () => {
+  mainHas(row('T1'), row('T2', true));
+  onTestFinished(() => {
+    pins = undefined;
+  });
+  pins = 'pinned';
+  await pressXOn('T1');
+  expect(notice()?.title).toBe('Press `x` again to resolve');
+  await pressXOn('T2');
+  expect(notice()?.title).toBe('Press `x` again to unresolve');
+  expect(asked()).toEqual([]);
+  // Open, it's resolved.
+  pins = 'shown';
+  await pressXOn('T1');
+  expect(asked()).toEqual(['T1']);
 });
 
 test('the last thread resolved goes as focus leaves the list, and not as the window loses it', async () => {

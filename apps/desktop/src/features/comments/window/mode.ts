@@ -22,8 +22,8 @@ const BESIDE = [
 
 let mode: ThreadsMode = threads.fallback;
 
-/** What's told each time threads show another way, once the diffs show it. */
-let changed: ((next: ThreadsMode) => void) | undefined;
+/** What's told as threads are about to show another way. What it returns is, once the diffs show it. */
+let changing: (() => () => void) | undefined;
 
 /** Whether main has said what the settings are since the window asked. */
 let told = false;
@@ -35,10 +35,11 @@ let told = false;
 function show(next: ThreadsMode): void {
   registry().setOff(BESIDE, next !== 'beside');
   if (next === mode) return;
+  const changed = changing?.();
   mode = next;
   threadsShowChanged();
   blockThreadsShowChanged();
-  changed?.(next);
+  changed?.();
 }
 
 function take(state: SettingsState): void {
@@ -53,11 +54,11 @@ export function threadsMode(): ThreadsMode {
 }
 
 /**
- * Follows the setting: as the file has it now, and each time it changes, when `then` is told how
- * threads show now, once the diffs show it.
+ * Follows the setting: as the file has it now, and each time it changes, when `around` is told
+ * before the diffs show it, and what that returns once they do.
  */
-export function followThreadsMode(then?: (next: ThreadsMode) => void): void {
-  changed = then;
+export function followThreadsMode(around?: () => () => void): void {
+  changing = around;
   registry().setOff(BESIDE, mode !== 'beside');
   client(settings).subscribe('state', take);
   client(settings)

@@ -424,7 +424,7 @@ export type Sending = z.output<typeof sending>;
  * Lo started, and how sending it stands, with the text sent while it may be on GitHub, and when, by
  * GitHub's clock, once Lo knows how far it is from this computer's. A comment's on its way, or
  * looked for, has `send`, which names that send. An edit's has `base`, the comment's text on GitHub
- * when the edit started. One written on an overview's code block has `home`, the block. One on the
+ * when the edit started, and a suggestion's never pressed to go, the block it started from. One written on an overview's code block has `home`, the block. One on the
  * diff's old side has `old`, what its lines are numbered in.
  */
 export const draftRow = z.strictObject({
@@ -846,7 +846,9 @@ export const contract = defineContract('comments', {
      * when it's given, is the code block the box was written on, or none; otherwise the draft keeps
      * the one it has. A comment on the diff's old side says `on`, what numbers its lines: the view
      * may start elsewhere by now, and its draft goes to its lines there. `waits` says the comment was
-     * pressed to go, and waits for a file in it to upload (`unsaid`). A view whose tab has closed
+     * pressed to go, and waits for a file in it to upload (`unsaid`). `base` is the text the box
+     * started from, a suggestion's block or the comment an edit is of: a draft that's still that as Lo
+     * starts goes, since nobody wrote it. A view whose tab has closed
      * keeps it too: what was typed last can come as the tab goes, unless another view has written it
      * since. Fails as `missing` for no such view, and as `refused` for that, or for an account it
      * never acted as.
@@ -860,6 +862,7 @@ export const contract = defineContract('comments', {
         home: draftHome.nullable().optional(),
         on: numbered.optional(),
         waits: draftWaits.optional(),
+        base: z.string().max(BODY_LIMIT).optional(),
       }),
       reply: reply<void>(),
     },

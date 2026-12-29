@@ -48,6 +48,7 @@ import { KEY_EVENT } from '../commands/index.ts';
 import { alignRows, hatchedSpots, type RowHeights, type SideHeights } from './align.ts';
 import type { PassStats } from './api.ts';
 import { HEADER_HEIGHT } from './heads.ts';
+import { isDrawn } from './keepfocus.ts';
 import type { Layout, Side } from './layout.ts';
 import type { FileRows } from './rows.ts';
 import { heldByScreenKey, screenKeyPin } from './screen.ts';
@@ -240,6 +241,8 @@ interface Anchor {
   /** What's kept in place instead of the line itself, drawn among its blocks, while it's drawn. */
   element?: Element;
   offset: number;
+  /** The line's own offset, which it's kept at while `element` isn't drawn. */
+  line?: number | undefined;
   /** The scroll when the anchor was taken. */
   scrollTop: number;
   /** Taken under the pinned header for a hold, which keeps it while the scroll stays. */
@@ -402,9 +405,15 @@ export class Aligner {
         // has moved as the lines wrapped anew, which the pass puts back, so the line anchored
         // goes where the wheel took it, on screen or off.
         this.#wheeledOff = Boolean(anchor && this.#wheeled() && this.#rewrapped());
+        const by = anchor ? top - anchor.scrollTop : 0;
         this.#anchor =
           anchor && this.#wheeledOff
-            ? { ...anchor, offset: anchor.offset - (top - anchor.scrollTop), scrollTop: top }
+            ? {
+                ...anchor,
+                offset: anchor.offset - by,
+                line: anchor.line === undefined ? undefined : anchor.line - by,
+                scrollTop: top,
+              }
             : this.#anchorFresh(anchor);
         this.#scrolled = true;
         this.schedule();
@@ -529,8 +538,10 @@ export class Aligner {
       return;
     }
     if (this.#given && element !== undefined && this.#anchor?.element === element) return;
-    const top = element ? element.getBoundingClientRect().top : drawnTop(this.#views[side], pos);
+    const line = drawnTop(this.#views[side], pos);
+    const top = element ? element.getBoundingClientRect().top : line;
     if (top === undefined) return;
+    const screen = this.#scroller.getBoundingClientRect().top;
     this.#topTaken = true;
     this.#chosen = true;
     this.#given = true;
@@ -538,8 +549,8 @@ export class Aligner {
       for: this.#anchorSide(),
       side,
       pos,
-      ...(element && { element }),
-      offset: top - this.#scroller.getBoundingClientRect().top,
+      ...(element && { element, line: line === undefined ? undefined : line - screen }),
+      offset: top - screen,
       scrollTop: this.#scroller.scrollTop,
     };
   }
@@ -1697,8 +1708,10 @@ export class Aligner {
   /** Puts the anchored line back where it was on screen. Says whether the scroll moved. */
   #restore(anchor: Anchor): boolean {
     const view = this.#views[anchor.side];
-    const { element } = anchor;
-    if (anchor.pos > view.state.doc.length || (element && !element.isConnected)) {
+    const element = anchor.element && isDrawn(anchor.element) ? anchor.element : undefined;
+    // Its lines pushed out of what the editor draws, what it holds comes back with the line.
+    const offset = element === anchor.element ? anchor.offset : anchor.line;
+    if (anchor.pos > view.state.doc.length || offset === undefined) {
       this.#anchor = this.#anchorNow();
       return false;
     }
@@ -1706,8 +1719,8 @@ export class Aligner {
     const drawn = element ? element.getBoundingClientRect().top : drawnTop(view, anchor.pos);
     const shift =
       drawn === undefined
-        ? ownTop(view.lineBlockAt(anchor.pos)) - anchor.offset - (screen - origin(view))
-        : drawn - screen - anchor.offset;
+        ? ownTop(view.lineBlockAt(anchor.pos)) - offset - (screen - origin(view))
+        : drawn - screen - offset;
     const moved = Math.abs(shift) > 0.5;
     if (moved) {
       const from = this.#scroller.scrollTop;
