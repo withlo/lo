@@ -532,7 +532,7 @@ function reader(event: string, of: Record<string, unknown> = {}): void {
 }
 
 /** Whether `check` finds nothing wrong. */
-function holds(check: () => void): boolean {
+function isTrue(check: () => void): boolean {
   try {
     check();
     return true;
@@ -548,7 +548,7 @@ function holds(check: () => void): boolean {
 async function comesTrue(check: () => void, within = 1_000): Promise<void> {
   const until = performance.now() + within;
   await settled();
-  while (!holds(check) && performance.now() < until) await settled();
+  while (!isTrue(check) && performance.now() < until) await settled();
   check();
 }
 
