@@ -689,13 +689,13 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
 - **While the next one loads.** Another push or comparison takes a moment to work out. Until it's
   ready, the diff on screen and the file tree go on as they were, marked as at work: you can move,
   comment and approve, and everything goes by the revision you see. Then the next takes their place
-  all at once, where you are by then. A comment box open goes on in it, with every letter you type,
-  and stays where it is on the screen while you write in it. What you selected is selected in it,
-  and what you opened and closed is as you left it: files, unchanged lines, threads between lines,
-  and a thread's popover, focus and all. A definition or a reference found in the code on screen
-  opens there, and the next goes on waiting; one found in another revision opens at the same code.
-  Code beside a reading view follows to the same code where the diff on screen has it, stays where
-  it is otherwise, and brings the next one in no sooner.
+  all at once, in its colors, where you are by then. A comment box open goes on in it, with every
+  letter you type, and stays where it is on the screen while you write in it. What you selected is
+  selected in it, and what you opened and closed is as you left it: files, unchanged lines, threads
+  between lines, and a thread's popover, focus and all. A definition or a reference found in the
+  code on screen opens there, and the next goes on waiting; one found in another revision opens at
+  the same code. Code beside a reading view follows to the same code where the diff on screen has
+  it, stays where it is otherwise, and brings the next one in no sooner.
 - **What the next one waits for.** Nothing you're at is taken from under you. A comment you're
   writing on lines the next one doesn't have holds it until you close the comment, or GitHub has it:
   one GitHub doesn't take is in its box again, on its lines. Lines you've selected that aren't all
