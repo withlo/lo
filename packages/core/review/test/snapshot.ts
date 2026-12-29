@@ -6,9 +6,10 @@
 
 import type { MergeSnapshot, ReviewRules, Viewer } from '../src/merge.ts';
 
-/** Rules that require nothing, with `fields` over them. */
+/** Rules that require nothing, with `fields` over them. An approval requires a pull request. */
 export function reviewRules(fields: Partial<ReviewRules> = {}): ReviewRules {
   return {
+    pullRequest: (fields.requiredApprovals ?? 0) > 0 || fields.codeOwnerReview === true,
     requiredApprovals: 0,
     codeOwnerReview: false,
     conversationResolution: false,

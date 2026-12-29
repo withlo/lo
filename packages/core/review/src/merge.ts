@@ -258,6 +258,11 @@ export type Reviewer =
  * highest count, and each requirement any of them sets.
  */
 export interface ReviewRules {
+  /**
+   * Whether a change must come by pull request, which may ask for no approval. Changes requested
+   * keep a pull request from merging only then, and GitHub merges past them without it.
+   */
+  readonly pullRequest: boolean;
   /** Approving reviews required (`requiredApprovingReviewCount`). */
   readonly requiredApprovals: number;
   /**

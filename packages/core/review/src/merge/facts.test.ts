@@ -23,6 +23,7 @@ import {
   viewerOf,
   type Local,
 } from './facts.ts';
+import { mergesPastChanges } from './reviews.ts';
 import { methodList } from '../merge.ts';
 
 const NOTHING_LOCAL: Local = {
@@ -51,6 +52,7 @@ function pullRequestRule(fields: Partial<PullRequestRule>): BranchRule {
 function protection(fields: Partial<Protection>): Protection {
   return {
     complete: false,
+    pullRequest: false,
     requiredApprovals: 0,
     codeOwnerReview: false,
     conversationResolution: false,
@@ -130,12 +132,28 @@ test('the strictest of the protection and the rulesets applies', () => {
   };
 
   expect(reviewRulesOf(facts)).toEqual({
+    pullRequest: true,
     requiredApprovals: 2,
     codeOwnerReview: true,
     conversationResolution: true,
     dismissStaleReviews: false,
     lastPushApproval: true,
   });
+});
+
+test('changes requested stop nothing only where every rule is seen and none requires a pull request', () => {
+  const past = (facts: MergeFacts) => mergesPastChanges(mergeSnapshot(facts, NOTHING_LOCAL));
+  const free = withRules([{ kind: 'requiredLinearHistory' }]);
+  const whole = protection({ complete: true });
+  expect(past(free)).toBe(true);
+  expect(past({ ...free, protection: whole })).toBe(true);
+  // One that asks for no approval requires a pull request all the same.
+  expect(past(withRules([pullRequestRule({})]))).toBe(false);
+  expect(past({ ...free, protection: { ...whole, pullRequest: true } })).toBe(false);
+  // Seen in part, one may.
+  expect(past({ ...free, protection: protection({}) })).toBe(false);
+  expect(past({ ...free, rules: { ...free.rules, cutShort: true } })).toBe(false);
+  expect(past({ ...free, rules: { ...free.rules, unavailable: 'HTTP 500' } })).toBe(false);
 });
 
 test('each ruleset and linear history narrow the methods', () => {

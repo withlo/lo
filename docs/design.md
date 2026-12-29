@@ -1703,10 +1703,12 @@ conversations, conflicts, an out-of-date branch, draft status, and other rules o
 and `k` move between the rows, `gx` opens the page of the one you're on, or the PR's where it has
 none, and `]t` goes to the next unresolved conversation, whether or not one blocks the merge.
 
-Where no review is required, GitHub merges past changes requested, so with auto-merge on or in the
-queue the status never says it can't: "Changes requested · auto-merge is on", or "Queued, 2nd ·
-Changes requested". Lo turns neither off by itself. The submit dialog says before the press on
-"Request changes" that it can still merge, and that the merge panel is where to stop that.
+Changes requested keep a PR from merging only where a rule on the base requires a pull request, even
+one that asks for no approval. Where Lo sees every rule and none does, auto-merge merges past them,
+and the status says "Changes requested · auto-merge is on". The merge queue merges past them
+whatever the rules, since GitHub looks at reviews only as a PR joins: "Queued, 2nd · changes
+requested". Lo turns neither off by itself. The submit dialog says before the press on "Request
+changes" that it can still merge, and that the merge panel is where to stop that.
 
 A merge you sent shows there from the press: "Merging…", then "Merged into main", with "Open #4822"
 beside it for the PR above it in its stack. A PR that merged or closed before you came to its tab
@@ -1825,14 +1827,14 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   aren't met, without asking, where a branch protection exempts admins, nor through GraphQL's
   `mergePullRequest`, untried there. The GitHub client refuses to send either, and
   `lo/no-older-merge` says so where one is written.
-- **Changes you requested.** GitHub merges past them where no review is required, so Lo holds the
-  merge itself, from the press on "Request changes": the panel says what it will once GitHub shows
-  them, and offers no merge, queue entry or auto-merge. While Lo can't tell whether GitHub has them,
-  they count. Once they didn't go, were cancelled or were dismissed, the offer is back. A merge
-  pressed before them that hasn't left doesn't go, a stack's with a layer you requested them on
-  included: "Not merged", with "You requested changes." One that has left goes on. Approving takes
-  their place, and a merge past the rules can still name them. Another account's count once GitHub
-  shows them.
+- **Changes you requested.** GitHub merges past them where no rule requires a pull request, so Lo
+  holds the merge itself, from the press on "Request changes": the panel says what it will once
+  GitHub shows them, and offers no merge, queue entry or auto-merge. While Lo can't tell whether
+  GitHub has them, they count. Once they didn't go, were cancelled or were dismissed, the offer is
+  back. A merge pressed before them that hasn't left doesn't go, a stack's with a layer you
+  requested them on included: "Not merged", with "You requested changes." One that has left goes on.
+  Approving takes their place, and a merge past the rules can still name them. Another account's
+  count once GitHub shows them.
 - **Sending.** One merge write goes to a PR at a time, across tabs and accounts: a merge, a queue
   entry, auto-merge, a removal from the queue, and an approval with what follows it take turns. A
   merge goes on whatever tab is on screen. On its own tab the header says how it goes, and the

@@ -150,6 +150,7 @@ export function stateOf(change: Partial<MergeState> = {}): MergeState {
     override: { kind: 'notPossible', reason: 'nothingToSkip' },
     ship: { kind: 'notPossible', reason: 'own' },
     afterPush: 'noReview',
+    pastChanges: false,
     picked: 'SQUASH',
     methods: { merge: false, squash: true, rebase: true },
     signedCommits: false,

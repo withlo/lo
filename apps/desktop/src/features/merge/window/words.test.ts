@@ -81,6 +81,7 @@ function state(change: Partial<MergeState> = {}): MergeState {
     override: { kind: 'notPossible', reason: 'nothingToSkip' },
     ship: { kind: 'notPossible', reason: 'own' },
     afterPush: 'noReview',
+    pastChanges: false,
     picked: 'SQUASH',
     methods: { merge: true, squash: true, rebase: true },
     signedCommits: false,
@@ -206,7 +207,7 @@ test('the header says each kind in one line, and opens the panel while it can me
   ).toMatchObject({ verdict: 'Ready for merge queue', detail: 'Merge queue for main' });
 });
 
-test('changes requested stop nothing where the base asks for no review: the header says what merges it', () => {
+test('the header says what merges it past changes requested, where no rule stops that', () => {
   const asked: Blocker = { kind: 'changesRequested', by: ['mira-chen'] };
   const running: Blocker = { kind: 'check', check: { name: 'ci', state: 'running', url: null } };
   const failed: Blocker = { kind: 'check', check: { name: 'lint', state: 'failed', url: null } };
@@ -214,6 +215,7 @@ test('changes requested stop nothing where the base asks for no review: the head
     verdict: 'blocked',
     autoMerge: { method: 'SQUASH', by: 'jun-park' },
     blockers: [asked, running],
+    pastChanges: true,
   });
   expect(known(auto)).toEqual({
     kind: 'auto',
@@ -226,9 +228,9 @@ test('changes requested stop nothing where the base asks for no review: the head
     verdict: 'Changes requested',
     after: 'Squash · turned on by jun-park',
   });
-  // Where it asks for one, or something else is in the way, it can't merge.
+  // Where one may, or something else is in the way, it can't merge.
   const blocked = { kind: 'blocked', verdict: 'Can’t merge' };
-  expect(known({ ...auto, afterPush: 'keepsApprovals' })).toMatchObject({
+  expect(known({ ...auto, pastChanges: false })).toMatchObject({
     ...blocked,
     detail: 'Changes requested · 1 check running · auto-merge is on',
   });
@@ -236,7 +238,7 @@ test('changes requested stop nothing where the base asks for no review: the head
   expect(known({ ...auto, blockers: [failed] })).toMatchObject(blocked);
   expect(known({ ...auto, blockers: [] })).toMatchObject(blocked);
   expect(known({ ...auto, autoMerge: null })).toMatchObject(blocked);
-  // In the queue, the request comes before when it merges.
+  // In the queue, whatever the rules, the request comes before when it merges.
   const queued = state({ verdict: 'queued', position: 2, blockers: [asked] });
   const place: QueuePlace = {
     kind: 'listed',
@@ -246,10 +248,10 @@ test('changes requested stop nothing where the base asks for no review: the head
     failed: [],
     partial: false,
   };
-  expect(known(queued)).toMatchObject({ verdict: 'Queued, 2nd', detail: 'Changes requested' });
+  expect(known(queued)).toMatchObject({ verdict: 'Queued, 2nd', detail: 'changes requested' });
   expect(headerLine({ kind: 'known', state: queued }, { place, left: null })).toMatchObject({
     verdict: 'Queued, 2nd',
-    detail: 'Changes requested · merges in about 12 min',
+    detail: 'changes requested · merges in about 12 min',
   });
 });
 

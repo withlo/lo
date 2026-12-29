@@ -266,11 +266,13 @@ export function checksPendingOf(facts: MergeFacts): boolean {
  * protection and its rulesets' `pull_request` rules.
  */
 export function reviewRulesOf(facts: MergeFacts): ReviewRules {
-  const sources = [
-    ...(facts.protection ? [facts.protection] : []),
-    ...facts.rules.rules.flatMap((rule) => (rule.kind === 'pullRequest' ? [rule.rule] : [])),
-  ];
+  const { protection } = facts;
+  const byRulesets = facts.rules.rules.flatMap((rule) =>
+    rule.kind === 'pullRequest' ? [rule.rule] : [],
+  );
+  const sources = [...(protection ? [protection] : []), ...byRulesets];
   return {
+    pullRequest: protection?.pullRequest === true || byRulesets.length > 0,
     requiredApprovals: Math.max(0, ...sources.map((source) => source.requiredApprovals)),
     codeOwnerReview: sources.some((source) => source.codeOwnerReview),
     conversationResolution: sources.some((source) => source.conversationResolution),

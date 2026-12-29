@@ -502,7 +502,7 @@ export function onceYouApproved(snapshot: MergeSnapshot): MergeSnapshot {
  * The snapshot once you requested changes on the revision `on`, which it may be from before of: as it
  * is where it shows that, and else as GitHub should have it by then. The request takes the place of
  * your latest review. Where it counts, changes are requested, and that blocks the merge where the
- * rules require a review: elsewhere GitHub merges it all the same.
+ * rules require a pull request: elsewhere GitHub merges it all the same.
  */
 export function onceYouRequestedChanges(
   snapshot: MergeSnapshot,
@@ -515,11 +515,10 @@ export function onceYouRequestedChanges(
   if (shown && (!counts || reviewDecision === state)) return snapshot;
   const asked = withYourReview(snapshot, state, on);
   if (!counts) return asked;
-  const blocks = rules.requiredApprovals > 0 || rules.codeOwnerReview;
   return {
     ...asked,
     reviewDecision: state,
-    mergeState: blocks && githubLetsItMerge(snapshot) ? 'BLOCKED' : mergeState,
+    mergeState: rules.pullRequest && githubLetsItMerge(snapshot) ? 'BLOCKED' : mergeState,
   };
 }
 

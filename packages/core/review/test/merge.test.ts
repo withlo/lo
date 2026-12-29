@@ -277,6 +277,7 @@ function checkoutChange(fields: Partial<MergeSnapshot> = {}): MergeSnapshot {
       { reviewer: { kind: 'user', login: 'lee' }, asCodeOwner: false },
     ],
     rules: {
+      pullRequest: true,
       requiredApprovals: 1,
       codeOwnerReview: true,
       conversationResolution: true,

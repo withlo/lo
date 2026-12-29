@@ -76,13 +76,13 @@ function reads(view: MergeView): void {
   statuses.setState({ views: new Map([[TAB.id, view]]) });
 }
 
-/** What merges a pull request past changes requested, with `change`, where its base asks for no review. */
+/** What merges a pull request past changes requested, with `change`, where no rule stops it. */
 function past(change: Partial<MergeState>): MergesItself | undefined {
-  return mergesPast({ kind: 'known', state: state({ afterPush: 'noReview', ...change }) });
+  return mergesPast({ kind: 'known', state: state({ pastChanges: true, ...change }) });
 }
 
 describe('what merges a pull request past changes requested', () => {
-  it('is auto-merge or its queue, where its base asks for no review', () => {
+  it('is its queue, or auto-merge where no rule stops it', () => {
     const auto = {
       autoMerge: { method: 'SQUASH', by: 'jun-park' },
       auto: { kind: 'off' },
@@ -91,8 +91,10 @@ describe('what merges a pull request past changes requested', () => {
     expect(past(auto)).toBe('autoMerge');
     const kept = { kind: 'notPossible', reason: 'cantTurnOff' } as const;
     expect(past({ ...auto, auto: kept })).toBe('autoMergeKept');
-    expect(past({ ...auto, verdict: 'queued', position: 3 })).toBe('queue');
-    expect(past({ ...auto, afterPush: 'keepsApprovals' })).toBeUndefined();
+    expect(past({ ...auto, pastChanges: false })).toBeUndefined();
+    const queued = { verdict: 'queued', position: 3 } as const;
+    expect(past({ ...auto, ...queued })).toBe('queue');
+    expect(past({ ...queued, pastChanges: false })).toBe('queue');
     expect(mergesPast({ kind: 'loading' })).toBeUndefined();
   });
 });

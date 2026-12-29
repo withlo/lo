@@ -10,6 +10,14 @@ import { outsideCase } from '../enums.ts';
 import type { MergeSnapshot, Review, Reviewer } from '../merge.ts';
 
 /**
+ * Whether GitHub merges the pull request though changes are requested: its base branch's rules don't
+ * require a pull request at all. Not where Lo may not see every rule.
+ */
+export function mergesPastChanges({ rules, seesEveryRule }: MergeSnapshot): boolean {
+  return seesEveryRule && !rules.pullRequest;
+}
+
+/**
  * Approvals the base branch's rules require and the pull request doesn't have yet.
  *
  * GitHub decides whether approvals are missing. With `more` at 0 and no `codeOwners`, GitHub

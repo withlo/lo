@@ -392,7 +392,7 @@ function knownLine(state: MergeState): HeaderLine {
         kind: 'queued',
         verdict: state.position === null ? 'Queued' : `Queued, ${ordinal(state.position)}`,
         // They don't take it out of the queue.
-        detail: state.blockers.some(asksForChanges) ? 'Changes requested' : undefined,
+        detail: changesIn(state),
         opens: true,
       };
     case 'ready': {
@@ -421,14 +421,11 @@ function knownLine(state: MergeState): HeaderLine {
         detail: inTheWay(state.blockers),
         opens: true,
       };
-    case 'blocked':
-      if (state.autoMerge && mergesPastChanges(state)) {
-        return {
-          kind: 'auto',
-          verdict: 'Changes requested',
-          detail: 'auto-merge is on',
-          opens: true,
-        };
+    case 'blocked': {
+      const changes = state.autoMerge && onlyChanges(state) ? changesIn(state) : undefined;
+      if (changes !== undefined) {
+        const verdict = capitalized(changes);
+        return { kind: 'auto', verdict, detail: 'auto-merge is on', opens: true };
       }
       return {
         kind: 'blocked',
@@ -436,24 +433,28 @@ function knownLine(state: MergeState): HeaderLine {
         detail: `${inTheWay(state.blockers)}${state.autoMerge ? ' · auto-merge is on' : ''}`,
         opens: true,
       };
+    }
     default:
       state.verdict satisfies never;
       return { kind: 'blocked', verdict: 'Can’t merge', detail: undefined, opens: true };
   }
 }
 
-function asksForChanges({ kind }: Blocker): boolean {
-  return kind === 'changesRequested';
+/** "changes requested", where they are. */
+function changesIn({ blockers }: MergeState): string | undefined {
+  const changes = blockers.find(({ kind }) => kind === 'changesRequested');
+  return changes && shortOf(changes, checksOf(blockers));
 }
 
 /**
- * Whether GitHub merges `state`'s pull request though changes are requested, once what waiting clears
- * has: its base asks for no review, and nothing else is in the way.
+ * Whether GitHub merges `state`'s pull request past any changes requested, once what waiting clears
+ * has: nothing else is in the way.
  */
-function mergesPastChanges(state: MergeState): boolean {
-  if (state.afterPush !== 'noReview' || !state.blockers.some(asksForChanges)) return false;
-  const others = state.blockers.filter((blocker) => !asksForChanges(blocker));
-  return rowsOf({ ...state, blockers: others }).every(({ kind }) => kind !== 'fail');
+function onlyChanges(state: MergeState): boolean {
+  const others = state.blockers.filter(({ kind }) => kind !== 'changesRequested');
+  return (
+    state.pastChanges && rowsOf({ ...state, blockers: others }).every(({ kind }) => kind !== 'fail')
+  );
 }
 
 /**

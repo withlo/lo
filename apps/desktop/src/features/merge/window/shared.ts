@@ -190,14 +190,14 @@ export function useReadsVerdict(view: string): boolean {
 export type MergesItself = 'queue' | 'autoMerge' | 'autoMergeKept';
 
 /**
- * What still merges a pull request that stands as `now` once you request changes on it, where its base
- * asks for no review.
+ * What still merges a pull request that stands as `now` once you request changes on it, if anything
+ * does. Its queue does whatever the rules ask for, since GitHub looks at reviews only as it joins.
  */
 export function mergesPast(now: MergeView | undefined): MergesItself | undefined {
-  if (now?.kind !== 'known' || now.state.afterPush !== 'noReview') return undefined;
-  const { verdict, autoMerge, auto } = now.state;
+  if (now?.kind !== 'known') return undefined;
+  const { verdict, autoMerge, auto, pastChanges } = now.state;
   if (verdict === 'queued') return 'queue';
-  if (!autoMerge) return undefined;
+  if (!autoMerge || !pastChanges) return undefined;
   return auto.kind === 'off' ? 'autoMerge' : 'autoMergeKept';
 }
 

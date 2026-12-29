@@ -526,6 +526,7 @@ export type Offers = z.output<typeof offers>;
  * - `auto`, `override`: whether auto-merge, and a merge past the rules, go now, as `action` says of
  *   the merge; `afterPush`, what a push before it merges does to the approvals, which auto-merge's
  *   offer warns of.
+ * - `pastChanges`: GitHub merges it though changes are requested, as far as Lo sees every rule.
  * - `ship`: whether approve and ship goes now.
  * - `place`: where it sits, which decides what merges with it, or none until Lo has worked it out.
  * - `commits`: whether Lo knows whose commits merge with it.
@@ -543,6 +544,7 @@ export const mergeState = z.strictObject({
   override: overrideAction,
   ship: shipAction,
   afterPush,
+  pastChanges: z.boolean(),
   picked: method.nullable(),
   methods: z.strictObject({ merge: z.boolean(), squash: z.boolean(), rebase: z.boolean() }),
   signedCommits: z.boolean(),

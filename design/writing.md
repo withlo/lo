@@ -206,7 +206,7 @@ has one wording.
 | Can’t merge yet       | Something is still to come: a review, running checks.                                                                                 |
 | Can’t merge           | Something has to change first: conflicts, a failed check.                                                                             |
 | Auto-merge is on      | GitHub merges it once nothing blocks it.                                                                                              |
-| Changes requested     | Auto-merge is on, and merges it all the same, since its base asks for no review.                                                      |
+| Changes requested     | Auto-merge is on, and merges it all the same, since no rule requires a pull request.                                                  |
 | Queued                | It’s in the merge queue. With its place: “Queued, 2nd”.                                                                               |
 | Leaving merge queue   | It’s in the merge queue, and about to leave without merging.                                                                          |
 | Left merge queue      | It was in the merge queue, and is neither there nor merged.                                                                           |

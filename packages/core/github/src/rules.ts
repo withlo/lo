@@ -24,6 +24,11 @@ export interface Protection {
    * branch is unknown, and reads as not.
    */
   complete: boolean;
+  /**
+   * Whether a change must come by pull request (`requiresApprovingReviews`), which may ask for no
+   * approval. With only part read, whether it asks for one.
+   */
+  pullRequest: boolean;
   /** `requiredApprovingReviewCount`, when it requires approving reviews. */
   requiredApprovals: number;
   /** `requiresCodeOwnerReviews`. */
@@ -318,6 +323,7 @@ export function protectionFrom(base: BaseRulesFragment | null | undefined): Prot
   if (full) {
     return {
       complete: true,
+      pullRequest: full.requiresApprovingReviews || full.requiresCodeOwnerReviews,
       requiredApprovals: full.requiresApprovingReviews
         ? reviews(full.requiredApprovingReviewCount)
         : 0,
@@ -340,9 +346,11 @@ export function protectionFrom(base: BaseRulesFragment | null | undefined): Prot
     };
   }
   if (!visible) return undefined;
+  const requiredApprovals = reviews(visible.requiredApprovingReviewCount);
   return {
     complete: false,
-    requiredApprovals: reviews(visible.requiredApprovingReviewCount),
+    pullRequest: requiredApprovals > 0 || visible.requiresCodeOwnerReviews,
+    requiredApprovals,
     codeOwnerReview: visible.requiresCodeOwnerReviews,
     conversationResolution: visible.requiresConversationResolution,
     dismissStaleReviews: false,
