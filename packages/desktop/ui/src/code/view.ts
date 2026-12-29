@@ -5996,7 +5996,6 @@ class View implements DiffView {
       // From the sheet's edge, clear of the edge between the sides.
       inset: (view) => (this.#paneOf(view) === 'new' ? this.#seamReach() : 0),
       band: () => this.#pickBand(),
-      origin: () => ({ left: 0, top: 0 }),
       held: () => this.#pick !== undefined,
     };
   }
@@ -6609,8 +6608,10 @@ class View implements DiffView {
   /**
    * Draws the old side at `share` of the width, or half with none, as a drag or what's kept has it:
    * the stylesheet sizes both sides from it (`--lo-side-old`), and the boxes and the edge follow.
+   * The `+` goes, as on a scroll: the gutter it's over moves.
    */
   #drawSides(share: number | undefined): void {
+    this.#plus.hide();
     this.#shownSides = share;
     if (share === undefined) this.dom.style.removeProperty('--lo-sides');
     else this.dom.style.setProperty('--lo-sides', String(share));

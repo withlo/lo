@@ -2589,6 +2589,182 @@ test('a drag from the `+` whose column stops being drawn, let go before the poin
   expect(now.tip).toBeUndefined();
 });
 
+// The wheel, wherever the pointer is -------------------------------------------------------------
+
+/**
+ * The page in `layout`, 480 px square, with a thread and an open box in it, the folds between its
+ * hunks, and the file's header pinned over its code.
+ */
+async function openAll(layout: DiffLayout): Promise<Page> {
+  const page = await openPicking(layout);
+  await page.evaluate(() => {
+    window.harness.setHeight(480);
+    window.harness.narrow(480);
+    window.harness.threads([{ id: 't', line: 8, height: 60 }], true);
+    window.harness.compose(48, 'a comment');
+  });
+  await drawn(page, ['t']);
+  await wheelBy(page, 60);
+  return page;
+}
+
+/** What a point of the view can be on, each by what it's in; anywhere else is code. */
+const PARTS = [
+  ['the `+`', '.lo-gutteradd'],
+  ['a file’s header', '.lo-diffpin, .lo-diffhead'],
+  ['a thread', '.card'],
+  ['a box', '.lo-diffcomposer'],
+  ['a fold', '.lo-collapsed'],
+] as const;
+
+/**
+ * Turns the wheel by 40 px at points 40 px apart over all that scrolls in `scroller`, the pointer
+ * resting at each first: down, and back up at the next. What was under the pointer at each, and
+ * how far it scrolled.
+ */
+async function wheelOver(
+  page: Page,
+  scroller: string,
+): Promise<{ x: number; y: number; under: string; by: number }[]> {
+  const box = (await page.locator(scroller).boundingBox())!;
+  const turned: { x: number; y: number; under: string; by: number }[] = [];
+  let next = 40;
+  for (let y = box.y + 10; y < box.y + box.height; y += 40) {
+    for (let x = box.x + 20; x < box.x + box.width; x += 40) {
+      await page.mouse.move(x, y);
+      const { under, from } = await page.evaluate(
+        async ({ selector, parts, at }) => {
+          await window.waits.frames('the view to follow the pointer');
+          const on = document.elementFromPoint(at.x, at.y);
+          return {
+            under: parts.find(([, part]) => on?.closest(part))?.[0] ?? 'code',
+            from: document.querySelector(selector)!.scrollTop,
+          };
+        },
+        { selector: scroller, parts: PARTS, at: { x, y } },
+      );
+      await page.mouse.wheel(0, next);
+      const by = await page.evaluate(
+        async ({ selector, was }) => {
+          const view = document.querySelector(selector)!;
+          for (let waited = 0; waited < 5 && view.scrollTop === was; waited += 1) {
+            await window.waits.frames('the wheel’s scroll');
+          }
+          return view.scrollTop - was;
+        },
+        { selector: scroller, was: from },
+      );
+      turned.push({ x, y, under, by });
+      if (by !== 0) next = -next;
+    }
+  }
+  return turned;
+}
+
+for (const layout of ['split', 'inline'] as const) {
+  test(`${layout}, the wheel scrolls the diff wherever the pointer is, on the \`+\` as on what’s beside it`, async () => {
+    const page = await openAll(layout);
+    const turned = await wheelOver(page, '.lo-diffview');
+    expect(turned.filter(({ by }) => by === 0)).toEqual([]);
+    expect(new Set(turned.map(({ under }) => under))).toEqual(
+      new Set(['code', ...PARTS.map(([name]) => name)]),
+    );
+  });
+}
+
+/**
+ * Swipes the page `by` pixels on from `at`, as on a trackpad: one gesture, all of which goes to what
+ * was under it as it began.
+ */
+async function swipe(page: Page, at: { x: number; y: number }, by: number): Promise<void> {
+  const devtools = await page.context().newCDPSession(page);
+  await devtools.send('Input.synthesizeScrollGesture', {
+    ...at,
+    yDistance: -by,
+    gestureSourceType: 'mouse',
+  });
+  await frames(page);
+}
+
+for (const [where, layout, editor, line, scroller] of [
+  ['split', 'split', 'After', 'a 5', '.lo-diffview'],
+  ['inline', 'inline', 'Changes', 'a 5', '.lo-diffview'],
+  ['in a block of code on a page', undefined, 'src/a.ts', 'line 24', '#root'],
+] as const) {
+  test(`${where}, a swipe that starts on the \`+\` takes it away and scrolls all the way`, async () => {
+    app = await launch(await harness());
+    const page = await app.firstWindow();
+    await page.waitForFunction(() => 'harness' in window);
+    await page.evaluate((shown) => {
+      if (shown === undefined) window.harness.openExcerpt('between');
+      else {
+        window.harness.openPicking(shown);
+        window.harness.setHeight(300);
+      }
+    }, layout);
+    await frames(page);
+    const scrolled = () =>
+      page.evaluate((selector) => document.querySelector(selector)!.scrollTop, scroller);
+    const from = await scrolled();
+    await swipe(page, await plusAt(page, editor, line), 100);
+    expect((await scrolled()) - from).toBe(100);
+    await expect(page.locator('.lo-gutteradd')).toBeHidden();
+  });
+}
+
+test('through a drag from the `+` that scrolls, the `+` stays beside its first line, cut where that’s under the pinned header, gone while the line is out of sight, and back with it', async () => {
+  const page = await openPicking('split');
+  await page.evaluate(() => window.harness.setHeight(300));
+  await frames(page);
+  /** The `+`, and the row of its first line, down the page. */
+  const held = async () => {
+    const row = await rowOf(page, 'After', 'a 8');
+    const add = await page.evaluate(() => {
+      const plus = document.querySelector<HTMLElement>('.lo-gutteradd:not([hidden])')!;
+      const { top, height } = plus.getBoundingClientRect();
+      const { visibility } = getComputedStyle(plus);
+      return { top, middle: top + height / 2, height, seen: visibility === 'visible' };
+    });
+    return { row: row.y, ...add };
+  };
+  await plusAt(page, 'After', 'a 8');
+  const { height, row } = await held();
+  await page.mouse.down();
+  await dragTo(page, 'After', 'a 9');
+  // The line's first 6 px go under the header.
+  const under = row - height / 2 - (PINNED - 6);
+  await page.mouse.wheel(0, under);
+  await frames(page);
+  let now = await held();
+  expect(now.seen).toBe(true);
+  expect(now.top).toBeCloseTo(PINNED, 0);
+  expect(now.top + now.height).toBeCloseTo(now.row + height / 2, 0);
+  await page.mouse.wheel(0, 40);
+  await frames(page);
+  expect((await held()).seen).toBe(false);
+  await page.mouse.wheel(0, -40 - under);
+  await frames(page);
+  now = await held();
+  expect(now).toMatchObject({ height, seen: true });
+  expect(now.middle).toBeCloseTo(now.row, 0);
+  await page.mouse.up();
+});
+
+test('a drag of the edge between the sides takes the `+` beside it away', async () => {
+  const page = await openPicking('split');
+  const { y } = await rowOf(page, 'After', 'a 5');
+  const { x } = (await seam(page))!;
+  await page.mouse.move(x + 1, y);
+  await frames(page);
+  await expect(page.locator('.lo-gutteradd')).toBeVisible();
+  await page.mouse.down();
+  await page.mouse.move(x + 60, y, { steps: 3 });
+  await frames(page);
+  expect((await sideWidths(page)).old).toBeGreaterThan(540);
+  await expect(page.locator('.lo-gutteradd')).toBeHidden();
+  await page.mouse.up();
+});
+
 // Changing a box's lines by its bracket's ends ---------------------------------------------------
 
 /** The ends of open boxes' brackets in `editor`'s lane: which end, the row beside it, where. */

@@ -1,10 +1,10 @@
 // The control a code view brings beside the line of code the pointer is over: it covers the gutter
 // from the line's number to the threads' lane, where it draws a `+`, and Comment runs on that line
 // for a click anywhere on it. It takes no room and moves nothing. It's over a line's text alone, so
-// a header, a thread, a box or a note takes it away, as the pointer leaving the view, a scroll and
-// a key do, but not a modifier alone, as Shift held for a click on it. Beside a line whose lane
-// already holds a mark, which takes clicks of its own, it's the number's alone, with no `+`. On a
-// line that takes no comment it's dimmed, and its tooltip says why.
+// a header, a thread, a box or a note takes it away, as the pointer leaving the view, a scroll, the
+// sides changing width and a key do, but not a modifier alone, as Shift held for a click on it.
+// Beside a line whose lane already holds a mark, which takes clicks of its own, it's the number's
+// alone, with no `+`. On a line that takes no comment it's dimmed, and its tooltip says why.
 //
 // What a click on it comments on, its tooltip and a drag from it (`pick.ts`) are the view's.
 
@@ -26,7 +26,7 @@ const MODIFIERS: ReadonlySet<string> = new Set([
 
 /** What the control asks of the view it's in. */
 export interface PlusHost {
-  /** The view's element, which it's drawn in, and whose pointer it follows. */
+  /** The view's element, which it's drawn in, among its lines, and whose pointer it follows. */
   readonly root: HTMLElement;
   /** What a scroll of takes it away: the view itself, or the page around it. */
   readonly scrolls: EventTarget;
@@ -40,8 +40,6 @@ export interface PlusHost {
   inset(view: EditorView): number;
   /** Where the view shows its lines now, in the window. */
   band(): Band;
-  /** Where in the window what it's placed from starts: the window's own corner, or its element's. */
-  origin(): { readonly left: number; readonly top: number };
   /** Whether a drag from it holds it where it is, whatever the pointer is over. */
   held(): boolean;
 }
@@ -226,7 +224,7 @@ export class Plus {
     const taken = laneTaken(view, block.from);
     const left = edge + this.#host.inset(view);
     this.#sign.hidden = taken;
-    dom.style.left = `${left - this.#host.origin().left}px`;
+    dom.style.left = `${left - this.#origin().left}px`;
     dom.style.width = `${(taken ? lane.left : lane.right) - left}px`;
     dom.hidden = false;
   }
@@ -239,9 +237,22 @@ export class Plus {
     const band = this.#host.band();
     const top = Math.max(band.top, view.documentTop + text.top);
     const bottom = Math.min(band.bottom, view.documentTop + text.bottom);
-    this.dom.style.top = `${top - this.#host.origin().top}px`;
+    this.dom.style.top = `${top - this.#origin().top}px`;
     this.dom.style.height = `${Math.max(0, bottom - top)}px`;
     return top < bottom;
+  }
+
+  /**
+   * Where in the window it's placed from: the corner of what its element holds, which goes with the
+   * lines as they scroll.
+   */
+  #origin(): { left: number; top: number } {
+    const { root } = this.#host;
+    const { left, top } = root.getBoundingClientRect();
+    return {
+      left: left + root.clientLeft - root.scrollLeft,
+      top: top + root.clientTop - root.scrollTop,
+    };
   }
 
   /** The reader's key: it goes, unless that was a modifier alone, once the window has heard which. */
