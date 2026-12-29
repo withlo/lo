@@ -305,9 +305,9 @@ vi.mock('./panel.ts', () => ({
     elsewhere.asked.push(head);
     return elsewhere.can;
   },
-  showThread(_tab: unknown, thread: string, asked: { shown: () => void }) {
+  showThread(_tab: unknown, thread: string, hears: { shown: () => void }) {
     elsewhere.asked.push(thread);
-    elsewhere.shown = asked.shown;
+    elsewhere.shown = hears.shown;
   },
 }));
 
