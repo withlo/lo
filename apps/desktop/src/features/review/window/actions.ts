@@ -22,6 +22,7 @@ import {
   announce,
   notify,
   refuse,
+  remark,
   onceRoom,
   saidBy,
   sayInBar,
@@ -73,6 +74,7 @@ import {
   type PullTab,
 } from '../../tab/window/shared.ts';
 import {
+  APPROVED,
   HAD_GONE,
   IN_A_LAYER,
   MAY_GO,
@@ -772,6 +774,7 @@ export function stepNow(now = Date.now()): Primary | undefined {
       ...stillSaid(sents.get(view), submitting.get(view), yourVerdict(view)),
       checking: dialog.checking === true,
       blocked: whyNot(now),
+      read: yourVerdict(view),
     },
     labelIn(view),
     now,
@@ -1025,6 +1028,26 @@ export function submitThere(): void {
 }
 
 /**
+ * The approval `pressed` didn't go, since the one before it stands: its header goes on saying that one.
+ * The dialog comes back to say why, for a summary to be written, or, where the reader has gone on to
+ * something else since, a line does.
+ */
+function approvedBefore({ view, pull, sent: { event, on }, asked }: Pressed): void {
+  if (tabHolding(view)) {
+    setSent(view, { event, on, pending: undefined, stage: 'done', at: Date.now() });
+    // Main found nothing in it that's new.
+    pendings.set(view, { kind: 'none' });
+  }
+  const tab = onScreen(pull) ? pullOnScreen() : undefined;
+  if (tab === undefined) remark(`You already approved #${pull.number}`);
+  else if (typeof tab === 'string' || inputsSoFar() !== asked || typingIn(view)) refuse(APPROVED);
+  else {
+    openDialog(tab, event, { on, back: true });
+    tried();
+  }
+}
+
+/**
  * The review `pressed` didn't go, for `refusal`: its header says so, or a toast, away from it. Where
  * that's what the dialog couldn't show yet ({@link unread}), the dialog comes back with it, for
  * another press, unless the reader has gone on to something else since. A toast says it of a comment
@@ -1032,6 +1055,10 @@ export function submitThere(): void {
  * opened again meanwhile, which says it.
  */
 function failed(pressed: Pressed, refusal: SubmitRefusal): void {
+  if (refusal.kind === 'approved') {
+    approvedBefore(pressed);
+    return;
+  }
   const { view, pull, sent, label, asked } = pressed;
   stands(view, { ...sent, stage: 'failed', refusal });
   const review = 'review' in refusal ? refusal.review : undefined;
