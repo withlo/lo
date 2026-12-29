@@ -361,9 +361,10 @@ and the whole-file view.
   GitHub's REST API, with or without git: it watches the ref with ETags, then reads the tree of the
   commit it holds, by the commit's ID, the artifact's files by their IDs, and the commit, for who
   wrote it, and keeps them so an overview shows at once, offline too, and before a tab opened again
-  knows which account it acts as. As a tab opens, these reads go ahead of polls, one after another:
-  the ref, the tree, the text, the first figures it names and the commit. The code an overview shows
-  comes from the local copy.
+  knows which account it acts as. The text alone it asks for by its path in the commit, beside the
+  tree, and uses only if it's the file the tree names; else it reads it by its ID. As a tab opens,
+  these reads go ahead of polls, one after another: the ref, the tree with the text, the first
+  figures it names and the commit. The code an overview shows comes from the local copy.
 - **The repo's definitions come the same way.** Lo watches `refs/lo/terms` in the base repo with
   ETags, and for a commit it hasn't read, reads the top of its tree and `terms.json` by its ID,
   never one larger than the store may be. It reads them for a tab with an overview to show, after
