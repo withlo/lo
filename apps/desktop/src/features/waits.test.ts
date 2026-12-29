@@ -953,7 +953,7 @@ const TRIP = 3;
 function none(): void {}
 
 /** A way between the window and main, whose messages come in order, each {@link TRIP} after. */
-function lane(): () => Promise<unknown> {
+function inOrder(): () => Promise<unknown> {
   let last: Promise<unknown> = Promise.resolve();
   return () => {
     const trip = new Promise((resolve) => setTimeout(resolve, TRIP));
@@ -994,7 +994,7 @@ function editor(begun: string, changed: (text: string) => void): Composer {
  */
 function writing(number: number) {
   const id = `b${number}`;
-  const [there, back, says] = [lane(), lane(), lane()];
+  const [there, back, says] = [inOrder(), inOrder(), inOrder()];
   const made = main({ ...VIEW, id, number }, undefined, (now) => {
     void says().then(() => takeDrafts(now));
   });
