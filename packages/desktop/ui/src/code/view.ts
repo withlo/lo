@@ -30,7 +30,6 @@ import {
   EditorView,
   gutter,
   GutterMarker,
-  lineNumbers,
   ViewPlugin,
 } from '@codemirror/view';
 import type { FileDiff, MovedBlock } from '@lo/diff';
@@ -112,7 +111,6 @@ import type {
   Strayed,
   ThreadsMode,
   ThreadView,
-  Unloaded,
   Viewport,
   VimKey,
 } from './api.ts';
@@ -146,7 +144,6 @@ import {
   type FileNote,
   fileBlocks,
   fileMarks,
-  type HeaderThreads,
   inlineBlocks,
   type ViewFile,
   type ViewThread,
@@ -161,6 +158,7 @@ import { InlineLayout, inlineLines, inlineText } from './inline.ts';
 import {
   addCodeEditor,
   clearVim,
+  type Copied,
   handlingKey,
   idle,
   installVim,
@@ -469,7 +467,7 @@ const fileField = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field),
 });
 
-/** A line number in the inline layout's gutters. */
+/** A line number in the gutters. */
 class NumberMarker extends GutterMarker {
   readonly number: string;
 
@@ -485,6 +483,22 @@ class NumberMarker extends GutterMarker {
   override toDOM(): Node {
     return document.createTextNode(this.number);
   }
+}
+
+/**
+ * A column of line numbers, of class `name`: `numberOf` says what a line of the document has there, or
+ * nothing where it has none. It's as wide as five digits from the first frame, whatever lines are in, so
+ * no code moves across, or wraps anew, as those of longer files come.
+ */
+function numbersGutter(name: string, numberOf: (line: number) => string | undefined): Extension {
+  return gutter({
+    class: name,
+    lineMarker: (view, block) => {
+      const number = numberOf(view.state.doc.lineAt(block.from).number);
+      return number === undefined ? null : new NumberMarker(number);
+    },
+    initialSpacer: () => new NumberMarker('99999'),
+  });
 }
 
 /** A comment box open in the view, and the line it's under. */
@@ -3495,6 +3509,7 @@ class View implements DiffView {
         },
         render: () => this.#renderNotes,
       },
+      spot: (at) => this.#spot(at),
       mode: () => this.#mode,
       threadsIn: (file) => this.#threads[file],
       fileOf: (id) => this.#index.get(id),
@@ -3744,7 +3759,10 @@ class View implements DiffView {
     const down =
       top || first.line === 0
         ? 0
-        : Math.max(HEADER_HEIGHT + findRoom(view), Math.round(height * LAND_AT));
+        : Math.max(
+            HEADER_HEIGHT + findRoom(view, this.dom.clientWidth),
+            Math.round(height * LAND_AT),
+          );
     // Room for it to come to the top, there before the editor scrolls: what's left below the screen
     // goes as the scroll comes.
     if (down === 0) this.#setRoom(Math.max(this.#roomHeight, height));
@@ -3804,7 +3822,8 @@ class View implements DiffView {
     if (top === undefined || bottom === undefined) return false;
     const screen = this.dom.getBoundingClientRect().top;
     const under = room * this.views.new.defaultLineHeight;
-    const over = first.line === 0 ? 0 : HEADER_HEIGHT + findRoom(this.views.new);
+    const over =
+      first.line === 0 ? 0 : HEADER_HEIGHT + findRoom(this.views.new, this.dom.clientWidth);
     return top >= screen + over - 1 && bottom + under <= screen + this.dom.clientHeight + 1;
   }
 
@@ -4204,9 +4223,21 @@ class View implements DiffView {
     this.#refresh(file);
   }
 
-  canFold(at: Target, how: 'open' | 'all' | 'close'): boolean {
+  canFold(at: Target, how: 'open' | 'all' | 'close' | 'file'): boolean {
     const found = this.#atOf(at);
-    return found !== undefined && this.#foldsAt(found.place, how).lines.length > 0;
+    if (found === undefined) return false;
+    if (how !== 'file') return this.#foldsAt(found.place, how).lines.length > 0;
+    const { file } = found.place;
+    const note = this.#noteOf(file);
+    // A file on its way opens whole once it's in.
+    if (note !== undefined) return note === 'pending' || note === 'loading';
+    const runs = shownRuns(
+      this.#diffs[file]!,
+      this.#keep[file],
+      this.#open[file],
+      this.#gaps[file],
+    );
+    return runs.length > 0;
   }
 
   #fold(place: At, how: 'file' | 'toggle'): void {
@@ -4249,18 +4280,16 @@ class View implements DiffView {
   }
 
   /**
-   * What `⌘C` takes of what's selected in `pane`: the code alone, cut where the selection starts and
-   * ends, and with collapsed lines at either end whole, as they show. A file's header is no code, nor
-   * is a line that isn't loaded, so each goes whole, its line break too. Where there's nothing but
-   * headers, or nothing selected, there's no `text`, and the editor copies the headers' paths, or
-   * the cursor's line.
+   * What `⌘C`, or a yank of Vim's, takes of what's selected in `pane`: the code alone, cut where the
+   * selection starts and ends, and with collapsed lines at either end whole, as they show. A file's
+   * header is no code, nor is a line that isn't loaded, so each goes whole, its line break too. Where
+   * there's nothing but `headers`, or nothing selected, there's no `text`, and on `⌘C` the editor
+   * copies the headers' paths, or the cursor's line.
    */
-  #copied(
-    pane: Pane,
-    { doc, selection }: EditorState,
-  ): { text: string | undefined; without: Unloaded } {
+  #copied(pane: Pane, { doc, selection }: EditorState): Copied {
     const texts: string[] = [];
     const without = { lines: 0, files: 0 };
+    let headers = false;
     /** Whether document line `line` shows as code, so what's selected of it can be cut. */
     const shows = (line: number): boolean =>
       this.#placeAt(pane, line).line > 0 && !this.#foldOver(pane, line);
@@ -4285,14 +4314,18 @@ class View implements DiffView {
       const { lines, without: missing } = this.loaded(this.#spansIn(pane, top, bottom));
       without.lines += missing;
       without.files += this.#unloadedIn(pane, top, bottom);
-      if (lines.length === 0) continue;
+      if (lines.length === 0) {
+        headers ||= missing === 0;
+        continue;
+      }
       // The last line's end goes first: it can be the first line too.
       if (!whole && shows(last.number)) lines.push(lines.pop()!.slice(0, to - last.from));
       if (shows(first.number)) lines[0] = lines[0]!.slice(from - first.from);
       if (whole) lines.push('');
       texts.push(lines.join('\n'));
     }
-    return { text: texts.length > 0 ? texts.join('\n') : undefined, without };
+    if (texts.length > 0) return { text: texts.join('\n'), without, headers: false };
+    return { text: undefined, without, headers };
   }
 
   /** Says what `⌘C` in `pane` leaves out, where that's some. Returns whether it takes nothing. */
@@ -4657,7 +4690,7 @@ class View implements DiffView {
     }
     const line: LineTarget = { kind: 'line', at: this.#outward(at, column) };
     if (thread !== undefined) line.thread = thread;
-    // A draft's mark on it, beside lines: what `⏎` there, and a click on the mark, open.
+    // A draft's mark on it: what `⏎` there, and a click on the mark, open.
     else if (this.#beside.draftOn(at)) line.draft = true;
     // An overview note over it, which `⏎` opens where neither takes it.
     else if (this.#noteKeys(this.#outward(at)).length > 0) line.note = true;
@@ -5291,11 +5324,14 @@ class View implements DiffView {
       this.#land(undefined);
     }
     const short = this.#short;
-    if (short && (short.file !== at.file || at.line !== 0)) this.#short = undefined;
-    // Into another file than the one `]t` brought them to, or they were in.
+    const off = short !== undefined && (short.file !== at.file || at.line !== 0);
+    if (off) this.#short = undefined;
+    // Into another file than the one `]t` brought them to, or they were in, or off the header it
+    // stopped short at.
     const was = this.#walk?.file ?? this.#cursorIn;
     this.#cursorIn = at.file;
-    if (was !== undefined && was !== at.file) this.#stray('moved');
+    const waited = off && short.target === 'thread' && this.#walk === undefined;
+    if (waited || (was !== undefined && was !== at.file)) this.#stray('moved');
     if (this.#mode === 'beside') this.#beside.cursorMoved(pane, line.number, at);
     this.#keepKeyLit(pane, line.number);
     this.#markKeyed(at);
@@ -6236,6 +6272,7 @@ class View implements DiffView {
       settled: () => {
         if (view.hasFocus) this.#tell(pane);
       },
+      copied: (state) => this.#copied(pane, state),
     });
     this.#stops.push(
       onVimMode(view, (mode) => {
@@ -6348,11 +6385,9 @@ class View implements DiffView {
       EditorView.editorAttributes.of({ 'data-side': side }),
       // From the sheet's edge in: the line numbers, the threads' lane, and on the newer side,
       // whose lines an overview marks, the overview's lane, each mark against the code it's about.
-      lineNumbers({
-        formatNumber: (line) => {
-          const number = layout.fileLine(side, line);
-          return number === 0 ? '' : String(number);
-        },
+      numbersGutter('cm-lineNumbers', (line) => {
+        const number = layout.fileLine(side, line);
+        return number === 0 ? '' : String(number);
       }),
       threadLane(),
       side === 'new'
@@ -6401,14 +6436,10 @@ class View implements DiffView {
         return { path: file.path, lines, text };
       }),
     );
-    const number = (side: Side): Extension =>
-      gutter({
-        class: `cm-lineNumbers lo-inlinenumbers lo-inlinenumbers--${side}`,
-        lineMarker: (view, block) => {
-          const shown = layout.lineAt(view.state.doc.lineAt(block.from).number)[side];
-          return shown > 0 ? new NumberMarker(String(shown)) : null;
-        },
-        initialSpacer: () => new NumberMarker('99999'),
+    const numbers = (side: Side): Extension =>
+      numbersGutter(`cm-lineNumbers lo-inlinenumbers lo-inlinenumbers--${side}`, (line) => {
+        const number = layout.lineAt(line)[side];
+        return number > 0 ? String(number) : undefined;
       });
     const view = new EditorView({
       parent: this.dom,
@@ -6417,8 +6448,8 @@ class View implements DiffView {
         extensions: [
           this.#common('inline'),
           EditorView.contentAttributes.of({ 'aria-label': 'Changes' }),
-          number('old'),
-          number('new'),
+          numbers('old'),
+          numbers('new'),
           threadLane(),
           markerGutter({
             clicked: (first, last) => this.#clickedBall('inline', first, last),
@@ -7129,19 +7160,8 @@ class View implements DiffView {
       headers: this.#headers,
       problem: this.#problemOf(file),
       tones: this.#beside.tones,
-      fileThreads: this.#headerThreads(file),
+      fileThreads: this.#beside.headerThreads(file),
     };
-  }
-
-  /**
-   * File `file`'s own threads, which its header's bubble draws, if it has any; beside lines, or a
-   * draft on the file, whose bubble it is where the file has no thread of its own.
-   */
-  #headerThreads(file: number): HeaderThreads | undefined {
-    const threads = this.#threads[file]!.get('new:0') ?? [];
-    if (this.#mode === 'beside') return this.#beside.headerThreads(file);
-    if (threads.length === 0) return undefined;
-    return { threads, open: this.#hosts.get(threads[0]!.id)?.open ?? false, beside: false };
   }
 
   /**
@@ -8088,6 +8108,10 @@ class View implements DiffView {
     here: boolean,
   ): number {
     this.#short = { file, target, forward, count: here ? count : 0 };
+    if (target === 'thread' && !here) {
+      this.#cursorIn = file;
+      this.#stray('short');
+    }
     if (here && vimMode(this.#viewOf(pane)) === 'normal') {
       this.#aimed = { file, go: () => this.#goOn() };
     }

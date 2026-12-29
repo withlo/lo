@@ -303,10 +303,12 @@ where the action's target is.
   and the popover's Resolve's words, then its count, before either cuts its lines. With nothing left
   to give up, it cuts its words at their end: never under its buttons. A row that a list can have
   hundreds of, as a thread's line under a review in the timeline, takes `useGiveUpInList`, which
-  measures them all together. That line gives up who wrote the last reply, then "replies", then its
-  tags, each for its mark, then its lines, and cuts its file's name last, at its start
-  (`cut-start`), since a name's end tells it from the others. Its words take the room it has to
-  spare, and none under 48 px (`cut-or-none`).
+  measures them all together. That line's words take the room it has to spare, 48 px at least
+  (`w-cut`). For that, it gives up who wrote the last reply, then "replies", then its tags, each for
+  its mark, then its lines, and cuts its file's name, at its start (`cut-start`), since a name's end
+  tells it from the others. Its words go last: a reader picks a comment by what it says, not by "Out
+  of date". The lines under one review are a `group`: each gives up as much as the one with the
+  least room for what it says.
 - **A choice of two to four is one `SegmentedControl`,** never buttons or pills drawn by hand: the
   header's view switch, the Files panel's Tree and Review order, the threads' filter, a comment
   box's Write and Preview, and Settings' choices are all one. Its thumb slides to the segment
@@ -329,15 +331,17 @@ where the action's target is.
   while its words show.
 - **A command with nothing to say refuses with an empty reason.** A command only some controls
   offer, such as one of a box's notes, gives `''` from `enabled` where none offers it: a key bound
-  to it then does nothing, and nothing says so. So does one whose dimmed label says it all, as Back
-  and Forward do with nowhere to go: their menu rows dim with no reason under them. And so does Go
-  to view with focus already where the middle view puts it and nothing there to close: each middle
-  view says where its focus goes (`holds`) and what `Esc` closes there (`escape`), without closing
-  it. The palette and keyboard shortcuts' "Here" leave out a command that refuses, so a command that
-  can't act where it's asked refuses from `enabled`, not only in `run`, and neither lists it: a tab
-  by its place with no tab there, or with that tab on screen; `j` in Recent with no rows; Open pull
-  request with none highlighted. Only what Lo can't know until the command runs, as whether the
-  clipboard holds a link, is left to `run` to say.
+  to it then does nothing, and nothing says so. So does Go to view with focus already where the
+  middle view puts it and nothing there to close: each middle view says where its focus goes
+  (`holds`) and what `Esc` closes there (`escape`), without closing it. Any other with a key gives a
+  reason. Where its label, dimmed, says it all, as Back's does with nowhere to go, it's declared
+  `why: 'key'`: its key gives the reason, and its menu row and controls dim with none. One asked for
+  on something it doesn't act on needs none of its own: the command engine says what to go to first,
+  from its `targets`. The palette and keyboard shortcuts' "Here" leave out a command that refuses,
+  so a command that can't act where it's asked refuses from `enabled`, not only in `run`, and
+  neither lists it: a tab by its place with no tab there, or with that tab on screen; `j` in Recent
+  with no rows; Open pull request with none highlighted. Only what Lo can't know until the command
+  runs, as whether the clipboard holds a link, is left to `run` to say.
 - **Anything with a right-click menu has a `⋯` button.** `MoreButton` goes inside the element whose
   right-click opens the menu, at the end of its row (before a chevron that opens or closes the row,
   as on a thread's card), and opens that same menu under itself (`openMenuUnder`), so the two can
@@ -714,9 +718,13 @@ that floats.
   you're at and of how many, and the buttons that step and close it. It moves none of the view, and
   nothing in it moves as the count does: the count keeps the room of the most it says, and what
   comes, "5 more collapsed", or what it can't look in, "2 files still to come", comes before the
-  field. While more is on its way it's "No matches so far". Its buttons leave focus where it is. A
-  match is drawn on `lo-code-match`, the one you're at on `lo-code-match-current`, and each lands
-  clear of the bar.
+  field, or in a view narrower than 680 px on a row of its own under it. What it can't look in is
+  never cut: it's whole, with a reason that neighbours share said once ("2 steps’ code, 1 figure not
+  searched"), or, where that would leave the field under 160 px, short ("3 parts not searched",
+  "More still to come") with a tooltip that has it whole. `whole-or-short` draws whichever there's
+  room for. While more is on its way the count is "No matches so far". Its buttons leave focus where
+  it is. A match is drawn on `lo-code-match`, the one you're at on `lo-code-match-current`, and each
+  lands clear of the bar.
 - **`Palette`** is the box that finds things by typing, from the top of the window. A command that
   does one of two things is named there by which it would do, from its handler's `labelled`:
   "Unresolve thread" on a resolved thread. Its foot's `PaletteHint`s say what a key does, then the
@@ -878,10 +886,11 @@ Every action has a key; see `keyboard.md` for the rules and focus, and section 1
 - One window, a tab per PR (a whole stack in one tab). Rows top to bottom: tab strip
   (`lo-tabbar-h`), PR header, banners, body, status bar (`lo-statusbar-h`).
 - A PR's tab is its mark, the state's ball or the spinner, then its repository, number, stack's
-  count and title. As it narrows, the title is cut short first, then the repository's name, each to
-  a few letters; then the count goes, the number, and last the repository. So the narrowest tab
-  still says what the PR is about, and its tooltip the rest. Without a title yet, it keeps its
-  number.
+  count and title. As it narrows, the title is cut short first, then the repository's name. The
+  count goes and then the repository once the title would have less than 64 px, but the number only
+  once it would have less than 20, so the narrowest tab keeps a number of up to six digits: the
+  number tells two tabs of one repository apart, and the first letters of their titles don't. The
+  tab's tooltip says the rest. Without a title yet, it keeps its number.
 - The tabs' order is the reader's: only a drag or a move changes it. Those that don't fit fold into
   "N more", whose rows have the tab's mark and words. The strip shows the tab on screen always: one
   from further along is drawn in its last place, and keeps its own in the order.

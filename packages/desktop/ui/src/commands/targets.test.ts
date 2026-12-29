@@ -40,6 +40,25 @@ test('a line or a header in a comment box gives the box, and nothing else does',
   expect(plainTarget({ kind: 'box', box: 'b1' })).toEqual({ kind: 'box', box: 'b1' });
 });
 
+test('a thread or a note in a popover over the diff gives the line it’s open at, or the header, and the file', () => {
+  const inPop: Target = { kind: 'thread', thread: 't1', comment: 'c1', on: line };
+  expect(fit(['line', 'header'], inPop)).toBe(line);
+  expect(fit(['file'], inPop)).toEqual({ kind: 'file', file: 'a.ts' });
+  expect(fit(['thread', 'line'], inPop)).toBe(inPop);
+  expect(plainTarget({ ...inPop, extra: 1 } as Target)).toEqual(inPop);
+  const header = { kind: 'header', file: 'b.ts', side: 'new', thread: 't2' } as const;
+  const onFile: Target = { kind: 'thread', thread: 't2', on: header };
+  expect(fit(['line', 'header'], onFile)).toBe(header);
+  expect(fit(['line'], onFile)).toBeUndefined();
+  expect(fit(['file'], onFile)).toEqual({ kind: 'file', file: 'b.ts' });
+  // In a list, or over an overview's code, it's at none.
+  expect(fit(['line', 'header', 'file'], { kind: 'thread', thread: 't1' })).toBeUndefined();
+  const at = { file: 'a.ts', side: 'new', line: 4 } as const;
+  const note: Target = { kind: 'note', at, note: 'n1' };
+  expect(fit(['line'], note)).toEqual({ kind: 'line', at });
+  expect(fit(['file'], note)).toEqual({ kind: 'file', file: 'a.ts' });
+});
+
 test('a line under an overview note gives the note, where no thread or draft takes it', () => {
   const at = { file: 'a.ts', side: 'new', line: 4 } as const;
   const noted: LineTarget = { kind: 'line', at, note: true };
@@ -63,6 +82,8 @@ test('a thread, a draft and a note are never on one line together, so their keys
   expect(together('draft', 'note')).toBe(false);
   expect(together('note', 'note')).toBe(true);
   expect(together('line', 'note')).toBe(true);
+  // A key on a header is on that, whatever is under it.
+  expect(together('header', 'thread')).toBe(false);
 });
 
 test('a line with a draft’s mark gives the draft, but where it gives a thread, or is lines', () => {

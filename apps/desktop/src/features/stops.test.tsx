@@ -4,7 +4,8 @@
 // merge panel say Cancel, which stops that, and from the moment it has left, Close. What the window and
 // main say takes a moment to come, so a Cancel pressed as the merge leaves can come too late, which it
 // says then. An approval that goes first can be cancelled while Lo has yet to read the pull request, and
-// while it looks for one whose answer was lost.
+// while it looks for one whose answer was lost. Once the header has said how a press ends, only a refusal
+// takes that back.
 
 import {
   GithubError,
@@ -56,7 +57,7 @@ import type { Lit } from './merge/window/lit.ts';
 import { MergeHeader } from './merge/window/MergeHeader.tsx';
 import { heardJob, pressLit } from './merge/window/merging.ts';
 import { merging as sentMerges, panels, statuses } from './merge/window/store.ts';
-import { jobOf, owedOf, stateOf } from './merge/window/test/states.ts';
+import { jobOf, owedOf, stateOf, waitingOf } from './merge/window/test/states.ts';
 import { PressedStore as PressedReviews } from './review/main/pressed.ts';
 import { type ReviewNode, Submitter, type SubmitPoller } from './review/main/submitter.ts';
 import { heard, openDialog } from './review/window/actions.ts';
@@ -161,8 +162,10 @@ interface Case {
   readonly state: (change: Partial<MergeState>) => MergeState;
   /** What GitHub is sent last. */
   readonly last: 'merge' | 'auto-merge';
-  /** What it says while that's on its way, or waits to be. */
+  /** What the dialog says while that's on its way, or waits to be. */
   readonly says: string;
+  /** All the header says, in order. */
+  readonly headers: readonly string[];
   /** What it's titled cancelled in time, and too late. */
   readonly stopped: string;
   readonly late: string;
@@ -170,6 +173,7 @@ interface Case {
 
 const MERGE = {
   last: 'merge',
+  headers: ['Approving…', 'Merging…', 'Merged'],
   stopped: 'Cancelled the merge of #138',
   late: 'Couldn’t cancel the merge of #138',
 } as const;
@@ -190,6 +194,7 @@ const CASES = {
     state: owedOf,
     last: 'merge',
     says: 'Approved. Adding to the merge queue…',
+    headers: ['Approving…', 'Queued'],
     stopped: 'Cancelled adding #138 to the merge queue',
     late: 'Couldn’t cancel adding #138 to the merge queue',
   },
@@ -199,11 +204,61 @@ const CASES = {
     state: owedOf,
     last: 'auto-merge',
     says: 'Approved. Turning on auto-merge…',
+    headers: ['Approving…', 'Auto-merge is on'],
     stopped: 'Didn’t turn on auto-merge for #138',
     late: 'Couldn’t cancel turning on auto-merge for #138',
   },
-  'plain merge': { ...MERGE, asked: 'merge', facts: factsOf(), state: stateOf, says: 'Merging…' },
+  'plain merge': {
+    ...MERGE,
+    asked: 'merge',
+    facts: factsOf(),
+    state: stateOf,
+    says: 'Merging…',
+    headers: ['Merging…', 'Merged'],
+  },
 } satisfies Record<string, Case>;
+
+/** What the header says of a press as it will be, while it waits in line, and refused. */
+const QUEUED = {
+  done: 'Queued',
+  doing: 'Adding to merge queue…',
+  refused: 'Couldn’t add to merge queue',
+};
+const AUTO_MERGE = {
+  done: 'Auto-merge is on',
+  doing: 'Turning on auto-merge…',
+  refused: 'Couldn’t turn on auto-merge',
+};
+
+/** The presses said as they will be, by whether an approval goes first. */
+const SAID = {
+  queue: {
+    ...QUEUED,
+    before: [],
+    last: 'merge',
+    asked: 'merge',
+    facts: factsOf({ queueRequired: true }),
+    state: stateOf,
+  },
+  'auto-merge': {
+    ...AUTO_MERGE,
+    before: [],
+    last: 'auto-merge',
+    asked: 'autoMerge',
+    facts: factsOf({
+      mergeState: 'BLOCKED',
+      checksPending: true,
+      checks: [{ kind: 'checkRun', ...RUNNING }],
+    }),
+    state: waitingOf,
+  },
+  'approval, then queue': { ...QUEUED, before: ['Approving…'], ...CASES.queue },
+  'approval, then auto-merge': {
+    ...AUTO_MERGE,
+    before: ['Approving…'],
+    ...CASES['auto-merge'],
+  },
+} as const;
 
 /** How long GitHub takes to count an approval it took, which a merge after it waits for. */
 const COUNTS_AFTER = 1_200;
@@ -214,6 +269,10 @@ class Github {
   readonly writes: { readonly what: string; readonly at: number }[] = [];
   /** The answer to the approval is lost, though GitHub took it. */
   loses = false;
+  /** It refuses what's sent last. */
+  refuses = false;
+  /** Until when another write of the account's is ahead of the rest. */
+  busyUntil = 0;
   readonly #takes: () => Promise<void>;
   #facts: MergeFacts;
   /** When GitHub took the approval. */
@@ -251,15 +310,21 @@ class Github {
   }
 
   /** A write in its own turn, as the poller has it: `what` goes unless it's given up on by then. */
-  async #goes<T>(what: string, { signal, going, counted }: MergeChecks, answer: T): Promise<T> {
-    await this.#takes();
+  async #goes(what: string, { signal, going, counted }: MergeChecks, answer: unknown) {
+    do {
+      await this.#takes();
+    } while (this.#isBusy());
     const goes = () => counted === undefined || counted.counts(this.facts);
     while (!goes()) await this.#takes();
     if (signal?.aborted) throw signal.reason;
     going?.();
     this.writes.push({ what, at: Date.now() });
     await this.#takes();
-    return answer;
+    return this.refuses ? { refusal: 'other', message: 'Not now' } : answer;
+  }
+
+  #isBusy(): boolean {
+    return Date.now() < this.busyUntil;
   }
 
   /** Submits a review, which `going` hears of right before. */
@@ -316,6 +381,7 @@ class Github {
       listAgain: () => undefined,
       waitOn: () => () => undefined,
       waitedOn: () => false,
+      writesAhead: () => this.#isBusy(),
       writesHeldUntil: () => undefined,
       status: () => ({ rateLimit: { kind: 'normal' }, offline: undefined, signedOut: false }),
       onEvent: (_hears: (event: PollEvent) => void) => () => undefined,
@@ -351,10 +417,13 @@ const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
  * The window on #138 joined to its main, with `press` made in the merge panel. What either says takes up
  * to 5 ms to come: what the window asks comes in order, and so do main's answers, and what main says by
  * itself, but not one in order with another. GitHub takes 60 to 400 ms, there and back. All of it is the
- * same each time. `reads` is how long Lo takes to read the pull request before it can approve it.
+ * same each time. `reads` is how long Lo takes to read the pull request before it can approve it, and
+ * `busy` how long another write is ahead of what follows the approval.
  */
-async function joined(name: keyof typeof CASES, { loses = false, reads = 0 } = {}) {
-  const { asked, facts, state }: Case = CASES[name];
+async function joined(
+  { asked, facts, state }: Pick<Case, 'asked' | 'facts' | 'state'>,
+  { loses = false, refuses = false, reads = 0, busy = 0 } = {},
+) {
   const random = numbersFrom(567);
   const wait = (least: number, most: number) =>
     new Promise<void>((resolve) => setTimeout(resolve, least + random() * (most - least)));
@@ -371,6 +440,8 @@ async function joined(name: keyof typeof CASES, { loses = false, reads = 0 } = {
   };
   const github = new Github(facts, () => wait(60, 400));
   github.loses = loses;
+  github.refuses = refuses;
+  github.busyUntil = Date.now() + busy;
   const { poller } = github;
   const drafts = new DraftStore(database);
   const submitter = new Submitter({
@@ -460,10 +531,10 @@ async function joined(name: keyof typeof CASES, { loses = false, reads = 0 } = {
       return merges.confirm(key, choice);
     });
   asks['merge.letGo'] = (input) =>
-    asking(async () => {
+    asking(() => {
       const key = String(Reflect.get(Object(input), 'key'));
       const went = merges.letGo(key);
-      return { went, moved: await merges.movedFirst(key) };
+      return { went, moved: merges.movesFirst(key) };
     });
 
   // What the panel offers, and that pressed in it.
@@ -482,8 +553,9 @@ async function joined(name: keyof typeof CASES, { loses = false, reads = 0 } = {
     press: { asked, key, shown: said, typed: undefined },
   };
   const pressedAt = Date.now();
+  const headers = heads();
   act(() => pressLit(TAB, lit));
-  return { github, pressedAt };
+  return { github, pressedAt, headers };
 }
 
 /** Numbers from 0 to 1 that look random, the same each time from one `seed`. */
@@ -502,6 +574,29 @@ const over = () =>
   );
 
 const leaves = () => over()?.querySelector<HTMLButtonElement>('[data-lo-leave]') ?? null;
+
+/** What the header says of the merge, before why. */
+const verdict = () => document.querySelector('[data-gives="title"]')?.textContent;
+
+/** All the header says from now until the press is over with, in order, each with when it began to. */
+function heads(): { readonly says: string; readonly at: number }[] {
+  const all: { says: string; at: number }[] = [];
+  const watch = new MutationObserver(() => {
+    const says = verdict();
+    if (says && says !== all.at(-1)?.says) all.push({ says, at: Date.now() });
+  });
+  watch.observe(document.body, { subtree: true, childList: true, characterData: true });
+  ends.push(() => watch.disconnect());
+  return all;
+}
+
+/** What `headers` go on to say once they've said how the press ends, but that again and a refusal. */
+function takesBack(headers: readonly { readonly says: string }[]): string[] {
+  const all = headers.map(({ says }) => says);
+  const at = all.findIndex((says) => says === QUEUED.done || says === AUTO_MERGE.done);
+  const allowed = new Set([all[at], QUEUED.refused, AUTO_MERGE.refused]);
+  return at === -1 ? [] : all.slice(at).filter((says) => !allowed.has(says));
+}
 
 /** What `dialog` says of a press on its way, and on its two buttons, whether or not it's still there. */
 const saidOn = (dialog: HTMLElement | null) =>
@@ -623,7 +718,7 @@ const SOON = 20;
 
 describe.each(['merge', 'queue', 'auto-merge', 'plain merge'] as const)('%s', (name) => {
   const plain = name === 'plain merge';
-  const { last, says, stopped, late } = CASES[name];
+  const { last, says, headers, stopped, late } = CASES[name];
   const all = plain ? [last] : ['approval', last];
 
   /** What GitHub has, and what's said, by how leaving it ended. */
@@ -636,7 +731,7 @@ describe.each(['merge', 'queue', 'auto-merge', 'plain merge'] as const)('%s', (n
 
   /** Presses it and lets it go, with what it's pressed from open on it: when the last of it left. */
   async function left(): Promise<number> {
-    const { github, pressedAt } = await joined(name);
+    const { github, pressedAt } = await joined(CASES[name]);
     await pass(SOON);
     opens(plain);
     await pass(10_000);
@@ -647,7 +742,7 @@ describe.each(['merge', 'queue', 'auto-merge', 'plain merge'] as const)('%s', (n
   }
 
   test('says Cancel until the last of it leaves, and Close from then until it’s over, whatever GitHub says meanwhile', async () => {
-    const { github, pressedAt } = await joined(name);
+    const { github, pressedAt, headers: titles } = await joined(CASES[name]);
     await pass(SOON);
     opens(plain);
     const dialog = over();
@@ -674,6 +769,8 @@ describe.each(['merge', 'queue', 'auto-merge', 'plain merge'] as const)('%s', (n
     expect(words).toEqual(['Cancel', 'Close', undefined]);
     expect(closed).toBeGreaterThan((github.sentAt(last) ?? 0) - pressedAt);
     expect([...lines]).toEqual(plain ? [] : ['Approving…', says]);
+    expect(titles.map((each) => each.says)).toEqual(headers);
+    expect(takesBack(titles)).toEqual([]);
     // As it goes, it shows what it last did.
     expect(saidOn(dialog)).toEqual(lastly);
     expect(saying()).toEqual([]);
@@ -685,7 +782,7 @@ describe.each(['merge', 'queue', 'auto-merge', 'plain merge'] as const)('%s', (n
     const early = [SOON, leavesAt / 4, leavesAt / 2, leavesAt - 60].filter((at) => at >= SOON);
     const met = new Set<keyof typeof ENDS>();
     for (const [nth, at] of [...early, ...around].entries()) {
-      const { github } = await joined(name);
+      const { github } = await joined(CASES[name]);
       await pass(SOON);
       opens(plain);
       await pass(at - SOON);
@@ -710,7 +807,54 @@ describe.each(['merge', 'queue', 'auto-merge', 'plain merge'] as const)('%s', (n
   });
 });
 
+describe.each([
+  'queue',
+  'auto-merge',
+  'approval, then queue',
+  'approval, then auto-merge',
+] as const)('the header of %s', (name) => {
+  const { before, last, done, doing, refused, ...press } = SAID[name];
+
+  test.each([
+    ['with nothing ahead', {}, [done]],
+    ['with nothing ahead, and refused', { refuses: true }, [done, refused]],
+    ['with another write ahead', { busy: 2_000 }, [doing, done]],
+    [
+      'with another write ahead, and refused',
+      { busy: 2_000, refuses: true },
+      [doing, done, refused],
+    ],
+  ])(
+    '%s, says how it ends from when nothing is, and takes that back only for a refusal',
+    async (_, how, then) => {
+      const { github, headers } = await joined(press, how);
+      await pass(10_000);
+      expect(headers.map(({ says }) => says)).toEqual([...before, ...then]);
+      expect(takesBack(headers)).toEqual([]);
+      // What main says as it leaves takes up to 5 ms to come.
+      const left = github.sentAt(last) ?? 0;
+      const since = headers.find(({ says }) => says === done)?.at ?? 0;
+      expect(since > left - 1 && since <= left + 5).toBe(then.includes(doing));
+    },
+  );
+});
+
 describe('the approval of an approve and merge', () => {
+  test('pressed right before the dialog opened, is what that says as the window hears of it, until all of it is over', async () => {
+    const { github } = await joined(CASES.merge);
+    opens(false);
+    expect(over()?.textContent).not.toContain('Approving…');
+    await pass(SOON);
+    const words: (string | undefined)[] = [];
+    for (let at = SOON; at < 10_000 && over() !== null; at += 5) {
+      const now = word();
+      if (now !== words.at(-1)) words.push(now);
+      await pass(5);
+    }
+    expect(words).toEqual(['Cancel', 'Close']);
+    expect(github.writes.map(({ what }) => what)).toEqual(['approval', 'merge']);
+  });
+
   test('that the merge queue has the pull request of already, closes the dialog as it last was', () => {
     asks['review.dialog'] = () => new Promise(() => undefined);
     const goes = jobOf({ kind: 'sending' }, { kind: 'enqueue', approval: 'now' });
@@ -729,7 +873,7 @@ describe('the approval of an approve and merge', () => {
     ['that waits for Lo to read the pull request', { reads: 1_000 }, 500, undefined],
   ])('%s: Cancel still stops what hasn’t left', async (_, how, at, had) => {
     for (const cancels of [false, true]) {
-      const { github } = await joined('merge', how);
+      const { github } = await joined(CASES.merge, how);
       await pass(SOON);
       opens(false);
       await pass(at);

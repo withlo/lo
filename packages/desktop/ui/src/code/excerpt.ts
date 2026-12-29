@@ -884,36 +884,34 @@ class Excerpt implements ExcerptView {
   }
 
   /**
-   * A click on a thread's bubble collapses its thread, or expands it again. Beside lines, a click
-   * on a thread's mark pins its popover and takes focus into it, or closes it, and one on a draft's
-   * own opens its box again, as `⏎` on its line does.
+   * A click on a draft's own mark opens its box again, as `⏎` on its line does. One on a thread's
+   * bubble collapses its thread, or expands it again; beside lines, one on its mark pins its popover
+   * and takes focus into it, or closes it.
    */
   readonly #clicked = (event: MouseEvent): void => {
     if (event.target instanceof Node && this.#plus.dom.contains(event.target)) {
       this.#clickedPlus(event);
       return;
     }
+    const { target } = event;
+    const draft =
+      target instanceof Element ? target.closest<HTMLElement>('.lo-bubble[data-draft]') : null;
+    const command = draft?.dataset.command;
+    if (draft && command !== undefined && event.button === 0 && this.dom.contains(draft)) {
+      const line = this.#markTarget(draft);
+      if (!line) return;
+      event.preventDefault();
+      runControl(command, line);
+      return;
+    }
     if (this.#mode === 'beside') {
-      const draft =
-        event.target instanceof Element
-          ? event.target.closest<HTMLElement>('.lo-bubble[data-draft]')
-          : null;
-      const command = draft?.dataset.command;
-      if (draft && command !== undefined && event.button === 0 && this.dom.contains(draft)) {
-        const target = this.#markTarget(draft);
-        if (!target) return;
-        event.preventDefault();
-        runControl(command, target);
-        return;
-      }
       const marked = this.#beside.markOf(event);
       if (!marked || event.button !== 0) return;
       event.preventDefault();
       this.#beside.clicked(marked.at);
       return;
     }
-    const bubble =
-      event.target instanceof Element ? event.target.closest<HTMLElement>('.lo-bubble') : null;
+    const bubble = target instanceof Element ? target.closest<HTMLElement>('.lo-bubble') : null;
     const id = bubble?.dataset.thread;
     if (!bubble || id === undefined || !this.dom.contains(bubble)) return;
     event.preventDefault();

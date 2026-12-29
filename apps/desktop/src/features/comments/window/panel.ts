@@ -10,7 +10,7 @@
 // panel shows it, going on from the last it went to for as long as the reader stays there to read.
 
 import { DEFAULT_PANEL_FILTER, panelShows, type PanelFilter } from '@lo/review';
-import type { ThreadListGroup } from '@lo/ui';
+import { pageList, type Paging, type ThreadListGroup } from '@lo/ui';
 import type { Strayed } from '@lo/ui/code';
 import { keyLabels, runControl, type Target } from '@lo/ui/commands';
 import { z } from 'zod';
@@ -23,9 +23,11 @@ import {
   type AskedThere,
   diffDrawn,
   diffFailure,
+  diffOnScreen,
   diffStateOf,
   goToThread as goInDiff,
   noMore,
+  recordHere,
   showThread as showInDiff,
   type ThreadedFile,
   writingDiff,
@@ -379,6 +381,21 @@ export function moveRow(step: 1 | -1): void {
   moves.update(tab.id, (count) => count + 1);
 }
 
+/**
+ * `gg`, `G`, `PgDn` and `PgUp`: scrolls the panel to an end, or by a page, and puts the keyboard on a
+ * thread that's on screen then, leaving the one it's on as {@link moveRow} does.
+ */
+export function movePage(to: Paging): void {
+  const tab = pullOnScreen();
+  if (typeof tab === 'string') return;
+  const rows = document.querySelectorAll<HTMLElement>(`${PANEL_LIST} [role="option"]`);
+  const next = pageList([...rows], to)?.dataset['key'];
+  if (next === undefined) return;
+  const { on } = panelRows(tab.id);
+  putKeyboard(tab.id, next);
+  if (next === on) leaveKeyboard(tab.id);
+}
+
 /** The thread the keyboard is on in view `view`'s panel, if it's listed, as a command takes it. */
 export function panelTarget(view: string): Target {
   const { on } = panelRows(view);
@@ -460,6 +477,31 @@ function comparedNext(view: string): Compared | undefined {
   return comparisonComing(view) ?? comparedIn(revisionsOf(view));
 }
 
+/** The views whose next thread is to be an unresolved one, whatever the panel lists, until it is. */
+const unresolvedNext = tabState<boolean>(() => false);
+
+/** Which threads `]t` goes to in view `view`: those the panel lists, but for {@link goToUnresolved}. */
+function goesTo(view: string): PanelFilter {
+  return unresolvedNext.get(view) ? 'unresolved' : filters.get(view).filter;
+}
+
+/**
+ * Goes to the next unresolved thread of `tab`'s, whatever the panel lists, round to the first after
+ * the last: from the diff's cursor, as `next` has `]t` do, which says whether that may be waiting at
+ * a file's header for its lines; and from a view with no diff on screen, to the first, in the diff.
+ */
+export function goToUnresolved(tab: PullTab, next: () => boolean): void {
+  if (diffOnScreen(tab.id)) {
+    unresolvedNext.set(tab.id, true);
+    // Refused, or gone wrong, it's over, and the reader's next `]t` goes by the panel's list.
+    if (!next()) unresolvedNext.set(tab.id, false);
+    return;
+  }
+  const [first] = rowKeys(groupsIn(tab.id, 'unresolved'));
+  if (first === undefined) refuse('No unresolved threads');
+  else enterThread(tab, first);
+}
+
 /**
  * Whether `]t` stops at thread `id` of view `view`'s diff: as the panel's filter lists it, on screen
  * or not. Beyond the diff it walked, it goes by the panel's list instead, and stops at none.
@@ -468,7 +510,7 @@ export function stopsAt(view: string, id: string): boolean {
   if (beyondNow(view)) return false;
   const row = held.get(view).threads?.threads.find((each) => each.id === id);
   // One main hasn't sent yet, as a comment just sent, is there to be stopped at.
-  return !row || panelShows(filters.get(view).filter, threadOf(row), viewerOf(view) ?? '');
+  return !row || panelShows(goesTo(view), threadOf(row), viewerOf(view) ?? '');
 }
 
 /**
@@ -490,17 +532,20 @@ export function stoppedOn(view: string, id: string | undefined): void {
   }
   putKeyboard(view, id);
   shownRows.set(view, id);
-  const said = stopSays(view, id, filters.get(view).filter);
+  const said = stopSays(view, id, goesTo(view));
   if (said !== undefined) tell(said);
+  unresolvedNext.set(view, false);
 }
 
 /**
- * The reader went elsewhere in view `view`'s diff than `]t` took them: it goes on from the cursor.
+ * The reader went elsewhere in view `view`'s diff than `]t` took them, or it stopped `short` at the
+ * header of a file whose lines are on their way: it goes on from the cursor.
  * Beyond the diff it walked, it goes by the panel's list, where moving the cursor by hand keeps its
  * place, so those still to come do; a jump loses it.
  */
 export function strayed(view: string, by: Strayed): void {
   lastStops.set(view, undefined);
+  if (by !== 'short') unresolvedNext.set(view, false);
   if (by === 'jump') beyond.set(view, undefined);
 }
 
@@ -523,7 +568,9 @@ function canShow(view: string, id: string): boolean {
 export function threadsSpent(view: string, forward: boolean, out: number): void {
   const tab = pullOnScreen();
   if (typeof tab === 'string' || tab.id !== view) return;
-  const { filter } = filters.get(view);
+  const filter = goesTo(view);
+  const round = unresolvedNext.get(view);
+  unresolvedNext.set(view, false);
   const keys = rowKeys(groupsIn(view, filter));
   const now = beyondNow(view);
   if (
@@ -555,6 +602,11 @@ export function threadsSpent(view: string, forward: boolean, out: number): void 
   }
   if (now && !forward) {
     goBack(tab, now);
+    return;
+  }
+  const first = round ? keys.find((id) => canShow(view, id)) : undefined;
+  if (first !== undefined) {
+    showThread(tab, first);
     return;
   }
   const { one, more } = COUNTED[filter];
@@ -666,24 +718,8 @@ function goToThread(
     case 'compare': {
       // The place it leaves goes in the history first, with what's compared now.
       showInDiff(tab.id, row.id, 'drawn', asked, stays);
-      // Said as it's asked for, with the way back, and taken back if a later move calls it off,
-      // or once its way back is taken, so its Back never stands for a step further back.
-      const title = `Showing ${plan.label} for this thread`;
-      const taken = compareTo(tab.id, plan.compared, {
-        title,
-        body: '',
-        action: {
-          label: 'Back',
-          keys: keysOf('keys.back'),
-          onClick: () => {
-            withdraw(title, '');
-            runControl('keys.back');
-          },
-        },
-      });
-      if (typeof taken === 'string') break;
-      refuse(taken.why);
-      return 'why';
+      if (!compareFor(tab.id, plan.compared, plan.label, 'thread')) return 'why';
+      break;
     }
     case 'why':
       refuse(plan.why);
@@ -692,6 +728,57 @@ function goToThread(
       plan satisfies never;
   }
   return plan.kind;
+}
+
+/** What another revision's whole diff is shown for, one that's on it. */
+type ShownFor = 'thread' | 'draft';
+
+/**
+ * Has tab `tab` compare `compared`, the whole of revision `label`, for a thread or a draft on it. Says
+ * whether it does: where it can't, it has said why.
+ */
+function compareFor(tab: string, compared: Compared, label: string, what: ShownFor): boolean {
+  // Said as it's asked for, with the way back, and taken back if a later move calls it off, or once
+  // its way back is taken, so its Back never stands for a step further back.
+  const title = `Showing ${label} for this ${what}`;
+  const taken = compareTo(tab, compared, {
+    title,
+    body: '',
+    action: {
+      label: 'Back',
+      keys: keysOf('keys.back'),
+      onClick: () => {
+        withdraw(title, '');
+        runControl('keys.back');
+      },
+    },
+  });
+  if (typeof taken === 'string') return true;
+  refuse(taken.why);
+  return false;
+}
+
+/**
+ * Shows the whole diff of revision `head` in tab `tab`, for a draft written on it that the diff on
+ * screen has no place for, as {@link showThread} does for a thread. Says whether it comes: where it
+ * can't, it has said why.
+ */
+export function showForDraft(tab: string, head: string): boolean {
+  const known = revisionsOf(tab);
+  const found = wholeOf(head, known, 'draft');
+  if ('why' in found) {
+    refuse(found.why);
+    return false;
+  }
+  const compared: Compared = { from: null, to: head };
+  const coming = comparisonComing(tab);
+  if (sameCompared(coming, compared)) return true;
+  if (!coming && sameCompared(comparedIn(known), compared)) {
+    refuse('This draft’s file isn’t in this diff');
+    return false;
+  }
+  recordHere();
+  return compareFor(tab, compared, found.label, 'draft');
 }
 
 /**
@@ -872,13 +959,20 @@ export function comparisonFor(
 ): { readonly head: string; readonly label: string } | { readonly why: string } {
   const head = row.outdated ? row.writtenOn : (row.currentOn ?? row.writtenOn);
   if (head === null) return { why: 'This thread’s commit is no longer on GitHub' };
+  return wholeOf(head, known, 'thread');
+}
+
+/** The revision with head `head`, to show whole for `what`, as {@link comparisonFor} says it. */
+function wholeOf(
+  head: string,
+  known: ComparisonView | undefined,
+  what: ShownFor,
+): ReturnType<typeof comparisonFor> {
   if (known?.status !== 'ready') {
     return { why: known?.problem ? 'Can’t read the revisions' : 'Reading revisions…' };
   }
   const revision = known.revisions.find((each) => each.head === head);
-  if (!revision) {
-    return { why: 'This thread’s commit isn’t a revision' };
-  }
+  if (!revision) return { why: `This ${what}’s commit isn’t a revision` };
   const label = revisionLabel(known, head) ?? head.slice(0, 7);
   if (!revision.available) return { why: `${label} is no longer on GitHub` };
   return { head, label };

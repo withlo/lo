@@ -5,6 +5,7 @@ import {
   findScope,
   isKeySource,
   keyLabels,
+  noKey,
   noSequence,
   Registry,
   SCOPE_ATTRIBUTE,
@@ -140,17 +141,32 @@ export function createRegistry(commands: readonly Command[], system: System): Re
     onRefused: (reason) => {
       if (reason !== '') refuse(reason);
     },
-    onNoSequence: (strokes, scope, within) => refuse(noSequence(created, strokes, scope, within)),
+    onNoSequence: (strokes, scope, within, onThread) =>
+      refuse(noSequence(created, strokes, scope, within, onThread)),
+    onNoKey: (stroke, scope, within, onThread) => {
+      const why = noKey(created, stroke, scope, within, onThread);
+      if (why !== undefined) refuse(why);
+    },
     onAsked: ({ opensField }) => asksField(opensField !== undefined),
     onBroughtBack: ({ id, opensField }) => {
-      const [keys] = created.keysOf(id);
-      if (opensField === undefined || keys === undefined) return;
-      const to = opensField === true ? '' : ` to ${opensField}`;
-      onlyBroughtBack(`Press \`${keyLabels(keys, system).join('')}\` again${to}`);
+      if (opensField === undefined) return;
+      const again = pressAgain(created, id, opensField === true ? undefined : opensField);
+      if (again !== undefined) onlyBroughtBack(again);
     },
   });
   current = created;
   return current;
+}
+
+/**
+ * What says that command `id`'s key, which only showed what it's on, does the rest at the next press:
+ * "Press `c` again to comment", with what that is as `to` has it. Nothing where it has no key.
+ */
+export function pressAgain(from: Registry, id: string, to?: string): string | undefined {
+  const [keys] = from.keysOf(id);
+  if (keys === undefined) return undefined;
+  const key = keyLabels(keys, from.system).join('');
+  return `Press \`${key}\` again${to === undefined ? '' : ` to ${to}`}`;
 }
 
 /** The window's registry. */

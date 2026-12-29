@@ -333,6 +333,8 @@ export interface BesideHost {
   readonly nonce: string;
   /** The view's overview notes, which open in the popover too, where it has them. */
   readonly notes?: NotesHost | undefined;
+  /** What a key on line `at`, or on a header, acts on, where the popover's keys take those too. */
+  spot?(at: At): LineTarget | HeaderTarget;
   /**
    * The view's popover, made as it's first needed, for `pop` to place and fill: one of its own, or
    * its handle on one it shares with the views in its scroll.
@@ -607,11 +609,10 @@ export class Beside {
 
   /**
    * The marks of file `file`'s drafts in `pane`: by the document line each ends on, those there,
-   * each with its words, and whether the popover at its line is open; and the brackets of those on
-   * more than one line, muted. Beside lines, every draft's; between lines, where boxes have
-   * handles, those of the boxes open on lines. The bracket of a box open on lines has handles at
-   * its ends, where the host says so: the popover's, beside lines, and each one's between them. One whose end is dragged draws where the drag has it. A
-   * file's own are in its header.
+   * each with its words, and whether its box is open there, in the popover or under its line; and the
+   * brackets of those on more than one line, muted. The bracket of a box open on lines has handles
+   * at its ends, where the host says so, without which one open between lines has no mark: its box is
+   * there. One whose end is dragged draws where the drag has it. A file's own are in its header.
    */
   #draftsIn(
     pane: Pane,
@@ -639,19 +640,17 @@ export class Beside {
         picked.place.line,
       );
     for (const draft of this.#drafts) {
-      if (!beside && (host.handles !== true || draft.shown !== true)) continue;
+      if (!this.#marks(draft)) continue;
       const found = this.#draftAt(draft);
       if (!found || found.end.file !== file || found.end.line === 0) continue;
-      if (!beside && found.thread !== undefined) continue;
       const key = found.key ?? '';
       const dragged = this.#dragged?.key === key ? this.#dragged : undefined;
       const at = dragged ? draggedAt(dragged) : found;
-      // Between lines its box is open under its line.
-      const open = !beside || this.#shownAt?.key === this.#popKey(found.end);
+      const open = beside ? this.#shownAt?.key === this.#popKey(found.end) : draft.shown === true;
       const range = at.from && host.laneRange(pane, file, at.from, at.end);
       if (range) ranges.push({ ...range, key, tone: 'muted' });
       // The popover's box beside lines, and each one open between them, has handles.
-      const handled = host.handles === true && (beside ? key === pickedKey : true);
+      const handled = host.handles === true && (beside ? key === pickedKey : open);
       if (handled && range) {
         const moving = dragged && dragged.end !== dragged.anchor ? dragged.end : undefined;
         const first = Math.min(at.from!.line, at.end.line);
@@ -671,6 +670,12 @@ export class Beside {
       bubbles.set(line, [...(bubbles.get(line) ?? []), mark]);
     }
     return { bubbles, ranges, handles, size: bubbles.size + ranges.length };
+  }
+
+  /** Whether draft `draft` has a mark: between lines, a box open under its line needs one to drag. */
+  #marks({ shown }: DraftMark): boolean {
+    const { handles } = this.#host;
+    return this.#host.mode() === 'beside' || shown !== true || handles === true;
   }
 
   /**
@@ -694,16 +699,22 @@ export class Beside {
   }
 
   /**
-   * File `file`'s own threads, which its header's bubble draws beside lines, with a draft on the
-   * file, whose bubble it is where the file has no thread of its own.
+   * File `file`'s own threads, which its header's bubble draws, with a draft on the file, whose bubble
+   * it is where the file has no thread of its own: between lines, one whose box is closed.
    */
   headerThreads(file: number): HeaderThreads | undefined {
     const threads = this.#host.threadsIn(file)?.get('new:0') ?? [];
     const at: PopPlace = { file, side: 'new', line: 0, key: waitKey(file, 'new:0') };
-    const draft = markedDraft(threads, this.#draftsAt(at));
-    if (threads.length === 0 && !draft) return undefined;
+    const beside = this.#host.mode() === 'beside';
+    const drafts = this.#draftsAt(at).filter((draft) => beside || draft.shown !== true);
+    const draft = markedDraft(threads, drafts);
+    const [first] = threads;
+    if (!first && !draft) return undefined;
+    if (!beside) {
+      return { threads, open: first ? this.#host.threadOpen(first.id) : false, beside, draft };
+    }
     const open = this.#shownAt?.file === file && this.#shownAt.line === 0;
-    return { threads: listed(threads), open, beside: true, draft };
+    return { threads: listed(threads), open, beside, draft };
   }
 
   /**
@@ -874,6 +885,7 @@ export class Beside {
         const note = inside?.closest<HTMLElement>('[data-note-key]')?.dataset.noteKey;
         return host.notes?.target(at, note);
       },
+      on: (at) => host.spot?.(at),
       holds: (at) => this.#box?.at.key === at.key && !this.#box.sent,
       release: (at) => {
         if (this.#box?.at.key === at.key) this.#releaseBox();
@@ -925,15 +937,11 @@ export class Beside {
     this.#drafts = drafts;
     // The same marks, as each time a draft is saved while it's typed: nothing to draw again.
     if (sameDrafts(was, drafts)) return;
-    const beside = this.#host.mode() === 'beside';
     const files = new Set<number>();
     const heads = new Set<number>();
     for (const each of [...was, ...drafts]) {
-      // Between lines, only a box open on lines has a mark, where it has handles, and no file's
-      // own draft.
-      if (!beside && (this.#host.handles !== true || each.shown !== true)) continue;
-      const at = this.#draftAt(each);
-      if (!at || (!beside && at.end.line === 0)) continue;
+      const at = this.#marks(each) ? this.#draftAt(each) : undefined;
+      if (!at) continue;
       files.add(at.end.file);
       if (at.end.line === 0) heads.add(at.end.file);
     }
@@ -961,12 +969,10 @@ export class Beside {
   }
 
   /**
-   * Beside lines, the draft whose mark is on line `at`, its own or the dot on its thread's: one
-   * whose box is closed, one in a thread the popover there shows first, else one open there, whose
-   * box it focuses.
+   * The draft whose mark is on line `at`, its own or the dot on its thread's: one whose box is closed,
+   * one in a thread its popover shows first, else one open there, whose box it focuses.
    */
   draftOn(at: At): DraftMark | undefined {
-    if (this.#host.mode() !== 'beside') return undefined;
     const drafts = this.#draftsAt({ ...at, key: this.#popKey(at) });
     return drafts.find((each) => each.shown !== true) ?? drafts[0];
   }
@@ -1151,8 +1157,11 @@ export class Beside {
     // One holding a comment box being written stays: only the box closing closes it.
     const holds = open !== undefined && this.#box?.at.key === open.key && !this.#box.sent;
     if (open && this.#pop?.pinned && !this.#onPopLines(open, pane, line)) {
-      if (!holds || (this.#box?.box.taken === true && this.#host.cursorCovered()))
+      if (!holds || (this.#box?.box.taken === true && this.#host.cursorCovered())) {
+        // The reader goes with the cursor, as by `e` in the popover, not back to the line it left.
+        if (this.#pop.hasFocus()) this.#host.viewOf(pane).focus();
         this.#pop.close();
+      }
     }
     const key = at.line === 0 ? 'new:0' : `${at.side}:${at.line}`;
     const ending = this.#host.threadsIn(at.file)?.get(key);

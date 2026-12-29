@@ -3,20 +3,18 @@
 // as main says what changed, and is drawn while it's on screen; a file opens whole from the diff,
 // the tree and the file finder.
 
-import type { FileFold, Fold } from '@lo/ui/code';
+import { copyYanks, type FileFold, type Fold } from '@lo/ui/code';
 import type { HeaderTarget, LineTarget, NoteTarget, Place, Span, Target } from '@lo/ui/commands';
 import { handlers } from '@lo/ui/commands';
 import { createElement } from 'react';
 
-import { announce, fail, refuse } from '../../../window/commands/notices.tsx';
 import type { WindowFeature } from '../../../window/features.ts';
-import { client } from '../../../window/ipc.ts';
 import { registry } from '../../../window/commands/registry.ts';
 import { defineView } from '../../../window/slots.tsx';
 import { takeFileOffer } from '../../comments/window/shared.ts';
 import { blockWithFocus, followOverviews } from '../../overview/window/shared.ts';
 import { changeSetting, settingNow, settingRow } from '../../settings/window/shared.ts';
-import { contract as tabContract, viewIds } from '../../tab/contract.ts';
+import { viewIds } from '../../tab/contract.ts';
 import {
   activeTab,
   besideNow,
@@ -32,12 +30,12 @@ import keys from '../keys.ts';
 import { layout, whitespace } from '../settings.ts';
 import { Diff } from './Diff.tsx';
 import { nearby } from './carried.ts';
-import { copiedWithout, NOT_LOADED } from './copied.ts';
+import { copy, copyLoaded, copyYank, LINES, PATH, type Said } from './copied.ts';
 import { spotOf } from './drawing.ts';
 import { drawnElsewhere, linesElsewhere } from './elsewhere.ts';
 import { followLayout, setLayout, shownLayout } from './layout.ts';
 import { changesLink, fileLink } from './links.ts';
-import { main } from './main.ts';
+import { main, tabs } from './main.ts';
 import { fromMoved, movedNow } from './moved.ts';
 import { keepPlaces, openWhole, showTreeFiles } from './places.ts';
 import { DiffStatus } from './Status.tsx';
@@ -61,8 +59,6 @@ import {
   wholeFrom,
   wholeWork,
 } from './whole.ts';
-
-const tabs = () => client(tabContract);
 
 /** The diff on screen, or why a key can't run. */
 function onScreen(): Drawn | string {
@@ -105,10 +101,10 @@ function drawnNow(): true | string {
 }
 
 /**
- * Whether `]t` and `[t` go to the diff's next thread: not from a code block's threads' popover,
- * whose block has only its own.
+ * Whether `]t`, `]f` and their like go on in the diff: not from a code block's threads' popover, whose
+ * block has only its own.
  */
-function threadStops(target: Target): true | string {
+function jumpsNow(target: Target): true | string {
   const tab = activeTab();
   if (target.kind === 'thread' && tab?.kind === 'pull' && blockWithFocus(tab.id)) {
     return 'Go to the diff first';
@@ -203,7 +199,7 @@ function noteNow(target: LineTarget | NoteTarget): true | string {
 
 /** Whether `] o` and `[ o` have a note to go to, or why not. */
 function noteStops(target: Target): true | string {
-  const stops = threadStops(target);
+  const stops = jumpsNow(target);
   const drawn = onScreen();
   if (stops !== true || typeof drawn === 'string') return stops;
   return drawn.view.hasNotes() || 'No overview notes in this diff';
@@ -257,6 +253,16 @@ function foldNow(how: 'open' | 'all' | 'close') {
   };
 }
 
+/** Whether `zR` has lines to show in the file `target` is in, or why not. */
+function fileFoldNow(target: LineTarget | HeaderTarget): true | string {
+  const drawn = onScreen();
+  if (typeof drawn === 'string') return drawn;
+  if (drawn.view.canFold(target, 'file')) return true;
+  const now = drawn.view.foldOf(lineOf(target).file);
+  if (now === 'expand') return 'Expand the file first';
+  return now === 'show' ? 'Show the file first' : 'No hidden lines here';
+}
+
 /** Opens or closes what a target is on, the reader's own say over how its file shows. */
 function fold(how: Fold) {
   return (drawn: Drawn, target: LineTarget | HeaderTarget): void => {
@@ -291,30 +297,7 @@ function layoutShown(): 'split' | 'inline' {
   return typeof drawn === 'string' ? shownLayout.shownNow() : drawn.view.probe.layout;
 }
 
-/** What a copy says once it's done, or what failed, in a note: no button in view says it. */
-interface Said {
-  readonly done: string;
-  readonly failed: string;
-}
-
-const LINES: Said = { done: 'Copied lines', failed: 'Couldn’t copy the lines' };
 const LINK: Said = { done: 'Copied link to line', failed: 'Couldn’t copy the link' };
-const PATH: Said = { done: 'Copied path', failed: 'Couldn’t copy the path' };
-
-/**
- * Puts `text` on the clipboard, for a key or a menu row, and says how that went in a note:
- * `said.done`, or `said.failed` with what main said behind Details.
- */
-async function copy(text: string, said: Said): Promise<void> {
-  try {
-    await tabs().copy({ text });
-  } catch (error) {
-    console.error(`${said.failed}:`, error);
-    fail(said.failed, error instanceof Error && error.message !== '' ? error.message : undefined);
-    return;
-  }
-  announce(said.done);
-}
 
 /** `yy` in the whole file on screen, or in the diff on screen. */
 const copyCode = inCode<LineTarget>(
@@ -329,27 +312,22 @@ const copyCode = inCode<LineTarget>(
   async ({ view }, target, count) => {
     const { lines, without } = view.loaded(spansOf(target, count));
     const files = target.unloaded ?? 0;
-    const some = without + files > 0;
-    if (lines.length === 0 && some) {
-      refuse(NOT_LOADED);
-      return;
-    }
-    const done = some ? copiedWithout({ lines: without, files }) : LINES.done;
-    await copy(lines.join('\n'), { ...LINES, done });
+    const none = lines.length === 0 && without + files > 0;
+    await copyLoaded(lines.join('\n'), { lines: without, files, none }, LINES);
   },
 );
 
 export default {
   commands: handlers(keys, {
     show: showingMiddle(DIFF_VIEW),
-    nextChange: { run: withDiff(changeJump(1)), enabled: drawnNow },
-    previousChange: { run: withDiff(changeJump(-1)), enabled: drawnNow },
-    nextFile: { run: withDiff(({ view }) => view.jump('file', 1)), enabled: drawnNow },
-    previousFile: { run: withDiff(({ view }) => view.jump('file', -1)), enabled: drawnNow },
+    nextChange: { run: withDiff(changeJump(1)), enabled: jumpsNow },
+    previousChange: { run: withDiff(changeJump(-1)), enabled: jumpsNow },
+    nextFile: { run: withDiff(({ view }) => view.jump('file', 1)), enabled: jumpsNow },
+    previousFile: { run: withDiff(({ view }) => view.jump('file', -1)), enabled: jumpsNow },
     nextUnviewed: unviewed(false),
     previousUnviewed: unviewed(true),
-    nextThread: { run: withDiff(({ view }) => view.jump('thread', 1)), enabled: threadStops },
-    previousThread: { run: withDiff(({ view }) => view.jump('thread', -1)), enabled: threadStops },
+    nextThread: { run: withDiff(({ view }) => view.jump('thread', 1)), enabled: jumpsNow },
+    previousThread: { run: withDiff(({ view }) => view.jump('thread', -1)), enabled: jumpsNow },
     nextNote: { run: withDiff(({ view }) => view.jump('note', 1)), enabled: noteStops },
     previousNote: { run: withDiff(({ view }) => view.jump('note', -1)), enabled: noteStops },
     otherEnd: {
@@ -393,7 +371,7 @@ export default {
     openRun: { run: withDiff(fold('open')), enabled: foldNow('open') },
     openAll: { run: withDiff(fold('all')), enabled: foldNow('all') },
     closeRun: { run: withDiff(fold('close')), enabled: foldNow('close') },
-    openFile: { run: withDiff(fold('file')), enabled: drawnNow },
+    openFile: { run: withDiff(fold('file')), enabled: fileFoldNow },
     toggleFile: {
       run: withDiff(fold('toggle')),
       enabled: drawnNow,
@@ -403,6 +381,15 @@ export default {
         const now = drawn.view.foldOf(target.kind === 'header' ? target.file : target.at.file);
         return now === undefined ? undefined : foldNames[now];
       },
+    },
+    enterFile: {
+      run: withDiff((drawn, target: HeaderTarget) => {
+        // `⏎` just after `c` was refused takes the toast's offer of a comment on the file.
+        const tab = activeTab();
+        if (tab?.kind === 'pull' && takeFileOffer(tab)) return;
+        fold('toggle')(drawn, target);
+      }),
+      enabled: drawnNow,
     },
     toggleThread: {
       run: withDiff(({ view }, target) => void view.openThread(target.thread, 'toggle')),
@@ -546,6 +533,8 @@ export default {
     main().subscribe('state', takeState);
     followLayout();
     showTreeFiles();
+    // In any code view, the overview's too: `yy` is a key of Lo's, and the rest are Vim's.
+    copyYanks((yank) => void copyYank(yank));
     // `>`, `<` and `=` size the side the cursor is on, in a side-by-side diff with focus.
     sizeInView(sidesEdge);
     // Each view of a pull request's tab keeps its diff until the tab closes.

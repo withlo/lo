@@ -992,6 +992,28 @@ test('the event it opens on is marked, and ringed once a key moves the keyboard,
   expect(ringed()).toBe(false);
 });
 
+test('`G` and `gg` go to its ends, the keyboard with them, ringed', async () => {
+  layOut();
+  const host = await drawTimeline();
+  act(() => takeTimeline(read('IC_1', 'IC_2')));
+  await settle();
+  const list = host.querySelector<HTMLElement>('[role="listbox"]')!;
+  const on = () => list.querySelector<HTMLElement>('[aria-selected="true"]')!;
+  for (const [id, key] of [
+    ['timeline.bottom', 'IC_2'],
+    ['timeline.top', 'description'],
+    ['timeline.pageDown', 'IC_2'],
+    ['timeline.pageUp', 'description'],
+  ] as const) {
+    await act(async () => {
+      await command(id).run(NO_TARGET);
+    });
+    expect([id, on().dataset['key']]).toEqual([id, key]);
+    expect(on().className).toContain('shadow-ring-inset');
+  }
+  expect(document.activeElement).toBe(list);
+});
+
 test('its key shows what’s held, from the list, where the button shows the key', async () => {
   onTestFinished(holdRegistry(createRegistry(feature.commands, 'mac')));
   layOut();
@@ -1176,6 +1198,10 @@ test('a thread’s line takes `r`, and `i` and `dd` where its comment is yours',
   expect(why('timeline.reply', card!)).toBe('This event isn’t a thread');
   expect(why('timeline.editComment', theirs!)).toMatch(/\byours\b/);
   expect(why('timeline.deleteComment', theirs!)).toMatch(/\byours\b/);
+  // The description isn't deleted, there or here.
+  const [description] = host.querySelectorAll<HTMLElement>('[role="option"]');
+  expect(why('timeline.deleteComment', description!)).toBe('Descriptions can’t be deleted');
+  expect(why('timeline.editComment', description!)).toBe('Edit the description on GitHub');
 });
 
 test('a thread’s line has the menu its row in the threads panel has', async () => {
