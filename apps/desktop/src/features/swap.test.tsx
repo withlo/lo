@@ -2469,16 +2469,19 @@ test('a push that drops a file shown whole waits for what’s selected there, th
   expect(host.textContent).toContain('Unchanged');
 });
 
+/** Has lines `from` to `to` of the file shown whole marked. */
+function marksLines(from: number, to: number): void {
+  act(() => wholeOpened.update(TAB.id, (open) => open && { ...open, marked: { from, to } }));
+}
+
 test('lines marked in a file shown whole go on where the push has them all, and go where it rewrote one of them', async () => {
   const { host } = await openedWhole();
-  const marked = (from: number, to: number) =>
-    act(() => wholeOpened.update(TAB.id, (open) => open && { ...open, marked: { from, to } }));
-  marked(19, 21);
+  marksLines(19, 21);
   act(() => mainAt(R7, FILES));
   await settled();
   expect(wholeOnScreen(host).marked).toEqual(['line 19', 'line 20, changed', 'line 21']);
   // Line 22, which r7 rewrote, is line 25 there.
-  marked(23, 25);
+  marksLines(23, 25);
   act(() => mainAt(R4, FILES));
   await settled();
   expect(wholeOnScreen(host).marked).toEqual([]);
@@ -2812,7 +2815,7 @@ test.each([
     asksLine(25, R7);
     await settled();
     // As from the app's menu, which no key or click in the window opens.
-    act(() => void opens());
+    act(opens);
     await settled();
     const front = document.activeElement;
     expect(front?.closest('[data-lo-over]')).not.toBeNull();
