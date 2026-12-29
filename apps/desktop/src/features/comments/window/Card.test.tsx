@@ -13,6 +13,8 @@ import type { ThreadCommentRow, ThreadRow, ThreadsView } from '../contract.ts';
 import { editing, replying } from './boxes.ts';
 import { Card, ThreadCard } from './Card.tsx';
 import { type Going, outbox, sentId, threadsWith } from './outbox.ts';
+import { placeThreads } from './placing.ts';
+import { renderPopover, renderThreads } from './render.ts';
 import { held } from './threads.ts';
 
 vi.mock('../../../window/commands/registry.ts', () => ({
@@ -274,7 +276,7 @@ test('in a popover, only the box it holds takes a reply’s row or a comment’s
   expect(shows()).toBe(false);
 });
 
-test('a card says the lines it’s on in its head where it’s on more than one, as a popover always does', () => {
+test('a card says the lines it’s on as the diff it’s in numbers them, a popover always, and one between lines where it’s on more than one', () => {
   installBridge();
   const tab: PullTab = {
     id: 'view-lines',
@@ -283,37 +285,60 @@ test('a card says the lines it’s on in its head where it’s on more than one,
     repo: 'e2e',
     number: 94,
   };
-  const shown = (thread: ThreadRow) =>
+  const [older, newest] = ['a'.repeat(40), 'b'.repeat(40)];
+  const files = [
+    { id: 'd0', key: 'b', path: 'src/backoff.ts', old: 'src/backoff.ts', since: false },
+  ];
+  /** The head of the card of `thread`, which the newest push moved, in the diff at `at`. */
+  const heads = (thread: Partial<ThreadRow>, at: string) => {
+    const threads = [row({ writtenOn: older, currentOn: newest, ...thread })];
     held.set(tab.id, {
       threads: {
         id: tab.id,
         status: 'ready',
-        threads: [thread],
+        threads,
         missing: 0,
         compared: null,
         problem: null,
       },
     });
-  const element = document.createElement('div');
-  document.body.append(element);
-  const root = createRoot(element);
-  onTestFinished(() => {
-    act(() => root.unmount());
-    element.remove();
-    held.set(tab.id, {});
-  });
-  const head = (popover: boolean) => {
-    act(() =>
-      root.render(<Card tab={tab} id="T1" open popover={popover} onToggle={() => undefined} />),
+    const drawnAt = { at, comparison: null, compareFrom: null, start: null, files };
+    const { threads: placed } = placeThreads(threads, drawnAt, null);
+    const [between, popover] = [document.createElement('div'), document.createElement('div')];
+    document.body.append(between, popover);
+    let cards: { destroy(): void }[] = [];
+    act(() => {
+      cards = [
+        renderThreads(tab, () => undefined)(between, placed[0]!),
+        renderPopover(tab)(popover, { threads: placed, pinned: true, label: '' }, () => undefined),
+      ];
+    });
+    onTestFinished(async () => {
+      await act(async () => {
+        for (const card of cards) card.destroy();
+        await Promise.resolve();
+      });
+      between.remove();
+      popover.remove();
+    });
+    return [between, popover].map((host) =>
+      [...host.querySelectorAll('span')]
+        .map(({ textContent }) => textContent)
+        .find((text) => /^(Lines? [^a-z]*(removed)?|File)$/.test(text)),
     );
-    return element.querySelector('[role="group"]')?.firstElementChild?.textContent ?? '';
   };
-  shown(row());
-  expect(head(false)).not.toContain('Line');
-  expect(head(true)).toContain('Line 5');
-  shown(row({ startLine: 3, startSide: 'RIGHT', originalStartLine: 3 }));
-  expect(head(false)).toContain('Lines 3–5');
-  expect(head(true)).toContain('Lines 3–5');
+  onTestFinished(() => held.set(tab.id, {}));
+  const one = { line: 4, originalLine: 2 };
+  expect(heads(one, older)).toEqual([undefined, 'Line 2']);
+  expect(heads(one, newest)).toEqual([undefined, 'Line 4']);
+  const many = { line: 9, startLine: 7, originalLine: 5, originalStartLine: 3 };
+  expect(heads(many, older)).toEqual(['Lines 3–5', 'Lines 3–5']);
+  expect(heads(many, newest)).toEqual(['Lines 7–9', 'Lines 7–9']);
+  expect(heads({ ...one, side: 'LEFT' }, older)).toEqual([undefined, 'Line 2, removed']);
+  expect(heads({ subject: 'FILE', line: null, originalLine: null }, older)).toEqual([
+    undefined,
+    'File',
+  ]);
 });
 
 test('a comment on its way is the card it will be, which is that card still once GitHub has it', () => {

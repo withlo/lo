@@ -241,11 +241,9 @@ export function threadLines(row: ThreadRow): LineRef['lines'] {
   };
 }
 
-/** Where thread `row` is, "retry.ts · line 41", with `revision` where that's to be said: "· r1". */
-export function threadWhere(row: ThreadRow, revision?: string): string {
-  const lines = threadLines(row);
-  const name = baseName(row.path);
-  return lines === undefined ? name : `${name} · ${lineRefText({ lines, revision }, true)}`;
+/** Where thread `row`, on `ref`, is, its file's name first: "retry.ts · line 41 · r1". */
+export function threadWhere(row: ThreadRow, ref: LineRef): string {
+  return [baseName(row.path), lineRefText(ref, true)].filter((each) => each !== '').join(' · ');
 }
 
 /**

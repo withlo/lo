@@ -4,11 +4,17 @@
 // functions, so they're tested without a window.
 
 import { sameLogin } from '@lo/github';
-import { lineRefText, REVIEW_EVENTS, YourReview, type ReviewRefusal } from '@lo/review';
+import {
+  type LineRef,
+  lineRefText,
+  REVIEW_EVENTS,
+  YourReview,
+  type ReviewRefusal,
+} from '@lo/review';
 import { ago, clock } from '@lo/ui';
 
 import { QUIT, type PendingReviewRow, type ThreadRow } from '../../comments/contract.ts';
-import type { ReviewNow } from '../../comments/window/shared.ts';
+import type { RefOf, ReviewNow } from '../../comments/window/shared.ts';
 import type { VerdictRead } from '../../merge/window/shared.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
 import {
@@ -97,7 +103,10 @@ export interface PendingComment {
   readonly id: string;
   /** Its file's name. */
   readonly file: string;
-  /** Where in the file: `line 41`, `line 30, removed`, or nothing for a comment on the file. */
+  /**
+   * Where in the file: `line 41`, `line 30, removed`, `line 9 · r1`, or nothing for a comment on the
+   * file.
+   */
   readonly line: string | undefined;
   /** Whether it replies to a thread. */
   readonly reply: boolean;
@@ -114,17 +123,19 @@ export function openingOf(body: string): string {
   return (line ?? '').slice(0, 200);
 }
 
-/** Where a thread is in its file, as the dialog's list says it after the file's name. */
-function lineOf(thread: ThreadRow): string | undefined {
-  const line = thread.subject === 'FILE' ? null : (thread.line ?? thread.originalLine);
-  if (line === null) return undefined;
-  return lineRefText({ lines: { end: { side: thread.side, number: line } } }, true);
+/** The last line of `ref`, a thread's, as the dialog's list says it after the file's name. */
+function lineOf({ lines, revision }: LineRef): string | undefined {
+  return lines ? lineRefText({ lines: { end: lines.end }, revision }, true) : undefined;
 }
 
-/** The comments of `login`'s pending review among `threads`, in the threads' order. */
+/**
+ * The comments of `login`'s pending review among `threads`, in the threads' order, each on the line
+ * its thread is on as `on` has it, where that's to be said.
+ */
 export function pendingComments(
   threads: readonly ThreadRow[],
   login: string | undefined,
+  on?: RefOf,
 ): PendingComment[] {
   if (login === undefined) return [];
   return threads.flatMap((thread) =>
@@ -134,7 +145,7 @@ export function pendingComments(
             {
               id: comment.id,
               file: thread.path.slice(thread.path.lastIndexOf('/') + 1),
-              line: lineOf(thread),
+              line: on && lineOf(on(thread)),
               reply: index > 0,
               opening: openingOf(comment.body),
             },

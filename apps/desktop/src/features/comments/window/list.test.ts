@@ -2,6 +2,7 @@
 // the groups in the left panel's order with each file's own threads first, and how the keyboard
 // moves through the rows.
 
+import { lineRefText } from '@lo/review';
 import { describe, expect, it } from 'vitest';
 
 import type { ThreadCommentRow, ThreadRow } from '../contract.ts';
@@ -12,7 +13,6 @@ import {
   rowKeys,
   stepRow,
   threadGroups,
-  whereOf,
   whichComment,
   type ListOptions,
 } from './list.ts';
@@ -64,6 +64,12 @@ function row(id: string, overrides: Partial<ThreadRow> = {}): ThreadRow {
 
 const label = (head: string) => (head === FIRST ? 'r1' : head === HEAD ? 'r2' : undefined);
 
+/** What a thread is on, as GitHub has it. */
+const on = (thread: ThreadRow) => refOf(thread, label);
+
+/** Where a thread is, as GitHub has it, beside a diff of the revision with head `beside`, if any. */
+const whereOf = (thread: ThreadRow, beside?: string) => lineRefText(refOf(thread, label, beside));
+
 /** Stands in for the background process's reading of a comment's opening as plain words. */
 const plain = (markdown: string) =>
   markdown.replaceAll(/[*`_]/g, '').replaceAll(/\s+/g, ' ').trim();
@@ -72,7 +78,7 @@ const plain = (markdown: string) =>
 const order = (paths: readonly string[]) => paths;
 
 function options(overrides: Partial<ListOptions> = {}): ListOptions {
-  return { filter: 'all', viewer: 'rozed-bot', order, label, excerpt: plain, ...overrides };
+  return { filter: 'all', viewer: 'rozed-bot', order, on, excerpt: plain, ...overrides };
 }
 
 describe('the filter', () => {
@@ -98,29 +104,38 @@ describe('the filter', () => {
   });
 });
 
-describe('where a row says its thread is', () => {
+describe('where a thread is, as GitHub has it', () => {
   it('names the line, or the lines of a range, and says which were removed', () => {
-    expect(whereOf(row('a'), label)).toBe('Line 5');
-    expect(whereOf(row('a', { side: 'LEFT', line: 30 }), label)).toBe('Line 30, removed');
-    expect(whereOf(row('a', { startLine: 39, line: 41 }), label)).toBe('Lines 39–41');
-    expect(whereOf(row('a', { startLine: 41, line: 41 }), label)).toBe('Line 41');
-    expect(whereOf(row('a', { startSide: 'LEFT', startLine: 3, line: 5 }), label)).toBe(
+    expect(whereOf(row('a'))).toBe('Line 5');
+    expect(whereOf(row('a', { side: 'LEFT', line: 30 }))).toBe('Line 30, removed');
+    expect(whereOf(row('a', { startLine: 39, line: 41 }))).toBe('Lines 39–41');
+    expect(whereOf(row('a', { startLine: 41, line: 41 }))).toBe('Line 41');
+    expect(whereOf(row('a', { startSide: 'LEFT', startLine: 3, line: 5 }))).toBe(
       'Line 3, removed, to line 5',
     );
   });
 
   it('says a file’s own thread is on the file', () => {
-    expect(whereOf(row('a', { subject: 'FILE', line: null }), label)).toBe('File');
+    expect(whereOf(row('a', { subject: 'FILE', line: null }))).toBe('File');
   });
 
   it('names an outdated thread’s line where it was written, then that revision', () => {
     const outdated = row('a', { outdated: true, line: null, originalLine: 22, writtenOn: FIRST });
-    expect(whereOf(outdated, label)).toBe('Line 22 · r1');
-    expect(whereOf({ ...outdated, originalStartLine: 20 }, label)).toBe('Lines 20–22 · r1');
+    expect(whereOf(outdated)).toBe('Line 22 · r1');
+    expect(whereOf({ ...outdated, originalStartLine: 20 })).toBe('Lines 20–22 · r1');
     // A commit that's no revision Lo knows of.
-    expect(whereOf({ ...outdated, writtenOn: 'c'.repeat(40) }, label)).toBe('Line 22');
+    expect(whereOf({ ...outdated, writtenOn: 'c'.repeat(40) })).toBe('Line 22');
     // A line GitHub no longer gives: the revision alone.
-    expect(whereOf({ ...outdated, originalLine: null }, label)).toBe('r1');
+    expect(whereOf({ ...outdated, originalLine: null })).toBe('r1');
+  });
+
+  it('names the revision its lines are on beside a diff of another', () => {
+    const ranged = row('a', { startLine: 3 });
+    expect([whereOf(ranged, HEAD), whereOf(ranged, FIRST)]).toEqual([
+      'Lines 3–5',
+      'Lines 3–5 · r2',
+    ]);
+    expect(whereOf(row('a', { subject: 'FILE', line: null }), FIRST)).toBe('File');
   });
 
   it('holds the side, lines and revision as data', () => {
@@ -169,6 +184,21 @@ describe('the groups', () => {
       'outdated 7',
       'old 9',
       'new 9',
+    ]);
+  });
+
+  it('say each thread’s lines, and go by them, as what lists it numbers them', () => {
+    const rows = [row('first', { line: 4 }), row('second', { line: 9 })];
+    const lines = { first: 12, second: 7 };
+    const [group] = threadGroups(rows, {
+      ...options(),
+      on: ({ id }) => ({
+        lines: { end: { side: 'RIGHT', number: id === 'first' ? lines.first : lines.second } },
+      }),
+    });
+    expect(group?.rows.map(({ key, where }) => [key, where])).toEqual([
+      ['second', 'Line 7'],
+      ['first', 'Line 12'],
     ]);
   });
 
@@ -271,7 +301,8 @@ describe('a comment to be deleted from its thread’s row', () => {
     ],
     ['C2', { comments: [yours, theirs] }, 'It started the thread on a.ts, line 5.'],
   ])('%s is told by its thread, and where that is', (id, changes, said) => {
-    expect(whichComment(row('one', changes), id, 'Rozed-Bot')).toBe(said);
+    const thread = row('one', changes);
+    expect(whichComment(thread, on(thread), id, 'Rozed-Bot')).toBe(said);
   });
 });
 

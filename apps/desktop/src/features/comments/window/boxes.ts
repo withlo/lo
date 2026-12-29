@@ -181,6 +181,7 @@ import {
   liftComment,
   liftComments,
   placeIn,
+  refsIn,
   rowsSaid,
   shownAt,
 } from './threads.ts';
@@ -1887,8 +1888,9 @@ function countKept(view: string, diff: WritingDiff | undefined): void {
 
 /**
  * Where a kept draft is, as the list of kept drafts names it: its file and lines at its revision,
- * "retry.ts · line 41 · r2"; for a reply or an edit, what it is first, and where its thread is,
- * "Reply · retry.ts · line 41"; and "Comment · pull request" for the pull request's own.
+ * "retry.ts · line 41 · r2"; for a reply or an edit, what it is first, and where its thread is, as
+ * the threads panel says it, "Reply · retry.ts · line 41 · r2"; and "Comment · pull request" for the
+ * pull request's own.
  */
 function keptWhere(box: Box): string {
   const { place } = box.state;
@@ -1897,7 +1899,7 @@ function keptWhere(box: Box): string {
     const what = place.kind === 'reply' ? 'Reply' : 'Edit';
     const row = held.get(box.view).threads?.threads.find((each) => each.id === place.thread);
     if (!row) return what;
-    return `${what} · ${threadWhere(row)}`;
+    return `${what} · ${threadWhere(row, refsIn(box.view)(row))}`;
   }
   const revision = revisionName(box.view, place.commit);
   return `${baseName(place.path)} · ${lineRefText({ lines: place.lines, revision }, true)}`;

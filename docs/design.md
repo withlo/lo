@@ -1413,6 +1413,10 @@ trust.
 - **Outdated threads.** A thread whose line has since changed appears where it was written when you
   view that revision, and is labeled outdated elsewhere. A push you haven't loaded moves no thread
   on screen: each stays where it is on the revision you see.
+- **A thread's lines in words.** Its popover, the threads panel, the timeline and the submit dialog
+  number a thread's lines as the diff on screen does. A thread that diff doesn't show, or any thread
+  with no diff on screen, has GitHub's numbers, with the revision they're on where the diff shows
+  another: "Line 4 · r4".
 - **Attachments.** Drag, paste or pick (`⌘⇧A`) files (PNG, JPEG, GIF, WebP, SVG, MP4, MOV or WebM),
   up to 10 on their way into a box at a time, into any comment box, including the review summary.
   Each goes in at the cursor as a placeholder, and Lo uploads it the way `gh --attach` does, one at
@@ -1473,6 +1477,9 @@ trust.
   switched with GitHub's answer lost, a toast says how it went. If the window closes while a review
   is on its way, the next one shows it so, and says if it didn't go, or if Lo can't tell: in the
   header, or in a toast where that isn't on screen.
+- **What stands after a comment.** It gives no verdict and takes none back, so "You commented on r5"
+  makes way after 4 seconds for what a restart would show: your verdict on that revision, or
+  "Approve…". Requested changes count from GitHub's answer on, as an approval does (section 11).
 - **A comment Lo still looks for.** A review goes with no comment its dialog didn't count, and the
   dialog counts none that wasn't sent, or that Lo can't tell of. It says so under its list: "1
   comment wasn't sent, so it's left out.", and of an edit, "1 edit wasn't saved, so the old text
@@ -1890,6 +1897,10 @@ plain one.
   where your approval isn't there 30 seconds on, Lo asks GitHub for your reviews, which say which it
   is. Only an approval with a summary or comments to go with it goes again, and approve and merge
   goes on to the merge.
+- **Beside another review.** While a review you submitted is on its way, or Lo can't tell whether
+  GitHub has it, nothing approves beside it. The button is dimmed with why, "Your approval is still
+  being submitted", and lights up again by itself once that review is in, was refused or was taken
+  back. A press that was held as you submitted it doesn't go: "Not merged", with why, until then.
 - **An approval Lo can't tell of.** Its answer lost, Lo reads your reviews, and sends nothing more
   until it knows. If they don't show it 30 seconds on, GitHub didn't take it: "Couldn't approve".
   Where Lo can't read them for a minute, the header says "Approval not confirmed", and "Check again"

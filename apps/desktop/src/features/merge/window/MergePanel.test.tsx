@@ -1253,6 +1253,81 @@ it('stays on approving first where what it named has changed, and closes back to
   expect(primary()?.textContent).toContain('Turn on auto-merge');
 });
 
+/** Why your approval can't go beside one on its way. */
+const GOES = 'Your approval is still being submitted';
+
+/** The pull request owed your approval while one is on its way. */
+function busyOf(): MergeState {
+  const { offers, ...owed } = owedOf();
+  return stateOf({ ...owed, offers: { ...offers, ship: { kind: 'no', why: GOES } } });
+}
+
+/** What the panel says out loud, a line each. */
+function aloud(): (string | null)[] {
+  return [...(panel()?.querySelectorAll('[role="status"]') ?? [])].map((line) => line.textContent);
+}
+
+it('says why it can’t approve beside a review on its way, and keeps the keyboard as it can again', async () => {
+  const page = await opened(busyOf());
+  const standing = header(page);
+  act(() => ship());
+  expect(aloud()).toEqual([`${GOES}.`]);
+  expect(primary()?.getAttribute('aria-disabled')).toBe('true');
+  expect(primary()?.getAttribute('aria-description')).toBe(GOES);
+  act(() => primary()?.focus());
+  const line = panel()?.querySelector('[role="status"]');
+  await later();
+  send();
+  // Said again, as a reason first said at the press is.
+  expect(aloud()).toEqual([`${GOES}.`]);
+  expect(panel()?.querySelector('[role="status"]')).not.toBe(line);
+  await later();
+  expect([asked('merge.confirm'), asked('merge.hold')]).toEqual([[], []]);
+  expect(header(page)).toBe(standing);
+  says(owedOf());
+  expect(aloud()).toEqual([]);
+  expect(primary()?.getAttribute('aria-disabled')).toBeNull();
+  expect(document.activeElement).toBe(primary());
+  await later();
+  send();
+  await until(() => asked('merge.confirm').length === 1);
+});
+
+it('says once why a press didn’t go beside a review on its way, and only until that’s over', async () => {
+  const answer = Promise.withResolvers<Confirmed>();
+  confirming = () => answer.promise;
+  await opened(owedOf());
+  act(() => ship());
+  await later();
+  send();
+  // Main has it before the press, and answers both.
+  says(busyOf());
+  await act(async () => answer.resolve({ kind: 'again', why: GOES }));
+  await until(() => working() === undefined);
+  expect(aloud()).toEqual([`${GOES}.`]);
+  says(owedOf());
+  expect(aloud()).toEqual([]);
+});
+
+it('says of a held press that a review on its way stopped it, only until that’s over', async () => {
+  const page = await opened(owedOf({ place: null }));
+  const standing = header(page);
+  act(() => ship());
+  await later();
+  send();
+  goes({ ...heldJob({ kind: 'checking' }), approval: 'waits' });
+  await later();
+  says(busyOf());
+  goes(heldJob({ kind: 'notSent', why: GOES }));
+  await until(() => titled() === 'Not merged');
+  expect(header(page)).toBe(`Not merged · ${GOES}`);
+  expect([problems(), aloud()]).toEqual([[GOES], []]);
+  says(owedOf());
+  goes(heldJob({ kind: 'notSent', why: '' }));
+  expect(header(page)).toBe(standing);
+  expect(problems()).toEqual([]);
+});
+
 it('approves nothing while a comment that goes with it waits for a file, and can again once that’s in', async () => {
   await opened(owedOf());
   act(() => ship());

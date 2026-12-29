@@ -585,7 +585,7 @@ test('`⇥` stays in it, and `Esc` closes it with its words kept, focus back in 
   await settled();
   expect(boxes(host)).toEqual([]);
   expect(document.activeElement).toBe(list(host));
-  expect(keptAway.get(TAB.id)).toMatchObject([{ where: 'Reply · retry.ts · line 20' }]);
+  expect(keptAway.get(TAB.id)).toMatchObject([{ where: 'Reply · retry.ts · line 20 · r1' }]);
   expect(asked('comments.draft').at(-1)).toMatchObject({ place: REPLY, text: expect.any(String) });
   // The diff that comes opens nothing.
   await r1Comes();
