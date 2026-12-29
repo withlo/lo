@@ -532,7 +532,7 @@ function reader(event: string, of: Record<string, unknown> = {}): void {
 }
 
 /** Whether `check` finds nothing wrong. */
-function holds(check: () => void): boolean {
+function isTrue(check: () => void): boolean {
   try {
     check();
     return true;
@@ -548,7 +548,7 @@ function holds(check: () => void): boolean {
 async function comesTrue(check: () => void, within = 1_000): Promise<void> {
   const until = performance.now() + within;
   await settled();
-  while (!holds(check) && performance.now() < until) await settled();
+  while (!isTrue(check) && performance.now() < until) await settled();
   check();
 }
 
@@ -1375,7 +1375,13 @@ const largeLines = () =>
 
 test.each<[what: string, holds: () => Promise<void> | void]>([
   ['your comment', () => commentOn(0, 20).then(() => type('Why?'))],
-  ['your selection', () => selects(18, 20)],
+  [
+    'your selection',
+    () => {
+      work.says = { [R5]: AT_R7 };
+      selects(21, 23);
+    },
+  ],
   ['the open thread', () => act(() => void drawnFor(TAB.id)!.view.pinThread('T1', true))],
 ])(
   'a large file loads in the diff on screen, though the push waits for %s, and in the push',
