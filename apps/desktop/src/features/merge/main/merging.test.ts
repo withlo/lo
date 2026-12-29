@@ -1826,7 +1826,10 @@ describe('how it ends', () => {
     }
   });
 
-  it('forgets a lost answer it gives up on that the reader dismissed', async () => {
+  it.each([
+    ['it gives up on', false],
+    ['a read then settles', true],
+  ])('forgets a lost answer %s that the reader dismissed', async (_what, reads) => {
     vi.useFakeTimers();
     try {
       const run = setup({ submitted: lost, letGo: true });
@@ -1837,6 +1840,7 @@ describe('how it ends', () => {
       run.merging.dismiss(plan.key);
       const said = run.published.length;
       expect(run.turns.busy(PULL.repo, [138])).toEqual([138]);
+      if (reads) run.set.refuses(undefined);
       await vi.advanceTimersByTimeAsync(60_000);
       expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
       expect(run.merging.list(run.window.page())).toEqual([]);
