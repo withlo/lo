@@ -1189,10 +1189,10 @@ export function draw(options: DrawOptions): Drawing {
     // The line of the comment box being written in where it was on the page, or the cursor's, as when
     // the reader changes the files' order; or what was at the top of the screen. The files under it
     // may be gone: but for the box, it's where the screen is as full as it was.
-    const { cursorAt, viewport, empty } = before;
+    const { cursorAt, viewport, empty = Infinity } = before;
     if (options.selected) view.select(options.selected);
     const stays = before.written
-      ? view.scrollTo(before.written)
+      ? view.scrollTo(before.written, Infinity)
       : cursorAt && view.scrollTo(cursorAt, empty);
     if (!stays) view.scrollTo(viewport, empty);
   }

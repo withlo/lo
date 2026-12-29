@@ -1806,6 +1806,71 @@ test('a push leaves a line where it is on the screen with more over it, near the
   near([(await seenIn(page))['b 1']], [first]);
 });
 
+for (const layout of ['split', 'inline'] as const) {
+  test(`${layout}, lines a push put back stay where they are on the page as the next push’s banner comes and goes, unless that would hide the cursor’s, and a jump’s go down with it`, async () => {
+    app = await launch(await harness());
+    const page = await app.firstWindow();
+    await page.waitForFunction(() => 'harness' in window);
+    await page.evaluate(() => {
+      document.body.style.cssText = 'display: flex; flex-direction: column; height: 600px';
+      document.getElementById('root')!.style.cssText = 'flex: 1; min-height: 0; width: 1000px';
+    });
+    /** Draws the file from its line `first` on, in place of the last one drawn with `push`. */
+    const draw = (first: number, push = true) =>
+      page.evaluate(
+        ([from, next, shown]) => {
+          window.harness.openNumbered({ a: [from, 200] }, next, shown);
+        },
+        [first, push, layout] as const,
+      );
+    /** Where line `a 60` is on the page once a banner over the view has come to be `tall`. */
+    const under = async (tall: number) => {
+      for (const part of [0.3, 0.7, 1]) {
+        await page.evaluate(
+          ([to, by]) => {
+            const from = document.getElementById('note')?.offsetHeight ?? 0;
+            window.harness.note(from + (to - from) * by);
+          },
+          [tall, part] as const,
+        );
+        await frames(page);
+      }
+      return page.evaluate(
+        () =>
+          [...document.querySelectorAll('.cm-line')]
+            .find((line) => line.textContent === 'a 60' && line.getClientRects().length > 0)!
+            .getBoundingClientRect().top,
+      );
+    };
+    await draw(31, false);
+    // A jump puts the cursor's line there.
+    await page.evaluate(() => window.harness.putAt('a', 30, 300));
+    const jumped = await under(0);
+    near([await under(34)], [jumped + 34]);
+    // Each push drawn with the last banner still there, on its way, or gone.
+    for (const [first, tall] of [
+      [21, 34],
+      [11, 12],
+      [1, 0],
+    ] as const) {
+      await under(tall);
+      await draw(first);
+      near([await under(0), await under(34)], [jumped + 34, jumped + 34]);
+    }
+    // In the other layout, too.
+    await under(0);
+    await page.evaluate((to) => window.harness.layout(to), layout === 'split' ? 'inline' : 'split');
+    near([await under(0), await under(34)], [jumped + 34, jumped + 34]);
+    // At the top of the screen, the cursor's line goes down with the banner, and stays there after.
+    await under(0);
+    await page.evaluate(() => window.harness.putAt('a', 60));
+    await draw(11);
+    const top = await under(0);
+    expect(top).toBeLessThan(1);
+    near([await under(34), await under(0), await under(34)], [top + 34, top + 34, top + 34]);
+  });
+}
+
 for (const [layout, mode] of [
   ['split', 'between'],
   ['inline', 'between'],
