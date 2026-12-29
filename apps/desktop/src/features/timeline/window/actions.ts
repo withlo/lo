@@ -17,7 +17,7 @@ import {
   whyNotNow,
 } from '../../comments/window/shared.ts';
 import { goToThread as followThread, showDiff, type ShowHow } from '../../diff/window/shared.ts';
-import { activeTab, type PullTab } from '../../tab/window/shared.ts';
+import { activeTab, besideNow, type PullTab } from '../../tab/window/shared.ts';
 import {
   type ForcePush,
   keysIn,
@@ -370,9 +370,10 @@ export function ringOpened(row: Row, { tab }: DrawnTimeline): void {
 
 /**
  * Shows `row` in tab `tab`'s diff, a review at its first comment's thread, `how` says how: to `go`,
- * as Show in diff does, a jump with focus in the code; to `follow`, as the code beside follows the
- * row the keyboard is on, nothing recorded and focus where it is. Without the thread, as for a review
- * that came since they were read, `go` shows the diff as it is, and `follow` does nothing.
+ * as Show in diff does, a jump, with focus in the code where the diff takes the timeline's place, and
+ * on the timeline where the code is beside it; to `follow`, as the code beside follows the row the
+ * keyboard is on, nothing recorded and focus where it is. Without the thread, as for a review that
+ * came since they were read, `go` shows the diff as it is, and `follow` does nothing.
  */
 export function showRowInDiff(tab: PullTab, row: Row, how: ShowHow): void {
   if (!hasCode(row)) return;
@@ -385,7 +386,7 @@ export function showRowInDiff(tab: PullTab, row: Row, how: ShowHow): void {
   if (how === 'follow') {
     if (thread !== undefined) followThread(tab.id, thread, how);
   } else if (thread === undefined) showDiff(tab.id);
-  else goToThread(tab, thread);
+  else goToThread(tab, thread, besideNow());
 }
 
 /** The thread `row` is, as its line has it, or why it isn't one a key can act on yet. */

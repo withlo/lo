@@ -4203,7 +4203,7 @@ describe('gaps', () => {
     // The line under the cursor wasn't drawn again: what's on screen didn't move.
     expect(lineOf('e 26')).toBe(drawn);
     shown.setLayout('inline');
-    expect(shown.probe.cursor()?.at).toEqual(onLine('e', 'new', 26, 0));
+    expect(shown.probe.cursor()?.at).toEqual(onLine('e', 'new', 26, 2));
   });
 
   test('the whole file comes in one update of each editor, with its decorations', () => {
@@ -5374,17 +5374,19 @@ describe('writing beside lines', () => {
     },
   );
 
-  test('with room for two sides gone and back, the box stays open in its popover, focus in it', async () => {
+  test('with room for two sides gone and back, or the layout changed, the box stays open in its popover, focus in it', async () => {
     const sizes = observers();
     const shown = open(events(), { threads: 'beside', tight: 'inline' });
     shown.setThreads([], plain().render, { popover: slotted().render });
     const on = composerEvents();
     shown.compose(at('a', 'new', 7), 'Half a thought', on);
-    for (const [width, layout] of [
-      [800, 'inline'],
-      [1000, 'split'],
+    for (const [change, layout] of [
+      [() => setWidth(sizes, 800), 'inline'],
+      [() => setWidth(sizes, 1000), 'split'],
+      [() => shown.setLayout('inline', { tight: 'inline' }), 'inline'],
+      [() => shown.setLayout('split', { tight: 'inline' }), 'split'],
     ] as const) {
-      setWidth(sizes, width);
+      change();
       // A popover with no lines to be by goes just after.
       await Promise.resolve();
       expect(shown.probe.layout).toBe(layout);
@@ -6670,31 +6672,18 @@ describe('peeks', () => {
     expect(parent!.querySelector('.lo-diffpeek')).toBeNull();
   });
 
-  test('with focus in it, the layout changing takes the cursor to its line, as a jump', () => {
+  test('with focus in it, the layout changing leaves focus there, and the cursor on its line', async () => {
     const on = events();
     const shown = open(on);
     shown.reveal(onLine('a', 'new', 4, 2));
     shown.focus();
     shown.peek(at('a', 'new', 8), definition());
-    on.cursor.mockClear();
-    shown.setLayout('inline');
-    expect(document.activeElement).toBe(parent!.querySelector('.lo-diffpeek'));
-    expect(on.jumped).toHaveBeenLastCalledWith(onLine('a', 'new', 4), onLine('a', 'new', 8));
-    expect(on.cursor).toHaveBeenLastCalledWith(onLine('a', 'new', 8, 0));
-    // On its line already, it's no jump.
-    shown.setLayout('split');
-    expect(on.jumped).toHaveBeenCalledTimes(1);
-  });
-
-  test('the cursor already on its unchanged line, inline, is no jump as the layout changes', () => {
-    const on = events();
-    const shown = open(on, { layout: 'inline' });
-    shown.reveal(onLine('a', 'new', 3));
-    shown.focus();
-    shown.peek(at('a', 'old', 3), definition());
-    shown.setLayout('split');
-    expect(document.activeElement).toBe(parent!.querySelector('.lo-diffpeek'));
-    expect(shown.probe.cursor()?.at).toEqual(onLine('a', 'old', 3, 0));
+    for (const layout of ['inline', 'split'] as const) {
+      shown.setLayout(layout);
+      await Promise.resolve();
+      expect(document.activeElement).toBe(parent!.querySelector('.lo-diffpeek'));
+      expect(shown.probe.cursor()?.at).toEqual(onLine('a', 'new', 4, 2));
+    }
     expect(on.jumped).not.toHaveBeenCalled();
   });
 

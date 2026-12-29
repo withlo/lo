@@ -634,18 +634,28 @@ function keysOf(id: string): string[] | undefined {
  * Shows thread `id` of `tab`'s in the diff, as the panel does: a jump, which `]t` goes on from.
  * Something `asked` of it there, such as a reply, is told as it shows: at once where the diff on
  * screen has it, and otherwise as one that has it is drawn. Says how it shows it, `why` where it
- * can't, which it has said.
+ * can't, which it has said. With code beside, focus in a view goes to the code, unless it `stays`.
  */
-export function showThread(tab: PullTab, id: string, asked?: AskedThere): ShowPlan['kind'] {
+export function showThread(
+  tab: PullTab,
+  id: string,
+  asked?: AskedThere,
+  stays?: boolean,
+): ShowPlan['kind'] {
   strayed(tab.id, 'jump');
-  return goToThread(tab, id, asked);
+  return goToThread(tab, id, asked, stays);
 }
 
 /**
  * Shows thread `id` of `tab`'s in the diff, and makes it the panel's thread on screen and the one
  * the keyboard is on, as {@link planShow} decides, and as {@link showThread} says it does.
  */
-function goToThread(tab: PullTab, id: string, asked?: AskedThere): ShowPlan['kind'] {
+function goToThread(
+  tab: PullTab,
+  id: string,
+  asked?: AskedThere,
+  stays?: boolean,
+): ShowPlan['kind'] {
   const row = threadIn(held.get(tab.id).threads, id);
   if (typeof row === 'string') {
     refuse(row);
@@ -659,18 +669,18 @@ function goToThread(tab: PullTab, id: string, asked?: AskedThere): ShowPlan['kin
     here === undefined ? HERE : planShow(row, here, revisionsOf(tab.id), comparisonComing(tab.id));
   switch (plan.kind) {
     case 'here':
-      showInDiff(tab.id, row.id, 'now', asked);
+      showInDiff(tab.id, row.id, 'now', asked, stays);
       break;
     case 'callOff':
       compareTo(tab.id, plan.compared);
-      showInDiff(tab.id, row.id, 'both', asked);
+      showInDiff(tab.id, row.id, 'both', asked, stays);
       break;
     case 'coming':
-      showInDiff(tab.id, row.id, 'drawn', asked);
+      showInDiff(tab.id, row.id, 'drawn', asked, stays);
       break;
     case 'compare': {
       // The place it leaves goes in the history first, with what's compared now.
-      showInDiff(tab.id, row.id, 'drawn', asked);
+      showInDiff(tab.id, row.id, 'drawn', asked, stays);
       // Said as it's asked for, with the way back, and taken back if a later move calls it off,
       // or once its way back is taken, so its Back never stands for a step further back.
       const title = `Showing ${plan.label} for this thread`;
@@ -759,11 +769,11 @@ function noCopy(view: string): string {
 
 /**
  * Shows thread `id` of `tab`'s in the diff, from another view, as following a link to code does: a
- * jump, with focus in the code. One the diff on screen doesn't show, as an outdated one, shows as
- * the panel shows it, in the whole diff of the revision it's on. Where the threads couldn't be read,
- * the panel shows, which says why.
+ * jump, with focus in the code, unless it `stays` in a list beside it. One the diff on screen doesn't
+ * show, as an outdated one, shows as the panel shows it, in the whole diff of the revision it's on.
+ * Where the threads couldn't be read, the panel shows, which says why.
  */
-export function enterThread(tab: PullTab, id: string): void {
+export function enterThread(tab: PullTab, id: string, stays = false): void {
   const { threads } = held.get(tab.id);
   if (threads?.status === 'failed') {
     showRight(tab.id, 'comments.panel');
@@ -771,7 +781,7 @@ export function enterThread(tab: PullTab, id: string): void {
   }
   const row = threadIn(threads, id);
   const elsewhere = typeof row !== 'string' && onScreenNow(tab.id, row) === false;
-  if (elsewhere || !goInDiff(tab.id, id)) showThread(tab, id);
+  if (stays || elsewhere || !goInDiff(tab.id, id)) showThread(tab, id, undefined, stays);
 }
 
 /**

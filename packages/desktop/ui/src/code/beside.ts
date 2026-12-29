@@ -515,9 +515,9 @@ export class Beside {
   }
 
   /**
-   * The view changes layout as its box changes width: a pinned popover stays, with what's written in
-   * it and focus as they are, for `place` to put by its lines where they're drawn next. A preview
-   * goes: its mark isn't under the pointer any more.
+   * The view changes layout: a pinned popover stays, with what's written in it and focus as they
+   * are, for `place` to put by its lines where they're drawn next. A preview goes: its mark isn't
+   * under the pointer any more.
    */
   relaying(): void {
     if (this.#pop?.pinned === false) this.#pop.close();

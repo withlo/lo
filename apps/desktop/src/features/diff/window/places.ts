@@ -151,17 +151,20 @@ export type ShowWhen = 'now' | 'drawn' | 'both';
  * the top of the screen, a jump. With the diff on screen, `now` says whether it has the thread; a
  * diff not on screen comes on screen, and shows it once it's drawn with it, unless the reader does
  * anything else first. Focus stays where it is, as in the threads panel, which asks this: but with
- * code beside a reading view, the line Lands, and focus in either view goes to the code. Something
- * `asked` of it there is told as it shows, and waits where the diff on screen has yet to place it:
- * focus is where that was put, as in the box a reply is written in, and stays there.
+ * code beside a reading view, the line Lands, and focus in either view goes to the code, unless it
+ * `stays`, as in a list there. Something `asked` of it there is told as it shows, and waits where the
+ * diff on screen has yet to place it: focus is where that was put, as in the box a reply is written
+ * in, and stays there.
  */
 export function showThread(
   tab: string,
   thread: string,
   when: ShowWhen,
   asked?: AskedThere,
+  stays = false,
 ): boolean {
   const drawn = drawnFor(tab);
+  const enters = !asked && !stays && besideNow() && focusInView();
   if (drawn && when !== 'drawn') {
     const has = drawn.view.openThread(thread, true);
     // The diff that's loading may have it.
@@ -170,18 +173,15 @@ export function showThread(
     shown(tab);
     if (has) {
       drawn.view.showThread(thread);
-      if (besideNow()) {
-        const at = { kind: 'thread', thread } as const;
-        drawn.view.land(at);
-        if (focusInView() && !asked) drawn.view.focus();
-      }
+      if (besideNow()) drawn.view.land({ kind: 'thread', thread });
+      if (enters) drawn.view.focus();
     }
     if (when === 'both' || !has) wantThread(tab, thread, false, has ? undefined : asked);
     if (has) asked?.shown();
     return true;
   }
   leave();
-  wantThread(tab, thread, !asked && besideNow() && focusInView(), asked);
+  wantThread(tab, thread, enters, asked);
   if (!drawn) showMiddle(tab, DIFF_VIEW);
   return true;
 }
