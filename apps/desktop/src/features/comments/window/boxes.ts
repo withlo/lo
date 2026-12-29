@@ -56,16 +56,14 @@ import type {
   ThreadView,
 } from '@lo/ui/code';
 import {
-  answering,
   type BoxTarget,
+  cameUp,
   controlOf,
   type Handler,
   type HeaderTarget,
   type LinesTarget,
   type LineTarget,
-  now,
   runControl,
-  SEEN,
   type Target,
 } from '@lo/ui/commands';
 import { z } from 'zod';
@@ -597,8 +595,11 @@ export class Box {
    * none since.
    */
   askedAt: number | undefined;
-  /** When it came back open by itself as the window did, as after a crash. */
-  cameBackAt: number | undefined;
+  /**
+   * Whether a press now is too soon for it, where it came back open by itself as the window did, as
+   * after a crash.
+   */
+  tooSoon: (() => boolean) | undefined;
   /** How the last send was asked for, for one sent again once it's known not to have gone. */
   lastHow: Send;
   /** Whether main marked its draft sent, as after GitHub's answer to it was lost. */
@@ -3846,7 +3847,7 @@ function unsent(view: string): Refusal | undefined {
  * for its text as it was, and what's back may lack the last words.
  */
 export function pressedSend(box: Box, how: Send): void {
-  if (box.cameBackAt !== undefined && (answering() ?? now()) - box.cameBackAt < SEEN) return;
+  if (box.tooSoon?.() === true) return;
   void send(box, how);
 }
 
@@ -4601,7 +4602,7 @@ function cameBack(box: Box): void {
   const { typed, stop } = coming;
   coming = undefined;
   stop();
-  box.cameBackAt = now();
+  box.tooSoon = cameUp();
   if (!typed.on) return;
   typed.goesIn(composer);
   // Its frame may hear focus only from its next move on.

@@ -1373,6 +1373,11 @@ describe('a switch of the repo’s account', () => {
   });
 });
 
+/** The first box of `drawn`, and what it says to it. */
+function inDiff(drawn: readonly Drawn[]): { box: Box; on: ComposerEvents } {
+  return { box: boxIn(drawn[0]!), on: drawn[0]!.on };
+}
+
 /** Box `box` has focus, as its frame says, and what it notes for the window's next page is noted. */
 async function writesIn(box: Box): Promise<void> {
   box.set({ focused: true });
@@ -1500,7 +1505,7 @@ describe('the box being written in as the window crashes', () => {
 
   test.each(['diff', 'timeline'] as const)(
     'sends nothing pressed in the %s’s box until it’s been back a moment',
-    async (where) => {
+    async (drawnIn) => {
       const clock = vi.spyOn(Event.prototype, 'timeStamp', 'get').mockReturnValue(1_000);
       onTestFinished(() => clock.mockRestore());
       const inTimeline = () => {
@@ -1509,35 +1514,33 @@ describe('the box being written in as the window crashes', () => {
         drawnInTimeline(box, composerOf(box.state.text, on), () => {});
         return { box, on };
       };
-      const inDiff = (drawn: Drawn[]) => ({ box: boxIn(drawn[0]!), on: drawn[0]!.on });
       const { drawn: before } = fakeDiff();
-      said.timeline = where === 'timeline';
-      if (where === 'diff') {
+      said.timeline = drawnIn === 'timeline';
+      if (drawnIn === 'diff') {
         await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'now');
       }
-      const { box, on } = where === 'timeline' ? inTimeline() : inDiff(before);
+      const { box, on } = drawnIn === 'timeline' ? inTimeline() : inDiff(before);
       answers['comments.send'] = () => ({ kind: 'refused', refusal: { kind: 'signIn' } });
-      const sent = () => asked('comments.send').length;
       // Opened by the reader, it sends as soon as they ask.
       on.change('Ship');
       on.submit('main');
       await vi.waitFor(() => expect(box.state.refusal).toEqual({ kind: 'signIn' }));
-      expect(sent()).toBe(1);
+      expect(asked('comments.send')).toHaveLength(1);
       await writesIn(box);
       await crash([row(box.state.place, 'Ship')]);
       const { drawn } = fakeDiff();
-      if (where === 'diff') restore(VIEW);
-      const back = where === 'timeline' ? inTimeline() : inDiff(drawn);
+      if (drawnIn === 'diff') restore(VIEW);
+      const back = drawnIn === 'timeline' ? inTimeline() : inDiff(drawn);
       for (const ms of [10, 340]) {
         clock.mockReturnValue(1_000 + ms);
         back.on.submit('main');
         back.on.submit('other');
       }
       await marked();
-      expect(sent()).toBe(1);
+      expect(asked('comments.send')).toHaveLength(1);
       clock.mockReturnValue(1_360);
       back.on.submit('main');
-      await vi.waitFor(() => expect(sent()).toBe(2));
+      await vi.waitFor(() => expect(asked('comments.send')).toHaveLength(2));
     },
   );
 
