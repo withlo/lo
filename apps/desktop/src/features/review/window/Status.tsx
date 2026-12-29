@@ -67,14 +67,16 @@ function opens(event: ReviewEventRow): Record<string, string> {
 
 /** Whether `since` is `ms` ago or more, drawing again as it comes to be. */
 function usePast(since: number | undefined, ms: number): boolean {
+  // As it was last drawn for this, which may be long before `since`.
   const [now, setNow] = useState(() => Date.now());
-  const left = since === undefined ? undefined : since + ms - now;
+  const ends = since === undefined ? undefined : since + ms;
+  const isPast = ends !== undefined && now >= ends;
   useEffect(() => {
-    if (left === undefined || left <= 0) return undefined;
-    const timer = setTimeout(() => setNow(Date.now()), left);
+    if (ends === undefined || isPast) return undefined;
+    const timer = setTimeout(() => setNow(ends), ends - Date.now());
     return () => clearTimeout(timer);
-  }, [left]);
-  return left !== undefined && left <= 0;
+  }, [ends, isPast]);
+  return isPast;
 }
 
 /** How your review of what's on screen in view `view` stands, if you gave one, or it's on its way. */
