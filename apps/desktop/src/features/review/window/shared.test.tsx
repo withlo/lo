@@ -62,5 +62,10 @@ test('you approved what’s on screen from the press on, and nothing says you di
   ]);
   expect(says({ event: 'REQUEST_CHANGES' }, yours('APPROVE'))).toBe('false');
   expect(says({ stage: 'done', at: 1 }, none)).toBe('true');
+  // A comment since, on its way or there, leaves your verdict as it is.
+  for (const stage of ['going', 'done'] as const) {
+    const comment = { event: 'COMMENT', stage, at: 1 } as const;
+    expect([says(comment, yours('APPROVE')), says(comment, none)]).toEqual(['true', 'false']);
+  }
   expect(says({ stage: 'failed' }, none)).toBe('false');
 });

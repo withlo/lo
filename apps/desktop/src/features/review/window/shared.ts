@@ -9,7 +9,7 @@ import { useReadsVerdict, useYourVerdict } from '../../merge/window/shared.ts';
 import { useHeadOnScreen } from '../../revisions/window/shared.ts';
 import { useTabState } from '../../tab/window/shared.ts';
 import type { ReviewEventRow, Submitting } from '../contract.ts';
-import { verdictOn } from './model.ts';
+import { verdictIn, verdictOn } from './model.ts';
 import { goesOn, letGo, listReviewsWith, onTaken, type Sent, sents, submitting } from './store.ts';
 
 /** A review you submitted from a view, on its way or taken by GitHub. */
@@ -67,7 +67,7 @@ export function sentReview(
  * while Lo doesn't know.
  */
 export function useApproved(view: string): boolean | undefined {
-  const sent = useTabState(sents, view);
+  const sent = verdictIn(useTabState(sents, view));
   const read = useYourVerdict(view);
   const reads = useReadsVerdict(view);
   const on = useHeadOnScreen(view)?.toLowerCase();

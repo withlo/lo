@@ -581,7 +581,10 @@ describe('approving a revision you already approved', () => {
     open('APPROVE', '');
     submit();
     expect(dialog()).toBeUndefined();
+    // A push comes on screen meanwhile.
+    view.now = { shown: OLDER };
     await mainRefuses();
+    expect(subjectOf('v0')?.on).toBe(HEAD);
     expect(sents.get('v0')).toMatchObject(stands);
     expect([dialog()?.event, dialog()?.tried, stepNow()?.off]).toEqual(['APPROVE', true, WHY]);
     expect(stepNow()?.problem).toBeUndefined();
@@ -591,6 +594,7 @@ describe('approving a revision you already approved', () => {
   test('is never said as a failure to a reader who has gone on to something else', async () => {
     const other: PullTab = { ...TAB, id: 'v1', number: 95 };
     const goes: [() => void, string][] = [
+      [() => window.dispatchEvent(new Event('pointerdown')), WHY],
       [() => (written.typing = true), WHY],
       [() => (tabs.active = other), 'You already approved #94'],
     ];

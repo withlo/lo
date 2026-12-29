@@ -849,8 +849,12 @@ export class Submitter {
           // Nothing in it is news.
           const says = body.trim() !== '' || review.pending !== undefined;
           if (event === 'APPROVE' && !says && (await this.#gave(target, at))) {
-            // The one before stands, so nothing failed: only who pressed it hears why.
-            if (!over) this.#settled(target, null, null);
+            // The one before stands, so nothing failed: only who pressed it hears why. It counts from
+            // now there, until a read sure to be from after says whether it still does.
+            if (!over) {
+              this.#settled(target, null, null);
+              this.#readMerge(target);
+            }
             return { kind: 'refused', refusal: { kind: 'approved' } };
           }
           const before = await this.#said(target, at);
@@ -1265,8 +1269,8 @@ export class Submitter {
 
   /**
    * Reads the merge status of `target` again once it's sure to be from after the verdict GitHub just
-   * took, a second to spare: a push since may have dropped it, which a read before then can't tell
-   * from GitHub not having got to it.
+   * took, or that Lo just found to stand, a second to spare: a push since may have dropped it, which a
+   * read before then can't tell from GitHub not having got to it.
    */
   #readMerge({ login, pull }: Target): void {
     this.#later(CATCHES_UP + 1_000, async () => {

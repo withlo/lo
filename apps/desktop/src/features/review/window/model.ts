@@ -567,9 +567,7 @@ function approvedAlready(
 ): SubmitRefusal | undefined {
   const bare = kept && text.trim() === '' && pending.kind === 'none';
   if (event !== 'APPROVE' || !bare) return undefined;
-  // A comment since leaves your verdict as it is.
-  const verdict = verdictOn(on, sent?.event === 'COMMENT' ? undefined : sent, read);
-  return verdict === 'APPROVE' ? { kind: 'approved' } : undefined;
+  return verdictOn(on, verdictIn(sent), read) === 'APPROVE' ? { kind: 'approved' } : undefined;
 }
 
 /** What went wrong with the review last `sent`, if it didn't go: it says so until the next goes. */
@@ -647,6 +645,11 @@ export function stillSaid<S extends Submitting | null>(
   const { event, on, had } = sent;
   const says = (yours: Sent['had']) => yours?.event === event && yours.on === on;
   return says(read?.yours) && !says(had) ? { sent: undefined, state: null } : { sent, state };
+}
+
+/** The review last `sent`, where it gives a verdict: a comment since leaves yours as it is. */
+export function verdictIn(sent: Sent | undefined): Sent | undefined {
+  return sent?.event === 'COMMENT' ? undefined : sent;
 }
 
 /** Whether what GitHub says, `read`, is sure to be from after it took the review last `sent`. */
