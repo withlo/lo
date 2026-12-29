@@ -2,7 +2,7 @@
 
 import type { ElectronApplication, Page } from '@playwright/test';
 
-import { buildPage, expect, launch, test, utilities } from './electron.ts';
+import { buildPage, expect, inTheAppsFont, launch, test, utilities } from './electron.ts';
 
 /** Where the page is built, once in each worker. */
 const harness = () => buildPage('giveup.tsx', 'Give up', utilities);
@@ -265,6 +265,42 @@ test('the merge status’s tooltip, pointed at again before it has gone, says wh
   await expect(page.locator('.tooltip')).toContainText(
     'Ready to merge · Merge commit into comments/base',
   );
+});
+
+test('narrowed, a pull request’s tab gives up its stack’s count and its repository for a few words of its title, and its number only for the title’s first letters', async () => {
+  const page = await open();
+  await inTheAppsFont(page);
+  const seen = await page.evaluate(async () => {
+    const strip = document.getElementById('tabs')!;
+    const labels = [...strip.querySelectorAll<HTMLElement>('.give-up')];
+    const found: { tab: string; width: number; steps: string; title: number }[] = [];
+    for (let width = 280; width >= 120; width -= 8) {
+      strip.style.setProperty('--lo-tab-w', `${width}px`);
+      await window.waits.resized(`the tabs laid out ${width} px wide`, labels[0]!);
+      for (const label of labels) {
+        found.push({
+          tab: label.closest('[data-tab]')!.getAttribute('data-tab')!,
+          width,
+          steps: label.getAttribute('data-gave-up') ?? '',
+          title: label.lastElementChild!.getBoundingClientRect().width,
+        });
+      }
+    }
+    return found;
+  });
+  const of = (tab: string) => seen.filter((each) => each.tab === tab);
+  const stepsOf = (tab: string) => [...new Set(of(tab).map((each) => each.steps))];
+  // On screen or not, with its state's ball or a spinner in its place, the narrowest keeps a number
+  // of six digits, with a pixel or two to spare. One of more digits than any has loses it last.
+  expect(stepsOf('selected'), JSON.stringify(seen)).toEqual(['', 'stack', 'stack repo']);
+  expect(stepsOf('refreshing')).toEqual(['', 'stack', 'stack repo']);
+  expect(stepsOf('long')).toEqual(['', 'stack', 'stack repo', 'stack repo number']);
+  for (const { steps, title } of seen) {
+    expect(title).toBeGreaterThanOrEqual(steps.includes('repo') ? 20 : 64);
+  }
+  // On screen, its close button covers what's left of the title there, and its number says it all.
+  await page.locator('#tabs [data-tab="selected"] .lo-num').first().hover();
+  await expect(page.locator('.tooltip')).toHaveText('rate-limits #140186 Back off between retries');
 });
 
 test('narrowed from 640 to 160 px, a diff’s note gives up its control, then its facts after the first one at a time, each only once it doesn’t fit, as what’s given up but still heard takes no room', async () => {

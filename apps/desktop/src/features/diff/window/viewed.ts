@@ -57,6 +57,22 @@ export function viewedEnabled(drawn: Drawn, target: LineTarget | HeaderTarget): 
   return viewedRefusal(drawn.tab, { path, previous }) ?? true;
 }
 
+/** The files of the diff drawn as `drawn`, by id. */
+function versionsById(drawn: Drawn): ReadonlyMap<string, FileVersions> {
+  const entries = drawn.loader.snapshot().ready?.entries ?? [];
+  return new Map(entries.map((entry) => [entry.id, entry.versions]));
+}
+
+/** Tells the files of `drawn` that are passed over as `e` goes on, by their marks now. */
+function passedIn(drawn: Drawn): (id: string) => boolean {
+  const files = versionsById(drawn);
+  const marks = viewedMarksOf(drawn.tab);
+  return (id) => {
+    const versions = files.get(id);
+    return versions === undefined || passedOver(marks, versions.path, versions.previous);
+  };
+}
+
 /**
  * The next file that isn't viewed after the one at `target` in the diff drawn as `drawn`, or the one
  * before it with `back`, round the end, past those `e` can't mark: none where every other is viewed.
@@ -66,14 +82,8 @@ function unviewedFrom(
   target: LineTarget | HeaderTarget,
   back: boolean,
 ): string | undefined {
-  const entries = new Map(
-    (drawn.loader.snapshot().ready?.entries ?? []).map((entry) => [entry.id, entry.versions]),
-  );
-  const marks = viewedMarksOf(drawn.tab);
-  return nextUnviewed(back ? drawn.order.toReversed() : drawn.order, fileOf(target), (other) => {
-    const versions = entries.get(other);
-    return versions === undefined || passedOver(marks, versions.path, versions.previous);
-  });
+  const order = back ? drawn.order.toReversed() : drawn.order;
+  return nextUnviewed(order, fileOf(target), passedIn(drawn));
 }
 
 /** Whether `]e`, or `[e` with `back`, has a file to go to from `target`, or why not. */
@@ -114,17 +124,14 @@ export function markViewed(
   asKey = false,
 ): void {
   const id = fileOf(target);
-  const entries = new Map(
-    (drawn.loader.snapshot().ready?.entries ?? []).map((entry) => [entry.id, entry]),
-  );
-  const entry = entries.get(id);
+  const versions = versionsById(drawn).get(id);
   // Its control is dimmed meanwhile (`viewedEnabled`).
-  if (!entry) return;
+  if (!versions) return;
   if (count !== undefined) {
-    markMany(drawn, entries, id, count);
+    markMany(drawn, id, count);
     return;
   }
-  const { path, previous } = entry.versions;
+  const { path, previous } = versions;
   if (asKey && oneTooMany(drawn.tab, { path, previous })) return;
   const toggled = toggleViewed(drawn.tab, { path, previous });
   switch (toggled.kind) {
@@ -135,11 +142,7 @@ export function markViewed(
       return;
     case 'marking': {
       // Read after the toggle, so the file just marked counts as viewed.
-      const marks = viewedMarksOf(drawn.tab);
-      const next = nextUnviewed(drawn.order, id, (other) => {
-        const versions = entries.get(other)?.versions;
-        return versions === undefined || passedOver(marks, versions.path, versions.previous);
-      });
+      const next = nextUnviewed(drawn.order, id, passedIn(drawn));
       if (asKey) markedByKey(drawn.tab, path, next === undefined);
       drawn.viewedHere(id, true, next);
       return;
@@ -171,19 +174,11 @@ export function marksFrom(
 }
 
 /** `3e`: marks the files {@link marksFrom} says, and goes on past them. It clears no mark. */
-function markMany(
-  drawn: Drawn,
-  entries: ReadonlyMap<string, { readonly versions: FileVersions }>,
-  id: string,
-  count: number,
-): void {
-  const marks = viewedMarksOf(drawn.tab);
-  const { marks: marking, next } = marksFrom(drawn.order, id, count, (other) => {
-    const versions = entries.get(other)?.versions;
-    return versions === undefined || passedOver(marks, versions.path, versions.previous);
-  });
+function markMany(drawn: Drawn, id: string, count: number): void {
+  const files = versionsById(drawn);
+  const { marks: marking, next } = marksFrom(drawn.order, id, count, passedIn(drawn));
   for (const [index, each] of marking.entries()) {
-    const versions = entries.get(each)?.versions;
+    const versions = files.get(each);
     if (!versions) return;
     const toggled = toggleViewed(drawn.tab, { path: versions.path, previous: versions.previous });
     if (toggled.kind !== 'marking') return;

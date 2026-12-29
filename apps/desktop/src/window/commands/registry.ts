@@ -5,6 +5,7 @@ import {
   findScope,
   isKeySource,
   keyLabels,
+  noKey,
   noSequence,
   Registry,
   SCOPE_ATTRIBUTE,
@@ -46,7 +47,10 @@ let current: Registry | undefined;
 /** The views that are the middle of the window, the newest on top: a cover over a tab's own. */
 const middles: Middle[] = [];
 
-/** What focus was last on in a view side by side with another, to tell which had it last. */
+/**
+ * What focus was last on in a view side by side with another, or that view, clicked on nothing in
+ * since, to tell which had it last.
+ */
 let lastIn: Element | undefined;
 
 /** What focus was last on in each view with an element of its own, by that element. */
@@ -70,14 +74,29 @@ function noteFocus(event: FocusEvent): void {
   lastOn.set(root, event.target);
 }
 
+/** What the pointer was pressed on last, by its first button. */
+let pressed: EventTarget | null = null;
+
+function notePress(event: MouseEvent): void {
+  pressed = event.button === 0 ? event.target : null;
+}
+
 /**
- * A click on nothing in a view, which took focus from what had it there, leaves that behind: keys
- * pressed next are the view's own, and not typed into a box clicked away from.
+ * A press on nothing in a view, which took focus from what had it there or in the view beside it,
+ * leaves that behind, wherever the pointer lets go: keys pressed next are the view's own, and not
+ * typed into a box clicked away from. A press in the box itself, as on its edge or its heading,
+ * leaves the keys to it.
  */
-function leaveFocus(event: MouseEvent): void {
-  const root = rootAround(event.target);
-  const { activeElement, body } = document;
-  if (root && (activeElement === null || activeElement === body)) lastOn.delete(root);
+function leaveFocus(): void {
+  const root = rootAround(pressed);
+  if (!root) return;
+  // Nothing has it now, or what's around the view, as the window's middle takes it.
+  const { activeElement } = document;
+  if (activeElement !== null && (activeElement === root || !activeElement.contains(root))) return;
+  const { name, element } = findScope(lastOn.get(root));
+  const inBox = name === 'box' && pressed instanceof Node && element?.contains(pressed);
+  if (!inBox) lastOn.delete(root);
+  lastIn = root;
 }
 
 /**
@@ -140,7 +159,12 @@ export function createRegistry(commands: readonly Command[], system: System): Re
     onRefused: (reason) => {
       if (reason !== '') refuse(reason);
     },
-    onNoSequence: (strokes, scope, within) => refuse(noSequence(created, strokes, scope, within)),
+    onNoSequence: (strokes, scope, within, onThread) =>
+      refuse(noSequence(created, strokes, scope, within, onThread)),
+    onNoKey: (stroke, scope, within, onThread) => {
+      const why = noKey(created, stroke, scope, within, onThread);
+      if (why !== undefined) refuse(why);
+    },
     onAsked: ({ opensField }) => asksField(opensField !== undefined),
     onBroughtBack: ({ id, opensField }) => {
       if (opensField === undefined) return;
@@ -194,7 +218,8 @@ export function setMiddle(view: Middle): () => void {
   if (view.root && !listening) {
     listening = true;
     document.addEventListener('focusin', noteFocus, true);
-    document.addEventListener('click', leaveFocus, true);
+    document.addEventListener('mousedown', notePress, true);
+    document.addEventListener('mouseup', leaveFocus, true);
   }
   middles.push(view);
   return () => {

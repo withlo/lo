@@ -2,7 +2,7 @@
 // and a merge status in a row that gives up its detail, in a frame the spec narrows and widens
 // without drawing either again; a pull request's header whose first row holds the merge status
 // and "Submit review…", in a frame of its own; and a note over a diff, as the comparison's is,
-// whose facts after the first go one at a time, still heard, in a third.
+// whose facts after the first go one at a time, still heard, in a third; and pull requests' tabs.
 
 import { useRef } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -14,8 +14,17 @@ import { HintRow } from '../../src/HintRow.tsx';
 import { Key } from '../../src/Key.tsx';
 import { MergeStatus } from '../../src/MergeStatus.tsx';
 import { PRHeader } from '../../src/PRHeader.tsx';
+import { TabBar } from '../../src/TabBar.tsx';
 
 const DETAIL_STEPS = ['detail'];
+
+/** What the tabs' pull requests share. */
+const PULL = {
+  kind: 'pull',
+  repo: 'rate-limits',
+  title: 'Back off between retries',
+  stack: 5,
+} as const;
 
 /** A merge status in a row of its own, as wide as what it draws, which gives up its detail. */
 function StatusRow() {
@@ -85,6 +94,17 @@ function NoteRow() {
 function Scene() {
   return (
     <>
+      <div id="tabs" style={{ width: '1440px' }}>
+        <TabBar
+          tabs={[
+            { ...PULL, id: 'selected', number: 140186, state: 'open' },
+            { ...PULL, id: 'refreshing', number: 140186, state: 'open', refreshing: true },
+            { ...PULL, id: 'long', number: 14018600, state: 'draft' },
+          ]}
+          selected="selected"
+          onClose={() => {}}
+        />
+      </div>
       <div id="frame" style={{ width: '1440px' }}>
         {/* Each row alone in its own, beside a spacer, so it's as wide as what it draws. */}
         <PRHeader

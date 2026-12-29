@@ -1368,6 +1368,26 @@ for (const layout of ['split', 'inline'] as const) {
   });
 }
 
+test('side by side, the code stays where it is across as a file with longer line numbers comes in', async () => {
+  app = await launch(await harness());
+  const page = await app.firstWindow();
+  await page.waitForFunction(() => 'harness' in window);
+  const widths = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('[data-side] .cm-lineNumbers')].map(
+        (each) => each.getBoundingClientRect().width,
+      ),
+    );
+  await page.evaluate(() => window.harness.openComing('split', 'beside'));
+  await frames(page);
+  const before = await widths();
+  await page.evaluate(() => window.harness.come(1_200));
+  await frames(page);
+  expect(before).toHaveLength(2);
+  expect(before[0]).toBe(before[1]);
+  expect(await widths()).toEqual(before);
+});
+
 for (const [layout, mode] of [
   ['split', 'between'],
   ['inline', 'between'],
@@ -2062,6 +2082,11 @@ test('a change of layout leaves the cursor’s line where it is, twenty times ov
   await page.mouse.move(400, 300);
   await page.mouse.wheel(0, 2000);
   await expect.poll(() => page.evaluate(() => window.harness.cursorOnScreen())).toBe(false);
+  await frames(page);
+  // On until the first line there is one that didn't change, however tall those above it are.
+  const [next] = await onScreen(page);
+  await page.mouse.wheel(0, next!.top - 10);
+  await expect.poll(() => lineTop(page, next!.line)).toBeLessThan(11);
   await frames(page);
   const [first, second] = await onScreen(page);
   near(await relaid(page, 'split', first!.line, 2), [first!.top, first!.top]);

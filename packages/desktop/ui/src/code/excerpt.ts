@@ -43,6 +43,7 @@ import {
   setScopeSource,
   type Target,
 } from '../commands/index.ts';
+import { keepClearOfLines } from '../clear.ts';
 import { UNSEARCHED_ATTRIBUTE } from '../find.ts';
 import { handOffFocus } from '../focus.ts';
 import { reveal, ROWS_ATTRIBUTE } from '../reveal.ts';
@@ -848,7 +849,7 @@ class Excerpt implements ExcerptView {
   }
 
   /**
-   * A control's tip: what a click on it does. The `+` and a draft's own mark run a command, whose
+   * A control's tip: what a click on it does. The `+` and a draft's mark run a command, whose
    * label and key it says, or why it can't run, which also dims it. A thread's mark beside lines has
    * none: what the pointer resting on it shows is its thread.
    */
@@ -903,7 +904,7 @@ class Excerpt implements ExcerptView {
   }
 
   /**
-   * A click on a draft's own mark opens its box again, as `⏎` on its line does. One on a thread's
+   * A click on a draft's mark opens its box again, as `⏎` on its line does. One on another thread's
    * bubble collapses its thread, or expands it again; beside lines, one on its mark pins its popover
    * and takes focus into it, or closes it.
    */
@@ -1217,6 +1218,7 @@ class Excerpt implements ExcerptView {
               { side: at.side, line: Math.max(at.from, at.to) },
             );
       this.#boxSpans.set(box, { from: Math.min(span?.from ?? line, line), to: line });
+      keepClearOfLines(box.dom, this.dom);
     }
     this.#drawBlocks();
     this.#show(line, box.dom);
@@ -2167,16 +2169,16 @@ class Excerpt implements ExcerptView {
   }
 
   /**
-   * What a key or a click on document line `line` acts on: its line and thread, or the header.
-   * Beside lines, a draft's own mark on a line with no thread is said too (`draft`).
+   * What a key or a click on document line `line` acts on: its line, thread and draft, or the
+   * header.
    */
   #targetAt(line: number, column?: number): LineTarget | HeaderTarget {
     const spot = this.#spot(line, column);
     if (spot.kind !== 'line') return spot;
     const thread = this.#threadOn(line);
-    if (thread !== undefined) return { kind: 'line', at: spot.at, thread };
     const target: LineTarget = { kind: 'line', at: spot.at };
-    if (this.#beside.draftOn(this.#placeAt(line))) target.draft = true;
+    if (thread !== undefined) target.thread = thread;
+    if (this.#beside.opensDraft(this.#placeAt(line), thread)) target.draft = true;
     return target;
   }
 
