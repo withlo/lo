@@ -45,7 +45,6 @@ export const shownThreads = tabState<ReviewThreads>(() => ({
   status: 'reading',
   lines: new Map(),
   replies: new Map(),
-  ordered: false,
 }));
 /** Whether each view's threads are being read again, as the reader asked. */
 export const readingAgain = tabState<boolean>(() => false);
@@ -313,15 +312,13 @@ function linesOf({ status, lines }: ReviewThreads): string {
 
 /**
  * Puts `threads`, those under the reviews of view `id`'s timeline, on screen, where what the reader
- * looks at stays as lines come or go. Those that show under a review of many are chosen again once
- * the files' order is known. The replies that came to them since they were last taken are new.
+ * looks at stays as lines come or go. The replies that came to them since they were last taken are
+ * new.
  */
 export function takeReviewThreads(id: string, threads: ReviewThreads): void {
   const before = shownThreads.get(id);
   if (before === threads) return;
-  const inOrder = threads.ordered && !before.ordered;
-  if (inOrder || linesOf(before) !== linesOf(threads)) looked.get(id)?.take();
-  if (inOrder) chooseFronts(id);
+  if (linesOf(before) !== linesOf(threads)) looked.get(id)?.take();
   shownThreads.set(id, threads);
   const [view, waiting] = [timelines.get(id), unseenReplies.get(id)];
   if (!areRead(before) || !areRead(threads) || !view) return;

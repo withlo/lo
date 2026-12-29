@@ -52,7 +52,6 @@ function read(lines: ReviewLine[], status: ReviewThreads['status'] = 'ready'): R
     status,
     lines: new Map(lines.length > 0 ? [['R1', lines]] : []),
     replies: new Map(),
-    ordered: true,
   };
 }
 

@@ -1070,6 +1070,7 @@
   &[data-gave-up~='drop6'] [data-gives='drop6'][data-heard],
   &[data-gave-up~='drop7'] [data-gives='drop7'][data-heard],
   &[data-gave-up~='detail'] [data-gives='detail'][data-heard],
+  &[data-gave-up~='reason'] [data-gives='reason'][data-heard],
   &[data-gave-up~='last'] [data-gives='last'][data-heard],
   &[data-gave-up~='replies'] [data-gives='replies'][data-heard],
   &[data-gave-up~='tags'] [data-gives='tags'][data-heard],

@@ -315,19 +315,22 @@ and the whole-file view.
   count against the rate limit. Between its checks Lo asks only that, by the ETag GitHub gave the PR
   last: every 3 seconds in front, and every 10 behind. A comment, a push, a new title, a merge or a
   close moves that, and has the PR checked at once, so it shows within seconds of GitHub having it.
-  One it doesn't answer within 10 seconds is dropped, and the next check asks the same. Once GitHub
-  says that a PR changed, there or while its tab was behind or closed, its timeline is read beside
-  the check, not after it, and held to that as a first read is. Where one of GitHub's servers is
-  behind the check, what it would take away stays, and is read once more 5 seconds later. A line
-  comment that's only edited, or a file marked viewed on github.com, moves nothing GitHub says of
-  the PR, so the details are read again as Lo comes back in front after a minute or more away, and
-  every 5 minutes: each shows then. Nor does GitHub say when it has gone over your marks for a push,
-  so they're read once more about 20 seconds after one. A PR in another tab is asked about every 30
-  seconds. A merge GitHub is running for you is asked about after half a second, then each time a
-  quarter as long again has gone by, half a second at least and 10 at most, for 10 minutes. A repo's
-  stacks are checked every 2 minutes while one of its PRs is on screen and for 10 minutes after, and
-  otherwise once one is shown again. Everything slows to every 5 minutes while Lo is off screen:
-  minimized, hidden or behind a locked screen.
+  One it doesn't answer within 10 seconds is dropped, and the next check asks the same. A CI job
+  that ends rarely moves what that asks, so while any of the head's check runs are going, Lo asks
+  beside it how many have finished. That's free too until another does, which has the PR checked at
+  once. A commit status, as Jenkins or Prow posts, waits for the next check. Once GitHub says that a
+  PR changed, there or while its tab was behind or closed, its timeline is read beside the check,
+  not after it, and held to that as a first read is. Where one of GitHub's servers is behind the
+  check, what it would take away stays, and is read once more 5 seconds later. A line comment that's
+  only edited, or a file marked viewed on github.com, moves nothing GitHub says of the PR, so the
+  details are read again as Lo comes back in front after a minute or more away, and every 5 minutes:
+  each shows then. Nor does GitHub say when it has gone over your marks for a push, so they're read
+  once more about 20 seconds after one. A PR in another tab is asked about every 30 seconds. A merge
+  GitHub is running for you is asked about after half a second, then each time a quarter as long
+  again has gone by, half a second at least and 10 at most, for 10 minutes. A repo's stacks are
+  checked every 2 minutes while one of its PRs is on screen and for 10 minutes after, and otherwise
+  once one is shown again. Everything slows to every 5 minutes while Lo is off screen: minimized,
+  hidden or behind a locked screen.
 - **Rate limit.** Lo tracks how much of the limit is left, slows polling when it runs low and tells
   you when it does.
 - **Refresh.** `⌘R`, or `F5`, reads the tab on screen again at once, whatever the interval: a PR's
@@ -694,10 +697,10 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   takes all its lines.
 - **Selecting and copying.** One selection shows at a time, in the code or the comment box used
   last, so it's clear what `⌘C` takes: it ends as you go to the diff's other side, another code
-  block or a comment box, or press on text in a thread. Find, the command palette and menus leave
-  it. Only code is selected and copied, never what's between it, as a file's header or a thread.
-  Collapsed lines are code: a selection that reaches into them takes them all, and their row is
-  marked. Where some of the lines aren't loaded, as those GitHub's diff leaves out or a large
+  block or a comment box, or press on other text, as a thread's. Find, the command palette and menus
+  leave it. Only code is selected and copied, never what's between it, as a file's header or a
+  thread. Collapsed lines are code: a selection that reaches into them takes them all, and their row
+  is marked. Where some of the lines aren't loaded, as those GitHub's diff leaves out or a large
   file's, the copy goes without them and the status bar says how many: "Copied without 20 lines that
   aren't loaded". `yy` does the same. With nothing selected, `⌘C` copies the cursor's line, or on a
   file's header its path.
@@ -1538,20 +1541,22 @@ be new, and shows as it comes. Whatever comes, what you were reading stays where
 - **Reviews.** A review says which revision it was on. GitHub moves an approval to the commit that
   brings the branch up to date, and Lo still says the revision there was when it was given. One
   dismissed since says what it said, and that it was dismissed.
-- **A review's threads.** Under a review is a line for each thread it left a comment in, in the file
-  tree's order: the file and line, the opening of what the review said there, how many replies came
-  once someone answered and who wrote the last, and whether it's resolved. Each is a line high from
-  the first frame, so nothing moves as the threads are read. `j` and `k` stop at each. `⏎` or a
-  click shows it in the diff, with `⌃o` back, `r` replies to it there, and `x` resolves or
-  unresolves it, as the line says it would. `i` and `dd` edit and delete the comment the line shows,
-  where that's yours. While they're read, or one is being resolved, a key on it says so. Past six,
-  the first unresolved ones show, then a line that says how many more there are and how many of
-  those are unresolved, which `⏎`, `za` or a click opens. Resolving one while you're there leaves it
-  where it is: the six are chosen again when you next come to the timeline. A review newer than the
-  threads Lo has read says how many comments it left, with Show in diff, until its lines come. If
-  the threads can't be read, the review says so once, with Try again, and if only some can, its last
-  line says how many of its comments are missing: "Can’t show 2 more comments". Once those are read,
-  the keyboard on that line goes to the first of them, and code beside stays where it is.
+- **A review's threads.** Under a review is a line for each thread it left a comment in, by file, in
+  the order the file tree lists files of those names, or review order while that's on, so it's the
+  same from the first frame and whatever a push changes: the file and line, the opening of what the
+  review said there, how many replies came once someone answered and who wrote the last, and whether
+  it's resolved. Each is a line high from the first frame, so nothing moves as the threads are read.
+  `j` and `k` stop at each. `⏎` or a click shows it in the diff, with `⌃o` back, `r` replies to it
+  there, and `x` resolves or unresolves it, as the line says it would. `i` and `dd` edit and delete
+  the comment the line shows, where that's yours. While they're read, or one is being resolved, a
+  key on it says so. Past six, the first unresolved ones show, then a line that says how many more
+  there are and how many of those are unresolved, which `⏎`, `za` or a click opens. Resolving one
+  while you're there leaves it where it is: the six are chosen again when you next come to the
+  timeline. A review newer than the threads Lo has read says how many comments it left, with Show in
+  diff, until its lines come. If the threads can't be read, the review says so once, with Try again,
+  and if only some can, its last line says how many of its comments are missing: "Can’t show 2 more
+  comments". Once those are read, the keyboard on that line goes to the first of them, and code
+  beside stays where it is.
 - **When, who and where.** An event says how long ago it was, with its day and time in a tooltip, as
   a comment in a thread does. A post edited since says so, and when in its tooltip. A bot's name has
   a "Bot" tag beside it. A commit is a link to its page on GitHub, and what mentions the PR a link

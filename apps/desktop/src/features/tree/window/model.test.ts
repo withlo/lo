@@ -5,6 +5,7 @@ import {
   foldersOf,
   model,
   NO_CHOICES,
+  namesInOrder,
   panelOrder,
   parentRow,
   type Row,
@@ -310,6 +311,31 @@ describe('panelOrder', () => {
     expect(model(E2E, new Map(), none, NO_CHOICES).order).toEqual(
       panelOrder(E2E.changes ?? [], 'tree'),
     );
+  });
+});
+
+describe('namesInOrder', () => {
+  it('is the tree’s order of any files, whichever else change', () => {
+    const order = panelOrder(E2E.changes ?? [], 'tree');
+    expect(namesInOrder(order.toReversed(), 'tree')).toEqual(order);
+    const some = ['src/parser.ts', 'pnpm-lock.yaml', 'src/text/wrap.ts'];
+    expect(namesInOrder(some, 'tree')).toEqual(order.filter((path) => some.includes(path)));
+    // One the pull request doesn't change any more is where it would be.
+    expect(namesInOrder([...some, 'src/gone.ts'], 'tree')).toEqual([
+      'src/text/wrap.ts',
+      'src/gone.ts',
+      'src/parser.ts',
+      'pnpm-lock.yaml',
+    ]);
+  });
+
+  it('is review order’s, as far as their names say', () => {
+    expect(
+      namesInOrder(
+        ['a.json', 'pnpm-lock.yaml', 'src/b.test.ts', 'src/a.test.ts', 'src/b.ts'],
+        'review',
+      ),
+    ).toEqual(['src/b.ts', 'src/b.test.ts', 'src/a.test.ts', 'a.json', 'pnpm-lock.yaml']);
   });
 });
 

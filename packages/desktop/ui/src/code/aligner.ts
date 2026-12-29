@@ -297,6 +297,7 @@ export class Aligner {
   #running = false;
   #paused = false;
   #anchor: Anchor | undefined;
+  #kept = 0;
   /** Whether `anchorTop` has taken the anchor the coming pass restores. */
   #topTaken = false;
   /**
@@ -460,6 +461,11 @@ export class Aligner {
    */
   anchorHere(): void {
     if (!this.#paused) this.#anchor = this.#anchorNow();
+  }
+
+  /** How far its passes have scrolled in all, to put the line anchored back where it was. */
+  get kept(): number {
+    return this.#kept;
   }
 
   /**
@@ -1703,7 +1709,11 @@ export class Aligner {
         ? ownTop(view.lineBlockAt(anchor.pos)) - anchor.offset - (screen - origin(view))
         : drawn - screen - anchor.offset;
     const moved = Math.abs(shift) > 0.5;
-    if (moved) this.#scroller.scrollTop += shift;
+    if (moved) {
+      const from = this.#scroller.scrollTop;
+      this.#scroller.scrollTop = from + shift;
+      this.#kept += this.#scroller.scrollTop - from;
+    }
     this.#anchor = { ...anchor, scrollTop: this.#scroller.scrollTop };
     return moved;
   }
