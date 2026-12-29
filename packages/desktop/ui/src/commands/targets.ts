@@ -106,6 +106,11 @@ export interface NoteTarget {
   kind: 'note';
   at: Place;
   note?: string;
+  /**
+   * From a key in its popover, it's out of sight, and the line it's open at with it: what brings the
+   * popover back is its `line`.
+   */
+  away?: Away;
 }
 
 export interface FileTarget {
@@ -144,11 +149,19 @@ export interface ThreadTarget {
   /** The comment of it the keyboard's ring is on, as in a thread's popover: what `i` edits. */
   comment?: string;
   /**
+   * From a key in its popover over the diff, the line it's open at, or the header, for one on the
+   * file: what a key for a line or its file acts on, as from there.
+   */
+  on?: LineTarget | HeaderTarget;
+  /**
    * It's the thread's row in a list, as the threads panel's, not its card: what's written in it, as a
    * reply, is written in the diff, which shows the thread first.
    */
   row?: true;
-  /** From a key in its popover, or on its row in the threads panel, it's out of sight. */
+  /**
+   * From a key in its popover, or on its row in the threads panel, it's out of sight: with `on`, what
+   * brings the popover back brings back its line.
+   */
   away?: Away;
 }
 
@@ -315,9 +328,10 @@ export const NO_TARGET: NoTarget = { kind: 'none' };
 
 /**
  * `target` as one of `kinds`, which a command takes, or undefined if it's none of them. A target of
- * one of the kinds is taken as it is. Otherwise, in `kinds`' order: a line or a header gives its file, a line its
- * thread, a line or a header in a comment box the box, a term in an overview's block the block, text
- * selected whatever what it's over gives, and a command that takes `none` takes anything.
+ * one of the kinds is taken as it is. Otherwise, in `kinds`' order: a line or a header gives its file,
+ * a line its thread, a thread or a note in a popover over the diff the line it's open at, a line or a
+ * header in a comment box the box, a term in an overview's block the block, text selected whatever
+ * what it's over gives, and a command that takes `none` takes anything.
  */
 export function fit<K extends TargetKind>(
   kinds: readonly K[],
@@ -364,13 +378,16 @@ const AT_LINE: readonly TargetKind[] = ['line', 'header', 'thread', 'draft', 'no
 
 /**
  * What brings back what a key acts on at `target`, by its `kind`, while that's out of sight: the
- * thread there, or else the line, header or row itself. Nothing while it's in sight, or for what has
- * no one place on screen, as the file a line is in.
+ * thread there, or else the line, header or row itself, or the popover it was pressed in, for the
+ * file it's open in too. Nothing while it's in sight, or for what has no one place on screen, as the
+ * file a line is in.
  */
 export function hiddenOf(target: Target, kind: TargetKind): BringBack | undefined {
   const away = awayOf(target);
   if (kind === 'thread' && fit(['thread'], target)) return away?.thread;
-  return kind === target.kind || AT_LINE.includes(kind) ? away?.line : undefined;
+  const popover = target.kind === 'thread' || target.kind === 'note';
+  const placed = kind === target.kind || AT_LINE.includes(kind) || (kind === 'file' && popover);
+  return placed ? away?.line : undefined;
 }
 
 function isOneOf<K extends TargetKind>(target: Target, kinds: readonly K[]): target is TargetOf<K> {
@@ -383,7 +400,10 @@ function derive(kind: TargetKind, target: Target): Target | undefined {
     case 'none':
       return NO_TARGET;
     case 'file':
-      if (target.kind === 'line') return { kind: 'file', file: target.at.file };
+      if (target.kind === 'thread') return target.on && derive('file', target.on);
+      if (target.kind === 'line' || target.kind === 'note') {
+        return { kind: 'file', file: target.at.file };
+      }
       return target.kind === 'header' ? { kind: 'file', file: target.file } : undefined;
     case 'thread':
       return (target.kind === 'line' || target.kind === 'header') && target.thread !== undefined
@@ -421,8 +441,11 @@ function derive(kind: TargetKind, target: Target): Target | undefined {
       return target.kind === 'term' && target.block !== undefined
         ? { kind: 'block', block: target.block }
         : undefined;
+    // A popover's, of a thread or of the notes that end there.
     case 'line':
     case 'header':
+      if (kind === 'line' && target.kind === 'note') return { kind: 'line', at: target.at };
+      return target.kind === 'thread' && target.on?.kind === kind ? target.on : undefined;
     case 'layer':
     case 'term':
     case 'selection':
@@ -460,10 +483,13 @@ export function plainTarget(target: Target): Target {
     }
     case 'file':
       return { kind: 'file', file: target.file };
-    case 'thread':
-      return target.comment === undefined
-        ? { kind: 'thread', thread: target.thread }
-        : { kind: 'thread', thread: target.thread, comment: target.comment };
+    case 'thread': {
+      const thread: ThreadTarget = { kind: 'thread', thread: target.thread };
+      if (target.comment !== undefined) thread.comment = target.comment;
+      const on = target.on && plainTarget(target.on);
+      if (on?.kind === 'line' || on?.kind === 'header') thread.on = on;
+      return thread;
+    }
     case 'draft':
       return { kind: 'draft', at: plainPlace(target.at) };
     case 'note': {
@@ -534,13 +560,13 @@ function plainPlace(at: Place): Place {
   return place;
 }
 
-/** What a line gives one of at most: a thread, else a draft, else a note. */
-const ONE_OF: readonly TargetKind[] = ['thread', 'draft', 'note'];
+/** What a line gives one of at most: a thread, else a draft, else a note. A header is none of them. */
+const ONE_OF: readonly TargetKind[] = ['thread', 'draft', 'note', 'header'];
 
 /**
  * Whether one target can give both `a` and `b`, so that keys for what each acts on meet. A line
  * gives a draft only where it gives no thread, or where that's a card, and a note only where it gives
- * neither. A card is a thread's.
+ * neither; a key on a header is on that alone, whatever is under it. A card is a thread's.
  */
 export function together(a: TargetKind | 'card', b: TargetKind | 'card'): boolean {
   if ((a === 'card' && b === 'draft') || (a === 'draft' && b === 'card')) return true;

@@ -57,10 +57,13 @@
 
 import { defineCommands, type When } from '@lo/ui/commands';
 
-/** In the diff, on the cursor's line or header, or the lines `v` selected. */
-const diff: When = { scope: 'diff', mode: ['normal', 'visual'] };
+/**
+ * In the diff, on the cursor's line or header, or the lines `v` selected; or in a popover over it, on
+ * the line that's open at.
+ */
+const diff: When = { scope: ['diff', 'thread'], mode: ['normal', 'visual'] };
 
-/** There, or on a thread in its popover or the threads panel, for the line it's on. */
+/** There, or on a thread in the threads panel, for the line it's on. */
 const onLines: When = { scope: ['diff', 'thread', 'threads'], mode: ['normal', 'visual'] };
 
 /** In a comment box. */
@@ -547,6 +550,37 @@ export default defineCommands(
       keys: ['k', 'up'],
       when: panel,
       repeat: true,
+    },
+    top: {
+      label: 'Go to top',
+      group: 'Go',
+      keys: ['g g', 'home'],
+      when: panel,
+      control: 'a click on the thread',
+    },
+    bottom: {
+      label: 'Go to bottom',
+      group: 'Go',
+      keys: ['G', 'end'],
+      when: panel,
+      control: 'a click on the thread',
+    },
+    /** A page on, the keyboard going to a thread in it. */
+    pageDown: {
+      label: 'Page down',
+      group: 'Go',
+      keys: ['pagedown'],
+      when: panel,
+      repeat: true,
+      control: 'a click on the thread',
+    },
+    pageUp: {
+      label: 'Page up',
+      group: 'Go',
+      keys: ['pageup'],
+      when: panel,
+      repeat: true,
+      control: 'a click on the thread',
     },
     /**
      * Shows the thread the keyboard is on in the diff, opened, at the top of the screen, with focus

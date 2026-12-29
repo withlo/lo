@@ -6,6 +6,7 @@ import { getCM, Vim } from '@replit/codemirror-vim';
 import {
   afterEach,
   beforeAll,
+  beforeEach,
   describe,
   expect,
   type Mock,
@@ -20,6 +21,7 @@ import { plainNotes } from '../../test/notes.ts';
 import {
   defineCommands,
   findScope,
+  hiddenOf,
   holdRegistry,
   isKeySource,
   KEY_EVENT,
@@ -5009,6 +5011,12 @@ function popped() {
   return { render, drawn };
 }
 
+/** What a key acts on where focus is, in a popover rather than the code. */
+function focusedOn() {
+  const { source } = findScope(document.activeElement);
+  return source && !isKeySource(source) ? source.target() : undefined;
+}
+
 /** The threads' popover's layer, beside lines. */
 function layer(): HTMLElement {
   return parent!.querySelector<HTMLElement>('.lo-threadpop')!;
@@ -5227,6 +5235,28 @@ describe('threads beside lines', () => {
     await new Promise((resolve) => requestAnimationFrame(resolve));
     expect(shown.pinned()).toEqual(['two']);
     expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 21));
+  });
+
+  test('a key in its popover is on its line or its header too, and focus goes with the cursor to the code', () => {
+    const shown = open(events(), { threads: 'beside' });
+    shown.setThreads(
+      [ranged('one', at('a', 'new', 8), undefined), onFile('two', 'b')],
+      plain().render,
+      { popover: popped().render },
+    );
+    shown.pinThread('one', true);
+    expect(focusedOn()).toMatchObject({
+      kind: 'thread',
+      thread: 'one',
+      comment: 'one.1',
+      on: { kind: 'line', at: at('a', 'new', 8) },
+    });
+    shown.jump('file', 1);
+    expect(shown.pinned()).toEqual([]);
+    expect(document.activeElement?.closest('.cm-content')).not.toBeNull();
+    expect(shown.keyState().target).toMatchObject({ kind: 'header', file: 'b' });
+    shown.pinThread('two', true);
+    expect(focusedOn()).toMatchObject({ thread: 'two', on: { kind: 'header', file: 'b' } });
   });
 
   test('switching to between lines draws its threads under their lines, and back takes them away', () => {
@@ -6524,6 +6554,53 @@ describe('finding text', () => {
     expect(shown.finder.found).toBeUndefined();
     expect(shown.keyState().target).toMatchObject({ kind: 'line', at: at('a', 'old', 5) });
   });
+});
+
+describe('a popover scrolled out of sight with focus in it', () => {
+  /** Where the popover and what's in it is down the page: the view shows 600 px of it. */
+  let top = 0;
+
+  beforeEach(() => {
+    top = 100;
+    const rect = function (this: Element): DOMRect {
+      if (this.classList.contains('lo-diffview')) return new DOMRect(0, 0, 800, 600);
+      return this.closest('.lo-threadpop') ? new DOMRect(0, top, 400, 80) : new DOMRect();
+    };
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(rect);
+    const elementFromPoint = (_: number, y: number): Element | null =>
+      y >= top && y < top + 80 ? layer().querySelector('[data-thread-id], [data-note-key]') : null;
+    Object.assign(document, { elementFromPoint });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    Reflect.deleteProperty(document, 'elementFromPoint');
+  });
+
+  test.each(['thread', 'note'] as const)(
+    'is brought back for a %s, and its line with it',
+    (kind) => {
+      const shown = open(events(), { threads: 'beside' });
+      shown.setThreads([ranged('one', at('a', 'new', 8), undefined)], plain().render, {
+        popover: popped().render,
+      });
+      shown.setMarks([overview('new', 4, 6)]);
+      if (kind === 'thread') shown.pinThread('one', true);
+      else shown.openNote(at('a', 'new', 6));
+      expect(focusedOn()).toMatchObject({ kind });
+      expect(focusedOn()).not.toHaveProperty('away');
+      top = 900;
+      const target = focusedOn()!;
+      // What a key on its line does first, and one on what it shows.
+      const back = hiddenOf(target, 'line')!;
+      expect([hiddenOf(target, 'file'), hiddenOf(target, kind)]).toEqual([back, back]);
+      vi.spyOn(ThreadPop.prototype, 'move').mockImplementation(() => {
+        top = 300;
+      });
+      expect(back()).toBe(true);
+      expect(focusedOn()).not.toHaveProperty('away');
+    },
+  );
 });
 
 describe('overview notes beside lines', () => {

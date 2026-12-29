@@ -1076,6 +1076,7 @@
   &[data-gave-up~='replies'] [data-gives='replies'][data-heard],
   &[data-gave-up~='tags'] [data-gives='tags'][data-heard],
   &[data-gave-up~='where'] [data-gives='where'][data-heard],
+  &[data-gave-up~='words'] [data-gives='words'][data-heard],
   &[data-gave-up~='closed'] [data-gives='closed'][data-heard] {
     position: absolute;
     width: 1px;
@@ -1441,35 +1442,22 @@
   min-width: calc-size(max-content, min(size, var(--lo-sp-48)));
 }
 
-/* A name cut at its start, "…view.test.ts", where its end is what tells it from the others. Its
-   letters are in a `<bdi dir="ltr">`, so they read as they do anywhere. */
+/* A name in code cut at its start, "…view.test.ts", where its end is what tells it from the others.
+   Its letters are in a `<bdi dir="ltr">`, so they read as they do anywhere. It's as wide as a whole
+   number of them, give or take the browser's own rounding, so its "…" starts where the names over
+   and under it do. */
 @utility cut-start {
   min-width: 0;
+  max-width: calc(round(down, 100% + 0.1px, 1ch) + 0.1px);
   overflow: hidden;
   direction: rtl;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* Words that take the room a row has to spare, cut at their end, and none of it where that's less
-   than what's cut short keeps (`min-w-cut`), rather than a letter: they wrap under a first line of
-   nothing, out of sight. */
-@utility cut-or-none {
-  display: flex;
-  flex-wrap: wrap;
-  height: 1lh;
-  overflow: clip;
-  &::before {
-    content: '';
-    height: 1lh;
-  }
-  & > * {
-    flex: 1 1 0;
-    min-width: calc-size(max-content, min(size, var(--lo-sp-48)));
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
+/* As wide as the least of it (`min-w-cut`), for words that grow into the room a row has to spare. */
+@utility w-cut {
+  width: calc-size(max-content, min(size, var(--lo-sp-48)));
 }
 
 /* A tab dragged along the strip, over the tabs it passes. */

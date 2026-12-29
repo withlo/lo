@@ -393,7 +393,7 @@ describe('going to a file', () => {
     await open();
     choose('parser.ts');
     await vi.waitFor(() => expect(dialog()).toBeNull());
-    expect(diff).toHaveBeenCalledWith(TAB.id, 'src/parser.ts', { text: 'src/parser.ts' });
+    expect(diff).toHaveBeenCalledWith(TAB.id, 'src/parser.ts', { text: 'src/parser.ts' }, false);
     // The tree has its folder open and its keyboard on the file.
     expect(focus.get(TAB.id)).toBe('src/parser.ts');
     expect(choices.get(TAB.id).opened.has('src')).toBe(true);
@@ -417,7 +417,7 @@ describe('going to a file', () => {
     await open();
     choose('README.md');
     await vi.waitFor(() => expect(dialog()).toBeNull());
-    expect(whole).toHaveBeenCalledWith(TAB.id, 'README.md', { text: 'README.md' });
+    expect(whole).toHaveBeenCalledWith(TAB.id, 'README.md', { text: 'README.md' }, false);
   });
 
   it('refuses an unchanged file until the whole-file view exists, with a reason', async () => {
@@ -440,7 +440,7 @@ describe('going to a file', () => {
       registry().run('tree.findWhole', NO_TARGET);
     });
     await vi.waitFor(() => expect(dialog()).toBeNull());
-    expect(whole).toHaveBeenCalledWith(TAB.id, 'src/format.ts', { text: 'src/format.ts' });
+    expect(whole).toHaveBeenCalledWith(TAB.id, 'src/format.ts', { text: 'src/format.ts' }, false);
   });
 
   it('opens a file whole by the path main found, however long, with no row of it in the tree', async () => {
@@ -459,7 +459,7 @@ describe('going to a file', () => {
         registry().run('tree.findWhole', NO_TARGET);
       });
       await vi.waitFor(() => expect(dialog()).toBeNull());
-      expect(whole).toHaveBeenLastCalledWith(TAB.id, `\0#${path.digest}`, path);
+      expect(whole).toHaveBeenLastCalledWith(TAB.id, `\0#${path.digest}`, path, false);
     }
   });
 

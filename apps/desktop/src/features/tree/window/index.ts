@@ -96,6 +96,16 @@ export default {
     pageDown: { run: onTab((tab) => movePage(tab, 1)), enabled: inPull },
     pageUp: { run: onTab((tab) => movePage(tab, -1)), enabled: inPull },
     open: { run: onTab(openRow), enabled: inPull },
+    enter: {
+      run: (target) => {
+        const tab = pullOnScreen();
+        if (typeof tab !== 'string') show(tab.id, target.file, true);
+      },
+      enabled: (target) => {
+        const tab = pullOnScreen();
+        return typeof tab === 'string' ? tab : showable(tab.id, target.file);
+      },
+    },
     close: { run: onTab(closeRow), enabled: inPull },
     openAll: { run: onTab((tab) => setAll(tab, true)), enabled: inPull },
     closeAll: { run: onTab((tab) => setAll(tab, false)), enabled: inPull },

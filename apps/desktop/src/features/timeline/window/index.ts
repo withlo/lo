@@ -34,11 +34,13 @@ import {
 import keys from '../keys.ts';
 import {
   compare,
+  comparedBy,
   enterName,
   enterRow,
   hasCode,
   linkOf,
   move,
+  movePage,
   nextLink,
   nextNew,
   onLine,
@@ -149,6 +151,10 @@ export default {
     show: showingMiddle(TIMELINE_VIEW),
     down: { run: () => move(1), enabled: timelineNow },
     up: { run: () => move(-1), enabled: timelineNow },
+    top: { run: () => movePage('top'), enabled: timelineNow },
+    bottom: { run: () => movePage('bottom'), enabled: timelineNow },
+    pageDown: { run: () => movePage('pageDown'), enabled: timelineNow },
+    pageUp: { run: () => movePage('pageUp'), enabled: timelineNow },
     nextNew: { run: nextNew, enabled: newsNow },
     nextLink: { run: () => nextLink(1), enabled: timelineNow },
     previousLink: { run: () => nextLink(-1), enabled: timelineNow },
@@ -211,12 +217,10 @@ export default {
       labelled: toggleName,
     },
     compare: onRow(
-      (row) =>
-        row.kind === 'forcePush' && row.compare ? undefined : 'Nothing to compare on this event',
+      (row) => (comparedBy(row) ? undefined : 'Nothing to compare on this event'),
       (row, { tab }) => {
-        if (row.kind === 'forcePush' && row.compare) {
-          compare(tab.id, row.compare.from, row.compare.to);
-        }
+        const pair = comparedBy(row);
+        if (pair) compare(tab.id, pair.from, pair.to);
       },
     ),
     openOnGithub: onRow(
