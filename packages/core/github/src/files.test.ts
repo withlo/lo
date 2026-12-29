@@ -272,6 +272,26 @@ test('all the pages asked for before are used at once, though nothing says how m
   expect(github.asked).toEqual([1, 2, 3]);
 });
 
+test('pages asked for before that came to nothing are asked for while requests are left', async () => {
+  const github = listing(3, 63);
+  const client = new GithubClient({ fetch: github.fetch });
+  // GitHub says how many are left once it's asked anything.
+  const first = readPullFiles(client, PULL, { ...ALL_PAGES, maxPages: 1 });
+  await vi.waitFor(() => expect(github.asked).toEqual([1]));
+  github.answer(1);
+  await first;
+  const nothing = [1, 2, 3].map(() => Promise.resolve(undefined));
+  const reading = readPullFiles(client, PULL, { ...ALL_PAGES, keepRequests: 61 }, 250, nothing);
+  await vi.waitFor(() => expect(github.asked).toEqual([1, 1, 2]));
+  for (const at of [1, 2]) github.answer(at);
+  const { files, cutShort } = await reading;
+  expect(files.map(({ filename }) => filename)).toEqual(['1.ts', '2.ts']);
+  expect(cutShort).toBe('rateLimit');
+  const none = await readPullFiles(client, PULL, { ...ALL_PAGES, keepRequests: 61 }, 250, nothing);
+  expect(none).toEqual({ files: [], head: undefined, cutShort: 'rateLimit', etags: [] });
+  expect(github.asked).toEqual([1, 1, 2]);
+});
+
 test('reading stops after the pages asked for', async () => {
   const fetch = twoPages();
   const read = await readPullFiles(new GithubClient({ fetch }), PULL, {

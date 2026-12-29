@@ -270,16 +270,27 @@ export async function readPullFiles(
   // GitHub lists no more than its 30 pages, whatever a link says.
   const most = Math.min(limits.maxPages, MAX_PAGES);
   const mayRead = () => requestsLeft(client.rateLimits(), limits.keepRequests, new Date());
-  // What's been asked for takes no request of what's left.
+  // What's been asked for takes no request of what's left, unless it came to nothing.
   const left = Math.max(mayRead(), 0) + begun.length;
   const listed = Math.ceil(count / FILES_PER_PAGE) || Math.max(begun.length, 1);
   const said = Math.min(listed, most, left);
   if (said <= 0) return { files: [], head: undefined, cutShort: 'rateLimit', etags: [] };
   const known = Array.from({ length: said }, (_, at) => filesPath(pull, at + 1));
-  const pages = await Promise.all(
-    known.map(async (path, at) => (await begun[at]) ?? filesPage(client, path)),
+  /** How many may be asked for again, beside those asked for now. */
+  let again = left - Math.max(said, begun.length);
+  const answers = await Promise.all(
+    known.map(async (path, at) => {
+      const early = await begun[at];
+      if (early) return early;
+      return at < begun.length && again-- <= 0 ? undefined : filesPage(client, path);
+    }),
   );
-  let cutShort: CutShort | undefined;
+  const pages: FilesPage[] = [];
+  for (const page of answers) {
+    if (!page) break;
+    pages.push(page);
+  }
+  let cutShort: CutShort | undefined = pages.length === 0 ? 'rateLimit' : undefined;
   for (let page = pages.at(-1); page?.next !== undefined; page = pages.at(-1)) {
     const next = client.url(page.next);
     const wanted = Math.min(Math.max(pageIn(page.last) ?? 0, pages.length + 1), most);
