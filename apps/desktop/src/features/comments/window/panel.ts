@@ -49,7 +49,7 @@ import {
   tabState,
   type PullTab,
 } from '../../tab/window/shared.ts';
-import { fileOrder } from '../../tree/window/shared.ts';
+import { orderFor } from '../../tree/window/shared.ts';
 import type { FileVersions } from '../../diff/contract.ts';
 import type { ThreadRow, ThreadsView } from '../contract.ts';
 import { excerptOf } from './excerpts.ts';
@@ -269,7 +269,7 @@ export function groupsIn(view: string, filter: PanelFilter, stays?: string): Thr
   return threadGroups(listable(listed.get(view)), {
     filter,
     viewer: viewerOf(view),
-    order: fileOrder(view),
+    order: (paths) => orderFor(view, paths),
     label: (head) => revisionLabel(known, head),
     excerpt: excerptOf,
     stays,

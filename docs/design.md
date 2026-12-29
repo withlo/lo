@@ -1481,11 +1481,13 @@ shows. What a line leaves out is in a tooltip, and a screen reader still hears i
 
 It lists the threads of the view on screen, so each layer of a stack shows its own. A run of layers
 has none of its own, and the panel says to show one of its layers. Threads are grouped by file in
-the file tree's order, each file's own threads first and then by line. Each row shows who started
-the thread, where it is, its replies, whether it's resolved, and the opening of its first comment as
-plain words, with none of its Markdown, as a collapsed thread in the diff does. Outdated threads are
-labeled with the revision and line they were written on. It lists the unresolved threads at first,
-and `f` steps to all threads, then to yours: the ones you started or replied in.
+the file tree's order, from the first they're drawn, and a file the pull request no longer changes
+is where the tree would have it. A file's own threads come first, then the rest by line. Each row
+shows who started the thread, where it is, its replies, whether it's resolved, and the opening of
+its first comment as plain words, with none of its Markdown, as a collapsed thread in the diff does.
+Outdated threads are labeled with the revision and line they were written on. It lists the
+unresolved threads at first, and `f` steps to all threads, then to yours: the ones you started or
+replied in.
 
 `j` and `k` move through it, and `x` resolves or unresolves the thread the keyboard is on. `⏎` or a
 click shows the thread in the diff, opened, where a jump lands, and focus stays in the panel; with
