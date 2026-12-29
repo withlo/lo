@@ -1857,14 +1857,14 @@ describe('copying what’s selected', () => {
   ])(
     'is the same selected again where its lines are collapsed, or aren’t any more, %s',
     (_, from, to) => {
-      for (const collapsed of [true, false]) {
+      for (const folded of [true, false]) {
         const was = open();
-        if (!collapsed) was.fold(onLine('a', 'new', 12), 'open');
+        if (!folded) was.fold(onLine('a', 'new', 12), 'open');
         select('After', from, to);
         const [copied, selected] = [copiedFrom('After'), was.selected()!];
         closeView(was);
         const next = open();
-        if (collapsed) next.fold(onLine('a', 'new', 12), 'open');
+        if (folded) next.fold(onLine('a', 'new', 12), 'open');
         expect(next.select(selected)).toBe(true);
         next.focus();
         expect(copiedFrom('After')).toBe(copied);
@@ -5413,7 +5413,7 @@ describe('what the reader has in hand', () => {
     // As the note over a diff that waits for them does, which a press gives focus.
     const link = parent!.appendChild(document.createElement('button'));
     link.setAttribute(GOES_BACK, '');
-    const pressed = (what: keyof InHand) => {
+    const goesBack = (what: keyof InHand) => {
       link.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
       link.focus();
       shown.backTo(what);
@@ -5421,18 +5421,18 @@ describe('what the reader has in hand', () => {
     shown.openNote(at('a', 'new', 6));
     const { note } = shown.inHand();
     expect(note).toBeDefined();
-    pressed('note');
+    goesBack('note');
     expect(layer().contains(document.activeElement)).toBe(true);
     expect(shown.inHand()).toEqual({ note });
     shown.pinThread('one');
     const { threads } = shown.inHand();
-    pressed('threads');
+    goesBack('threads');
     expect(layer().contains(document.activeElement)).toBe(true);
     expect(shown.inHand()).toEqual({ threads });
     shown.closePopover();
     shown.peek(at('a', 'new', 4), definition());
     shown.reveal(onLine('a', 'new', 20));
-    pressed('peek');
+    goesBack('peek');
     expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 4));
     expect(document.activeElement).toBe(vimIn('After').content);
   });
@@ -5544,6 +5544,9 @@ describe('what the reader has open, in another view', () => {
   });
 });
 
+/** What `selector` finds in the threads' popover. */
+const inPop = (selector: string) => layer().querySelector<HTMLElement>(selector)!;
+
 test.each([
   ['with focus', false],
   ['focus left where it has gone meanwhile', true],
@@ -5551,15 +5554,16 @@ test.each([
   'a thread’s popover goes on where it was scrolled to once its comments come, %s',
   async (_, leaves) => {
     const threads = [ranged('one', at('a', 'new', 8), undefined)];
-    let draws = (): void => undefined;
+    const hosts: HTMLElement[] = [];
     const popover: RenderPopover = (host) => {
-      draws = () => {
-        host.innerHTML =
-          '<div data-thread-pop><p data-comment="1" tabindex="-1">Why?</p><p data-comment="2" tabindex="-1">So.</p></div>';
-      };
+      hosts.push(host);
       return { update: () => undefined, destroy: () => host.replaceChildren() };
     };
-    const inPop = (selector: string) => layer().querySelector<HTMLElement>(selector)!;
+    /** Draws its comments, as the caller does a moment after. */
+    const draws = () => {
+      hosts.at(-1)!.innerHTML =
+        '<div data-thread-pop><p data-comment="1" tabindex="-1">Why?</p><p data-comment="2" tabindex="-1">So.</p></div>';
+    };
     const shown = open(events(), { threads: 'beside' });
     shown.setThreads(threads, plain().render, { popover });
     shown.pinThread('one');

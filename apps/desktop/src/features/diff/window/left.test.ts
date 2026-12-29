@@ -1,25 +1,24 @@
 import { expect, test } from 'vitest';
 
-import type { Entry, Loader } from './loader.ts';
 import { leftNext } from './left.ts';
 
 const LINES = Array.from({ length: 20 }, (_, at) => `line ${at + 1}`);
 
+const fileAs = (blob: string) => ({ id: 'f', versions: { old: { blob } } });
+const showing = (old: readonly string[]) => () => ({ lines: { old, new: old } });
+
 /** What `opened` of a file's unchanged lines is in the next diff, whose older side says `old`. */
 function openedNext(opened: { first: number; last: number }[], old = LINES, blob = 'moved') {
-  const entry = (of: string) => ({ id: 'f', versions: { old: { blob: of } } }) as Entry;
-  const shown = (lines: readonly string[]) =>
-    ({ lines: { old: lines, new: lines } }) as ReturnType<Loader['shown']>;
   const from = {
     left: () => ({
       files: new Map([['f', { closed: false, opened: { lines: opened, whole: false } }]]),
-      threads: new Map(),
+      threads: new Map<string, boolean>(),
       pinned: undefined,
     }),
-    entryOf: () => entry('was'),
-    shownAs: () => shown(LINES),
+    entryOf: () => fileAs('was'),
+    shownAs: showing(LINES),
   };
-  const { files } = leftNext(from, [entry(blob)], { shown: () => shown(old) } as unknown as Loader);
+  const { files } = leftNext(from, [fileAs(blob)], { shown: showing(old) });
   return files.get('f')!.opened.lines;
 }
 

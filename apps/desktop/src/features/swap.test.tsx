@@ -1034,9 +1034,9 @@ const saysSelection = () => act(() => void document.dispatchEvent(new Event('sel
 
 /** Selects the words of thread `id`'s comment in the diff on screen, as a drag over them does. */
 function selectsWords(id: string): void {
-  const [comment] = document.querySelectorAll(`[data-comment="${id}-C"] p`);
-  comment!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-  document.getSelection()!.selectAllChildren(comment!);
+  const words = document.querySelector(`[data-comment="${id}-C"] p`)!;
+  words.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  document.getSelection()!.selectAllChildren(words);
   saysSelection();
 }
 

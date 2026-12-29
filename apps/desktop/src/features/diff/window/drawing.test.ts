@@ -1197,21 +1197,24 @@ describe('viewed files', () => {
     const paths = ['src/a.ts', 'src/b.ts', 'src/c.ts'];
     loader.take(state('collapsed', 'local', paths));
     await frames();
-    const marks = (a: 'viewed' | 'unviewed', b: 'viewed' | 'unviewed') => ({
-      marks: marksOf([
-        ['src/a.ts', a],
-        ['src/b.ts', b],
-        ['src/c.ts', 'viewed'],
-      ]),
-    });
-    drawing = drawReady(loader, undefined, marks('unviewed', 'viewed'));
+    const before = marksOf([
+      ['src/a.ts', 'unviewed'],
+      ['src/b.ts', 'viewed'],
+      ['src/c.ts', 'viewed'],
+    ]);
+    drawing = drawReady(loader, undefined, { marks: before });
     drawnFor(TAB.id)?.viewedHere('d0', true, 'd1');
     drawnFor(TAB.id)?.viewedHere('d1', false, undefined);
     // `za` on the third.
     closed.delete('d2');
     const left = drawing.left();
     drawing.stop();
-    drawing = drawReady(loader, undefined, { ...marks('viewed', 'unviewed'), left });
+    const after = marksOf([
+      ['src/a.ts', 'viewed'],
+      ['src/b.ts', 'unviewed'],
+      ['src/c.ts', 'viewed'],
+    ]);
+    drawing = drawReady(loader, undefined, { marks: after, left });
     expect([...closed]).toEqual(['d0']);
   });
 
