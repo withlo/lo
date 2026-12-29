@@ -942,6 +942,12 @@ test('its answer lost, the pending review stays gone while Lo looks, and once it
   expect(written.posted.at(-1)).toBeUndefined();
 });
 
+/** What the dialog's main button says at work, or nothing where it isn't on an approve and merge. */
+function works() {
+  const step = stepNow();
+  return step?.ship && [step.working, step.busy, step.takes, step.sends];
+}
+
 describe('an approve and merge on its way', () => {
   const PRESSED = 'b'.repeat(40);
 
@@ -950,12 +956,6 @@ describe('an approve and merge on its way', () => {
     const working = at === 'approving' ? 'Approving…' : 'Merging…';
     merges.ships.set('v0', { key, head: PRESSED, at, stoppable, working, says: working });
   }
-
-  /** What the dialog's main button says at work, or nothing where it isn't on one. */
-  const works = () => {
-    const step = stepNow();
-    return step?.ship && [step.working, step.busy, step.takes, step.sends];
-  };
 
   test('is what the dialog opens on, as it was pressed, and nothing in that changes or goes', () => {
     for (const at of ['held', 'approving', 'merging'] as const) {

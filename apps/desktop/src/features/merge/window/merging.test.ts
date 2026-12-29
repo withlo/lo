@@ -443,9 +443,9 @@ test('an approve and merge says what it’s at for the submit dialog, from the p
     const { at, working, says: whole, stoppable } = shipIn(TAB.id) ?? {};
     return [at, working, whole, stoppable];
   };
-  const checking = { state: { kind: 'checking' }, approval: 'waits' } as const;
+  const waits = { state: { kind: 'checking' }, approval: 'waits' } as const;
   const held = 'Checking… then approves and merges into main';
-  expect(says('merge', checking)).toEqual(['held', 'Checking…', held, true]);
+  expect(says('merge', waits)).toEqual(['held', 'Checking…', held, true]);
   expect(says('merge', {})).toEqual(['approving', 'Approving…', 'Approving…', true]);
   for (const [kind, working, whole] of [
     ['merge', 'Merging…', 'Approved. Merging…'],
