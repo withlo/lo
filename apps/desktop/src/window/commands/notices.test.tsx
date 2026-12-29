@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { StatusBar } from '@lo/ui';
-import { NO_TARGET } from '@lo/ui/commands';
+import { defineCommands, handlers, listen, NO_TARGET } from '@lo/ui/commands';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -359,8 +359,26 @@ describe('notices', () => {
   });
 });
 
+/** The reader presses `key`, `after` ms after what came before. */
+function type(key: string, after = 100, init: KeyboardEventInit = {}): void {
+  act(() => {
+    vi.advanceTimersByTime(after);
+    document.body.dispatchEvent(
+      new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }),
+    );
+  });
+}
+
+/** Hears presses, and keys as the window does. Returns a function that stops both. */
+function hear(): () => void {
+  const stops = [hearPresses(window), listen(window, registry())];
+  return () => {
+    for (const stop of stops) stop();
+  };
+}
+
 describe('why a press did nothing', () => {
-  beforeEach(() => hearPresses(window));
+  beforeEach(hear);
 
   it('is in the status bar until the next press, and in no toast', () => {
     draw(true);
@@ -472,6 +490,128 @@ describe('why a press did nothing', () => {
     draw(false);
     expect(notices()).toEqual([]);
     expect(toasts()).toEqual([]);
+  });
+});
+
+describe('what’s typed on after a key for a field that didn’t open', () => {
+  /** The commands run, by name. */
+  let ran: string[];
+  /** What a comment box is refused with as it's asked for, or later, if it's refused. */
+  let why: string | undefined;
+  let late: (() => void) | undefined;
+
+  beforeEach(() => {
+    ran = [];
+    why = 'No thread on this line';
+    late = undefined;
+    const declared = defineCommands('notes', {
+      write: { label: 'Write', group: 'Comments', keys: ['r'], opensField: true },
+      mark: { label: 'Mark', group: 'Review', keys: ['e'] },
+      next: { label: 'Next', group: 'Go', keys: ['j', 'down'], repeat: true },
+      // Refused as `write` is, but opens nothing to type in.
+      settle: { label: 'Settle', group: 'Comments', keys: ['x'] },
+    });
+    const commands = handlers(declared, {
+      write: {
+        run: () => {
+          ran.push('write');
+          late = () => refuse('The thread’s diff is still loading');
+        },
+        enabled: () => why ?? true,
+      },
+      mark: { run: () => void ran.push('mark') },
+      next: { run: () => void ran.push('next') },
+      settle: { run: () => undefined, enabled: () => 'Go to a thread first' },
+    });
+    createRegistry(commands, 'mac');
+    draw(true);
+    return hear();
+  });
+
+  it('runs no command, and leaves why until the next key after it', () => {
+    type('r');
+    expect(said()).toBe('No thread on this line');
+    for (const key of ['e', 'e', ' ', 'j', '.', 'j']) {
+      type('Shift', 50);
+      type(key, 300);
+    }
+    expect(ran).toEqual([]);
+    // Longer than it would stay by itself.
+    act(() => {
+      vi.advanceTimersByTime(NOTICE_TIME * 2);
+    });
+    expect(said()).toBe('No thread on this line');
+    type('j');
+    expect(ran).toEqual(['next']);
+    expect(said()).toBe('');
+  });
+
+  it('loses no key pressed on purpose: after a look, held down, or that types nothing', () => {
+    type('r');
+    type('j', 450);
+    expect(ran).toEqual(['next']);
+    type('r');
+    type('ArrowDown');
+    expect(ran).toEqual(['next', 'next']);
+    expect(said()).toBe('');
+    type('e');
+    expect(ran).toEqual(['next', 'next', 'mark']);
+    type('r');
+    type('j');
+    type('j', 30, { repeat: true });
+    type('j', 30, { repeat: true });
+    expect(ran.slice(3)).toEqual(['next', 'next']);
+    type('r');
+    act(() => {
+      document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    });
+    type('e');
+    expect(ran.slice(5)).toEqual(['mark']);
+  });
+
+  it('is a command after one that opens no field', () => {
+    type('x');
+    expect(said()).toBe('Go to a thread first');
+    type('e');
+    expect(ran).toEqual(['mark']);
+  });
+
+  it('is none after one refused later either, unless something else was pressed since', () => {
+    why = undefined;
+    type('r');
+    act(() => {
+      vi.advanceTimersByTime(3000);
+      late?.();
+    });
+    type('e');
+    expect(ran).toEqual(['write']);
+    type('r', 1000);
+    // One the registry leaves to the view, as Vim's moves are.
+    type('w');
+    act(() => {
+      vi.advanceTimersByTime(3000);
+      late?.();
+    });
+    type('e');
+    expect(ran).toEqual(['write', 'write', 'mark']);
+  });
+
+  it('keeps a toast that says why with a button there too, for as long again after it', () => {
+    why = undefined;
+    type('r');
+    act(() =>
+      refuse('These lines take no comment', { label: 'Comment on file', onClick: () => undefined }),
+    );
+    for (let typed = 0; typed < 50; typed++) type('e', 300);
+    expect(ran).toEqual(['write']);
+    act(() => {
+      vi.advanceTimersByTime(NOTICE_TIME * 2 - 1);
+    });
+    expect(toasts().map((each) => each.title)).toEqual(['These lines take no comment']);
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(notices()).toEqual([]);
   });
 });
 

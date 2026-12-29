@@ -6,7 +6,9 @@
 //
 // A key pressed for a command that can't run, with no control in view to say why, says the reason
 // alone, in the status bar, and the next press takes it away: what it says is of the last one. Where
-// the bar can't, it's a toast, which goes the same way.
+// the bar can't, it's a toast, which goes the same way. Where the command opens a field, as `c` does
+// a comment box, the reader may type on without looking: those letters run no command, and are no
+// press either, so the reason is still there as they look up.
 //
 // A note is one line: the result (`announce`), what came with it (`remark`), or the reason
 // (`refuse`). A failure is said where it happened, in a `Problem` or on the control that was
@@ -27,7 +29,7 @@ import {
   type StackedToast,
   type ToastAction,
 } from '@lo/ui';
-import { isModifier } from '@lo/ui/commands';
+import { isModifier, takeKeys, takeTyping, typesText } from '@lo/ui/commands';
 import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react';
 
 /**
@@ -76,6 +78,8 @@ interface Refusal {
   readonly until: number;
   /** Which it is of all said: said again, it's a new one, which a screen reader hears again. */
   readonly count: number;
+  /** Whether the status bar says it until the next press, however long that takes. */
+  readonly stays: boolean;
 }
 
 /** The notes on screen, oldest first. */
@@ -88,6 +92,15 @@ let bars = 0;
 
 /** When the reader last pressed a key or the pointer. */
 let pressed = 0;
+
+/** Whether what the last press asked for opens a field: what's typed on is for that. */
+let forField = false;
+
+/**
+ * How long after the reason, or a letter typed on, the next still goes on with the words, in ms: a
+ * key pressed on purpose, once the reason is read, comes later.
+ */
+const TYPING = 400;
 
 /** How soon after a press a reason answers it, in ms: the reader is still looking for what it did. */
 const ANSWERS = 300;
@@ -124,7 +137,7 @@ function time(id: string): void {
   clearTimeout(timers.get(id));
   timers.delete(id);
   const on = shown.find((each) => each.id === id);
-  if (drawing > 0 && on?.refusal?.inBar !== true) return;
+  if (on?.refusal?.inBar === true ? on.refusal.stays : drawing > 0) return;
   timers.set(
     id,
     setTimeout(() => dismiss(id), on === undefined ? NOTICE_TIME : toastTime(on.note)),
@@ -153,8 +166,9 @@ const full = () => shown.filter(stacked).length >= TOAST_MAX;
 /**
  * Shows `note` under the others. One already showing that says the same isn't said twice: it's the
  * newest again. Past three toasts, the oldest goes. A reason, `refusal`, takes the last one's place.
+ * Gives its id.
  */
-function show(note: Note, refusal?: Refusal): void {
+function show(note: Note, refusal?: Refusal): string {
   const again = shown.find((each) => same(each.note, note));
   if (!again) made += 1;
   const id = again?.id ?? `note-${made}`;
@@ -164,6 +178,14 @@ function show(note: Note, refusal?: Refusal): void {
   const next: readonly Shown[] = [...rest, { id, note, toast: toastOf(id, note), refusal }];
   const kept = new Set(next.filter(stacked).slice(-TOAST_MAX));
   set(next.filter((each) => !stacked(each) || kept.has(each)));
+  time(id);
+  return id;
+}
+
+/** Starts the time of the note `id` over, if it's a toast still there. */
+function startOver(id: string): void {
+  if (!shown.some((each) => each.id === id && stacked(each))) return;
+  set(shown.map((each) => (each.id === id ? { ...each, toast: toastOf(id, each.note) } : each)));
   time(id);
 }
 
@@ -213,42 +235,66 @@ const covered = () => document.querySelector('[data-lo-scrim][data-open]') !== n
  * It's a toast instead where no bar can hold it: in a tab with none, under a dialog, with several
  * reasons, a line each, or with `action`, its one button, where the next step is one: "Comment on
  * file" for lines that take no comment. A toast with a button stays through what's pressed next.
+ * Where the press asked for a field ({@link asksField}), what's typed on runs no command.
  */
 export function refuse(reason: string, action?: ToastAction): void {
-  if (action) {
-    show({ title: reason, body: '', action });
-    return;
-  }
+  const id = action
+    ? show({ title: reason, body: '', action })
+    : show({ title: reason, body: '' }, refusalNow(reason));
+  if (forField) takeWords(id);
+}
+
+/** How `reason`, said now, shows and goes. */
+function refusalNow(reason: string): Refusal {
   made += 1;
   const now = Date.now();
-  show(
-    { title: reason, body: '' },
-    {
-      inBar: bars > 0 && !reason.includes('\n') && !covered(),
-      until: now - pressed > ANSWERS ? now + READ : now,
-      count: made,
-    },
-  );
+  return {
+    inBar: bars > 0 && !reason.includes('\n') && !covered(),
+    until: now - pressed > ANSWERS ? now + READ : now,
+    count: made,
+    stays: forField,
+  };
+}
+
+/** Says whether what the reader asks for, as they do, opens a field to type in. */
+export function asksField(opens: boolean): void {
+  forField = opens;
+}
+
+/**
+ * Keeps what the reader types on, having asked for a field that didn't open, from running commands,
+ * and note `id`, which says why, there meanwhile. A key held down is no typing.
+ */
+function takeWords(id: string): void {
+  takeTyping({
+    pause: TYPING,
+    typed: (event) => typesText(event) && !event.repeat,
+    take: () => startOver(id),
+  });
 }
 
 /** The reader pressed something: what the last press was refused with goes, once it's been read. */
 function heard(event: Event): void {
   if (event instanceof KeyboardEvent && isModifier(event.key)) return;
   pressed = Date.now();
+  forField = false;
   const over = shown.find((each) => each.refusal !== undefined && each.refusal.until <= pressed);
   if (over) dismiss(over.id);
 }
 
 /**
- * Takes away why the last press did nothing as the reader presses anything in `win`: a key, but
- * for one that only changes others, or the pointer. Returns a function that stops. Start it before
- * the key listener (`listen`), so what a key is refused with comes after what it takes away.
+ * Takes away why the last press did nothing as the reader presses anything in `win`: the pointer, or
+ * a key the key listener (`listen`) hears, but for one that only changes others or that something
+ * else took, as what's typed on is ({@link takeWords}). Returns a function that stops.
  */
 export function hearPresses(win: Window): () => void {
-  win.addEventListener('keydown', heard, true);
+  const stopKeys = takeKeys((event) => {
+    heard(event);
+    return false;
+  });
   win.addEventListener('pointerdown', heard, true);
   return () => {
-    win.removeEventListener('keydown', heard, true);
+    stopKeys();
     win.removeEventListener('pointerdown', heard, true);
   };
 }

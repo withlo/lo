@@ -8,7 +8,7 @@ import {
   systemStrokes,
   type System,
 } from './commands/notation.ts';
-import { answering, isSendKey, SEEN } from './commands/press.ts';
+import { answering, isSendKey, now, SEEN } from './commands/press.ts';
 
 // The key that sends what's in front, the same everywhere: `⌘⏎` on macOS, Ctrl+⏎ on Linux. It
 // presses the lit button of what's in front and nothing else does, but that button itself. Plain
@@ -94,11 +94,6 @@ const CHANGES = 8;
 /** Whether a press that `asked` for something as it was checked asks for what there `is` now. */
 function stands(asked: SendState, is: SendState | undefined): is is SendState {
   return asked.asks !== undefined && asked.asks === is?.asks && asked.what === is.what;
-}
-
-/** Now, on the clock events are stamped by. */
-function now(): number {
-  return new Event('lo-now').timeStamp;
 }
 
 /**
