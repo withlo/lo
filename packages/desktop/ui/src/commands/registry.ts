@@ -27,7 +27,16 @@ import {
   type TextKind,
   type VimKey,
 } from './scopes.ts';
-import { awayOf, fit, hiddenOf, isOn, NO_TARGET, type Target, type TargetKind } from './targets.ts';
+import {
+  awayOf,
+  fit,
+  hiddenOf,
+  isOn,
+  NO_TARGET,
+  type BringBack,
+  type Target,
+  type TargetKind,
+} from './targets.ts';
 
 export interface RegistryOptions {
   readonly system: System;
@@ -363,18 +372,12 @@ export class Registry {
    * or rejects to `onError`, never thrown to the caller. `asKey` runs it as its key would, as the
    * key itself, the app menu and the palette ask: one of Lo's motions goes from the cursor, wherever
    * that is, a file's header as a line, and a command on a line or a thread that's out of sight brings
-   * it back in place of acting on it, with nothing to say.
+   * it back in place of acting on it, with nothing to say. It acts where nothing moved for that.
    */
   run(id: string, target: Target, count?: number, asKey = false): true | string {
     const asked = this.byId.get(id);
     if (asked) this.onAsked?.(asked);
-    const bringBack = asKey ? this.hidden(id, target) : undefined;
-    if (bringBack) {
-      try {
-        bringBack();
-      } catch (error) {
-        this.onError(error, asked);
-      }
+    if (asKey && this.broughtBack(id, target)) {
       if (asked) this.onBroughtBack?.(asked);
       return '';
     }
@@ -681,11 +684,21 @@ export class Registry {
    * What brings back what `id` acts on at `target`, its line, its header or its thread, while that's
    * out of sight. A motion goes from the cursor wherever it is.
    */
-  private hidden(id: string, target: Target): (() => void) | undefined {
+  private hidden(id: string, target: Target): BringBack | undefined {
     const command = this.byId.get(id);
     if (!command?.handler || this.off.has(id) || command.vim === 'motion') return undefined;
     const fitted = taken(command, target);
     return fitted && hiddenOf(target, command.acts ?? fitted.kind);
+  }
+
+  /** Brings that back, while it's out of sight, and says whether anything moved for it. */
+  private broughtBack(id: string, target: Target): boolean {
+    try {
+      return this.hidden(id, target)?.() ?? false;
+    } catch (error) {
+      this.onError(error, this.byId.get(id));
+      return true;
+    }
   }
 
   private prepare(

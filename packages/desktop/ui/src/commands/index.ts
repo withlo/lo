@@ -176,6 +176,7 @@ export {
   together,
   type Away,
   type BlockTarget,
+  type BringBack,
   type Selected,
   type SelectionTarget,
   type TermTarget,

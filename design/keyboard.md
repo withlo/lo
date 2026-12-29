@@ -126,9 +126,10 @@ in Settings.
   selected (`user-select: none`), so anything in it to type in or copy still takes a click.
 - **A key never acts on what you can't see.** Sight is asked of what the key acts on: some of the
   line, or of the thread's own card, has to be on screen, clear of the pinned header and of anything
-  over it. A key on what's hidden brings it back, so the next press acts. One on a file takes the
-  file the tree marks. A command on a line or a header that acts on its thread or its file says so
-  in its `keys.ts` (`acts`).
+  over it. A key on what's hidden brings it back, so the next press acts. Where nothing moves for
+  that, it's as much in sight as it gets, and the same press acts, so no key is dead. One on a file
+  takes the file the tree marks. A command on a line or a header that acts on its thread or its file
+  says so in its `keys.ts` (`acts`).
 - **Words meant for a field are never commands.** People type on as soon as they've pressed `c`, so
   when a command that opens a field can't, the letters that follow at once do nothing, but for the
   key that asked, which asks again. It's the same after a key that only brought its line back, and

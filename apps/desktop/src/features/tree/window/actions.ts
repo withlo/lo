@@ -2,7 +2,7 @@
 // folders, show a file, mark it viewed, and the file's menu. They act on what the tree last showed.
 
 import { isRowOnScreen, ROW_HEIGHT } from '@lo/ui';
-import type { Target } from '@lo/ui/commands';
+import type { BringBack, Target } from '@lo/ui/commands';
 
 import { refuse } from '../../../window/commands/notices.tsx';
 import {
@@ -74,11 +74,15 @@ function treeElement(): HTMLElement | undefined {
  * What brings row `key` of `tab`'s tree back in sight, once it's scrolled out of it: nothing while
  * it can be seen.
  */
-function bringBack(tab: string, key: string): (() => void) | undefined {
+function bringBack(tab: string, key: string): BringBack | undefined {
   const tree = treeElement();
   const at = rowAt(rowsOf(tab), key);
   if (!tree || at < 0 || isRowOnScreen(tree, at)) return undefined;
-  return () => focusRow(tab, key);
+  return () => {
+    focusRow(tab, key);
+    // Only the tree's own scroll puts a row out of sight here, so there's always a scroll to make.
+    return true;
+  };
 }
 
 /**
@@ -95,8 +99,7 @@ export function keyTarget(tab: string): Target {
 /** Opens or closes `folder`, or brings it back in sight first. */
 function turn(tab: string, folder: Extract<Row, { kind: 'folder' }>): void {
   const back = bringBack(tab, folder.key);
-  if (back) back();
-  else setOpen(tab, folder.key, !folder.open);
+  if (!back?.()) setOpen(tab, folder.key, !folder.open);
 }
 
 /** How many rows the tree on screen shows at once, at least one. */

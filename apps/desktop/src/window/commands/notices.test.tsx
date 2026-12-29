@@ -550,12 +550,12 @@ describe('what’s typed on after a key for a field that didn’t open', () => {
     list.dataset['loScope'] = 'list';
     list.tabIndex = 0;
     document.body.append(list);
+    const back = () => {
+      away = false;
+      return true;
+    };
     setScopeSource(list, {
-      target: () => ({
-        kind: 'row',
-        row: '1',
-        ...(away && { away: { line: () => void (away = false) } }),
-      }),
+      target: () => ({ kind: 'row', row: '1', ...(away && { away: { line: back } }) }),
     });
     list.focus();
     return hear();
