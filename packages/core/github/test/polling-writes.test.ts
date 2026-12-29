@@ -39,6 +39,7 @@ import {
   type AnyReadKind,
   type ReadKind,
 } from '../src/poll/reads.ts';
+import { took } from '../src/poll/took.ts';
 import { readPullSummary, type PullSummary } from '../src/pulls.ts';
 import type { RepoRef } from '../src/refs.ts';
 import type { CommentId, ReviewWrite, Sent } from '../src/review-writes.ts';
@@ -668,6 +669,40 @@ test('a stack write while the cache loads has what it held read again', async ()
     log([5, 'POST /stacks'], [8, 'GET /pulls/2 (since)'], [8, 'StackNeighbours']),
   );
   expect(t.poller.openPullRequests(PLAYGROUND)?.value.pullRequests[0]?.title).toBe('Stacked');
+});
+
+test('what a write’s answer says while the cache loads is kept with the rest', async () => {
+  const t = await Polling.start('laid_while_loading', recorded());
+  const kind: ReadKind<string> = { name: 'Shown', watched: [] };
+  let there = 'before';
+  const show = () => t.poller.readCached(pr(1), kind, () => Promise.resolve(there));
+  void t.poller.setOpen(pr(1));
+  void show();
+  await t.runUntil(5);
+  // Lo starts again, and the cache takes three seconds to answer.
+  const get = t.cache.get.bind(t.cache);
+  const slow = vi.spyOn(t.cache, 'get').mockImplementation(async (login, target, name) => {
+    const entry = await get(login, target, name);
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    return entry;
+  });
+  await t.restart();
+  void t.poller.setOpen(pr(1));
+  void show();
+  await t.run();
+  const write = t.poller.writeChanging([pr(1)], () => Promise.resolve((there = 'after')), {
+    changes: [kind],
+    took: () => [took(kind, () => 'after')],
+  });
+  await t.finish(write);
+  await t.runUntil(30);
+  expect(t.poller.cachedRead(pr(1), kind)?.value).toBe('after');
+  slow.mockRestore();
+  await t.restart();
+  void t.poller.setOpen(pr(1));
+  const shown = show();
+  await t.run();
+  expect((await shown)?.value).toBe('after');
 });
 
 test('a retarget reads the base first in its own turn', async () => {
