@@ -17,7 +17,7 @@ import {
 } from 'react';
 import { useStore } from 'zustand';
 
-import { fail, saidBy } from '../../../window/commands/notices.tsx';
+import { announce, fail, saidBy } from '../../../window/commands/notices.tsx';
 import { imageSizes, useServedMedia } from '../../../window/images.ts';
 import { defineSlot } from '../../../window/slots.tsx';
 import {
@@ -863,6 +863,18 @@ export async function openOnGithub(url: string): Promise<void> {
     console.error("Lo couldn't open a page on GitHub:", error);
     fail('Couldn’t open GitHub’s page', saidBy(error));
   }
+}
+
+/** Copies `text`, a link or a branch's name as `what` says, and says so, or that it couldn't. */
+export async function copy(text: string, what: 'link' | 'branch name'): Promise<void> {
+  try {
+    await main().copy({ text });
+  } catch (error) {
+    console.error(`Lo couldn't copy the ${what}:`, error);
+    fail(`Couldn’t copy the ${what}`, saidBy(error));
+    return;
+  }
+  announce(`Copied ${what}`);
 }
 
 /** Opens pull request `number` of `repo`, as owner/repo, on GitHub ({@link openOnGithub}). */

@@ -20,6 +20,8 @@ menu: Go, Review, Comments, Code, View, Merge, Tabs and App. Each command's ID i
 | Previous change        | `[ c`             | In `diff`; in code views with Vim keys on, Vim's motion                                                      | `diff.previousChange`    |
 | Next file              | `] f`             | In `diff`; in code views with Vim keys on, Vim's motion                                                      | `diff.nextFile`          |
 | Previous file          | `[ f`             | In `diff`; in code views with Vim keys on, Vim's motion                                                      | `diff.previousFile`      |
+| Next unviewed file     | `] e`             | In `diff`; in code views, only in normal mode                                                                | `diff.nextUnviewed`      |
+| Previous unviewed file | `[ e`             | In `diff`; in code views, only in normal mode                                                                | `diff.previousUnviewed`  |
 | Next thread            | `] t`             | In `diff` and `thread`; in code views with Vim keys on, Vim's motion                                         | `diff.nextThread`        |
 | Previous thread        | `[ t`             | In `diff` and `thread`; in code views with Vim keys on, Vim's motion                                         | `diff.previousThread`    |
 | Next overview note     | `] o`             | In `diff` and `thread`; in code views with Vim keys on, Vim's motion                                         | `diff.nextNote`          |
@@ -322,6 +324,7 @@ the window, and a key that isn't its own does nothing.
 | Command                | Keys                                                            | Where                                                                                  | ID                      |
 | ---------------------- | --------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ----------------------- |
 | Open on GitHub         | `g x`                                                           | In `thread` and `threads`                                                              | `comments.openOnGithub` |
+| Copy link              | `y l`                                                           | In `thread` and `threads`                                                              | `comments.copyLink`     |
 | Open pull request…     | `⌘L`, `⌘T` (macOS only), `⌘O` (macOS only)                      | Anywhere but `dialog` and `palette`                                                    | `open.box`              |
 | Paste link             | `⌘V`                                                            | In `recent`                                                                            | `open.paste`            |
 | Filter pull requests…  | `/`                                                             | In `recent`                                                                            | `open.filter`           |
@@ -362,6 +365,7 @@ the window, and a key that isn't its own does nothing.
 | Close merged tabs      | None: the app menu, its right-click menu or the command palette | Anywhere                                                                               | `tab.closeMerged`       |
 | Reopen closed tab      | `⌘⇧T`                                                           | Anywhere but `dialog` and `palette`                                                    | `tab.reopen`            |
 | Open on GitHub         | `g x`                                                           | In `timeline`                                                                          | `timeline.openOnGithub` |
+| Copy link              | `y l`                                                           | In `timeline`                                                                          | `timeline.copyLink`     |
 
 ## App
 
