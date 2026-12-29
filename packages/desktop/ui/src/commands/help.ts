@@ -3,7 +3,7 @@
 // they're Vim's.
 
 import { groups, isOwned, listOf, type Command, type Group } from './declare.ts';
-import { ariaShortcut, keyLabels, writeStrokes } from './notation.ts';
+import { ariaShortcut, keyLabels, writeStrokes, type Stroke } from './notation.ts';
 import type { Registry } from './registry.ts';
 import { NO_TARGET, type Target } from './targets.ts';
 
@@ -86,6 +86,47 @@ const areas: readonly (readonly [scope: string, name: string])[] = [
 function areaOf(scope: string): string | undefined {
   const name = areas.find(([each]) => each === scope)?.[1];
   return name === undefined ? undefined : areas.find(([, each]) => each === name)?.[0];
+}
+
+/** The places keys pressed one after another work in, by scope, as a sentence names each. */
+const places: ReadonlyMap<string, string> = new Map([
+  ['diff', 'the diff'],
+  ['file', 'code'],
+  ['thread', 'a thread'],
+  ['peek', 'the definitions'],
+  ['threads', 'the threads panel'],
+  ['tree', 'the files'],
+  ['overview', 'the overview'],
+  ['timeline', 'the timeline'],
+  ['glossary', 'the glossary'],
+  ['merge', 'the merge panel'],
+  ['queue', 'the merge queue'],
+]);
+
+/**
+ * What says why `strokes`, pressed one after another in `scope`, inside the scopes `within`, did
+ * nothing: where they run a command, or that they run none: "`]f` works in the diff", "`]x` isn’t a
+ * shortcut". The code a whole file and an overview show has the diff's name with it.
+ */
+export function noSequence(
+  registry: Registry,
+  strokes: readonly Stroke[],
+  scope: string,
+  within: readonly string[] = [],
+): string {
+  const keys = `\`${keyLabels(strokes, registry.system).join('')}\``;
+  const commands = registry.boundTo(strokes);
+  if (commands.length === 0) return `${keys} isn’t a shortcut`;
+  // Kept from running here by the code view's mode, or by what the keys act on.
+  const here = commands.filter((command) => appliesIn(command, scope, within));
+  if (here.some(({ when }) => when?.mode !== undefined))
+    return `${keys} works with nothing selected`;
+  const scopes = new Set(commands.flatMap((command) => listOf(command.when?.scope)));
+  if (scopes.has('file')) scopes.delete('diff');
+  const named = [...places].flatMap(([each, name]) => (scopes.has(each) ? [name] : []));
+  if (here.length > 0 || named.length === 0) return `${keys} doesn’t work here`;
+  const last = named.pop()!;
+  return `${keys} works in ${named.length > 0 ? `${named.join(', ')} and ` : ''}${last}`;
 }
 
 /** What keyboard shortcuts lists. */

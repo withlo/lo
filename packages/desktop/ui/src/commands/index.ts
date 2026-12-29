@@ -63,6 +63,7 @@ export {
   helpAll,
   helpAreas,
   helpHere,
+  noSequence,
   paletteItems,
   plainLabel,
   type HelpArea,
@@ -92,7 +93,7 @@ export {
 } from './keymap.ts';
 export { CAUGHT_ATTRIBUTE, catchFocus, movedByKey } from './focus.ts';
 export { KEY_EVENT, listen, takeKeys, type ListenOptions } from './listener.ts';
-export { isModifier } from './press.ts';
+export { cameUp, isModifier } from './press.ts';
 export { takeTyping, typesText, type Typing } from './typing.ts';
 export {
   Bindings,
@@ -102,7 +103,6 @@ export {
   isTextEditing,
   match,
   matchAny,
-  SEQUENCE_TIMEOUT,
   startsWith,
   textEditingKeys,
   type Binding,
@@ -176,6 +176,7 @@ export {
   together,
   type Away,
   type BlockTarget,
+  type BringBack,
   type Selected,
   type SelectionTarget,
   type TermTarget,

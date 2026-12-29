@@ -264,7 +264,7 @@ export function ThreadsPanel({ tab }: { tab: PullTab }): ReactNode {
   const view = tab.id;
   // What it lists is main's threads once their openings are read, so no row draws without one.
   const threads = useTabState(listed, view);
-  const filter = useFilter();
+  const filter = useFilter(view);
   const run = useRun(view);
   // What the list reads, so it's drawn again when any of them changes.
   useFileOrder(view);
@@ -367,7 +367,12 @@ export function ThreadsPanel({ tab }: { tab: PullTab }): ReactNode {
         <h2 className="label-caps text-fg-muted text-label">Threads</h2>
       </div>
       <div className="flex flex-none items-center gap-6 ps-12 pe-8 pb-8">
-        <ThreadFilter value={filter} counts={counts} onChange={setFilter} keys={filters} />
+        <ThreadFilter
+          value={filter}
+          counts={counts}
+          onChange={(next) => setFilter(view, next)}
+          keys={filters}
+        />
       </div>
       {/* Busy while it waits on the first read or a read again, so a screen reader waits for the
           list, and its skeleton is cut off at the panel's foot: a wait never scrolls. */}

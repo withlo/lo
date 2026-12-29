@@ -2598,11 +2598,53 @@ async function wheelBy(page: Page, by: number, y = 100): Promise<void> {
   await frames(page);
 }
 
-/** Brings the cursor's line, or its thread, back in sight, as the first press of a key on it does. */
-async function bringBack(page: Page, what: 'line' | 'thread'): Promise<void> {
-  await page.evaluate((back) => window.harness.bringBack(back), what);
+/**
+ * Brings the cursor's line, or its thread, back in sight, as the first press of a key on it does, and
+ * says whether anything moved for that.
+ */
+async function bringBack(page: Page, what: 'line' | 'thread'): Promise<boolean | undefined> {
+  const moved = await page.evaluate((back) => window.harness.bringBack(back), what);
   await frames(page);
+  return moved;
 }
+
+test('each file’s header that a jump puts at the top is in sight, wherever in a pixel the scroll leaves it, and `c` comments on it', async () => {
+  app = await launch(await harness());
+  const page = await app.firstWindow();
+  await page.waitForFunction(() => 'harness' in window);
+  await page.evaluate(() => window.harness.openMany(25));
+  await frames(page);
+  const files = Array.from({ length: 24 }, (_, index) => `${index + 2}`);
+  const tops: number[] = [];
+  const away: string[] = [];
+  for (const file of files) {
+    await page.evaluate(() => window.harness.jump(1, 'file'));
+    await frames(page);
+    if (await awayIn(page)) away.push(file);
+    await page.keyboard.press('c');
+    const header = `.cm-content[aria-label="After"] [data-path="src/${file}.ts"]`;
+    tops.push((await page.evaluate((at) => window.harness.top(at), header))!);
+  }
+  // Some are a little over the top, and some a little under it.
+  expect(tops.filter((top) => Math.abs(top) >= 1)).toEqual([]);
+  expect(Math.min(...tops)).toBeLessThan(0);
+  expect(away).toEqual([]);
+  const { commented } = await picking(page);
+  expect(commented).toEqual(files.map((file) => ({ kind: 'header', file, side: 'new' })));
+});
+
+test('`c` on a line that something covers comments at once where that’s as far as the line comes', async () => {
+  const page = await openPicking('split');
+  await page.evaluate(() => {
+    window.harness.setHeight(200);
+    window.harness.cursor(7);
+  });
+  await frames(page);
+  await page.evaluate(() => window.harness.cover(true));
+  expect((await awayIn(page))?.line).toBe(true);
+  await page.keyboard.press('c');
+  expect((await picking(page)).commented).toHaveLength(1);
+});
 
 test('with the cursor scrolled out of sight, `c` brings its line back, and comments only once it’s on screen, whatever of its thread’s card is', async () => {
   const page = await openPicking('split');
@@ -2647,11 +2689,12 @@ test('a thread is in sight while some of its own card can be seen, not only the 
   await wheelBy(page, 125);
   expect((await page.evaluate(() => window.harness.pinned()))?.path).toBe('src/a.ts');
   expect(await awayIn(page)).toEqual({ line: false, thread: true, file: undefined });
-  await bringBack(page, 'thread');
+  expect(await bringBack(page, 'thread')).toBe(true);
   expect(await awayIn(page)).toBeUndefined();
   // Behind something over the diff, neither can be seen. The file is still the one on screen.
   await page.evaluate(() => window.harness.cover(true));
   expect(await awayIn(page)).toEqual({ line: true, thread: true, file: undefined });
+  expect(await bringBack(page, 'thread')).toBe(false);
   await page.evaluate(() => window.harness.cover(false));
   expect(await awayIn(page)).toBeUndefined();
 });
@@ -2683,10 +2726,10 @@ test('beside lines, with a file’s last line gone and its thread’s popover ha
   // Off the screen as well, each comes back for its own key.
   await wheelBy(page, 400);
   expect(await awayIn(page)).toEqual({ line: true, thread: true, file: 'c' });
-  await bringBack(page, 'thread');
+  expect(await bringBack(page, 'thread')).toBe(true);
   expect((await awayIn(page))?.thread ?? false).toBe(false);
   await wheelBy(page, 600);
-  await bringBack(page, 'line');
+  expect(await bringBack(page, 'line')).toBe(true);
   expect(await awayIn(page)).toBeUndefined();
 });
 
@@ -2710,11 +2753,12 @@ test('in a whole file, a key on the cursor’s line brings it back first when it
   expect(await awayIn(page)).toBeUndefined();
   await wheelBy(page, 400);
   expect(await awayIn(page)).toEqual({ line: true, thread: false, file: undefined });
-  await bringBack(page, 'line');
+  expect(await bringBack(page, 'line')).toBe(true);
   expect(await lineTop(page, 26)).toBeGreaterThanOrEqual(0);
   expect(await awayIn(page)).toBeUndefined();
   await page.evaluate(() => window.harness.cover(true));
   expect(await awayIn(page)).toEqual({ line: true, thread: false, file: undefined });
+  expect(await bringBack(page, 'line')).toBe(false);
 });
 
 for (const mode of ['beside', 'between'] as const) {
@@ -2735,11 +2779,15 @@ for (const mode of ['beside', 'between'] as const) {
     expect(await awayIn(page)).toEqual({ line: true, thread: false, file: undefined });
     await wheelBy(page, 200, 580);
     expect(await awayIn(page)).toEqual({ line: true, thread: true, file: undefined });
-    await bringBack(page, 'thread');
+    expect(await bringBack(page, 'thread')).toBe(true);
     expect((await awayIn(page))?.thread ?? false).toBe(false);
     await wheelBy(page, 600, 580);
-    await bringBack(page, 'line');
+    expect(await bringBack(page, 'line')).toBe(true);
     expect((await awayIn(page))?.line ?? false).toBe(false);
+    await page.evaluate(() => window.harness.cover(true));
+    // A popover closes first, in case it's what's over the line.
+    expect(await bringBack(page, 'line')).toBe(mode === 'beside');
+    expect(await bringBack(page, 'line')).toBe(false);
   });
 }
 

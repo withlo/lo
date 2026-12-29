@@ -12,7 +12,7 @@ import type { PullTab } from '../../tab/window/shared.ts';
 import type { ThreadRow, ThreadsView } from '../contract.ts';
 import {
   canShowAll,
-  filterStore,
+  filters,
   focusedRows,
   leaveKeyboard,
   leftRows,
@@ -120,7 +120,7 @@ afterEach(() => {
   held.set(TAB.id, {});
   listed.set(TAB.id, undefined);
   stoppedRows.set(TAB.id, undefined);
-  setFilter('unresolved');
+  setFilter(TAB.id, 'unresolved');
   document.body.replaceChildren();
 });
 
@@ -132,7 +132,7 @@ test('Next and Previous say there are no threads yet, or that the filter matches
   expect(rowsListed()).toBe('No threads yet');
   list(row(true));
   expect(rowsListed()).toBe('1 thread resolved');
-  setFilter('all');
+  setFilter(TAB.id, 'all');
   expect(rowsListed()).toBe(true);
 });
 
@@ -148,7 +148,7 @@ test('Show all threads lists every one, and keeps focus in the list as its butto
   document.body.append(panel);
   button.focus();
   showAll();
-  expect(filterStore.getState().filter).toBe('all');
+  expect(filters.get(TAB.id).filter).toBe('all');
   // The empty state goes with its button, once the panel draws what it lists now.
   button.remove();
   expect(document.activeElement).toBe(panel);
@@ -225,13 +225,13 @@ test('the filter set again, or the panel closed, lists only what the filter does
   expect(draw()).toBe('T1 [T2] T3');
   const resolved = [row(false, 'T1', 1), row(true, 'T2', 2), row(false, 'T3', 3)];
   list(...resolved);
-  setFilter('unresolved');
+  setFilter(TAB.id, 'unresolved');
   // The nearest after it.
   expect(draw()).toBe('T1 [T3]');
-  setFilter('all');
+  setFilter(TAB.id, 'all');
   expect(draw()).toBe('T1 [T2] T3');
   panelLeft(TAB.id);
-  setFilter('unresolved');
+  setFilter(TAB.id, 'unresolved');
   expect(draw()).toBe('[T1] T3');
 });
 
@@ -264,10 +264,10 @@ test('a thread that goes altogether hands the keyboard to the next, or the one b
 test('`]t` stops at the threads the panel lists, and at one main hasn’t sent yet', () => {
   list(row(false, 'T1', 4), row(true, 'T2', 9));
   expect(['T1', 'T2', 'T3'].filter((id) => stopsAt(TAB.id, id))).toEqual(['T1', 'T3']);
-  setFilter('all');
+  setFilter(TAB.id, 'all');
   expect(stopsAt(TAB.id, 'T2')).toBe(true);
   // The reader wrote in neither.
-  setFilter('yours');
+  setFilter(TAB.id, 'yours');
   expect(stopsAt(TAB.id, 'T1')).toBe(false);
 });
 

@@ -1189,7 +1189,8 @@ function chosenIn(
   }
   switch (chosen.refusal) {
     case 'noneOfYours':
-      return 'None of these comments are yours';
+      if (thread.comments.length > 1) return 'None of these comments are yours';
+      return actText({ kind: 'theirs', author: thread.comments[0]?.author ?? null }, change, login);
     case 'theirs':
       return actText({ kind: 'theirs', author: chosen.author ?? null }, change, login);
     case 'notAllowed':
@@ -1213,18 +1214,25 @@ function yours(
   return undefined;
 }
 
+/** Whether every thread of view `view` has been read whole: none of your comments is left out. */
+function allRead(view: string): boolean {
+  const { threads } = held.get(view);
+  return threads?.status === 'ready' && threads.missing === 0;
+}
+
 /**
  * Why `change` can't be made to the comment `target` names, as a right-click on it or its `⋯` does,
- * or a line under a review in the timeline, for its menu to dim Edit or Delete with: it isn't yours,
- * GitHub doesn't let you, or it's gone. Nothing where it can, or where `target` names no comment,
- * whose key acts on your newest.
+ * or a line under a review in the timeline, or to your newest in a thread `target` names whole, for
+ * its menu to dim Edit or Delete with: it isn't yours, none in the thread is, GitHub doesn't let
+ * you, or it's gone. Nothing where it can, or while a comment of yours may be one Lo hasn't read.
  */
 export function whyNotOn(
   view: string,
   target: ThreadKeyTarget,
   change: 'edit' | 'delete',
 ): string | undefined {
-  if (target.kind !== 'thread' || target.comment === undefined) return undefined;
+  if (target.kind !== 'thread') return undefined;
+  if (target.comment === undefined && !allRead(view)) return undefined;
   const row = drawnFor(view, target);
   if (typeof row === 'string') return row;
   const chosen = chosenIn(view, row, change, target.comment);

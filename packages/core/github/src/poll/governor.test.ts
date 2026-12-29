@@ -3,6 +3,7 @@ import { expect, test } from 'vitest';
 import { RateLimits } from '../rate-limit.ts';
 import {
   backoff,
+  hasPlenty,
   interval,
   pollConfig,
   rateLimitState,
@@ -42,6 +43,21 @@ test('slows under 20 percent and polls only the open pr under 5', () => {
   expect(state([['graphql', 250]])).toEqual({ kind: 'slowed', low: low('graphql', 250) });
   expect(state([['graphql', 249]])).toEqual({ kind: 'openOnly', low: low('graphql', 249) });
   expect(state([['core', 1]])).toEqual({ kind: 'openOnly', low: low('core', 1) });
+});
+
+test('there’s plenty with half of every limit left, or once it resets', () => {
+  const plenty = (pairs: [string, number][], now = RESET - 600) =>
+    hasPlenty(limits(pairs), at(now), pollConfig());
+  expect(plenty([])).toBe(true);
+  expect(plenty([['graphql', 2500]])).toBe(true);
+  expect(plenty([['graphql', 2499]])).toBe(false);
+  // REST has less left than GraphQL.
+  const mixed: [string, number][] = [
+    ['core', 2499],
+    ['graphql', 5000],
+  ];
+  expect(plenty(mixed)).toBe(false);
+  expect(plenty(mixed, RESET)).toBe(true);
 });
 
 test('pauses until the reset when used up', () => {

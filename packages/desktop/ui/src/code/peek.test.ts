@@ -238,6 +238,7 @@ describe('a peek', () => {
     expect(block.keyState()).toEqual({
       mode: 'normal',
       pending: false,
+      plain: true,
       target: { kind: 'line', at },
     });
     block.destroy();
