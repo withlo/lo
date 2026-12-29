@@ -1,10 +1,10 @@
 // How a merge write Lo sent changes what the header and the merge panel say, from the press: a merge
 // is "Merging…" until GitHub has answered, and a queue entry, and auto-merge on or off, are already
-// what was asked for, with a ring while GitHub takes a while. One of those that can't leave right away
-// is "Adding to merge queue…", or "Turning on auto-merge…", until it has. With your approval first, all
-// of them are "Approving…" until GitHub has taken it. One that's held until Lo has read what it takes is
-// "Checking…". One that didn't go, or whose end isn't known, stays said until the reader has seen why.
-// Nothing here draws or reads a store.
+// what was asked for, with a ring while GitHub takes a while. One of those that waits in line for another
+// write is "Adding to merge queue…", or "Turning on auto-merge…", until it leaves. With your approval
+// first, all of them are "Approving…" until GitHub has taken it. One that's held until Lo has read what it
+// takes is "Checking…". One that didn't go, or whose end isn't known, stays said until the reader has seen
+// why. Nothing here draws or reads a store.
 
 import type { InQueue, JobView, MergeState, MergeView, Offers } from '../contract.ts';
 import {
@@ -53,7 +53,7 @@ export function approving(job: Pick<JobView, 'approval'>): boolean {
 /**
  * Whether `job`, on its way, is said as what it does, and not as what it asks for: a merge, until
  * GitHub says it merged; anything your approval goes before, until that's taken; and a queue entry, or
- * auto-merge turned on, that has something to wait for, until it has left.
+ * auto-merge turned on, that waits in line for another write, until it has left.
  */
 export function isDoing(job: Pick<JobView, 'kind' | 'approval' | 'delayed'>): boolean {
   return merges(job) || approving(job) || job.delayed === true;

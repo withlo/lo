@@ -462,7 +462,7 @@ interface Sent {
   uuid?: string;
   /** Whether the write itself went, or was about to: from then on it may be on GitHub. */
   gone?: boolean;
-  /** Whether that has more to wait for than what it reads right before it goes. */
+  /** Whether another write of the account's was ahead of it as it got in line, so that it waits. */
   delayed?: boolean;
   /**
    * How what it takes with it stands, as it's kept for a Lo started again; and as Lo kept it, for
@@ -2179,7 +2179,7 @@ export class Merging {
         this.#leaves(sent);
       },
       bypass: plan.kind === 'override' ? this.#bypassOf(kept, poller) : undefined,
-      counted: counts ? this.#countedOf(kept, sent) : undefined,
+      counted: counts ? this.#countedOf(kept, poller) : undefined,
     };
     const run = sent.chain?.run;
     if (run && together?.kind === 'chain' && together.before !== null) {
@@ -2399,22 +2399,11 @@ export class Merging {
     };
   }
 
-  /**
-   * What says right before `kept`'s merge, `sent`, goes whether GitHub counts the approval that went
-   * before it, which it waits for.
-   */
-  #countedOf(kept: Kept, sent: Sent): Counted {
+  /** What says right before `kept`'s merge goes whether GitHub counts the approval that went before it. */
+  #countedOf(kept: Kept, poller: MergingPoller): Counted {
     const { login, head } = kept.plan;
-    const { known, snapshotOf } = this.#asConfirmed(kept, sent.poller);
-    const counts = (now: MergeFacts) => {
-      const isCounted = countsYourApproval(snapshotOf(now), head);
-      if (!isCounted && !sent.delayed) {
-        sent.delayed = true;
-        this.#publish(sent);
-      }
-      return isCounted;
-    };
-    return { login, known, counts };
+    const { known, snapshotOf } = this.#asConfirmed(kept, poller);
+    return { login, known, counts: (now) => countsYourApproval(snapshotOf(now), head) };
   }
 
   /**

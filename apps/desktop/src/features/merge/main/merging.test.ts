@@ -3197,18 +3197,25 @@ describe('a press says that it’s delayed', () => {
     }
   });
 
-  it('once GitHub doesn’t count the approval that went before it', async () => {
-    const run = setup({ facts: reviewing({ queueRequired: true }), submitted: silent });
-    run.confirm(await run.offer('ship'));
-    await vi.waitFor(() => expect(run.sent).toHaveLength(1));
-    expect(run.counted).toEqual([false]);
-    const said = run.published.map(({ approval, delayed }) => [approval, delayed]);
-    expect(said).toEqual([
-      ['now', undefined],
-      ['done', undefined],
-      ['done', true],
-      ['done', undefined],
-    ]);
+  it('as its approval is taken where a write is ahead of what follows, never as GitHub doesn’t count it', async () => {
+    for (const later of [false, true]) {
+      const options: Setup = { facts: reviewing({ queueRequired: true }), submitted: silent };
+      options.approve = () => {
+        options.ahead = later;
+        return Promise.resolve({ kind: 'approved' });
+      };
+      const run = setup(options);
+      run.confirm(await run.offer('ship'));
+      await vi.waitFor(() => expect(run.sent).toHaveLength(1));
+      expect(run.counted).toEqual([false]);
+      const said = run.published.map(({ approval, delayed }) => [approval, delayed]);
+      const waits = later ? true : undefined;
+      expect(said).toEqual([
+        ['now', undefined],
+        ['done', waits],
+        ['done', undefined],
+      ]);
+    }
   });
 });
 

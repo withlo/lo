@@ -1641,9 +1641,9 @@ A merge you sent shows there from the press: "Merging…", then "Merged into mai
 beside it for the PR above it in its stack. A PR that merged or closed before you came to its tab
 has no merge status, since its state, first in the header, says so. A queue entry is "Queued" and
 auto-merge "Auto-merge is on" at once, with a ring while GitHub takes a while. Only one that waits
-before it leaves, for another write or for GitHub to count your approval, is "Adding to merge
-queue…" or "Turning on auto-merge…" until it has. One that didn't go stays, "Couldn't merge" with
-why, until you've opened the panel, which says it in the same words, and closed it.
+in line for another write is "Adding to merge queue…" or "Turning on auto-merge…" until it leaves.
+One that didn't go stays, "Couldn't merge" with why, until you've opened the panel, which says it in
+the same words, and closed it.
 
 Lo pieces this together from several API calls, for the view on screen only: a tab that isn't shown
 reads nothing, and a tab acting as nobody, or showing a run of layers, has no status. If GitHub
