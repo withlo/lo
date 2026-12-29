@@ -3951,6 +3951,7 @@ describe('a box on a code block', () => {
         composer: { text: 'Written in the diff' },
       },
     ]);
+    await marked();
     expect(keptAway.get(VIEW)).toEqual([]);
   });
 
