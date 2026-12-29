@@ -11,7 +11,7 @@ import { useChangedFiles, useLocalCopy, useTabState, type Files } from '../../ta
 import type { Changed, TreePath, TreeState } from '../contract.ts';
 import { mode as modeSetting } from '../settings.ts';
 import { countsChanged, countWith, type FileCounter } from './counts.ts';
-import { foldersOf, panelOrder, type Mode } from './model.ts';
+import { foldersOf, namesInOrder, panelOrder, type Mode } from './model.ts';
 import { keyOf, pathOfKey } from './paths.ts';
 import {
   choices,
@@ -58,14 +58,6 @@ export function useFileOrder(tab: string): readonly string[] {
   return orderOf(tab, state, mode);
 }
 
-/**
- * Whether the files `tab`'s pull request changes are known, which {@link useFileOrder} orders,
- * re-rendering when they are.
- */
-export function useFilesListed(tab: string): boolean {
-  return (useStateHere(tab)?.changes ?? null) !== null;
-}
-
 /** How the panel orders the changed files: the tree's order, or review order. */
 export type OrderMode = Mode;
 
@@ -89,6 +81,14 @@ export function orderModeOf(): OrderMode {
  */
 export function orderIn(changes: readonly Changed[], mode: OrderMode): readonly string[] {
   return panelOrder(changes, mode);
+}
+
+/**
+ * `paths` in the order the panel lists changed files of those names in, in `mode`, told by the names
+ * alone: for what's drawn before a pull request's files are known, and stays as they change.
+ */
+export function orderByName(paths: readonly string[], mode: OrderMode): readonly string[] {
+  return namesInOrder(paths, mode);
 }
 
 /**

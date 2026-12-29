@@ -46,6 +46,11 @@ export interface KeySource {
     away?: Away | undefined;
     plain?: boolean | undefined;
   };
+  /**
+   * Where the line a key acts on is drawn, from the cursor on, if it's drawn: what the menu key
+   * opens a menu at.
+   */
+  atCursor?(): DOMRect | undefined;
   /** Keys the registry held back, replayed into Vim, in Vim's key notation (`y`, `<C-o>`). */
   passKeys(keys: readonly string[]): void;
   /**

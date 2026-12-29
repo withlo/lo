@@ -3,6 +3,7 @@
 // through `window.rows`.
 
 import { Fragment, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 
 import { holdRegistry } from '../../src/commands/control.ts';
@@ -165,8 +166,9 @@ function Rows() {
 
 const root = createRoot(document.getElementById('root')!);
 
+/** Draws `children` at once: React would do it when it gets to it, frames late on a slow machine. */
 function draw(width: number, children: ReactNode, height = 800): void {
-  root.render(
+  const drawn = (
     <div className="lo-app bg-bg text-fg">
       <div
         id="pane"
@@ -175,8 +177,9 @@ function draw(width: number, children: ReactNode, height = 800): void {
       >
         <Timeline links={{ commit: (oid) => oid, follow: nothing }}>{children}</Timeline>
       </div>
-    </div>,
+    </div>
   );
+  flushSync(() => root.render(drawn));
 }
 
 const pane = (): HTMLElement => document.getElementById('pane')!;
@@ -284,12 +287,15 @@ const rows = {
   },
   /** What the last line has given up. */
   last: (): string => lineOf(allLines().at(-1)!).gaveUp,
-  /** The first line says only its file's name and its line, drawn again: what it gave up then. */
+  /**
+   * The first line says only its file's name and its line, drawn again: what it has given up by the
+   * next frame.
+   */
   async firstSaysLess(): Promise<string> {
     const { path, where, words } = THREAD;
     lines = [{ path, where, words, replies: 0, resolved: false }, ...lines.slice(1)];
     draw(pane().offsetWidth, <Threads />);
-    await window.waits.frames('the first line drawn again', 1);
+    await window.waits.frames('the first line fitted');
     return lineOf(allLines()[0]!).gaveUp;
   },
 };

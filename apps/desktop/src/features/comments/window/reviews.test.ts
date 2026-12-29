@@ -50,7 +50,8 @@ function thread(id: string, overrides: Partial<ThreadRow> = {}): ThreadRow {
 }
 
 const OPTIONS = {
-  order: ['src/b.ts', 'src/a.ts'],
+  order: (paths: readonly string[]) =>
+    ['src/b.ts', 'src/a.ts', 'src/c.ts'].filter((path) => paths.includes(path)),
   label: (head: string) => (head === FIRST ? 'r1' : head === HEAD ? 'r2' : undefined),
   excerpt: (markdown: string) => markdown,
 };
@@ -116,4 +117,21 @@ it('counts what came once someone else answered, not what its author went on to 
     { thread: 'alone', own: 2, replies: 0, last: undefined },
     { thread: 'answered', own: 3, replies: 2, last: 'mira-chen' },
   ]);
+});
+
+it('orders each review’s files by themselves, so another’s threads move none of its lines', () => {
+  const given: (readonly string[])[] = [];
+  const order = (paths: readonly string[]) => {
+    given.push(paths);
+    return OPTIONS.order(paths);
+  };
+  const rows = [
+    thread('one'),
+    thread('two', { path: 'src/c.ts', comments: [comment('two', { review: 'R2' })] }),
+    thread('three', { path: 'src/b.ts', line: 9 }),
+    thread('four', { line: 9 }),
+  ];
+  const lines = reviewLines(rows, { ...OPTIONS, order });
+  expect(given).toEqual([['src/a.ts', 'src/b.ts'], ['src/c.ts']]);
+  expect(lines.get('R1')?.map((line) => line.thread)).toEqual(['three', 'one', 'four']);
 });

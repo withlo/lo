@@ -219,10 +219,12 @@
  * The control that follows the pointer down the gutter, over its line's number and the threads'
  * lane: a click on it comments on its line, and a drag from it on the lines it crosses. It tints
  * the gutter under the pointer, takes no room, and moves nothing. Its `+` sits in the lane, where
- * the comment's mark will be, so it covers no number and no other mark.
+ * the comment's mark will be, so it covers no number and no other mark. It's placed among the lines
+ * it's beside, never from the window: Chromium gives a wheel over what's placed from the window to
+ * the window's own scroll, and the lines under it would stay still.
  */
 .lo-gutteradd {
-  position: fixed;
+  position: absolute;
   z-index: 3;
   display: flex;
   align-items: flex-start;
@@ -232,10 +234,6 @@
   border: 0;
   background: transparent;
   cursor: default;
-}
-/* In a block of code on a page, it's placed in the block, which the page may cut off. */
-.cm-editor > .lo-gutteradd {
-  position: absolute;
 }
 .lo-gutteradd:hover:not([aria-disabled='true']) {
   background: var(--lo-hover);

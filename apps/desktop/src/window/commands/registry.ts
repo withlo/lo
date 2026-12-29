@@ -13,7 +13,7 @@ import {
 } from '@lo/ui/commands';
 import { useSyncExternalStore } from 'react';
 
-import { refuse } from './notices.tsx';
+import { asksField, refuse } from './notices.tsx';
 
 /** The view in the middle of the window, as keys see it. */
 export interface Middle {
@@ -138,6 +138,7 @@ export function createRegistry(commands: readonly Command[], system: System): Re
     onRefused: (reason) => {
       if (reason !== '') refuse(reason);
     },
+    onAsked: ({ opensField }) => asksField(opensField === true),
   });
   current = created;
   return current;

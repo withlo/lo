@@ -130,7 +130,6 @@ function threadsWith(replies: number, ...threads: string[]): ReviewThreads {
     status: 'ready',
     lines: new Map([['R1', threads.map((thread) => ({ ...line, thread }))]]),
     replies: new Map(threads.map((thread, at) => [thread, at === 0 ? came : []])),
-    ordered: true,
   };
 }
 
@@ -274,19 +273,6 @@ describe('holding', () => {
     fronts.set(VIEW, new Map([['R1', ['T1', 'T2', 'T3']]]));
     focusedRows.set(VIEW, 'R1/T2');
     onTestFinished(look(VIEW, place()));
-    expect(fronts.get(VIEW)).toEqual(new Map([['R1', ['T2']]]));
-  });
-
-  test('the threads that show under a review of many stay until the files’ order is known, and are chosen again then', () => {
-    const early = (...threads: string[]) => ({ ...threadsWith(0, ...threads), ordered: false });
-    onTestFinished(look(VIEW, place()));
-    takeReviewThreads(VIEW, early('T1', 'T2', 'T3'));
-    const front = new Map([['R1', ['T1', 'T2', 'T3']]]);
-    fronts.set(VIEW, front);
-    focusedRows.set(VIEW, 'R1/T2');
-    takeReviewThreads(VIEW, early('T1', 'T2', 'T3', 'T4'));
-    expect(fronts.get(VIEW)).toBe(front);
-    takeReviewThreads(VIEW, threadsWith(0, 'T4', 'T3', 'T2', 'T1'));
     expect(fronts.get(VIEW)).toEqual(new Map([['R1', ['T2']]]));
   });
 

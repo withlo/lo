@@ -52,9 +52,10 @@ every code view and comment box follows at once.
   and asks first; `⌘⏎` only sends; and `⌥⏎` is the other way, in a comment box as in a palette. So a
   thing's keys go wherever it's listed: a thread's work in the threads panel and the timeline too.
 - **A right-click menu lists what its target can do, with the keys,** and greys what can't run
-  there, with the reason. `Menu` or `⇧F10` opens the menu of what has focus, a link's own on a link;
-  `j`/`k` or the arrows move, `⏎` runs, and `Esc` closes it and gives focus back where it was. A
-  menu runs the same command a key does, on what was clicked.
+  there, with the reason. `Menu` or `⇧F10` opens the menu of what has focus, a link's own on a link,
+  at it: under a list's row or the cursor's line, wherever the view is scrolled; `j`/`k` or the
+  arrows move, `⏎` runs, and `Esc` closes it and gives focus back where it was. A menu runs the same
+  command a key does, on what was clicked.
 - **A key that edits text never runs a command in a field that can be edited.** The keys are those
   that delete a word or to the line's start (`⌥⌫`, `⌘⌫`, `⌥⌦`; Ctrl+Backspace and Ctrl+Delete on
   Linux), select all, undo and redo, and move the caret or the selection by word, line, paragraph
@@ -128,6 +129,9 @@ in Settings.
   over it. A key on what's hidden brings it back, so the next press acts. One on a file takes the
   file the tree marks. A command on a line or a header that acts on its thread or its file says so
   in its `keys.ts` (`acts`).
+- **Words meant for a field are never commands.** People type on as soon as they've pressed `c`, so
+  when a command that opens a field can't, the letters that follow at once do nothing, but for the
+  key that asked, which asks again. Such a command says `opensField` in its `keys.ts`.
 - **A view, a tab and a popup give focus back where it was.** A tab or a view comes back with focus
   on what had it there, a half-written comment first of all; a click on nothing in a view leaves
   that behind. A popover or menu gives it back to what had it as it opened, or else to its trigger.

@@ -15,6 +15,7 @@ import {
   type UploadRefusal,
 } from '../attachments.ts';
 import { readRenderedBodies, type RenderedBodies, type RenderedBodiesOptions } from '../bodies.ts';
+import { askRuns, runsIn, type RunsSeen } from '../check-runs.ts';
 import type { Conditional, GithubClient, HeardLimit, RequestGate, TooFast } from '../client.ts';
 import {
   causeOf,
@@ -674,6 +675,16 @@ interface PullState {
   /** GitHub's last answer for it, for the next glance, and when the last one was sent. */
   seen?: PullSeen | undefined;
   glancedAt?: number | undefined;
+  /**
+   * The same of the check runs of its head that have finished ({@link goingAt}), and how many more
+   * that is than its check counts once it has them all.
+   */
+  runs?: (RunsSeen & { readonly apart: number }) | undefined;
+  runsAt?: number | undefined;
+  /** The head GitHub doesn't say that of, or not for free. */
+  runsUnsaid?: string | undefined;
+  /** The head it didn't know when last asked, as one of its servers can be behind with a push. */
+  runsUnknown?: string | undefined;
   /** The check that says the details changed, until they're fetched. */
   detailsDue?: PullRequestCheck | undefined;
   /**
@@ -813,6 +824,12 @@ type Job =
    */
   | { kind: 'glance'; pull: PullRef; written: number }
   /**
+   * Whether another check run of the open pull request's head, `commit`, has finished, while some
+   * are going, beside each glance, which says nothing of that: free while none has, and once one
+   * has, the pull request is polled at once.
+   */
+  | { kind: 'runs'; pull: PullRef; commit: string }
+  /**
    * The open pull request: a free conditional GET, and the 1-point check that says what else changed.
    * The tab's own read of it as it opens stands in for the GET ({@link PullState.opening}).
    */
@@ -837,6 +854,7 @@ type Job =
 
 type Outcome =
   | { kind: 'glance'; asked: PullAsked; written: number }
+  | { kind: 'runs'; commit: string; seen: RunsSeen | undefined }
   | { kind: 'open'; asked: PullAsked; check: PullRequestCheck; written: number }
   | { kind: 'details'; check: PullRequestCheck; details: PullRequest; written: number }
   | { kind: 'watched'; asked: PullAsked }
@@ -980,13 +998,14 @@ async function settle<T>(promise: Promise<T>): Promise<Settled<T>> {
 
 /**
  * Polls GitHub for one account: the open pull request every 10 s while Lo is in front and every
- * 20 s while it's on screen behind another window, with a glance at whether it changed every few
- * seconds between; other watched pull requests every 30 s; the stacks of a repository with a tab on
- * screen, or lately, every 2 minutes; and everything every 5 minutes while Lo isn't on screen. Each
- * poll asks first whether anything changed, with requests that are free when nothing did, and
- * fetches details only when what they say did. Every poll that's due starts, and its
- * requests wait for their places in the account's {@link RequestQueue}: those of the pull request on
- * screen before the rest, slowed or paused by the rate limit and backed off while offline.
+ * 20 s while it's on screen behind another window, with a glance every few seconds between at
+ * whether it changed, or another of its check runs finished; other watched pull requests every
+ * 30 s; the stacks of a repository with a tab on screen, or lately, every 2 minutes; and everything
+ * every 5 minutes while Lo isn't on screen. Each poll asks first whether anything changed, with
+ * requests that are free when nothing did, and fetches details only when what they say did. Every
+ * poll that's due starts, and its requests wait for their places in the account's
+ * {@link RequestQueue}: those of the pull request on screen before the rest, slowed or paused by the
+ * rate limit and backed off while offline.
  *
  * The app says where Lo is for the person at the computer ({@link Poller.setPresence}), which pull
  * requests are in tabs ({@link Poller.watch}) and which tab is active ({@link Poller.setOpen}).
@@ -2924,11 +2943,16 @@ export class Poller {
       const { pull, schedule, written } = open;
       const own = () => (this.#open?.equals(pull) ? 'foreground' : 'background');
       poll(schedule, 'open', { kind: 'open', pull, written }, own);
-      const glance = this.#glanceDue(open, now);
-      if (glance !== undefined) {
-        const job: Job = { kind: 'glance', pull, written };
+      const glances: [Job, number | undefined][] = [
+        [{ kind: 'glance', pull, written }, open.glancedAt],
+      ];
+      const commit = goingAt(open);
+      if (commit !== undefined) glances.push([{ kind: 'runs', pull, commit }, open.runsAt]);
+      for (const [job, last] of glances) {
+        const next = this.#glanceDue(open, last, now);
+        if (next === undefined) continue;
         const priority = () => (own() === 'foreground' ? 'next' : 'background');
-        const at = this.#onceBack(glance);
+        const at = this.#onceBack(next);
         add({ key: keyOf(job), job, at, priority, ticket: 0, forced: false });
       }
       rest(open);
@@ -2970,11 +2994,13 @@ export class Poller {
   }
 
   /**
-   * When the open pull request is glanced at next, between its polls: nothing while one is under way
-   * or due first, since it asks the same and more, or after one that failed.
+   * When the open pull request is glanced at next, between its polls, `last` having been when it was
+   * last: nothing while a poll is under way or due first, since it asks the same and more, or after
+   * one that failed.
    */
   #glanceDue(
-    { pull, schedule, glancedAt, opening, written }: PullState,
+    { pull, schedule, opening, written }: PullState,
+    last: number | undefined,
     now: number,
   ): number | undefined {
     const { lastPolled } = schedule;
@@ -2986,7 +3012,7 @@ export class Poller {
       return undefined;
     }
     if (this.#running.has(keyOf({ kind: 'open', pull, written }))) return undefined;
-    const at = Math.max(lastPolled, glancedAt ?? lastPolled) + glance;
+    const at = Math.max(lastPolled, last ?? lastPolled) + glance;
     return Math.max(at, now) < lastPolled + poll ? at : undefined;
   }
 
@@ -3339,6 +3365,13 @@ export class Poller {
         const asked = await askPull(client, pull, state?.summary?.value, state?.seen);
         return { kind: 'glance', asked, written };
       }
+      case 'runs': {
+        const { pull, commit } = job;
+        const state = this.#pulls.get(pull.key);
+        if (state) state.runsAt = this.#config.monotonic();
+        const last = state?.runs?.commit === commit ? state.runs : undefined;
+        return { kind: 'runs', commit, seen: await askRuns(client, pull.repo, commit, last) };
+      }
       case 'open': {
         const { owner, name } = job.pull.repo;
         this.#noteStale(job.pull);
@@ -3470,7 +3503,8 @@ export class Poller {
     const wall = this.#config.now();
     const target = targetOf(job);
     // A read, the details and a glance keep apart from their pull request's polls.
-    const apart = job.kind === 'read' || job.kind === 'details' || job.kind === 'glance';
+    const glance = job.kind === 'glance' || job.kind === 'runs';
+    const apart = job.kind === 'read' || job.kind === 'details' || glance;
     const schedule = apart ? undefined : this.#schedule(target);
     if (job.kind === 'read') {
       const read = this.#pulls.get(job.pull.key)?.reads.get(job.read.name);
@@ -3514,7 +3548,7 @@ export class Poller {
       const unreachable = detail.kind === 'network' || detail.kind === 'tokenUnavailable';
       // A glance that hangs or is lost says nothing of the network, which polls may be answered over
       // meanwhile. Its own poll, due soon after, does.
-      if (unreachable && job.kind !== 'glance') {
+      if (unreachable && !glance) {
         schedule?.serve(ticket);
         const failure = new GithubError(detail);
         // Of the requests under way as the network went, the first to fail says so for them all.
@@ -3533,7 +3567,16 @@ export class Poller {
         this.#log(`reading ${name} for ${target.toString()}: ${new GithubError(detail).message}`);
         this.#readFailed(job.pull, name, generation, now);
         this.#emit({ kind: 'readFailed', pull: job.pull, name, error: detail });
-      } else if (job.kind !== 'glance') {
+      } else if (job.kind === 'runs') {
+        // Refused, as where the token may not read them, it would be again, for a point each time.
+        const state = this.#pulls.get(job.pull.key);
+        const status = detail.kind === 'api' ? detail.status : 0;
+        const inTrouble = unreachable || status >= 500;
+        const unknown = detail.kind === 'notFound' || status === 422;
+        // But a commit it doesn't know, it may by the next glance.
+        if (state && unknown && state.runsUnknown !== job.commit) state.runsUnknown = job.commit;
+        else if (state && !inTrouble) state.runsUnsaid = job.commit;
+      } else if (!glance) {
         // Logged once while it keeps failing the same way. A glance that fails says nothing: the
         // poll due soon after fails as it did, and says so.
         const message = new GithubError(detail).message;
@@ -3690,6 +3733,30 @@ export class Poller {
         state.schedule.force();
         state.readAt = wall;
         return this.#takeSummaryAlone(state, asked, sent.wall, wall);
+      }
+      case 'runs': {
+        if (!(target instanceof PullRef)) return writes;
+        const state = this.#pulls.get(target.key);
+        if (!state) return writes;
+        const { latestCheck: check, schedule, written } = state;
+        const { commit, seen } = outcome;
+        if (seen === undefined) {
+          state.runsUnsaid = commit;
+          return writes;
+        }
+        // A poll sent since says as much. If it doesn't, the next look finds what this one did.
+        const overtaken =
+          (schedule.lastPolled ?? 0) > sent.at ||
+          this.#running.has(keyOf({ kind: 'open', pull: target, written }));
+        if (overtaken || check?.headRefOid !== commit) return writes;
+        const last = state.runs?.commit === commit ? state.runs : undefined;
+        const { finished } = runsIn(check.checkCounts?.contexts.checkRunCountsByState);
+        const [apart, kept] = [seen.finished - finished, last?.apart ?? 0];
+        // The check is newer than what no longer moves: what's between the two then stays.
+        const moved = seen.finished !== last?.finished;
+        state.runs = { ...seen, apart: moved ? kept : apart };
+        if (moved && apart !== kept) schedule.force();
+        return writes;
       }
       case 'open': {
         if (!(target instanceof PullRef)) return writes;
@@ -4181,6 +4248,16 @@ function saysOf(
 /** Whether someone waits on a run of `read` they asked for, which hasn't ended ({@link Poller.readAfresh}). */
 function isWaitedOn({ asked, tried }: ReadState): boolean {
   return asked !== undefined && asked > (tried ?? -1);
+}
+
+/**
+ * The head of `state`'s pull request while its check runs are going, as its last check says:
+ * nothing where GitHub can't say for free whether another has finished.
+ */
+function goingAt({ latestCheck: check, runsUnsaid }: PullState): string | undefined {
+  if (!check || check.headRefOid === runsUnsaid) return undefined;
+  const { going } = runsIn(check.checkCounts?.contexts.checkRunCountsByState);
+  return going > 0 ? check.headRefOid : undefined;
 }
 
 /** Notes what GitHub's answer for `state`'s pull request leaves to ask about next, if it said. */

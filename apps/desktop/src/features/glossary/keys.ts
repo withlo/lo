@@ -102,6 +102,7 @@ export default defineCommands(
       control: 'the filter field at the top of the glossary',
       group: 'Review',
       keys: ['/', 'cmd+f'],
+      opensField: true,
       when: glossary,
     },
     /**
@@ -121,6 +122,7 @@ export default defineCommands(
       control: 'New term… at the top of the glossary',
       group: 'Review',
       keys: ['I'],
+      opensField: true,
       when: glossary,
     },
     /** Expands the next term after the keyboard's that has a suggestion, round the end, and lands it. */

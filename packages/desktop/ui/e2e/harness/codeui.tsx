@@ -4,6 +4,7 @@
 // draws.
 
 import { Fragment, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 
 import { markdownTree } from '@lo/markdown';
@@ -357,13 +358,16 @@ const root = document.getElementById('root');
 if (!root) throw new Error('The page has no root.');
 const react = createRoot(root);
 
-/** Draws `scene` in a box `width` wide and `height` tall, in `theme`. */
+/**
+ * Draws `scene` in a box `width` wide and `height` tall, in `theme`, at once: React would do it when
+ * it gets to it, frames late on a slow machine.
+ */
 function show(scene: Scene, theme: Theme, width: number, height = 360): void {
   root!.dataset['theme'] = theme;
   root!.style.width = `${width}px`;
   root!.style.height = `${height}px`;
   root!.style.position = 'relative';
-  react.render(sceneNode(scene, root!));
+  flushSync(() => react.render(sceneNode(scene, root!)));
 }
 
 Object.assign(window, { parts: { show } });

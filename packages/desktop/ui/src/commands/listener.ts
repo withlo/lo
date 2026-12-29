@@ -228,7 +228,8 @@ export function listen(win: Win, registry: Registry, options: ListenOptions = {}
     tab = undefined;
     // `⌘⏎` doubled is one press held on: it never runs what the first brought up.
     const doubled = sinceSame(event) < SEEN && isSendKey(event, registry.system);
-    if (takers.some((take) => take(event))) {
+    // One that stops as it's handed a key keeps it from none of the others.
+    if ([...takers].some((take) => take(event))) {
       event.preventDefault();
       event.stopImmediatePropagation();
       return;
