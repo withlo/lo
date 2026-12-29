@@ -31,7 +31,7 @@ menu: Go, Review, Comments, Code, View, Merge, Tabs and App. Each command's ID i
 | Next overview note     | `] o`             | In `diff` and `thread`; in code views with Vim keys on, Vim's motion                                         | `diff.nextNote`          |
 | Previous overview note | `[ o`             | In `diff` and `thread`; in code views with Vim keys on, Vim's motion                                         | `diff.previousNote`      |
 | Go to moved code       | `g m`             | In `diff`; in code views, only in normal mode                                                                | `diff.otherEnd`          |
-| Go to other side       | `⇥`               | In `diff`; in code views, only in normal mode                                                                | `diff.otherSide`         |
+| Go to other side       | `⇥`, `⇧⇥`         | In `diff`; in code views, only in normal mode                                                                | `diff.otherSide`         |
 | Next line              | `j`               | Vim's own key, in code views                                                                                 | `diff.down`              |
 | Previous line          | `k`               | Vim's own key, in code views                                                                                 | `diff.up`                |
 | Go to top              | `g g`             | Vim's own key, in code views                                                                                 | `diff.top`               |

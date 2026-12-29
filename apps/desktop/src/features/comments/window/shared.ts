@@ -53,7 +53,12 @@ import {
   whyNotOn,
 } from './acts.ts';
 import { main } from './main.ts';
-import { enterThread, goToUnresolved as goToNextUnresolved, threadIn } from './panel.ts';
+import {
+  enterThread,
+  goToUnresolved as goToNextUnresolved,
+  threadIn,
+  unresolvedOf,
+} from './panel.ts';
 import { type ReviewThreads, useReviewThreads as reviewThreadsOf } from './reviews.ts';
 import { Post as PostText, type PostProps, type PostPull } from './Post.tsx';
 import { Preview as PreviewText, type PreviewProps } from './Preview.tsx';
@@ -133,6 +138,14 @@ export function rereadThreads(view: string): Promise<void> {
  */
 export function goToThread(tab: PullTab, thread: string, stays?: boolean): void {
   enterThread(tab, thread, stays);
+}
+
+/**
+ * How many of view `view`'s threads aren't resolved, yours not yet sent among them: none known until
+ * they're read.
+ */
+export function unresolvedIn(view: string): number | undefined {
+  return unresolvedOf(held.get(view).threads);
 }
 
 /**

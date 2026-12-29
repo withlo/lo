@@ -38,7 +38,6 @@ import { useSignedIn } from '../../accounts/window/shared.ts';
 import { catchUpRevisions, useRevisions } from '../../revisions/window/shared.ts';
 import { usePull, useRun, useTabState, type PullTab } from '../../tab/window/shared.ts';
 import { useFileOrder } from '../../tree/window/shared.ts';
-import type { ThreadsView } from '../contract.ts';
 import { deleteAsking } from './acts.ts';
 import { useExcerpts } from './excerpts.ts';
 import { filterCounts } from './list.ts';
@@ -58,6 +57,7 @@ import {
   setFilter,
   showThread,
   shownRows,
+  unresolvedOf,
   useFilter,
   type PanelEmpty,
 } from './panel.ts';
@@ -68,12 +68,6 @@ import { catchUp, held, listed } from './threads.ts';
 function keysOf(id: string): string[] | undefined {
   const [first] = registry().keysOf(id);
   return first && keyLabels(first, registry().system);
-}
-
-/** A view's unresolved threads, yours not yet sent among them: nothing until they're read. */
-export function unresolvedOf(threads: ThreadsView | undefined): number | undefined {
-  if (threads?.status !== 'ready') return undefined;
-  return threads.threads.filter((row) => !row.resolved).length;
 }
 
 /** The header toggle's count: the view on screen's unresolved threads, while it has any. */

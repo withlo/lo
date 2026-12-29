@@ -3,7 +3,7 @@
 // says whether a command can run has changed, though neither focus nor a key did, and not again
 // when nothing in it did.
 
-import { commandsChanged, defineCommands, handlers } from '@lo/ui/commands';
+import { commandsChanged, defineCommands, handlers, holdRegistry } from '@lo/ui/commands';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import { createRegistry, registry, setMiddle } from '../../../window/commands/registry.ts';
@@ -41,14 +41,16 @@ installBridge({
 });
 
 beforeAll(() => {
-  createRegistry(
-    [
-      ...(feature.commands ?? []),
-      ...handlers(declarations, {
-        restart: { run() {}, enabled: () => (applies ? true : 'No update is ready.') },
-      }),
-    ],
-    'mac',
+  holdRegistry(
+    createRegistry(
+      [
+        ...(feature.commands ?? []),
+        ...handlers(declarations, {
+          restart: { run() {}, enabled: () => (applies ? true : 'No update is ready.') },
+        }),
+      ],
+      'mac',
+    ),
   );
   feature.start?.();
 });
