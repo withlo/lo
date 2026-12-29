@@ -152,8 +152,9 @@ export function nearbyIn(excerpt: Excerpt | undefined, line: number): Nearby | u
 /**
  * `place`, where the reader was in a diff, in the diff of a newer revision, whose files' lines
  * `linesOf` gives, for those it has: the cursor, the comment box being written in and what was at the
- * top of the screen on the lines they're on now, as far from the screen's top as they were. A file
- * the newer revision shows no lines of has its header in the line's place.
+ * top of the screen on the lines they're on now, as far from the screen's top as they were, and the
+ * cursor at its column. A file the newer revision shows no lines of has its header in the line's
+ * place.
  */
 export function carried(
   place: Place,
@@ -165,7 +166,7 @@ export function carried(
     const line = lineNow(near, linesOf(file, side) ?? []);
     return line === undefined
       ? { kind: 'header', file, side }
-      : { kind: 'line', at: { file, side, line } };
+      : { kind: 'line', at: { ...spot.at, line } };
   };
   const { cursor, viewport, cursorAt, written, near } = place;
   const at = near?.cursor && moved(near.cursor.spot, near.cursor.lines);

@@ -574,10 +574,12 @@ test('the diff on screen goes on while a push loads, and the push comes where th
   expect(document.activeElement?.closest('[inert]')).toBeNull();
   await settled();
   expect(onScreen(host)).toMatchObject({ held: true, head: R4, line: 30 });
+  for (let step = 0; step < 3; step++) pressIn(document.activeElement, { key: 'ArrowRight' });
   come();
   await settled();
-  // The same line, which the push moved down three.
+  // The same letter of the same line, which the push moved down three.
   expect(onScreen(host)).toMatchObject({ held: false, head: R5, line: 33 });
+  expect(drawnFor(TAB.id)!.view.keyState().target).toMatchObject({ at: { column: 3 } });
   expect(host.querySelector('[data-lo-diff]')?.contains(document.activeElement)).toBe(true);
 });
 
