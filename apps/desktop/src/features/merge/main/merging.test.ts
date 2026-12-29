@@ -2099,16 +2099,21 @@ describe('auto-merge', () => {
     expect(run.auto).toHaveLength(1);
   });
 
-  it('can’t tell after a lost answer, sends nothing again, and settles by reading the pull request', async () => {
-    const run = setup({ facts: factsOf(WAITING), reread: factsOf(AUTO_ON), autoOn: lost });
-    run.hold.reads();
-    run.confirm(await run.offer('autoMerge'));
-    expect((await run.ended('unknown')).state).toMatchObject({ why: 'noAnswer' });
-    expect(run.turns.busy(PULL.repo, [138])).toEqual([138]);
-    run.release();
-    await run.ended('autoMergeOn');
-    expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
-    expect(run.auto).toHaveLength(1);
+  it('can’t tell after a lost answer, or one that doesn’t say, sends nothing again, and settles by reading the pull request', async () => {
+    for (const [why, autoOn] of [
+      ['noAnswer', lost],
+      ['status', () => Promise.resolve(autoState(undefined))],
+    ] as const) {
+      const run = setup({ facts: factsOf(WAITING), reread: factsOf(AUTO_ON), autoOn });
+      run.hold.reads();
+      run.confirm(await run.offer('autoMerge'));
+      expect((await run.ended('unknown')).state).toMatchObject({ why });
+      expect(run.turns.busy(PULL.repo, [138])).toEqual([138]);
+      run.release();
+      await run.ended('autoMergeOn');
+      expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
+      expect(run.auto).toHaveLength(1);
+    }
   });
 });
 
@@ -2877,6 +2882,10 @@ describe('approve and ship', () => {
       expect((await each.ended('autoMergeOn')).approval).toBeUndefined();
       expect(each.watched).toEqual([{ shipped, heard: [autoState('SQUASH')] }]);
     }
+    // Its answer lost, it may be on: the watch hears that, not that it was refused.
+    const unsure = setup({ facts, autoOn: lost });
+    unsure.confirm(await unsure.offer('autoMerge'));
+    await vi.waitFor(() => expect(unsure.watched).toEqual([{ shipped, heard: ['lost'] }]));
   });
 
   it('leaves auto-merge off where it can’t be watched, saying so and why, after an approval and by itself', async () => {
