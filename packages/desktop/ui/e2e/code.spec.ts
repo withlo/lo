@@ -1092,10 +1092,9 @@ test('a push that cuts off the end of the whole file, or all of it, with that on
 
 test('in the whole file, a search that finds nothing has the screen as it was before it, a push since or not', async () => {
   const page = await openWhole();
-  await page.evaluate(() => {
-    window.harness.fileCursor(2);
-    window.harness.fileScrollTo(20, -8);
-  });
+  await page.evaluate(() => window.harness.fileCursor(2));
+  await frames(page);
+  await page.evaluate(() => window.harness.fileScrollTo(20, -8));
   await frames(page);
   await comesBack(page, 2);
   // A push meanwhile puts more lines over it.
