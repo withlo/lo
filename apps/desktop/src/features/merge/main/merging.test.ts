@@ -736,8 +736,8 @@ function setup(options: Setup = {}) {
       },
       /** GitHub says of #137, the layer below, that its reviews are at `reviewDecision`. */
       below: (reviewDecision: string, fetchedAt = NOW) => {
-        const read = { number: 137, reviewDecision, statusCheckRollup: { state: 'SUCCESS' } };
-        below = { value: { layers: [read] }, fetchedAt };
+        const lower = { number: 137, reviewDecision, statusCheckRollup: { state: 'SUCCESS' } };
+        below = { value: { layers: [lower] }, fetchedAt };
       },
       /** A poll lands, and the poller keeps what it read. */
       facts: (facts: MergeFacts) => {
