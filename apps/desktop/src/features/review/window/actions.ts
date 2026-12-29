@@ -69,6 +69,7 @@ import {
 import {
   HAD_GONE,
   IN_A_LAYER,
+  MAY_GO,
   refusedAtOnce,
   SIGN_IN,
   SUBMIT_THERE,
@@ -556,7 +557,9 @@ export function leave(): void {
       if (inTime || sent === undefined || sent.stage === 'failed') return;
       notify(couldntCancel(sent.event, `#${number}`), HAD_GONE, { tone: 'warning' });
     })
-    .catch((error: unknown) => console.error("Lo couldn't take a review back:", error));
+    .catch((error: unknown) =>
+      notify(couldntCancel(event, `#${number}`), MAY_GO, { details: saidBy(error) }),
+    );
 }
 
 /**

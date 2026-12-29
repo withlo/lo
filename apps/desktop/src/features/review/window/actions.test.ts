@@ -1200,6 +1200,25 @@ describe('a review that waits for a comment in it', () => {
     expect(summaryBox('v0').state.text).toBe('');
   });
 
+  test('taken back with no answer from main says that it may still go, and why', async () => {
+    waits();
+    answers['review.takeBack'] = () => {
+      throw new Error('Main is gone.');
+    };
+    openDialog(TAB, 'APPROVE');
+    leave();
+    await answered();
+    expect(notices()[0]).toMatchObject({
+      title: 'Couldn’t cancel the approval of #94',
+      body: 'It may still go.',
+      details: 'Main is gone.',
+    });
+    expect(sents.get('v0')?.stage).toBe('going');
+    heard(standing(null));
+    answer.resolve({ kind: 'takenBack' });
+    await answered();
+  });
+
   test('that didn’t go as it’s taken back says why, and nothing of having gone', async () => {
     waits();
     openDialog(TAB, 'APPROVE');

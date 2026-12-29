@@ -943,9 +943,15 @@ export class Merging {
     // Another merge of it was confirmed meanwhile, which holds it.
     if (this.#stopped || this.#sent.has(pull.key)) return;
     const { together } = plan;
+    const approval = this.#approvalOf(kept, pull);
+    if (plan.approval?.alone && !approval) {
+      // It asked for nothing but that approval, whose answer was lost: the review feature says how it went.
+      this.#record(() => this.#options.pressed.drop(plan.key));
+      return;
+    }
     const resumed: Sent = {
       ...begun(plan, pull, poller, undefined),
-      approval: this.#approvalOf(kept, pull),
+      approval,
       earlier: true,
       looking: true,
     };
@@ -1489,7 +1495,7 @@ export class Merging {
       sent.end({ kind: 'notSent', why: '' });
       return 'all';
     }
-    const { approval, takenBack } = sent;
+    const { approval, plan, takenBack } = sent;
     if (!view.stoppable) {
       if (takenBack.signal.aborted || NEVER_LEFT.has(view.state.kind)) return 'over';
       // Nor does a merge go in the place of auto-merge GitHub won't turn on.
@@ -1497,8 +1503,13 @@ export class Merging {
       return 'left';
     }
     const given = approval === 'now' && sent.approvalGone === true;
-    if (!given) sent.unsent = '';
-    if (approval === 'now' && !given) sent.approval = 'waits';
+    if (given) {
+      // Quit before GitHub answers that, a Lo started again has nothing to say of what follows it.
+      this.#record(() => this.#options.pressed.drop(plan.key));
+    } else {
+      sent.unsent = '';
+      if (approval === 'now') sent.approval = 'waits';
+    }
     takenBack.abort(new GithubError({ kind: 'notSent', message: TAKEN_BACK }));
     // Its approval on its way, GitHub's answer to that says how it went.
     this.#publish(sent);

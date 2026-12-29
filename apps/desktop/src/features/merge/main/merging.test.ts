@@ -2928,6 +2928,8 @@ describe('approve and ship', () => {
         expect(run.published.at(-1)).toMatchObject({ state: { kind: 'sending' }, approval: 'now' });
         expect(run.published.at(-1)?.stoppable).toBeUndefined();
         expect(run.merging.letGo(key)).toBe('over');
+        // Quit before GitHub answers, the next start says nothing of what follows it.
+        expect(run.pressed.list()).toEqual([]);
         says({ kind: 'approved' });
         await vi.waitFor(() => expect(run.published.at(-1)?.approval).toBe('done'));
         expect(run.published.at(-1)?.state).toEqual(TAKEN_BACK);
@@ -3106,6 +3108,27 @@ describe('approve and ship', () => {
       approval: 'failed',
       state: { refusal: { kind: 'notApproved', text: 'GitHub said no.' } },
     });
+  });
+
+  it('quit with nothing to follow the approval, says at the next start only that it never went', async () => {
+    const queued = reviewing({ queueRequired: true, inQueue: true });
+    const autoMerge = { method: 'SQUASH', enabledBy: 'jun-park' };
+    for (const facts of [queued, reviewing({ ...CHECKING, autoMerge })]) {
+      const kept = database();
+      const first = setup({ facts, approve: approving().approve, kept });
+      first.confirm(await first.offer('ship'));
+      first.merging.stop();
+      expect(first.pressed.list()).toMatchObject([{ plan: { approval: { alone: true } } }]);
+      const never = setup({ facts, kept });
+      never.merging.resume();
+      expect(await never.ended('notSent')).toMatchObject({ approval: 'waits', already: true });
+      // Its answer lost, the review feature says how it went, and nothing else was asked for.
+      const unsure = setup({ facts, kept, unsure: true });
+      unsure.merging.resume();
+      await vi.waitFor(() => expect(unsure.pressed.list()).toEqual([]));
+      expect(unsure.published).toEqual([]);
+      expect(unsure.merging.list()).toEqual([]);
+    }
   });
 });
 
