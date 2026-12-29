@@ -40,6 +40,7 @@ import {
 import { isBelow } from './graphql.ts';
 import { Fields } from './json.ts';
 import { mergeFactsComplete, openPullsFromHead, readMergeFacts, type MergeFacts } from './merge.ts';
+import { untilGivenUp } from './poll/queue.ts';
 import { readPullSummary, type PullSummary } from './pulls.ts';
 import { PullRef, type RepoRef } from './refs.ts';
 import { validationMessage } from './review-writes.ts';
@@ -819,14 +820,16 @@ function repoPath(repo: RepoRef): string {
   return `/repos/${repo.owner}/${repo.name}`;
 }
 
-/** What a merge takes besides its request, which is plain data. */
+/** What a merge write takes besides its request, which is plain data. */
 export interface MergeChecks {
-  /** Called right before the merge itself goes, once what's read first is in. */
+  /** Called right before the write itself goes, once what's read first is in. */
   readonly going?: (() => void) | undefined;
   /** What a merge past the rules was confirmed for: without it, it doesn't go. */
   readonly bypass?: Bypass | undefined;
   /** The approval given right before it, which a merge waits a while for GitHub to count. */
   readonly counted?: Counted | undefined;
+  /** Given up on through it before the write itself goes, the write is never sent, and waits no longer. */
+  readonly signal?: AbortSignal | undefined;
 }
 
 /**
@@ -868,7 +871,7 @@ export async function mergeAsync(
   client: GithubClient,
   pull: PullRef,
   request: MergeRequest,
-  { going, bypass, counted }: MergeChecks = {},
+  { going, bypass, counted, signal }: MergeChecks = {},
 ): Promise<Submitted | MergeRefusal> {
   const { layersBelow, sha, into, bypassRules } = request;
   if (bypassRules && !bypass) return { refusal: 'bypassChanged' };
@@ -882,7 +885,7 @@ export async function mergeAsync(
     if (refused) return refused;
     const wait = counts ? undefined : waits.shift();
     if (wait === undefined) break;
-    await new Promise((resolve) => setTimeout(resolve, wait));
+    await untilGivenUp(new Promise((resolve) => setTimeout(resolve, wait)), signal);
   }
   going?.();
   let response;

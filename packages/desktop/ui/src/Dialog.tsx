@@ -137,6 +137,11 @@ export interface DialogProps {
    * header has only `Close`.
    */
   action?: DialogAction | undefined;
+  /**
+   * What the button that leaves says, where its `state` and `action` don't: `Cancel` while leaving by
+   * it stops what was sent, and `Close` once nothing would.
+   */
+  leaves?: 'Cancel' | 'Close' | undefined;
   /** What went wrong, shown above the foot while `state` is `failed`. The title isn't said again. */
   problem?: Omit<ProblemProps, 'layout' | 'action'> | undefined;
   /** The start of the foot it draws: what it acts as, such as the account. */
@@ -304,6 +309,7 @@ export function Dialog(props: DialogProps) {
     problem,
     note,
     stays,
+    leaves,
     foot,
     other,
     over,
@@ -399,6 +405,7 @@ export function Dialog(props: DialogProps) {
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
   }, [open, press, unasked]);
+  const closes = state === 'failed' || !action || action.looks === true;
   const lined = description !== undefined;
   const place = usePlace(open, over, at, lined);
   // Asked for again as it leaves, it's the panel it was, which has given focus back.
@@ -421,7 +428,7 @@ export function Dialog(props: DialogProps) {
           hint={state === 'working' ? (stays ?? WAIT) : null}
           onClick={() => onOpenChange(false, 'leave')}
         >
-          {state === 'failed' || !action || action.looks ? 'Close' : 'Cancel'}
+          <Leaving word={leaves ?? (closes ? 'Close' : 'Cancel')} room={hangs} />
           <Key keys={LEAVE} decorative />
         </Button>
       )}
@@ -588,6 +595,22 @@ function Foot({ children }: { children: ReactNode }) {
 
 /** The key that leaves, as every system shows it. */
 const LEAVE = ['Esc'];
+
+/**
+ * What the button that leaves says, `word`. Beside a dialog's title, it has `room` for Cancel, the
+ * longer, whichever it says, so its button and the title stay where they are as the word changes.
+ */
+function Leaving({ word, room }: { word: 'Cancel' | 'Close'; room: boolean }) {
+  if (!room || word === 'Cancel') return word;
+  return (
+    <span className="grid justify-items-center">
+      <span className="col-start-1 row-start-1">{word}</span>
+      <span aria-hidden="true" className="invisible col-start-1 row-start-1">
+        Cancel
+      </span>
+    </span>
+  );
+}
 
 /** Cancel's tooltip while what a dialog sent waits, unless it says why it can't be left. */
 const WAIT = 'Wait for GitHub to answer';
