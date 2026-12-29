@@ -2974,14 +2974,56 @@ describe('approve and ship', () => {
         expect(run.published.at(-1)).toMatchObject({ state: { kind: 'sending' }, approval: 'now' });
         expect(run.published.at(-1)?.stoppable).toBeUndefined();
         expect(run.merging.letGo(key)).toBe('over');
-        // Quit before GitHub answers, the next start says nothing of what follows it.
-        expect(run.pressed.list()).toEqual([]);
+        // Nothing but that is left of it, for a Lo started again.
+        expect(run.pressed.list()).toMatchObject([{ plan: { key, approval: { alone: true } } }]);
         says({ kind: 'approved' });
         await vi.waitFor(() => expect(run.published.at(-1)?.approval).toBe('done'));
         expect(run.published.at(-1)?.state).toEqual(TAKEN_BACK);
         await mergesNothing(run);
         // Only what's left is offered.
         expect((await run.offers()).ship).toEqual({ kind: 'status' });
+      }
+    });
+
+    it('once its approval left, with Lo quit before GitHub answers, counts that at the next start, or says why not', async () => {
+      for (const [kind, facts] of FOLLOWS) {
+        /** Cancels it, and has a Lo started again take it up, GitHub's answer there `before` or `after` it stopped. */
+        const startsAgain = async (
+          { before, after }: { before?: Approved; after?: Approved },
+          more: Setup = {},
+        ) => {
+          const kept = database();
+          const { approve, says } = approving();
+          const { run, key } = await pressShip(kind, { facts: facts(), approve, kept });
+          run.merging.list(run.window.page());
+          expect(run.merging.letGo(key)).toBe('rest');
+          run.window.close();
+          if (before) says(before);
+          await moment();
+          run.merging.stop();
+          if (after) says(after);
+          await moment();
+          const next = setup({ facts: facts(), kept, ...more });
+          next.merging.resume();
+          return next;
+        };
+        const approved = { kind: 'approved' } as const;
+        for (const when of [{ before: approved }, { after: approved }]) {
+          const taken = await startsAgain(when);
+          await vi.waitFor(() => expect(taken.pressed.list()).toEqual([]));
+          // What it reads may be from before the approval: another isn't offered.
+          expect((await taken.offers()).ship).toEqual({ kind: 'status' });
+          expect(taken.published).toEqual([]);
+        }
+        const no = await startsAgain({ before: { kind: 'refused', why: 'GitHub said no.' } });
+        expect(await no.ended('refused')).toMatchObject({
+          approval: 'failed',
+          state: { refusal: { kind: 'notApproved', text: 'GitHub said no.' } },
+        });
+        // Its answer lost, the review feature says how it went.
+        const lost = await startsAgain({}, { unsure: true });
+        await vi.waitFor(() => expect(lost.pressed.list()).toEqual([]));
+        expect(lost.published).toEqual([]);
       }
     });
 

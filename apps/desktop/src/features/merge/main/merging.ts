@@ -944,8 +944,9 @@ export class Merging {
     if (this.#stopped || this.#sent.has(pull.key)) return;
     const { together } = plan;
     const approval = this.#approvalOf(kept, pull);
-    if (plan.approval?.alone && !approval) {
-      // It asked for nothing but that approval, whose answer was lost: the review feature says how it went.
+    if (plan.approval?.alone && (approval === undefined || approval === 'done')) {
+      // It asked for nothing but that approval. GitHub took it, which counts by now, or its answer was
+      // lost: the review feature says how it went then.
       this.#record(() => this.#options.pressed.drop(plan.key));
       return;
     }
@@ -1504,8 +1505,8 @@ export class Merging {
     }
     const given = approval === 'now' && sent.approvalGone === true;
     if (given) {
-      // Quit before GitHub answers that, a Lo started again has nothing to say of what follows it.
-      this.#record(() => this.#options.pressed.drop(plan.key));
+      // Quit before GitHub answers that, a Lo started again has only how it went to count, or to say.
+      this.#record(() => this.#options.pressed.goesOn(onlyApproval(plan)));
     } else {
       sent.unsent = '';
       if (approval === 'now') sent.approval = 'waits';
@@ -1752,7 +1753,7 @@ export class Merging {
   /** `sent`'s approval stands as `answer` says: taken, the rest of `kept` goes; else it ends there. */
   #answeredFirst(kept: Kept, sent: Sent, answer: Approved): void {
     const { plan, pull } = kept;
-    if (answer.kind === 'approved') this.#keepApproved(kept);
+    if (answer.kind === 'approved') this.#keepApproved(kept, sent);
     if (this.#stopped || this.#sent.get(sent.pull.key) !== sent) return;
     sent.turn?.give();
     sent.turn = undefined;
@@ -1816,7 +1817,7 @@ export class Merging {
       this.#answeredFirst(kept, sent, answer);
       return;
     }
-    this.#keepApproved(kept);
+    this.#keepApproved(kept, sent);
     if (this.#stopped || this.#sent.get(sent.pull.key) !== sent) return;
     sent.approval = 'done';
     sent.own = sent.takenBack.signal.aborted
@@ -1825,13 +1826,16 @@ export class Merging {
     this.#publish(sent);
   }
 
-  /** Keeps that GitHub took the approval that goes first, for a Lo started again before the rest has. */
-  #keepApproved({ plan, at }: Kept): void {
+  /**
+   * Keeps that GitHub took the approval that goes first, for a Lo started again before the rest has, or
+   * once `sent`, taken back, has no rest.
+   */
+  #keepApproved({ plan, at }: Kept, { takenBack }: Sent): void {
     const { pressed } = this.#options;
     this.#record(() => {
       // Nothing follows from here.
       if (plan.approval?.alone) pressed.drop(plan.key);
-      else pressed.approved(plan, at);
+      else pressed.goesOn(takenBack.signal.aborted ? onlyApproval(plan) : plan, at);
     });
   }
 
@@ -3001,6 +3005,11 @@ function requestOf(plan: MergePlan, into: Into): MergeRequest | MergeRefusal {
     return { refusal: 'other', message: 'Only a GitHub stack’s bottom layer can bypass rules' };
   }
   return layered;
+}
+
+/** What's left of `plan` once it's taken back with its approval gone: that alone. */
+function onlyApproval(plan: MergePlan): MergePlan {
+  return { ...plan, ...(plan.approval && { approval: { ...plan.approval, alone: true } }) };
 }
 
 /** The merge of `plan`'s pull request alone. */
