@@ -60,6 +60,7 @@ import { WholeFile } from './diff/window/WholeFile.tsx';
 import { compareEnds, openPicker, setEnd } from './revisions/window/actions.ts';
 import revisions from './revisions/window/index.ts';
 import { headOnScreen, showNow, showRevision } from './revisions/window/shared.ts';
+import { contract as tabs } from './tab/contract.ts';
 import { run } from './tab/window/Notes.tsx';
 import { refresh } from './tab/window/refresh.ts';
 import { asksForDiff, type PullTab, setViewsShown } from './tab/window/shared.ts';
@@ -92,7 +93,7 @@ const work = vi.hoisted(() => ({
   whole: undefined as Promise<void> | undefined,
   /** Whether that's larger than Lo loads at once, or not in the local copy yet. */
   large: false,
-  gone: false,
+  gone: undefined as 'waiting' | 'failed' | undefined,
   /** What the first file's newer side says at a head, in place of what follows. */
   says: undefined as Readonly<Record<string, readonly string[]>> | undefined,
   /** What main does as it's asked for another diff. */
@@ -153,6 +154,7 @@ const answers: Record<string, (input: unknown) => unknown> = {
   async 'diff.whole'(input): Promise<WholeText> {
     const { at, version, large } = contract.requests.whole.input.parse(input);
     if (at !== R4) await work.whole;
+    if (work.gone === 'failed') throw new Error('It can’t be read.');
     if (work.gone) return { kind: 'waiting' };
     if (version === 'old') return { kind: 'text', text: OLD.join('\n') };
     if (work.large && !large) return { kind: 'large', size: 2_000_000 };
@@ -402,7 +404,7 @@ beforeEach(() => {
   work.leaves = false;
   work.whole = undefined;
   work.large = false;
-  work.gone = false;
+  work.gone = undefined;
   work.says = undefined;
   work.asked = undefined;
   bridge.calls.length = 0;
@@ -2051,19 +2053,26 @@ test.each([
   expect(keptAway.get(TAB.id)).toHaveLength(1);
 });
 
-/** `src/a.ts` whole at r4, on screen, the cursor on line 20 of it: `version` of it, or the file at `text`. */
-async function openedWhole({ text = 'src/a.ts', version = 'new' as Version } = {}) {
+/** Asks for `version` of the file at `text` whole, its line 20 marked. */
+function asksWhole({ text = 'src/a.ts', version = 'new' as Version } = {}): void {
   const path = { text };
+  const marked = { from: 20, to: 20 };
+  openWhole(TAB.id, { key: fileKey(path), path, version, marked, focus: true });
+}
+
+/** Main says the local copy has r4, whose changes start at `mergeBase`. */
+function localAt(mergeBase: string): void {
+  showLocal({
+    id: TAB.id,
+    state: { kind: 'ready', head: R4, base: START, mergeBase, offline: false, folder: '/lo' },
+  });
+}
+
+/** A file whole at r4, as {@link asksWhole} asks for it, on screen, the cursor on line 20 of it. */
+async function openedWhole(file: Parameters<typeof asksWhole>[0] = {}) {
   showTabs({ tabs: [TAB], active: TAB.id });
   act(() => mainAt(R4, FILES));
-  openWhole(TAB.id, {
-    key: fileKey(path),
-    path,
-    version,
-    at: undefined,
-    marked: { from: 20, to: 20 },
-    focus: true,
-  });
+  asksWhole(file);
   setViewsShown(TAB.id, [WHOLE_VIEW]);
   const host = document.createElement('div');
   document.body.append(host);
@@ -2079,7 +2088,7 @@ async function openedWhole({ text = 'src/a.ts', version = 'new' as Version } = {
     host.remove();
   });
   await settled();
-  if (!work.large) wholeAt(20);
+  if (wholeDrawn(TAB.id)?.view()) wholeAt(20);
   return { host, draw };
 }
 
@@ -2095,6 +2104,15 @@ function wholeAt(line: number): void {
     whole().reveal({ kind: 'line', at: { file: id, side: version, line } });
     whole().focus();
   });
+}
+
+/** The link `yl` copies at the cursor in the file shown whole. */
+async function linkCopied(): Promise<string> {
+  bridge.calls.length = 0;
+  act(() => void runControl('diff.copyLink', whole().keyState().target));
+  await settled();
+  const [, input] = bridge.calls.findLast(([name]) => name === 'tab.copy')!;
+  return tabs.requests.copy.input.parse(input).text;
 }
 
 /** What's on screen of the file shown whole at `host`. */
@@ -2127,6 +2145,8 @@ test('a file shown whole goes on while it’s read at a push, and changes in pla
   act(() => mainAt(R7, null));
   await settled();
   expect(wholeOnScreen(host).tag).toBe('Changed');
+  // It's one of the pull request's files still, and so is the link to it.
+  expect(await linkCopied()).toContain('/files#diff-');
   act(() => mainAt(R7, FILES));
   await settled();
   const r4 = {
@@ -2172,6 +2192,20 @@ test('a push the pull request goes back from as a file shown whole is read at it
   expect(document.activeElement).toBe(code);
 });
 
+test('a file shown whole is read again once the local copy has it, and as it’s asked for once that failed', async () => {
+  work.gone = 'waiting';
+  const { host } = await openedWhole();
+  expect(wholeDrawn(TAB.id)?.view()).toBeUndefined();
+  work.gone = 'failed';
+  act(() => localAt(START));
+  await settled();
+  expect(host.textContent).toContain('Can’t show this file');
+  work.gone = undefined;
+  act(() => asksWhole());
+  await settled();
+  expect(wholeOnScreen(host)).toMatchObject({ commit: R4.slice(0, 7) });
+});
+
 test('a large file the reader loaded whole loads at the push too', async () => {
   work.large = true;
   const { host } = await openedWhole();
@@ -2186,20 +2220,15 @@ test('a large file the reader loaded whole loads at the push too', async () => {
 });
 
 test('a file shown whole as the base has it is said to be at that commit until it’s read at another', async () => {
-  const at = (mergeBase: string) =>
-    showLocal({
-      id: TAB.id,
-      state: { kind: 'ready', head: R4, base: START, mergeBase, offline: false, folder: '/lo' },
-    });
   showTabs({ tabs: [TAB], active: TAB.id });
-  at(START);
+  localAt(START);
   const { host } = await openedWhole({ version: 'old' });
   const old = { tag: 'Before changes', note: undefined, line: 20 };
   expect(wholeOnScreen(host)).toMatchObject({ ...old, commit: START.slice(0, 7), asks: START });
   const { promise, resolve } = Promise.withResolvers<void>();
   work.whole = promise;
   act(() => {
-    at(OTHER_START);
+    localAt(OTHER_START);
     mainAt(R5, FILES, null, OTHER_START);
   });
   await settled();
@@ -2217,20 +2246,16 @@ test('a link to a file shown whole is to the push it’s at, which its bar says 
   work.whole = promise;
   act(() => mainAt(R5, FILES));
   await settled();
-  const copied = async () => {
-    await act(async () => void (await runControl('diff.copyLink', whole().keyState().target)));
-    return bridge.calls.findLast(([name]) => name === 'tab.copy')?.[1];
-  };
-  expect(await copied()).toMatchObject({ text: expect.stringContaining(`/blob/${R4}/src/z.ts`) });
+  expect(await linkCopied()).toContain(`/blob/${R4}/src/z.ts`);
   const spins = () => host.querySelector('.spinner') !== null;
   expect(spins()).toBe(false);
   await comesTrue(() => expect(spins()).toBe(true));
   resolve();
   await settled();
   expect(spins()).toBe(false);
-  expect(await copied()).toMatchObject({ text: expect.stringContaining(`/blob/${R5}/src/z.ts`) });
+  expect(await linkCopied()).toContain(`/blob/${R5}/src/z.ts`);
   // Nothing's on its way where there's no local copy to read it from.
-  work.gone = true;
+  work.gone = 'waiting';
   act(() => showLocal({ id: TAB.id, state: { kind: 'failed', failure: 'network' } }));
   act(() => mainAt(R7, FILES));
   await act(() => new Promise((late) => setTimeout(late, LOADING_DELAY_MS + 50)));

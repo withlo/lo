@@ -2,7 +2,16 @@
 import { EditorView } from '@codemirror/view';
 import { getCM, Vim } from '@replit/codemirror-vim';
 import tokenNames from '@lo/design/syntax.json' with { type: 'json' };
-import { afterEach, beforeAll, describe, expect, type Mock, test, vi } from 'vitest';
+import {
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  type Mock,
+  onTestFinished,
+  test,
+  vi,
+} from 'vitest';
 
 import { findScope, isKeySource, KEY_EVENT } from '../commands/index.ts';
 import type {
@@ -692,6 +701,8 @@ describe('a push', () => {
   });
 
   test('its colors, hints and what’s found in it are the push’s at once', () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
     const keyword = tokenNames.indexOf('keyword');
     const hint = (line: number, label: string): Mark => ({
       kind: 'hint',
@@ -714,6 +725,7 @@ describe('a push', () => {
     expect(colored.map((each) => each.textContent)).toEqual(['line']);
     expect(hinted()).toEqual(['line 2now']);
     vim().content.dispatchEvent(new Event(KEY_EVENT, { bubbles: true }));
+    vi.runAllTimers();
     expect(hinted()).toEqual(['line 2now']);
     expect(shown.finder.found?.count).toBe(1);
   });

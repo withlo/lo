@@ -389,7 +389,7 @@ class WholeFile implements FileView {
   ): { anchor: number } | undefined {
     const { state } = this.#view;
     const { head, empty } = state.selection.main;
-    if (!empty || vimMode(this.#view) === 'visual') return undefined;
+    if (!empty) return undefined;
     const was = state.doc.lineAt(head);
     const line = doc.line(Math.min(lineAfter(changes, was.number).line, doc.lines));
     const anchor = line.from + Math.min(head - was.from, line.length);
@@ -598,7 +598,6 @@ class WholeFile implements FileView {
     const box = this.dom.getBoundingClientRect();
     const top = view.documentTop + view.lineBlockAt(range.head).top;
     this.dom.scrollTop += top - box.top - own.down;
-    this.#place.take();
     return true;
   }
 
