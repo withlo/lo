@@ -91,6 +91,13 @@ it does depends on how long it runs, and most cassettes were recorded before it 
 cassette recorded none of, the replay says that none has since the last check it answered with
 (`src/runs.ts`), so what a test sees change comes with the checks recorded, as it did.
 
+### An overview's text
+
+Lo asks for an overview's `artifact.md` by its path in the overview's commit
+(`GET contents/artifact.md?ref=<commit>`) beside the commit's tree, not by its ID once the tree has
+named it. For a cassette that recorded the tree and the file by its ID, the replay answers with that
+file (`src/overviews.ts`), as GitHub gives one by its path.
+
 ### When a query changes
 
 Each recorded GraphQL request keeps `query_sha256`, a hash of its query normalized: parsed and

@@ -376,6 +376,27 @@ test('no check run finishes that the last check given doesn’t count, where not
   expect([again, JSON.parse(more)]).toEqual([200, { total_count: 4, check_runs: [] }]);
 });
 
+test('an overview’s text asked for by its path is the one recorded by the ID its tree gives', async () => {
+  const repo = 'https://api.github.com/repos/o/r';
+  const [commit, sha] = ['a'.repeat(40), 'b'.repeat(40)];
+  const replay = new Replay('t', [
+    {
+      request: { method: 'GET', url: `${repo}/git/trees/${commit}?recursive=1` },
+      response: { status: 200, headers: {}, body: { tree: [{ path: 'artifact.md', sha }] } },
+    },
+    interaction('GET', `${repo}/git/blobs/${sha}`, 200, '## tl;dr'),
+  ]);
+  const ask = (file: string) => replay.respond(new Request(`${repo}/contents/${file}`));
+  const answer = await ask(`artifact.md?ref=${commit}`);
+  const content = Buffer.from('## tl;dr').toString('base64');
+  expect(answer.status).toBe(200);
+  expect(await answer.json()).toMatchObject({ sha, size: 8, encoding: 'base64', content });
+  // Another commit's isn't known, nor is any other file.
+  for (const file of [`artifact.md?ref=${'c'.repeat(40)}`, `figures/a.svg?ref=${commit}`]) {
+    await expect(ask(file)).rejects.toThrow('has no response for');
+  }
+});
+
 test('what a test says changed since the recording is given once, and hasn’t changed after', async () => {
   const pull = { updated_at: '2026-11-06T08:15:07Z', title: 'A title', comments: 1 };
   const url = 'https://api.github.com/graphql';
