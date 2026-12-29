@@ -4,7 +4,7 @@
 // opens over the list, which acts on the thread it opened on; and "Try again" on a card whose change
 // was refused, which asks for it once, and keeps saying so where it can't.
 
-import { listen, NO_TARGET, type Target } from '@lo/ui/commands';
+import { listen, menuSections, NO_TARGET, type Target } from '@lo/ui/commands';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
@@ -19,6 +19,7 @@ import {
 } from 'vitest';
 
 import { closeMenu, openMenu } from '../../../window/commands/menus.tsx';
+import { notice } from '../../../window/commands/notices.tsx';
 import { closeOverlay, openPalette, overlay } from '../../../window/commands/overlays.tsx';
 import { createRegistry, registry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
@@ -114,6 +115,21 @@ function row(id: string, resolved = false): ThreadRow {
   };
 }
 
+/** Thread `id`, of someone else's comments `ids` alone. */
+function theirs(id: string, ...ids: string[]): ThreadRow {
+  const thread = row(id);
+  const comments = ids.map((each) => ({ ...thread.comments[0]!, id: each, author: 'camchenry' }));
+  return { ...thread, comments };
+}
+
+/** Why Edit comment and Delete comment are dimmed in the menu of `thread`'s row, if they are. */
+function dimmed(thread: string): (string | undefined)[] {
+  return menuSections(registry(), { kind: 'thread', thread, row: true })
+    .flat()
+    .filter(({ id }) => id === 'comments.edit' || id === 'comments.remove')
+    .map(({ disabled }) => disabled);
+}
+
 /** Main's threads are `threads`. */
 function mainHas(...threads: ThreadRow[]): void {
   act(() => {
@@ -166,12 +182,17 @@ function pressed(press: () => void): Promise<void> {
   });
 }
 
+/** Presses letter `key` where focus is. */
+function pressKey(key: string): Promise<void> {
+  const init = { key, code: `Key${key.toUpperCase()}`, bubbles: true, cancelable: true };
+  return pressed(() => {
+    document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', init));
+  });
+}
+
 /** Presses `x` where focus is. */
 function pressX(): Promise<void> {
-  const x = { key: 'x', code: 'KeyX', bubbles: true, cancelable: true };
-  return pressed(() => {
-    document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', x));
-  });
+  return pressKey('x');
 }
 
 /** What main was asked to resolve, or not to: the thread, after `un` where it's to unresolve it. */
@@ -250,6 +271,23 @@ test('the thread stays under what opens over the list, whose command acts on it 
   expect(listed(list)).toBe('[T2]');
   await pressed(() => registry().run('comments.resolve', target, undefined, true));
   expect(asked()).toEqual(['T1', 'un T1']);
+});
+
+test('Edit and Delete are dimmed on a thread with no comment of yours, as `i` and `dd` say', async () => {
+  mainHas(theirs('T1', 'C1'), theirs('T2', 'C2', 'C3'), row('T3'));
+  const list = panel();
+  expect(dimmed('T1')).toEqual(['This comment isn’t yours', 'This comment isn’t yours']);
+  const none = 'None of these comments are yours';
+  expect(dimmed('T2')).toEqual([none, none]);
+  expect(dimmed('T3')).toEqual([undefined, undefined]);
+  await pressKey('d');
+  await pressKey('d');
+  expect(notice()?.title).toBe('This comment isn’t yours');
+  await pressKey('j');
+  expect(listed(list)).toBe('T1 [T2] T3');
+  await pressKey('i');
+  expect(notice()?.title).toBe(none);
+  expect(deleteAsking()).toBeUndefined();
 });
 
 test('"Try again" on a card asks for the change once, and stays where it can’t be asked', async () => {
