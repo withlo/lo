@@ -938,8 +938,9 @@ export const contract = defineContract('comments', {
      * for the last one's answer. Never sent again by itself. `moves` is what the view's drafts last
      * said: one whose draft has gone from `place` since is sent from where it is. `on` is what numbers
      * its lines on the old side, as `draft` has it. `goes` is what it goes in, as the window has it at
-     * the press. `send` names this send, for the comment GitHub makes of it to be told by. This and the other writes below are refused as `account`, and nothing
-     * is sent, once the view acts as another account than `as`.
+     * the press. `send` names this send, for the comment GitHub makes of it to be told by. This and
+     * the other writes below are refused as `account`, and nothing is sent, once the view acts as
+     * another account than `as`.
      */
     send: {
       input: z.strictObject({
