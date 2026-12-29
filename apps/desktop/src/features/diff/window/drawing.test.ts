@@ -696,7 +696,7 @@ describe('the comment box being written in', () => {
     written = { at: { kind: 'header', file: 'd1', side: 'new' }, offset: -200 };
     const writing = drawing?.place();
     written = undefined;
-    const reading = drawing!.place()!;
+    const reading = drawing!.place();
     const cursorAt = { at: { kind: 'header', file: 'd1', side: 'new' }, offset: -90 } as const;
     moved.length = 0;
     for (const place of [writing, { ...reading, cursorAt }, reading]) {

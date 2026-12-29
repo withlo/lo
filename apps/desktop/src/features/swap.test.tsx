@@ -1776,8 +1776,8 @@ test('what the reader has open is open in the push: a thread’s popover, once i
   const shows = [...host.querySelectorAll('button')].find((each) =>
     /Show r5/.test(each.textContent),
   );
-  for (const type of ['pointerdown', 'pointerup'])
-    act(() => void shows!.dispatchEvent(new PointerEvent(type, { bubbles: true })));
+  for (const each of ['pointerdown', 'pointerup'])
+    act(() => void shows!.dispatchEvent(new PointerEvent(each, { bubbles: true })));
   expect(drawnFor(TAB.id)!.view.pinned()).toEqual(['T1']);
   act(() => threadsAre([{ ...thread('T1', 23, R5, R4), originalLine: 20 }]));
   await settled();
