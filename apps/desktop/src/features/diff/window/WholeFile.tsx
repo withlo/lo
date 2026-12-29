@@ -246,8 +246,8 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
   /** The lines it shows. */
   const linesDrawn = useRef<readonly string[]>([]);
   // What a new code view is made with, read as it's made.
-  const latest = useRef({ path, lines, tokens, marked, shown });
-  latest.current = { path, lines, tokens, marked, shown };
+  const latest = useRef({ path, lines, tokens, shown });
+  latest.current = { path, lines, tokens, shown };
 
   // The tab's places in the diff and here, for `⌃o` and `⌃i`.
   useEffect(() => placesFor(tab.id), [tab.id]);
@@ -382,7 +382,7 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
         side: version,
         lines: own,
         tokens: latest.current.tokens,
-        marks: marksOf(id, version, latest.current.marked, hintsShown.get(tab.id).file),
+        marks: marksOf(id, version, opened.get(tab.id)?.marked, hintsShown.get(tab.id).file),
         vimKeys: keys.vimKeys(),
         nonce: page.nonce,
       },
@@ -438,9 +438,9 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
       lines,
       changes: changes ?? [],
       tokens,
-      marks: marksOf(id, version, marked, hintsShown.get(tab.id).file),
+      marks: marksOf(id, version, opened.get(tab.id)?.marked, hintsShown.get(tab.id).file),
     });
-  }, [tab.id, lines, changes, tokens, marked, id, version]);
+  }, [tab.id, lines, changes, tokens, id, version]);
 
   useEffect(() => {
     if (tokens) view.current?.setTokens(tokens);
@@ -485,19 +485,16 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
     }
     const at = asked && !seeks ? here?.ask.at : undefined;
     // Gone to already by its code, it's where the reader is, unless this has the line elsewhere.
-    if (at && !(is === 'there' && !isNew && isOn(made, at))) {
+    if (at && !(is === 'there' && isOn(made, at))) {
       made.reveal(at);
       // In the code's place beside a reading view, as a link or a follow brought it.
       if (besideNow()) made.land(at);
     }
     if (takes) made.focus();
     if (!asked || !here) return;
-    // Followed there, it stays here for good where the next one waits for what's in hand.
-    const stays = seeks && !goes && (stuck || (waits !== undefined && LASTING.has(waits)));
-    if (stays) done(tab.id, { ...here, marked: undefined });
-    else if (!keeps) done(tab.id, here);
+    if (!keeps) done(tab.id, here);
     else heard.set(tab.id, { count: here.ask.count, is: seeks ? 'waits' : 'there' });
-  }, [tab.id, open, here, asked, settled, ends, shown, seeks, keeps, goes, stuck, waits]);
+  }, [tab.id, open, here, asked, settled, ends, shown, seeks, keeps]);
 
   // Readings for the smoke test, in a build run from source, while it's on screen.
   useEffect(() => {

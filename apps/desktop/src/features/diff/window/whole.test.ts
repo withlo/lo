@@ -3,16 +3,18 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import { fileKey, type TreePath } from '../../tree/contract.ts';
-import type { FileVersions, WholeText } from '../contract.ts';
+import type { FileVersions, Version, WholeText } from '../contract.ts';
 import type * as Main from './main.ts';
 import { nearby } from './carried.ts';
 import {
+  askedIn,
   changeAt,
   changedIn,
   nextReads,
   openedAt,
   type Opened,
   pathIn,
+  type Read,
   readAgain,
   readOf,
   reads,
@@ -382,6 +384,12 @@ const openedNear = (near: Opened['ask']['near']): Opened => ({
   },
 });
 
+/** `src/a.ts` as it's read at commit `at`, with the diff starting `from`. */
+function readAt(at: string, from: string, lines: string[]): Read {
+  const content = { kind: 'text', lines, tokens: undefined } as const;
+  return { key: 'src/a.ts', version: 'new', at, from, large: false, content };
+}
+
 describe('a file opened at a line of another revision', () => {
   const WAS = ['one', 'two', 'three', 'four'];
 
@@ -401,6 +409,22 @@ describe('a file opened at a line of another revision', () => {
     expect(openedAt(same, WAS)).toBe(same);
     const unknown = openedNear(undefined);
     expect(openedAt(unknown, ['zero', ...WAS])).toBe(unknown);
+  });
+
+  it('is there in the one read of that revision, and by its code alone in one of another', () => {
+    const asks = (near: Opened['ask']['near'], version: Version = 'new'): Opened => {
+      const open = openedNear(near);
+      return { ...open, version, ask: { ...open.ask, of: HEAD } };
+    };
+    const near = nearby(WAS, 3);
+    const unknown = asks(undefined);
+    expect(askedIn(unknown, readAt(HEAD, PUSH, WAS))).toBe('itself');
+    expect(askedIn(unknown, readAt(PUSH, HEAD, WAS))).toBeUndefined();
+    expect(askedIn(asks(near), readAt(PUSH, HEAD, ['zero', ...WAS]))).toBe('alike');
+    expect(askedIn(asks(near), readAt(PUSH, HEAD, ['zero', 'three']))).toBeUndefined();
+    // The base's is of where the diff starts.
+    expect(askedIn(asks(undefined, 'old'), readAt(PUSH, HEAD, WAS))).toBe('itself');
+    expect(askedIn(asks(undefined, 'old'), readAt(HEAD, PUSH, WAS))).toBeUndefined();
   });
 });
 

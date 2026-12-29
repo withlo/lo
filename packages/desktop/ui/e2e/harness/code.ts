@@ -312,8 +312,9 @@ function pushedFrom(was: readonly string[]): void {
   file().setFile({ lines: changed, changes, marks: [] });
 }
 
-/** Draws the file's new version whole. */
+/** Draws the file's new version whole, in place of any drawn before. */
 function drawFile(): void {
+  whole?.destroy();
   whole = createFileView(
     root(),
     { id: 'a', path: 'src/a.ts', lines: changed, vimKeys: [], nonce: 'harness' },
@@ -1105,7 +1106,7 @@ const harness = {
   openFile(line: number, wrapped = 0): void {
     setLines(wrapped);
     drawFile();
-    harness.fileScrollTo(line);
+    file().scrollTo({ line, offset: 0 });
   },
   /**
    * A push has `added` lines that wrap before line `before` of the whole file, in place of any there,
@@ -1127,7 +1128,6 @@ const harness = {
    * words start on, and whether all of it is within the view.
    */
   rowsOf(lines: string[]): { rows: number; from: number; inside: boolean }[] {
-    whole?.destroy();
     changed = lines;
     drawFile();
     const drawn = [...document.querySelectorAll('.cm-line')].map((line) => {
@@ -1161,7 +1161,6 @@ const harness = {
    */
   fileAgain(line: number): void {
     const was = file().viewport();
-    file().destroy();
     drawFile();
     file().reveal({ kind: 'line', at: { file: 'a', side: 'new', line } });
     file().scrollTo(was);
