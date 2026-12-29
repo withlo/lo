@@ -53,7 +53,7 @@ import {
   whyNotOn,
 } from './acts.ts';
 import { main } from './main.ts';
-import { enterThread, threadIn } from './panel.ts';
+import { enterThread, goToUnresolved as goToNextUnresolved, threadIn } from './panel.ts';
 import { type ReviewThreads, useReviewThreads as reviewThreadsOf } from './reviews.ts';
 import { Post as PostText, type PostProps, type PostPull } from './Post.tsx';
 import { Preview as PreviewText, type PreviewProps } from './Preview.tsx';
@@ -132,6 +132,14 @@ export function rereadThreads(view: string): Promise<void> {
  */
 export function goToThread(tab: PullTab, thread: string): void {
   enterThread(tab, thread);
+}
+
+/**
+ * Goes to the next unresolved thread of tab `tab`'s, whatever the threads panel lists: as `next` has
+ * `]t` do from the diff on screen, or from another view, to the first.
+ */
+export function goToUnresolved(tab: PullTab, next: () => void): void {
+  goToNextUnresolved(tab, next);
 }
 
 /**

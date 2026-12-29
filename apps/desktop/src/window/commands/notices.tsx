@@ -296,6 +296,8 @@ function takeWords(asked: string | undefined, reason: string, id?: string): void
 function heard(event: Event): void {
   if (event instanceof KeyboardEvent && isModifier(event.key)) return;
   pressed = Date.now();
+  // Held down, a key is one press: what it was refused with is there while it is.
+  if (event instanceof KeyboardEvent && event.repeat) return;
   forField = undefined;
   const over = shown.find((each) => each.refusal !== undefined && each.refusal.until <= pressed);
   if (over) dismiss(over.id);

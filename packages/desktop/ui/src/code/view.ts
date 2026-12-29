@@ -4174,9 +4174,21 @@ class View implements DiffView {
     this.#refresh(file);
   }
 
-  canFold(at: Target, how: 'open' | 'all' | 'close'): boolean {
+  canFold(at: Target, how: 'open' | 'all' | 'close' | 'file'): boolean {
     const found = this.#atOf(at);
-    return found !== undefined && this.#foldsAt(found.place, how).lines.length > 0;
+    if (found === undefined) return false;
+    if (how !== 'file') return this.#foldsAt(found.place, how).lines.length > 0;
+    const { file } = found.place;
+    const note = this.#noteOf(file);
+    // A file on its way opens whole once it's in.
+    if (note !== undefined) return note === 'pending' || note === 'loading';
+    const runs = shownRuns(
+      this.#diffs[file]!,
+      this.#keep[file],
+      this.#open[file],
+      this.#gaps[file],
+    );
+    return runs.length > 0;
   }
 
   #fold(place: At, how: 'file' | 'toggle'): void {

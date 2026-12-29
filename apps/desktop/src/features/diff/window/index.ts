@@ -246,6 +246,16 @@ function foldNow(how: 'open' | 'all' | 'close') {
   };
 }
 
+/** Whether `zR` has lines to show in the file `target` is in, or why not. */
+function fileFoldNow(target: LineTarget | HeaderTarget): true | string {
+  const drawn = onScreen();
+  if (typeof drawn === 'string') return drawn;
+  if (drawn.view.canFold(target, 'file')) return true;
+  const now = drawn.view.foldOf(lineOf(target).file);
+  if (now === 'expand') return 'Expand the file first';
+  return now === 'show' ? 'Show the file first' : 'No hidden lines here';
+}
+
 /** Opens or closes what a target is on, the reader's own say over how its file shows. */
 function fold(how: Fold) {
   return (drawn: Drawn, target: LineTarget | HeaderTarget): void => {
@@ -380,7 +390,7 @@ export default {
     openRun: { run: withDiff(fold('open')), enabled: foldNow('open') },
     openAll: { run: withDiff(fold('all')), enabled: foldNow('all') },
     closeRun: { run: withDiff(fold('close')), enabled: foldNow('close') },
-    openFile: { run: withDiff(fold('file')), enabled: drawnNow },
+    openFile: { run: withDiff(fold('file')), enabled: fileFoldNow },
     toggleFile: {
       run: withDiff(fold('toggle')),
       enabled: drawnNow,

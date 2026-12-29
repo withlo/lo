@@ -390,6 +390,12 @@ describe('why a press did nothing', () => {
     // A key that only changes others is no press.
     press('Shift');
     expect(said()).toBe('No more changes');
+    // Nor is the key that was refused, held down.
+    act(() => {
+      const held = { key: 'c', repeat: true, bubbles: true };
+      document.body.dispatchEvent(new KeyboardEvent('keydown', held));
+    });
+    expect(said()).toBe('No more changes');
     press('j');
     expect(said()).toBe('');
     // The pointer's is one.
@@ -750,15 +756,17 @@ describe('a command that did nothing', () => {
     expect(status()?.textContent).toBe('');
   });
 
-  it('dims Back and Forward with nowhere to go, and says nothing when their keys are pressed', () => {
-    expect(registry().enabled('keys.back', NO_TARGET)).toBe('');
-    expect(registry().enabled('keys.forward', NO_TARGET)).toBe('');
+  it('dims Back and Forward with nowhere to go, and their keys say so', () => {
+    expect(registry().enabled('keys.back', NO_TARGET)).toBe('Nowhere to go back to');
+    expect(registry().enabled('keys.forward', NO_TARGET)).toBe('Nowhere to go forward to');
     act(() => {
       registry().run('keys.back', NO_TARGET);
+    });
+    expect(notice()?.title).toBe('Nowhere to go back to');
+    act(() => {
       registry().run('keys.forward', NO_TARGET);
     });
-    expect(notices()).toEqual([]);
-    expect(status()?.textContent).toBe('');
+    expect(notice()?.title).toBe('Nowhere to go forward to');
     // A place a view can show again: Back has somewhere to go, and once there, Forward does.
     const { history } = registry();
     const shown: unknown[] = [];
@@ -768,16 +776,15 @@ describe('a command that did nothing', () => {
     });
     history.record({ view: 'diff', at: { kind: 'file', file: 'a.ts' } });
     expect(registry().enabled('keys.back', NO_TARGET)).toBe(true);
-    expect(registry().enabled('keys.forward', NO_TARGET)).toBe('');
+    expect(registry().enabled('keys.forward', NO_TARGET)).toBe('Nowhere to go forward to');
     act(() => {
       registry().run('keys.back', NO_TARGET);
     });
     expect(shown).toEqual([{ kind: 'file', file: 'a.ts' }]);
-    expect(registry().enabled('keys.back', NO_TARGET)).toBe('');
-    expect(notices()).toEqual([]);
+    expect(registry().enabled('keys.back', NO_TARGET)).toBe('Nowhere to go back to');
   });
 
-  it('skips a place that’s gone, and with none left, dims Back and says nothing', () => {
+  it('skips a place that’s gone, and with none left, dims Back', () => {
     const { history } = registry();
     const gone = new Set<string>();
     const shown: string[] = [];
@@ -798,16 +805,15 @@ describe('a command that did nothing', () => {
       registry().run('keys.back', NO_TARGET);
     });
     expect(shown).toEqual(['a.ts']);
-    // Forward from a.ts has only b.ts, which is gone: it's dimmed, and says nothing when pressed.
-    expect(registry().enabled('keys.forward', NO_TARGET)).toBe('');
+    // Forward from a.ts has only b.ts, which is gone.
+    expect(registry().enabled('keys.forward', NO_TARGET)).toBe('Nowhere to go forward to');
     act(() => {
       registry().run('keys.forward', NO_TARGET);
     });
     expect(shown).toEqual(['a.ts']);
-    expect(notices()).toEqual([]);
   });
 
-  it('skips where the cursor is, and with nowhere else, dims Back and says nothing', () => {
+  it('skips where the cursor is, and with nowhere else, dims Back', () => {
     const { history } = registry();
     const at = { view: 'diff', at: { kind: 'file', file: 'a.ts' } } as const;
     history.register('', 'diff', () => true);
@@ -817,11 +823,7 @@ describe('a command that did nothing', () => {
     expect(registry().enabled('keys.back', NO_TARGET)).toBe(true);
     // The cursor goes back to the place by hand: Back from there has nowhere to go.
     cursor = at;
-    expect(registry().enabled('keys.back', NO_TARGET)).toBe('');
-    act(() => {
-      registry().run('keys.back', NO_TARGET);
-    });
+    expect(registry().enabled('keys.back', NO_TARGET)).toBe('Nowhere to go back to');
     stop();
-    expect(notices()).toEqual([]);
   });
 });

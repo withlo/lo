@@ -15,6 +15,7 @@ import {
   type Focus,
   type Pending,
 } from './match.ts';
+import { whatItNeeds } from './needed.ts';
 import { keyLabels, vimKey, vimKeys, type Stroke, type System } from './notation.ts';
 import {
   isKeySource,
@@ -673,13 +674,13 @@ export class Registry {
     // what stands in for its key: what it's declared to act on is where a right-click menu offers it.
     const fromHeader = asKey && command.vim === 'motion' && target.kind === 'header';
     const fitted = taken(command, target) ?? (fromHeader ? target : undefined);
-    if (!fitted) return `${command.label} doesn’t apply here.`;
+    if (!fitted) return whatItNeeds(command);
     let enabled: true | string;
     try {
       enabled = handler.enabled?.(fitted) ?? true;
     } catch (error) {
       this.onError(error, command);
-      return `${command.label} failed.`;
+      return 'Couldn’t do that';
     }
     return enabled === true ? { command, handler, target: fitted } : enabled;
   }

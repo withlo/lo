@@ -1249,19 +1249,19 @@ trust.
 
 ### Comments
 
-- **Where.** `c` comments on the current line, and `v` then `c` on a range of lines, on either side
-  of the diff. By the mouse, a click on a line's number, or on the `+` the pointer brings beside it,
-  comments on it, a drag from there on the lines it crosses, Shift with the click on the lines from
-  the cursor's, and a right-click inside lines selected on those lines. `c` on a file's header,
-  selected or not, or on its row in the file tree, leaves a file-level comment, its box under the
-  header, in the header's popover beside lines. GitHub takes line comments only on lines in the PR's
-  diff, so on any other line Lo says so at once, and `⏎` then comments on the file instead. The box
-  opens at once and the next key goes in it, before Lo has asked which lines take a comment: if it
-  finds that these don't, the box says so and offers the file, the text kept. On lines whose last
-  comment is still being sent, `c` opens another box. Otherwise it opens the draft kept on that
-  line, or, where a comment there goes on the file or the PR itself, the newest draft kept for it.
-  Comments can also be written on an overview's code blocks (section 8), by the mouse as in the
-  diff.
+- **Where.** `c` comments on the current line, or on the lines selected, by `⇧↓` or, with Vim keys
+  on, `v`, on either side of the diff. By the mouse, a click on a line's number, or on the `+` the
+  pointer brings beside it, comments on it, a drag from there on the lines it crosses, Shift with
+  the click on the lines from the cursor's, and a right-click inside lines selected on those lines.
+  `c` on a file's header, selected or not, or on its row in the file tree, leaves a file-level
+  comment, its box under the header, in the header's popover beside lines. GitHub takes line
+  comments only on lines in the PR's diff, so on any other line Lo says so at once, and `⏎` then
+  comments on the file instead. The box opens at once and the next key goes in it, before Lo has
+  asked which lines take a comment: if it finds that these don't, the box says so and offers the
+  file, the text kept. On lines whose last comment is still being sent, `c` opens another box.
+  Otherwise it opens the draft kept on that line, or, where a comment there goes on the file or the
+  PR itself, the newest draft kept for it. Comments can also be written on an overview's code blocks
+  (section 8), by the mouse as in the diff.
 - **In the diff.** A thread is its mark beside the code, and opens over the code in a popover under
   its last line: the pointer resting on the mark previews it, and a click, `⏎` on its line or `]t`
   pins it. A reply's, an edit's and a new comment's box open in the popover too, so no line moves
@@ -1283,9 +1283,10 @@ trust.
   the cursor's line, or under the file's header; where there's more than one, Lo says to pick one
   with `]t`. `r` opens a reply box in the thread's card in its popover beside lines, or right after
   the card between lines, whose buttons add the reply to your pending review or post it at once. `x`
-  resolves the thread, or unresolves it, where GitHub lets you. `i` opens a box with your newest
-  comment's text, and saving it replaces the comment on GitHub. `dd` asks first, showing the
-  comment's first line that isn't a quote, whether it leaves your pending review and whether its
+  resolves the thread, or unresolves it, where GitHub lets you. From its line, beside lines, it
+  opens the thread first, and the status bar says "Press `x` again to resolve". `i` opens a box with
+  your newest comment's text, and saving it replaces the comment on GitHub. `dd` asks first, showing
+  the comment's first line that isn't a quote, whether it leaves your pending review and whether its
   thread goes with it: `⌘⏎` deletes it and `Esc` leaves it. Lo changes only your own comments, even
   where GitHub would let you change someone else's: theirs are for GitHub's page, which `gx` in the
   popover opens at the comment you're on. On a comment that isn't yours, or a thread with none of
@@ -1907,15 +1908,16 @@ the main button says "Checking…". Where it can't tell, the panel says why.
 
 ### Keys
 
-Vim-style single keys by default, from CodeMirror's Vim package. Arrow keys also work. Nothing in a
-diff is editable, so Vim's insert mode exists only in comment boxes. Every key can be remapped in
-the keymap file, `~/.config/lo/keymap`. `?` shows every key.
+Single keys, Vim-style, and the arrow keys. With Vim keys on, which they aren't at first, code and
+comment boxes take the rest of Vim's too, from CodeMirror's Vim package. Nothing in a diff is
+editable, so Vim's insert mode exists only in comment boxes. Every key can be remapped in the keymap
+file, `~/.config/lo/keymap`. `?` shows every key.
 
 | What            | Keys                                                                                                                                                                                                                                                                                                                                                                  |
 | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Move            | `j`/`k` line, `w`/`b` word, `gg`/`G` top and bottom                                                                                                                                                                                                                                                                                                                   |
+| Move            | `j`/`k` line, `gg`/`G` top and bottom, and with Vim keys on, `w`/`b` word                                                                                                                                                                                                                                                                                             |
 | Jump            | `]c`/`[c` change, `]f`/`[f` file, `]t`/`[t` thread, `]s`/`[s` stack layer, `gm` the other end of moved code                                                                                                                                                                                                                                                           |
-| Act             | `v` select lines, `c` comment, `C` comment right away, `s` suggest, `e` mark viewed, `⇥` switch side                                                                                                                                                                                                                                                                  |
+| Act             | `c` comment, `C` comment right away, `s` suggest, `e` mark viewed, `⇥` switch side, `⇧↓`/`⇧↑` select lines, or with Vim keys on, `v`                                                                                                                                                                                                                                  |
 | Threads         | In the diff, a thread's popover, the threads panel and the timeline: `r` reply, `x` resolve or unresolve, `i` edit your comment, `dd` delete your comment                                                                                                                                                                                                             |
 | Code            | `gd` definition, `gr` references, `K` type hover, `gh` inline type hints, `gO` outline, `⌃o`/`⌃i` back and forward                                                                                                                                                                                                                                                    |
 | Peek            | `j`/`k` pick an answer, `⏎` go to it, `gr` the references of the same name, `Esc` close it                                                                                                                                                                                                                                                                            |
@@ -1969,14 +1971,15 @@ otherwise it says why, as on a repo Lo runs no language server for, and leaves t
 they're on, each view shows its server's hints where it has them and none, quietly, where it
 doesn't, and `gh` again turns them off everywhere.
 
-A key that can't act says why in the status bar, such as "No more changes", and the next press takes
-that away. Where the key would have opened something to type in, as `c` opens a comment box, the
-letters typed on at once were meant for that, so they run no commands: each that comes within 400 ms
-of the one before, or of the reason. The reason is still there when you look up, until the next key
-or click. A key pressed after a look acts as always, and so does any that types nothing, as `Esc`.
-The key you asked with always acts: again, in a word or not, `c` opens the box or says why it can't.
-It's the same where the key only brought its line back on screen: once you type on, the status bar
-says "Press `c` again to comment".
+A key that can't act says why in the status bar, such as "No more changes", "Go to a line first" or
+"Nowhere to go back to", and the next press takes that away. Only `>` and `<` held down stop at the
+limit in silence, and `Esc` with nothing to close. Where the key would have opened something to type
+in, as `c` opens a comment box, the letters typed on at once were meant for that, so they run no
+commands: each that comes within 400 ms of the one before, or of the reason. The reason is still
+there when you look up, until the next key or click. A key pressed after a look acts as always, and
+so does any that types nothing, as `Esc`. The key you asked with always acts: again, in a word or
+not, `c` opens the box or says why it can't. It's the same where the key only brought its line back
+on screen: once you type on, the status bar says "Press `c` again to comment".
 
 Two keys typed one after another are one shortcut, however long the pause between them. Where
 they're none, neither does anything, so `]x` never resolves a thread, nor `ge` marks a file viewed,

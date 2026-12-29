@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { FIRST_LAYOUT, type WindowLayout } from '../contract.ts';
 import {
@@ -94,23 +94,36 @@ describe('the keys that size what has focus', () => {
     expect(row.getState().stepped).toBe('threads');
   });
 
-  it('stop at the panel’s limits, and at the view’s minimum, then refuse with nothing to say', () => {
+  it('stop at the panel’s limits, and at the view’s minimum, and say so', () => {
     panels('left');
     row.setState({ width: 1440 });
     layout.setState({ left: { open: true, width: 470 } });
     expect(steppable(1)).toBe(true);
     stepWidth(1);
     expect(layout.getState().left.width).toBe(480);
-    expect(steppable(1)).toBe('');
+    expect(steppable(1)).toBe('As wide as it goes');
     // In 1000 px beside the threads panel, which gives first, the view keeps 340.
     layout.setState(both(480));
     row.setState({ width: 1000 });
     expect(drawnRow()).toMatchObject({ left: 380, threads: 280, views: [340] });
-    expect(steppable(1)).toBe('');
+    expect(steppable(1)).toBe('As wide as it goes');
     layout.setState({ left: { open: true, width: 230 } });
     stepWidth(-1);
     expect(layout.getState().left.width).toBe(220);
-    expect(steppable(-1)).toBe('');
+    expect(steppable(-1)).toBe('As narrow as it goes');
+  });
+
+  it('say nothing of a limit a key held down comes to', () => {
+    panels('left');
+    row.setState({ width: 1440 });
+    layout.setState({ left: { open: true, width: 480 } });
+    const said: (string | true)[] = [];
+    const hear = () => said.push(steppable(1));
+    window.addEventListener('keydown', hear);
+    onTestFinished(() => window.removeEventListener('keydown', hear));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '>' }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '>', repeat: true }));
+    expect(said).toEqual(['As wide as it goes', '']);
   });
 
   it('put a width back to the default, and refuse once it is', () => {
@@ -120,15 +133,16 @@ describe('the keys that size what has focus', () => {
     resetWidth();
     expect(layout.getState().left.width).toBeUndefined();
     expect(drawnRow().left).toBe(300);
-    expect(resettable()).toBe('');
+    expect(resettable()).toBe('Already its default width');
   });
 
-  it('refuse with nothing to say where what has focus has no edge', () => {
+  it('refuse where what has focus has no edge', () => {
+    const none = 'Nothing here to resize';
     panels(undefined);
-    expect(steppable(1)).toBe('');
-    expect(steppable(-1)).toBe('');
+    expect(steppable(1)).toBe(none);
+    expect(steppable(-1)).toBe(none);
     layout.setState({ left: { open: true, width: 400 } });
-    expect(resettable()).toBe('');
+    expect(resettable()).toBe(none);
     stepWidth(1);
     expect(layout.getState().left.width).toBe(400);
   });
@@ -157,21 +171,21 @@ describe('the keys that size what has focus', () => {
     stepWidth(1);
     expect(sized).toEqual([]);
     document.getElementById('code')?.focus();
-    expect(resettable()).toBe('');
+    expect(resettable()).toBe('Already its default width');
     stepWidth(1);
     expect(sized).toEqual([532]);
     expect(steppable(1)).toBe(true);
     stepWidth(1);
     expect(sized).toEqual([532, 540]);
-    expect(steppable(1)).toBe('');
+    expect(steppable(1)).toBe('As wide as it goes');
     stepWidth(-1);
     expect(sized).toEqual([532, 540, 508]);
     expect(resettable()).toBe(true);
     resetWidth();
     expect(sized).toEqual([532, 540, 508, undefined]);
-    expect(resettable()).toBe('');
+    expect(resettable()).toBe('Already its default width');
     stop();
-    expect(steppable(1)).toBe('');
+    expect(steppable(1)).toBe('Nothing here to resize');
   });
 
   it('refuse while an edge is dragged, so `Esc` puts back the width the drag found', () => {

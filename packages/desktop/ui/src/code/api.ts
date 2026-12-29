@@ -1075,8 +1075,8 @@ export interface DiffView extends KeySource {
    * are collapsed around it. No jump and no key: neither the cursor nor the scroll moves for it.
    */
   uncover(at: Place): void;
-  /** Whether there are lines for `fold` to open or close at `at`. */
-  canFold(at: Target, how: 'open' | 'all' | 'close'): boolean;
+  /** Whether there are lines for `fold` to open or close at `at`, or in its `file`. */
+  canFold(at: Target, how: 'open' | 'all' | 'close' | 'file'): boolean;
   /**
    * What `toggle` does to file `id` now: `collapse` a file drawn, `expand` one closed, `show` one
    * too large to draw unasked, whose lines aren't read or couldn't be, or nothing, as to a binary

@@ -914,8 +914,11 @@ describe('folds', () => {
     expect(collapsed()).toBe(2);
     shown.fold(onLine('a', 'old', 12), 'close');
     expect(collapsed()).toBe(3);
+    expect(shown.canFold(onHeader('a', 'new'), 'file')).toBe(true);
     shown.fold(onLine('a', 'new', 1), 'file');
     expect(collapsed()).toBe(0);
+    // Whole, it has no more to open.
+    expect(shown.canFold(onLine('a', 'new', 1), 'file')).toBe(false);
     shown.fold(onHeader('a', 'new'), 'toggle');
     expect(notes()).toEqual(['Expand file']);
     shown.fold(onLine('a', 'new', 3), 'toggle');
@@ -4370,6 +4373,7 @@ describe('gaps', () => {
     const other = { old: eOld, new: eOld.map((each, index) => (index === 4 ? `${each}!` : each)) };
     shown.setLines([{ id: 'e', lines: other }]);
     expect(notes()).toEqual(['Comparing…']);
+    expect(shown.canFold(onHeader('e', 'new'), 'file')).toBe(true);
     shown.fold(onHeader('e', 'new'), 'file');
     shown.setDiff('e', diffOf(other));
     expect(runs()).toEqual([]);
