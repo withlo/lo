@@ -1885,6 +1885,10 @@ plain one.
   where your approval isn't there 30 seconds on, Lo asks GitHub for your reviews, which say which it
   is. Only an approval with a summary or comments to go with it goes again, and approve and merge
   goes on to the merge.
+- **Beside another review.** While a review you submitted is on its way, or Lo can't tell whether
+  GitHub has it, nothing approves beside it. The button is dimmed with why, "Your approval is still
+  being submitted", and lights up again by itself once that review is in, was refused or was taken
+  back. A press that was held as you submitted it doesn't go: "Not merged", with why, until then.
 - **An approval Lo can't tell of.** Its answer lost, Lo reads your reviews, and sends nothing more
   until it knows. If they don't show it 30 seconds on, GitHub didn't take it: "Couldn't approve".
   Where Lo can't read them for a minute, the header says "Approval not confirmed", and "Check again"

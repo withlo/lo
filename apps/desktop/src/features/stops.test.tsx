@@ -558,6 +558,7 @@ function connected(github: Github, wait: Wait, reads = 0) {
       summary: (id) => submitter.summaryOf(id),
       uploading: (id) => submitter.uploading(id),
       given: (...given) => submitter.given(...given),
+      onItsWay: (...goes) => submitter.onItsWay(...goes),
       unsure: (...unsure) => submitter.unsure(...unsure),
       approve: (...approve) => submitter.approve(...approve),
       settled: (...settled) => submitter.settled(...settled),

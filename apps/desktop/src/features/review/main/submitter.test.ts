@@ -11,7 +11,7 @@ import {
   type ReviewWriteRefusal,
   type Sent,
 } from '@lo/github';
-import { sameCommentText } from '@lo/review';
+import { type ReviewEvent, sameCommentText } from '@lo/review';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { IpcError } from '../../../ipc/contract.ts';
@@ -2363,6 +2363,31 @@ describe('an approval GitHub took', () => {
     expect(summary()).toBeUndefined();
   });
 
+  test.each<[string, Setup, ReviewEvent, (made: Submitter) => void]>([
+    ['it’s in', { takes: 1_000, answers: [{ review: 'PRR_3' }] }, 'APPROVE', () => undefined],
+    ['GitHub refused it', { takes: 1_000, answers: [ARCHIVED] }, 'COMMENT', () => undefined],
+    ['it’s taken back', { waits: 1_000 }, 'APPROVE', (made) => void made.takeBack('t1')],
+    [
+      'it’s taken back as it waits for a comment',
+      { pending: pendingOn(HEAD, 1), goesWith: ONE_CHECKED },
+      'REQUEST_CHANGES',
+      (made) => void made.takeBack('t1'),
+    ],
+  ])('is on its way until %s, and whoever asks hears of both', async (_, given, event, ends) => {
+    vi.useFakeTimers();
+    const { made, approvals } = setup(given);
+    const press = made.submit('t1', HEAD, event, 'Ship it.');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(made.onItsWay('rozed-bot', PULL)).toBe(event);
+    expect(made.onItsWay('elle-kzn', PULL)).toBeUndefined();
+    expect(approvals).toEqual([`rozed-bot on ${PULL.toString()}`]);
+    ends(made);
+    await vi.advanceTimersByTimeAsync(500);
+    await press;
+    expect(made.onItsWay('rozed-bot', PULL)).toBeUndefined();
+    expect(approvals).toHaveLength(2);
+  });
+
   test('goes once, though it’s in while Lo reads the pull request for an approve and merge pressed before', async () => {
     vi.useFakeTimers();
     const answers = [{ review: 'PRR_3' }, { review: 'PRR_4' }];
@@ -2401,7 +2426,8 @@ describe('an approval GitHub took', () => {
     await made.approve('t1', HEAD);
     expect(given(CATCHES_UP)).toBe(true);
     await vi.advanceTimersByTimeAsync(0);
-    expect([approvals.length, readAt.length]).toEqual([1, 0]);
+    // It left, and is in.
+    expect([approvals.length, readAt.length]).toEqual([2, 0]);
     for (const [at, reads] of [
       [1, 1],
       [1, 1],
@@ -2409,11 +2435,11 @@ describe('an approval GitHub took', () => {
     ] as const) {
       expect(given(CATCHES_UP + at)).toBe(true);
       await vi.advanceTimersByTimeAsync(0);
-      expect([approvals.length, readAt.length]).toEqual([1, reads]);
+      expect([approvals.length, readAt.length]).toEqual([2, reads]);
     }
     expect(given(CATCHES_UP + 3)).toBe(true);
     await vi.advanceTimersByTimeAsync(0);
-    expect(approvals).toHaveLength(2);
+    expect(approvals).toHaveLength(3);
     expect(given(CATCHES_UP + 4)).toBe(false);
   });
 
@@ -2629,12 +2655,14 @@ describe('an approval GitHub took', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(made.unsure('rozed-bot', PULL)).toBe(true);
     expect(made.unsure('elle-kzn', PULL)).toBe(false);
+    expect(made.onItsWay('rozed-bot', PULL)).toBeUndefined();
     expect(made.given('rozed-bot', PULL, facts())).toBe(false);
-    expect(approvals).toHaveLength(1);
+    // It left, and its answer was lost.
+    expect(approvals).toHaveLength(2);
     await vi.advanceTimersByTimeAsync(10_000);
     await expect(approved).resolves.toEqual({ kind: 'approved' });
     expect(made.unsure('rozed-bot', PULL)).toBe(false);
     expect(made.given('rozed-bot', PULL, facts())).toBe(true);
-    expect(approvals).toHaveLength(2);
+    expect(approvals).toHaveLength(3);
   });
 });

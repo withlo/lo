@@ -145,7 +145,7 @@ export interface SubmitterOptions {
   readonly publish: (submission: Submission) => void;
   /** Another summary would go with `login`'s approval of `pull` now ({@link Submitter.summaryOf}). */
   readonly summaryChanged: (pull: PullRef, login: string) => void;
-  /** GitHub took an approval of `login`'s on `pull`, or whether it did can't be told, or can again. */
+  /** `login`'s last review of `pull` stands anew: on its way, taken, not known to be, or not taken. */
   readonly approvalChanged: (pull: PullRef, login: string) => void;
   /**
    * A review didn't go, or Lo can't tell, and nobody was told: the windows ask which
@@ -997,10 +997,17 @@ export class Submitter {
     this.#looks.set(key, { readAt, over: look() });
   }
 
+  /** {@link Submissions.onItsWay}. */
+  onItsWay(login: string, pull: PullRef): ReviewEvent | undefined {
+    const target = { login, pull };
+    return this.#pending(target) === 'sending'
+      ? this.#pressed.get(keyOf(target))?.event
+      : undefined;
+  }
+
   /** Whether Lo can't tell yet whether GitHub took the last review `login` sent to `pull`. */
   unsure(login: string, pull: PullRef): boolean {
-    const sent = this.#options.drafts.summary(login, pull)?.sent ?? null;
-    const stands = this.#standing(keyOf({ login, pull }), sent);
+    const stands = this.#pending({ login, pull });
     return stands === 'checking' || stands === 'unknown';
   }
 
@@ -1477,19 +1484,25 @@ export class Submitter {
     return this.#submitting.get(key) ?? (sent === null ? undefined : 'checking');
   }
 
-  /** Why no other review goes to `target` now: one is on its way, or Lo can't tell yet if one went. */
-  #busy(target: Target): SubmitRefusal | undefined {
+  /** How the last review to `target` stands until it's settled: on its way, or Lo can't tell if it went. */
+  #pending(target: Target): 'sending' | 'checking' | 'unknown' | undefined {
     const kept = this.#options.drafts.summary(target.login, target.pull);
     const stands = this.#standing(keyOf(target), kept?.sent ?? null);
-    if (stands === undefined || stands === 'notSubmitted') return undefined;
-    return { kind: 'busy', why: stands === 'waiting' ? 'sending' : stands };
+    if (stands === 'notSubmitted') return undefined;
+    return stands === 'waiting' ? 'sending' : stands;
+  }
+
+  /** Why no other review goes to `target` now, while one is {@link Submitter.#pending}. */
+  #busy(target: Target): SubmitRefusal | undefined {
+    const why = this.#pending(target);
+    return why && { kind: 'busy', why };
   }
 
   /** Submitting on `target` stands as `now`, or not at all, and `submitted` was, if anything. */
   #settled(target: Target, now: Submitting | null, submitted: Submission['submitted']): void {
     const { login, pull } = target;
     const key = keyOf(target);
-    const unsure = this.unsure(login, pull);
+    const was = this.#pending(target);
     if (now === null) this.#submitting.delete(key);
     else this.#submitting.set(key, now);
     if (now !== 'checking' && now !== 'unknown') this.#lostAt.delete(key);
@@ -1503,9 +1516,7 @@ export class Submitter {
       this.#askers.delete(key);
       this.#refusals.delete(key);
     }
-    if (submitted || this.unsure(login, pull) !== unsure) {
-      this.#options.approvalChanged(pull, login);
-    }
+    if (submitted || this.#pending(target) !== was) this.#options.approvalChanged(pull, login);
     this.#heard(key, now, submitted);
     for (const id of this.#views) {
       const other = this.#targetOf(id);
