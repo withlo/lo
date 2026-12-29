@@ -6577,18 +6577,14 @@ describe('beside lines', () => {
       expect(lastSaved()).toEqual({ ...kept, text: 'Ship it now?' });
     });
 
-    test('one refused at once that main couldn’t keep is left out, though main’s drafts lack it', async () => {
-      const logged = vi.spyOn(console, 'error').mockReturnValue();
+    test('one refused at once is left out, though the drafts main sent before it heard lack it', async () => {
       const { box } = await opened();
-      answers['comments.draft'] = () => {
-        throw new Error('disk full');
-      };
+      answers['comments.draft'] = () => new Promise<void>(() => {});
       answers['comments.send'] = () => ({ kind: 'refused', refusal: { kind: 'run' } });
       await send(box, 'review');
-      await box.saved;
+      showing(VIEW, [sentId(box.send!)])!();
       takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [] });
       expect(missed.get(VIEW)).toEqual([NOT_SENT]);
-      logged.mockRestore();
     });
 
     test('one discarded in another tab is left out no more, though its box is open here', async () => {
