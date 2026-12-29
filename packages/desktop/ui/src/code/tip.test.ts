@@ -4,6 +4,7 @@
 
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
+import { KEY_EVENT } from '../commands/index.ts';
 import { TIP_DELAY, tips } from './tip.ts';
 
 let root: HTMLElement;
@@ -104,7 +105,7 @@ test('a pointer that moves off the controls or leaves the view once a scroll sta
 });
 
 for (const [what, quiet] of [
-  ['a key', () => root.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true }))],
+  ['a key', () => root.dispatchEvent(new Event(KEY_EVENT, { bubbles: true }))],
   ['a press', () => ball.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))],
 ] as const) {
   test(`${what} takes a tip away, and it stays away until the pointer leaves`, () => {
