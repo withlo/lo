@@ -251,6 +251,10 @@ async function onLineTwo(page: Page): Promise<void> {
 /** The comment boxes in the diff. */
 const boxes = (page: Page) => page.locator('[data-lo-diff] .lo-diffcomposer');
 
+/** The mark of a draft on line `line`, with no thread there. */
+const draftMark = (page: Page, line: number) =>
+  page.getByRole('button', { name: `Draft · line ${line}`, exact: true });
+
 /**
  * How far below src/backoff.ts's new line 1 its line 10 is drawn, to the pixel: it grows as
  * anything comes between them in the flow, and stays as the pane scrolls.
@@ -1018,9 +1022,7 @@ test.describe('between lines', () => {
     // One `Esc` closes it, and keeps the draft, whose mark is on its line.
     await page.keyboard.press('Escape');
     await expect(kept).toHaveCount(0);
-    const markIn = (window: Page) =>
-      window.getByRole('button', { name: 'Draft · line 3', exact: true });
-    await expect(markIn(page)).toBeVisible();
+    await expect(draftMark(page, 3)).toBeVisible();
     // Saved on this computer, as the box closed.
     await expect
       .poll(async () =>
@@ -1036,7 +1038,7 @@ test.describe('between lines', () => {
     const again = await launchOffline(front.origin, remote);
     try {
       const box = boxes(again.page);
-      await expect(markIn(again.page)).toBeVisible({ timeout: 30_000 });
+      await expect(draftMark(again.page, 3)).toBeVisible({ timeout: 30_000 });
       // It was closed, so it's closed still, until `⏎` on its line opens it.
       await again.page.locator('[data-lo-diff] .cm-content[aria-label="After"]').focus();
       await onHeader(again.page);
@@ -1110,7 +1112,7 @@ test('beside lines, `c` opens a box alone over the code, `Esc` leaves its draft�
   await expect(popover).toBeHidden();
   await expect(boxes(page)).toHaveCount(0);
   await expect.poll(() => cursor(page)).toBe('src/backoff.ts new 3');
-  const mark = page.getByRole('button', { name: 'Draft · line 3', exact: true });
+  const mark = draftMark(page, 3);
   await expect(mark).toBeVisible();
   expect(await lineGap(page)).toBe(before);
   // Its mark opens it again, with its words.
