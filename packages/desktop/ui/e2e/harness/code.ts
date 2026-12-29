@@ -451,6 +451,38 @@ const harness = {
     }
   },
   /**
+   * Draws two files side by side, every one of `src/a.ts`'s 300 lines wrapped, and in `src/b.ts`, a
+   * comment box under its header holding `words`, with focus in it: a new comment's, or with `reply`,
+   * one in a thread on the file. The cursor is on a line below it.
+   */
+  openOnFile(reply: boolean): void {
+    setLines(300);
+    const b = linesOf('b', 60);
+    const header = { additions: 1, deletions: 1 };
+    shown = createDiffView(
+      root(),
+      {
+        files: [
+          { id: 'a', path: 'src/a.ts', change: 'modified', lines: { old, new: changed }, header },
+          { id: 'b', path: 'src/b.ts', change: 'added', lines: { old: [], new: b }, header },
+        ],
+        layout: 'split',
+        vimKeys: [],
+        nonce: 'harness',
+      },
+      { cursor: ignore, mode: ignore, file: ignore, jumped: ignore, load: ignore, menu: ignore },
+    );
+    shown.setDiff('a', diffText(textOf(old), textOf(changed)));
+    shown.setDiff('b', diffText(undefined, textOf(b)));
+    const at = { file: 'b' };
+    if (reply) shown.setThreads([{ id: 't', at, open: true, version: 1 }], render, { now: true });
+    const on = { change: ignore, submit: ignore, close: ignore };
+    shown.scrollTo({ at: { kind: 'header', file: 'b', side: 'new' }, offset: 0 });
+    shown.compose(reply ? { thread: 't' } : at, 'words', on);
+    shown.reveal({ kind: 'line', at: { file: 'b', side: 'new', line: 9 } });
+    document.querySelector<HTMLElement>('.lo-diffcomposer .cm-content')!.focus();
+  },
+  /**
    * Draws `count` files side by side, `src/1.ts` and on, each with a line changed and a thread open
    * under it, whose height puts the header after it a part of a pixel further down than the one
    * before, with focus on the first header. `c` comments, and `commented` gives on what.

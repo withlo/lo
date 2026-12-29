@@ -13,7 +13,7 @@ import { EditorView, ViewPlugin } from '@codemirror/view';
 import { isModifier } from '../commands/press.ts';
 import { isEditable } from '../commands/scopes.ts';
 import { PeekWidget } from './peek.ts';
-import { ThreadWidget } from './widgets.ts';
+import { HeaderWidget, ThreadWidget } from './widgets.ts';
 
 /** The class of where what has focus waits while no block draws it. */
 const AWAY = 'lo-away';
@@ -59,8 +59,11 @@ function holding(view: EditorView, element: Element): HTMLElement | undefined {
     if (typeof drawn === 'function') continue;
     for (const at = drawn.iter(); at.value; at.next()) {
       const widget: unknown = at.value.spec.widget;
-      if (!(widget instanceof ThreadWidget || widget instanceof PeekWidget)) continue;
-      const held = widget.holding(element);
+      const holds =
+        widget instanceof ThreadWidget ||
+        widget instanceof HeaderWidget ||
+        widget instanceof PeekWidget;
+      const held = holds ? widget.holding(element) : undefined;
       if (held) return held;
     }
   }

@@ -232,6 +232,7 @@ import { heldByScreenKey } from './screen.ts';
 import { searchesWait, type Waiting } from './search.ts';
 import { cursorBox, lineInSight, lineOn, movesLine } from './sight.ts';
 import { commentIn, named, newNames, rangeNamed, type ThreadHost, Threads } from './threads.ts';
+import { cover, covering, uncover } from './unseen.ts';
 import {
   type BoxHost,
   CollapsedWidget,
@@ -6327,6 +6328,7 @@ class View implements DiffView {
     };
     return [
       codeEditor(this.#nonce, moved),
+      covering(),
       keepsFocus(this.#showBox),
       // The scroll as the editor starts to take what it measured, which it then scrolls to keep
       // what's at the top of its screen where it was, as the lines above change height: it counts
@@ -6672,20 +6674,18 @@ class View implements DiffView {
 
   /** Draws `layout`'s editors, and hides the other's, with the edge and the boxes as it has them. */
   #drawLayout(layout: DiffLayout): void {
-    if (layout === 'inline') {
-      const inline = this.#inline ?? this.#makeInline();
-      this.#pane = 'inline';
-      this.#aligner.paused = true;
-      this.views.old.dom.hidden = true;
-      this.views.new.dom.hidden = true;
-      inline.view.dom.hidden = false;
-    } else {
-      this.#pane = 'split';
-      if (this.#inline) this.#inline.view.dom.hidden = true;
-      this.views.old.dom.hidden = false;
-      this.views.new.dom.hidden = false;
-      this.#aligner.paused = false;
-    }
+    if (layout === 'inline' && !this.#inline) this.#makeInline();
+    this.#pane = layout;
+    if (layout === 'inline') this.#aligner.paused = true;
+    const showing = this.#panes().map((pane) => this.#viewOf(pane));
+    const hidden = this.#editors().filter((view) => !showing.includes(view));
+    for (const view of hidden) view.dom.hidden = true;
+    for (const view of showing) view.dom.hidden = false;
+    // A box or a thread is one element: it leaves the editor out of sight before one shown draws it,
+    // which gives it back the focus it had.
+    for (const view of hidden) cover(view);
+    uncover(showing);
+    if (layout === 'split') this.#aligner.paused = false;
     this.#reach();
     this.#drawSeam();
     this.#moveBoxes();

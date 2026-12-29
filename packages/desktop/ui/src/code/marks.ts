@@ -45,8 +45,8 @@ function build(view: EditorView, source: MarkSource): DecorationSet {
   const { doc } = view.state;
   const marks: Range<Decoration>[] = [];
   // Never the lines in a fold, which may be thousands between two that are drawn. An empty document
-  // has its one line, and no range.
-  const ranges = view.visibleRanges.length === 0 ? [view.viewport] : view.visibleRanges;
+  // has its one line, and no range; one all in folds has none to mark.
+  const ranges = doc.length === 0 ? [view.viewport] : view.visibleRanges;
   let done = 0;
   for (const { from, to } of ranges) {
     const first = Math.max(done + 1, doc.lineAt(from).number);
