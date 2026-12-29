@@ -69,6 +69,11 @@ function protection(fields: Partial<Protection>): Protection {
   };
 }
 
+/** Whether changes requested stop nothing under the rules `facts` has. */
+function past(facts: MergeFacts): boolean {
+  return mergesPastChanges(mergeSnapshot(facts, NOTHING_LOCAL));
+}
+
 /** An open pull request in a repository that allows every method, on `main` with `rules`. */
 function withRules(rules: BranchRule[]): MergeFacts {
   return {
@@ -142,7 +147,6 @@ test('the strictest of the protection and the rulesets applies', () => {
 });
 
 test('changes requested stop nothing only where every rule is seen and none requires a pull request', () => {
-  const past = (facts: MergeFacts) => mergesPastChanges(mergeSnapshot(facts, NOTHING_LOCAL));
   const free = withRules([{ kind: 'requiredLinearHistory' }]);
   const whole = protection({ complete: true });
   expect(past(free)).toBe(true);

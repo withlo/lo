@@ -44,6 +44,11 @@ function pull(
   };
 }
 
+/** The reviews of a stack's layers below. */
+function reviews(together: Together | null) {
+  return together?.kind === 'stack' && together.below.map(({ review }) => review);
+}
+
 const SQUASHED = pull(30, 'main', 'm30', { state: { kind: 'merged', headInBase: false } });
 
 const STACKS: Stacks = {
@@ -295,8 +300,6 @@ describe('what a merge names', () => {
   });
 
   it('says whose changes are requested on a layer, where they’re yours', () => {
-    const reviews = (together: Together | null) =>
-      together?.kind === 'stack' && together.below.map(({ review }) => review);
     const yours = withYours(stack, ({ number }) => number === 11);
     expect(reviews(yours)).toEqual([null, 'youRequestedChanges']);
     expect(withYours(chain, () => true)).toBe(chain);

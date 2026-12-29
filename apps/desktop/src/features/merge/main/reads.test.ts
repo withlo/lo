@@ -600,7 +600,6 @@ test('a status says where an open pull request sits once Lo knows, and again as 
   expect(said()).toEqual({ kind: 'alone' });
 
   // One of a layer that its merge takes is too: a review of that changes what the panel says of it.
-  const under = (number: number) => new PullRef('rozed-dev', 'e2e', number);
   const below = [{ number: 137, title: '', head: 'e'.repeat(40), review: null, checks: null }];
   place = {
     ...moves,
@@ -611,10 +610,10 @@ test('a status says where an open pull request sits once Lo knows, and again as 
   const stack = said();
   expect(stack).toEqual({ kind: 'stack', stack: 90, below: [137] });
   place = { ...moves, where: { kind: 'alone' }, taking: { kind: 'alone' } };
-  placed.followed.placed(under(136), 'rozed-bot');
+  placed.followed.placed(new PullRef('rozed-dev', 'e2e', 136), 'rozed-bot');
   placed.followed.placed(new PullRef('rozed-dev', 'other', 137), 'rozed-bot');
   expect(said()).toBe(stack);
-  placed.followed.placed(under(137), 'rozed-bot');
+  placed.followed.placed(new PullRef('rozed-dev', 'e2e', 137), 'rozed-bot');
   expect(said()).toEqual({ kind: 'alone' });
 
   // Asked again as what the stacks are found from is read again.

@@ -38,6 +38,14 @@ function whole(requiresApprovingReviews: boolean): BaseRulesFragment['branchProt
   };
 }
 
+/** The protection read as anyone sees it, and as an admin does where it's given `whole`. */
+function read(
+  refUpdateRule: BaseRulesFragment['refUpdateRule'],
+  branchProtectionRule: BaseRulesFragment['branchProtectionRule'] = null,
+) {
+  return protectionFrom({ refUpdateRule, branchProtectionRule });
+}
+
 test('rules are read from rest and any lo does not model is other', () => {
   expect(
     branchRuleFromRest({
@@ -99,10 +107,6 @@ test('rules are read from rest and any lo does not model is other', () => {
 });
 
 test('a protection that requires a pull request may ask for no approval, which only its whole says', () => {
-  const read = (
-    refUpdateRule: BaseRulesFragment['refUpdateRule'],
-    branchProtectionRule: BaseRulesFragment['branchProtectionRule'] = null,
-  ) => protectionFrom({ refUpdateRule, branchProtectionRule });
   const taken = { complete: true, pullRequest: true, requiredApprovals: 0 };
   expect(read(visible({}), whole(true))).toMatchObject(taken);
   expect(read(visible({}), whole(false))).toMatchObject({ ...taken, pullRequest: false });
