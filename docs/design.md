@@ -1503,7 +1503,7 @@ shows who started the thread, where it is, its replies, whether it's resolved, a
 its first comment as plain words, with none of its Markdown, as a collapsed thread in the diff does.
 Outdated threads are labeled with the revision and line they were written on. It lists the
 unresolved threads at first, and `f` steps to all threads, then to yours: the ones you started or
-replied in.
+replied in. Each PR keeps its own filter, layer by layer, also when Lo restarts.
 
 `j` and `k` move through it, and `x` resolves or unresolves the thread the keyboard is on. `⏎` or a
 click shows the thread in the diff, opened, where a jump lands, and focus stays in the panel; with
@@ -2042,12 +2042,12 @@ tab isn't one of those, as its other layers may be open.
 The tabs come back in their order after a restart, each PR where you left it, layer by layer: the
 view on screen; the line at the top of the diff, or of a file shown whole, and your cursor's; the
 tree beside it, with the folders you opened and closed, its filter, its place and the file it marks;
-your place in the overview and on the timeline; the sections you folded; and the revisions you
-compared. An overview you haven't read opens at its top, and a push you haven't seen shows what
-changed since you last looked. A line a push has moved is found again by short hashes of it and the
-lines around it, so none of the code is kept. In a post or a block of an overview, your place is by
-the paragraph, item or picture at the top of the screen, so the same words are there though a
-picture above them is another height by then. A run of layers isn't kept.
+which threads the panel lists; your place in the overview and on the timeline; the sections you
+folded; and the revisions you compared. An overview you haven't read opens at its top, and a push
+you haven't seen shows what changed since you last looked. A line a push has moved is found again by
+short hashes of it and the lines around it, so none of the code is kept. In a post or a block of an
+overview, your place is by the paragraph, item or picture at the top of the screen, so the same
+words are there though a picture above them is another height by then. A run of layers isn't kept.
 
 `⌘⇧T` opens the tab closed last again, where it was in the strip, at the layer it showed and where
 you were in it, or shows that layer in the tab whose stack has it, and then the one closed before

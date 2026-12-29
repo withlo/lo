@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 // What a tab comes back with after a restart, as main keeps it: the revisions its timeline's pushes
-// were split by, so its rows are as tall from the first as they stay; and the file its tree marks,
-// though it opens on a view that shows none, with the folders closed and opened by hand.
+// were split by, so its rows are as tall from the first as they stay; the file its tree marks,
+// though it opens on a view that shows none, with the folders closed and opened by hand; and which
+// threads its panel lists.
 
 import { expect, onTestFinished, test } from 'vitest';
 
 import type { Result } from '../ipc/contract.ts';
+import { filters, setFilter } from './comments/window/panel.ts';
 import type { ViewPlace } from './tab/contract.ts';
 import { keepPlaces, savePlaces, takePlaces } from './tab/window/places.ts';
 import type { PullTab } from './tab/window/shared.ts';
@@ -159,6 +161,19 @@ test('while what changed isn’t known, as offline, a tree keeps every folder cl
   takePlaces([tab('v9')], { v9: kept });
   expect(choices.get('v9')).toMatchObject({ changedOnly: true, closed: new Set(['src']) });
   expect(place.get('v9')).toEqual({ past: 0 });
+});
+
+test('the threads panel’s filter is each view’s own, and kept but for the first', () => {
+  const kept = keptPlaces();
+  takePlaces([tab('v11'), tab('v12')], {});
+  setFilter('v11', 'yours');
+  expect(filters.get('v12').filter).toBe('unresolved');
+  savePlaces();
+  takePlaces([tab('v11'), tab('v13')], { v13: { ...kept } });
+  expect(filters.get('v13').filter).toBe('yours');
+  setFilter('v11', 'unresolved');
+  savePlaces();
+  expect(kept.threads).toBeUndefined();
 });
 
 test('a tab closed while the folders of its tree are on their way keeps nothing of it', async () => {
