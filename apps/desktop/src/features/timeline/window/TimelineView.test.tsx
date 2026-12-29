@@ -1176,6 +1176,10 @@ test('a thread’s line takes `r`, and `i` and `dd` where its comment is yours',
   expect(why('timeline.reply', card!)).toBe('This event isn’t a thread');
   expect(why('timeline.editComment', theirs!)).toMatch(/\byours\b/);
   expect(why('timeline.deleteComment', theirs!)).toMatch(/\byours\b/);
+  // The description isn't deleted, there or here.
+  const [description] = host.querySelectorAll<HTMLElement>('[role="option"]');
+  expect(why('timeline.deleteComment', description!)).toBe('Descriptions can’t be deleted');
+  expect(why('timeline.editComment', description!)).toBe('Edit the description on GitHub');
 });
 
 test('a thread’s line has the menu its row in the threads panel has', async () => {

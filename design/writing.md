@@ -471,7 +471,10 @@ A command that can’t run now.
 - **Its control is dimmed,** and the reason is its tooltip or its menu row.
 - **A key pressed with no control in view** has the reason alone in the status bar, until the next
   press.
-- **Where the dimmed control says it all, say nothing:** Back with no history.
+- **Where the dimmed control says it all, it says nothing more,** as Back in a menu with no history.
+  Its key still says why: “Nowhere to go back to”. Only a key held down past its limit says nothing,
+  and `Esc` with nothing to close.
+- **A command on something else** than what has focus says what to go to: “Go to a line first”.
 - **Several reasons** are a list, one line each, in a toast.
 
 | Reason             | Limit                          | Example                         |
@@ -771,7 +774,7 @@ The short ones:
 | `app/settings.ts`               | Zoom · The size of everything in the window.                                           | Cut. The label and its percentage say it.                      |
 | `settings/window/Cache.tsx`     | Local copies of repos and data saved from GitHub, so pull requests open fast.          | Local copies of repos and data saved from GitHub.              |
 | `code/window/Running.tsx`       | No language servers running · Language servers for open pull requests are listed here. | No language servers running. The row above says what’s listed. |
-| `keys/window/index.ts`          | A toast titled “Back”: There's nowhere to go back to.                                  | No message. Back is dimmed.                                    |
+| `keys/window/index.ts`          | A toast titled “Back”: There's nowhere to go back to.                                  | Dimmed, no message. Its key: “Nowhere to go back to”.          |
 | `comments/window/writing.ts`    | Offline. Lo keeps this as a draft until you send it.                                   | Offline                                                        |
 | `comments/window/writing.ts`    | Suggestions work on the new side only, since GitHub applies them there                 | New side only                                                  |
 | `updates/window/Offer.tsx`      | Lo 0.2.0 is out                                                                        | Lo 0.2.0 is available                                          |

@@ -203,14 +203,16 @@ describe('gS', () => {
 });
 
 describe('- in the file tree', () => {
-  it('goes back to the file on screen in the tree for a pull request that isn’t in a stack', () => {
+  it('goes back to the file on screen in the tree for a pull request that isn’t in a stack, and says so', () => {
     const tab = showing(7, { kind: 'none', lone: null });
     goUp();
     expect(tree.goToTree).toHaveBeenCalledWith(tab.id);
+    expect(notice()?.title).toBe('#7 isn’t in a stack');
     // Nor while Lo is still looking for one.
     const looking = showing(8, { kind: 'unknown', layers: null });
     goUp();
     expect(tree.goToTree).toHaveBeenLastCalledWith(looking.id);
+    expect(notice()?.title).toBe('Checking stack…');
   });
 
   it('goes up to the stack’s tree, at the layer on screen, when the view has one', () => {
