@@ -4,7 +4,8 @@
 // for a moment by what a file above it brings. The browser gives focus to the page then, where the
 // next letter typed is a command. A block put back gets its focus back at once. What's in one that's
 // dropped waits on the page, out of sight, with its focus, until the editor draws it again: a letter
-// typed there first has it drawn.
+// typed there first has it drawn. As one editor takes another's place, the diff side by side or
+// inline, what was in the last one's blocks goes on in the next one's in the same way.
 
 import type { Extension } from '@codemirror/state';
 import { EditorView, ViewPlugin } from '@codemirror/view';
@@ -22,6 +23,12 @@ export function isDrawn(element: Element): boolean {
   return element.isConnected && element.closest(`.${AWAY}`) === null;
 }
 
+/**
+ * What lost focus as a hidden editor drew anew: the one shown in its place, which draws next, has it
+ * in a block of its own.
+ */
+let leaving: HTMLElement | undefined;
+
 /** Whether focus is on the page, on nothing in particular. */
 function nowhere({ activeElement, body }: Document): boolean {
   return activeElement === null || activeElement === body;
@@ -38,6 +45,11 @@ function giveBack(element: HTMLElement): void {
 function typedIn({ key, metaKey, ctrlKey, target }: KeyboardEvent): HTMLElement | undefined {
   if (metaKey || ctrlKey || key === 'Escape' || isModifier(key)) return undefined;
   return target instanceof HTMLElement && isEditable(target) ? target : undefined;
+}
+
+/** Whether `element`, which has focus or just had, is in an editor another has taken the place of. */
+function isLeft(element: HTMLElement): boolean {
+  return element === leaving || element.closest('.cm-editor[hidden]') !== null;
 }
 
 /** What `element` is in that `view` draws in a block between its lines, on screen or not. */
@@ -82,11 +94,12 @@ export function keepsFocus(show: (element: HTMLElement) => void = () => {}): Ext
     away.addEventListener('focusout', () => queueMicrotask(leave));
     return {
       update({ transactions }) {
-        const active = page.activeElement;
+        const active = nowhere(page) ? leaving : page.activeElement;
         had = undefined;
         if (!(active instanceof HTMLElement) || active === view.contentDOM) return;
         const waits = away.contains(active);
         if (waits || view.contentDOM.contains(active)) had = active;
+        else if (!view.dom.hidden && isLeft(active) && holding(view, active)) had = active;
         // Its block is gone from the document, as its file closed: focus falls, for the view to have.
         if (waits && transactions.length > 0 && !holding(view, active)) {
           queueMicrotask(() => {
@@ -97,8 +110,15 @@ export function keepsFocus(show: (element: HTMLElement) => void = () => {}): Ext
       docViewUpdate() {
         const lost = had;
         had = undefined;
-        if (!lost || !nowhere(page)) return;
-        const held = lost.isConnected ? undefined : holding(view, lost);
+        if (!lost || (!nowhere(page) && page.activeElement !== lost)) return;
+        if (view.dom.hidden) {
+          leaving = lost;
+          queueMicrotask(() => (leaving = undefined));
+          return;
+        }
+        const drawn = view.contentDOM.contains(lost) || away.contains(lost);
+        if (drawn && page.activeElement === lost) return;
+        const held = drawn ? undefined : holding(view, lost);
         if (held) {
           // As wide as it was, so it wraps as it did.
           away.style.width = `${view.contentDOM.clientWidth}px`;

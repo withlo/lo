@@ -2840,6 +2840,49 @@ for (const mode of ['beside', 'between'] as const) {
   });
 }
 
+for (const how of ['narrowed', 'asked to'] as const) {
+  test(`what’s typed in a comment box goes in it as the diff turns inline and back, ${how}, though its lines are far off the screen for a moment`, async () => {
+    app = await launch(await harness());
+    const page = await app.firstWindow();
+    await page.waitForFunction(() => 'harness' in window);
+    // Every line wraps, on more rows once it's inline: those above move the box far down at once.
+    await page.evaluate(() => {
+      window.harness.open('split', 300);
+      window.harness.scrollTo(20, 0);
+    });
+    await frames(page);
+    await page.evaluate(() => window.harness.cursor(120));
+    await frames(page);
+    await page.evaluate(() => window.harness.compose(123, 'words'));
+    await frames(page);
+    let text = 'words';
+    for (const [letter, layout] of [
+      ['x', 'inline'],
+      ['e', 'split'],
+    ] as const) {
+      await page.evaluate(
+        ([to, narrows]) => {
+          if (narrows) window.harness.narrow(to === 'inline' ? 479 : 900);
+          else window.harness.layout(to);
+        },
+        [layout, how === 'narrowed'] as const,
+      );
+      await frames(page);
+      expect(await page.evaluate(() => window.harness.written())).toMatchObject({
+        text,
+        focus: 'text',
+      });
+      await page.keyboard.type(letter);
+      await frames(page);
+      text += letter;
+      const seen = await page.evaluate(() => window.harness.written());
+      expect(seen).toMatchObject({ text, focus: 'text' });
+      expect(seen.top).toBeGreaterThan(0);
+      expect(seen.top).toBeLessThan(700);
+    }
+  });
+}
+
 test('in a long block of code on a page, a comment box scrolled far away keeps its focus, and what’s typed goes in it, back on screen', async () => {
   app = await launch(await harness());
   const page = await app.firstWindow();
