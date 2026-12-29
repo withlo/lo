@@ -805,6 +805,18 @@ class View implements DiffView {
   #sought: { readonly pane: Pane; readonly waiting: Waiting } | undefined;
   /** The document line one of Lo's motions is taking Vim's cursor to, and how the jump lands. */
   #going: { line: number; from: At; how: Landing } | undefined;
+  /**
+   * What {@link selected} said last: of the editor's `state`, with `own` selected in it, which with
+   * the collapsed lines it takes whole is `key`.
+   */
+  #picked:
+    | {
+        readonly own: string;
+        readonly key: string;
+        readonly state: EditorState;
+        readonly selected: Selected;
+      }
+    | undefined;
   /** Above 0 while the view changes its own documents, which says nothing until it's done. */
   #quiet = 0;
   /** What the events last said, so each says only what changed. */
@@ -4009,29 +4021,41 @@ class View implements DiffView {
       const view = this.#viewOf(pane);
       const selection = selectionOf(view);
       if (!selection) continue;
+      // It's asked after each key while a push waits, and may be over every line there is.
+      const { state } = view;
+      const { doc } = state;
+      const own = JSON.stringify([pane, selection]);
+      if (this.#picked?.own === own && this.#picked.state === state) return this.#picked.selected;
       const lines = this.#wholeFolds(pane, selectedLines(view));
+      const key = `${own} ${lines.anchor} ${lines.head}`;
+      if (this.#picked?.key === key && this.#picked.state.doc === doc) {
+        this.#picked = { ...this.#picked, state };
+        return this.#picked.selected;
+      }
       const end = (which: 'anchor' | 'head'): SelectedEnd => {
-        const own = selection[which];
+        const at = selection[which];
         const line = lines[which];
-        const { file, side, line: at } = this.#placeAt(pane, line);
+        const place = this.#placeAt(pane, line);
         // Collapsed lines at an end are taken whole, and so is the last line, where the selection
         // goes on to the start of the next: its line break too.
         const top = which === (lines.head < lines.anchor ? 'head' : 'anchor');
-        const edge = top ? 0 : view.state.doc.line(line).length + (own.line > line ? 1 : 0);
+        const edge = top ? 0 : doc.line(line).length + (at.line > line ? 1 : 0);
         return {
-          file: this.#ids[file]!,
-          side,
-          line: at,
-          column: line === own.line ? own.column : edge,
+          file: this.#ids[place.file]!,
+          side: place.side,
+          line: place.line,
+          column: line === at.line ? at.column : edge,
         };
       };
-      return {
+      const selected: Selected = {
         pane,
         anchor: end('anchor'),
         head: end('head'),
         vim: selection.vim,
         across: this.#spansIn(pane, lines.anchor, lines.head),
       };
+      this.#picked = { own, key, state, selected };
+      return selected;
     }
     return undefined;
   }

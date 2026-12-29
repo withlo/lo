@@ -1077,7 +1077,10 @@ export interface DiffView extends KeySource {
   goOn(left: Omit<Left, 'files'>): void;
   /** Whether a peek is open in it, or an overview's note. */
   isPeeking(): boolean;
-  /** What's selected in the code, if anything is, for `select` in another view (`selectedIn`). */
+  /**
+   * What's selected in the code, if anything is, for `select` in another view (`selectedIn`): the
+   * same object until that changes.
+   */
   selected(): Selected | undefined;
   /**
    * Selects what `selected` has, as it was in another view, and scrolls nothing. Says whether it
