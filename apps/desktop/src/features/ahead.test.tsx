@@ -1002,8 +1002,8 @@ test('told of its thread by the diff on screen, and again once it’s in, the bo
   await vi.waitFor(async () => {
     await settled();
     expect([drawnFor(TAB.id)?.held, told.mock.calls.length]).toEqual([false, 1]);
+    expect(boxes(host)).toEqual([{ ahead: false, text: 'Yes.', focused: true }]);
   });
-  expect(boxes(host)).toEqual([{ ahead: false, text: 'Yes.', focused: true }]);
   // Told once more, it takes no focus back.
   list(host).focus();
   act(() => waits!.shown());
