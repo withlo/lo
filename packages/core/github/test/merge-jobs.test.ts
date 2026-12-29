@@ -689,35 +689,69 @@ test('stopping ends every running job and asks nothing more', async () => {
   expect(harness.jobs.forget(pull)).toBe(true);
 });
 
-test('a merge still waiting for its turn when the jobs stop is never sent', async () => {
+test.each([
+  ['', undefined],
+  [', whoever else could give up on it', new AbortController().signal],
+])(
+  'a merge still waiting for its turn when the jobs stop is never sent%s',
+  async (_who, signal) => {
+    const recorded = new Recorded();
+    const harness = await Harness.create('merge_jobs_stopped_unsent', [
+      recorded.sent,
+      recorded.merged,
+    ]);
+    const pull = recorded.pull();
+    // Another write holds the queue's one place for them for 5 seconds.
+    const before = harness.poller.writeChanging(
+      [pull],
+      () => new Promise<void>((resolve) => setTimeout(resolve, 5000)),
+      { changes: [] },
+    );
+
+    expect(
+      harness.jobs.merge(harness.poller, pull, recorded.request(), { signal }),
+    ).toBeUndefined();
+    await settle();
+    expect(harness.state(pull)).toEqual({ kind: 'sending' });
+    expect(harness.poller.hasUnfinishedWrites()).toBe(true);
+    harness.jobs.stop();
+    expect(unknown(harness.state(pull), 'stopped')).toEqual({ kind: 'stopped' });
+    // It left the queue: neither the stack lookup nor the merge is sent once the other is done.
+    await harness.runUntil(5);
+    await before;
+    expect(harness.poller.hasUnfinishedWrites()).toBe(false);
+    await harness.runUntil(10);
+    expect(harness.requests()).toEqual([]);
+    expect(harness.state(pull)).toEqual({
+      kind: 'done',
+      outcome: { kind: 'unknown', unknown: { kind: 'stopped' } },
+    });
+  },
+);
+
+test('a merge given up on while it waits for its turn is never sent, and ends at once', async () => {
   const recorded = new Recorded();
-  const harness = await Harness.create('merge_jobs_stopped_unsent', [
-    recorded.sent,
-    recorded.merged,
-  ]);
+  const harness = await Harness.create('merge_jobs_given_up', [recorded.sent, recorded.merged]);
   const pull = recorded.pull();
-  // Another write holds the queue's one place for them for 5 seconds.
   const before = harness.poller.writeChanging(
     [pull],
     () => new Promise<void>((resolve) => setTimeout(resolve, 5000)),
     { changes: [] },
   );
-
-  expect(await harness.merge(pull, recorded.request())).toBeUndefined();
+  const given = new AbortController();
+  const { signal } = given;
+  harness.jobs.merge(harness.poller, pull, recorded.request(), { signal });
+  await settle();
   expect(harness.state(pull)).toEqual({ kind: 'sending' });
-  expect(harness.poller.hasUnfinishedWrites()).toBe(true);
-  harness.jobs.stop();
-  expect(unknown(harness.state(pull), 'stopped')).toEqual({ kind: 'stopped' });
-  // It left the queue: neither the stack lookup nor the merge is sent once the other is done.
-  await harness.runUntil(5);
-  await before;
-  expect(harness.poller.hasUnfinishedWrites()).toBe(false);
-  await harness.runUntil(10);
-  expect(harness.requests()).toEqual([]);
-  expect(harness.state(pull)).toEqual({
+  given.abort(new GithubError({ kind: 'notSent', message: 'It was taken back.' }));
+  await settle();
+  expect(harness.state(pull)).toMatchObject({
     kind: 'done',
-    outcome: { kind: 'unknown', unknown: { kind: 'stopped' } },
+    outcome: { kind: 'refused', why: { kind: 'notSent' } },
   });
+  await harness.runUntil(10);
+  await before;
+  expect(harness.requests().filter(([, each]) => each.startsWith('PUT'))).toEqual([]);
 });
 
 test('a merge waiting through the second after a retarget when the jobs stop is never sent', async () => {

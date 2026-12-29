@@ -13,6 +13,7 @@ import {
   stillHidden,
   toggleRow,
   whyNotEnter,
+  whyNoLink,
 } from './actions.ts';
 import type { ForcePush, Row } from './rows.ts';
 import { expandedRows, focusedRows } from './store.ts';
@@ -181,6 +182,12 @@ describe('linkOf', () => {
     expect([review, waiting, unread].map((row) => linkOf(TAB, row))).toEqual([page, page, page]);
     const url = `${page}#pullrequestreview-1`;
     expect([review, unread].map((row) => linkOf(TAB, { ...row, url }))).toEqual([url, url]);
+    // There's none of its own to copy until then, nor ever for an event GitHub gives none.
+    expect([review, waiting, unread].map(whyNoLink)).toEqual(Array(3).fill('Sending…'));
+    expect([review, unread].map((row) => whyNoLink({ ...row, url }))).toEqual(
+      Array(2).fill(undefined),
+    );
+    expect(whyNoLink(TWICE)).toBe('No link to this event');
   });
 });
 

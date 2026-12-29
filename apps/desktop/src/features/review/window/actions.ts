@@ -24,6 +24,7 @@ import {
   refuse,
   onceRoom,
   saidBy,
+  sayInBar,
   withdraw,
   type NoteMore,
 } from '../../../window/commands/notices.tsx';
@@ -50,7 +51,13 @@ import {
   typingIn,
   uploadsIn,
 } from '../../comments/window/shared.ts';
-import { saysApproval, yourVerdict } from '../../merge/window/shared.ts';
+import {
+  saysApproval,
+  shipIn,
+  stopShip,
+  yourVerdict,
+  type Ship,
+} from '../../merge/window/shared.ts';
 import { headDrawn, showRevision as shows } from '../../revisions/window/shared.ts';
 import {
   activeTab,
@@ -67,6 +74,7 @@ import {
   type PullTab,
 } from '../../tab/window/shared.ts';
 import {
+  HAD_GONE,
   IN_A_LAYER,
   refusedAtOnce,
   reviewEvent,
@@ -83,6 +91,7 @@ import {
 } from '../contract.ts';
 import { comments, main } from './main.ts';
 import {
+  cancelled,
   couldntCancel,
   couldntSubmit,
   headOnScreen,
@@ -102,6 +111,7 @@ import {
   stillSaid,
   toastOf,
   whyOf,
+  shipStep,
   type Step,
   type Subject,
 } from './model.ts';
@@ -325,7 +335,8 @@ function openerOf(event: ReviewEventRow): Element | null {
  * Approve, and `⌘⏎`, "Submit review…" and the status item on Comment, so a comment typed in haste
  * never approves. It's there at once, with the summary as it stands, for the revision on screen, or
  * for `on`, the one a review was for that comes `back` as it didn't go, or that it was for as the window
- * went, where it opens `again`. On one that waits to go, it shows that.
+ * went, where it opens `again`. On one that waits to go, or an approve and merge on its way, it shows
+ * that.
  */
 export function openDialog(
   tab: PullTab,
@@ -338,6 +349,7 @@ export function openDialog(
 ): void {
   const view = tab.id;
   if (reviewStore.getState().dialog) return;
+  const ship = shipOn({ view });
   const waits = submitting.get(view) === 'waiting' ? sents.get(view) : undefined;
   const box = summaryBox(view);
   box.view = view;
@@ -348,12 +360,13 @@ export function openDialog(
       over: openerOf(event),
       round: (round += 1),
       as: box.login,
-      on: waits?.on ?? on,
-      event: waits?.event ?? event,
+      on: ship?.head ?? waits?.on ?? on,
+      event: ship ? 'APPROVE' : (waits?.event ?? event),
       text: box.state.text,
       tried: false,
       back,
       again,
+      ship: ship?.key,
     },
   });
   readKept(view, true);
@@ -408,6 +421,27 @@ export function writeIn(view: string, composer: Written): void {
   if (coming?.at.view === view) coming.typed.goesIn(composer);
   coming = undefined;
   composer.focus();
+}
+
+/**
+ * The approve and merge the dialog on `view` shows, in place of what it would submit: one whose approval
+ * is on its way, or of which something can still be stopped, as main says; and one it opened on, `ship`,
+ * for as long as it goes, so that nothing changes under a reader about to cancel it but the button.
+ */
+export function shipOn({ view, ship }: Pick<Dialog, 'view' | 'ship'>): Ship | undefined {
+  const now = shipIn(view);
+  if (!now || now.at === 'over' || now.at === 'unapproved') return undefined;
+  return now.at === 'approving' || now.stoppable || now.key === ship ? now : undefined;
+}
+
+/**
+ * Whether the approve and merge the dialog opened on is over. It closes then, on what it last said: the
+ * header says how that ended.
+ */
+export function shipIsOver(): boolean {
+  const { dialog } = reviewStore.getState();
+  const now = dialog && shipIn(dialog.view);
+  return now?.at === 'over' && now.key === dialog?.ship;
 }
 
 /**
@@ -559,27 +593,37 @@ export function closeDialog(): void {
 
 /**
  * The dialog's reader leaves it: the review it shows on its way, or waiting to be, is taken back, its
- * summary kept. One main hasn't been handed yet never is. The header says how any other stands until
- * main has it taken back, as its answer says ({@link send}), or it goes on: once it had left, a toast
- * says that.
+ * summary kept, and the status bar says so. One main hasn't been handed yet never is. The header says
+ * how any other stands until main has it taken back, as its answer says ({@link send}), or it goes on:
+ * once it had left, a toast says that. An approval a merge follows is taken back with that, or that
+ * alone, for as long as main says something of it hasn't left, and what becomes of both is said there.
  */
 export function leave(): void {
   const { dialog } = reviewStore.getState();
+  const ship = dialog && shipOn(dialog);
   closeDialog();
-  if (!dialog || !isGoing(sents.get(dialog.view), submitting.get(dialog.view))) return;
+  if (!dialog) return;
   const { view, number } = dialog;
+  if (ship) {
+    if (ship.stoppable) stopShip(view);
+    return;
+  }
+  if (!isGoing(sents.get(view), submitting.get(view))) return;
+  const event = sents.get(view)?.event;
   const unhanded = handing.get(view);
   if (unhanded) {
     unhanded.drop();
+    sayInBar(cancelled(event));
     return;
   }
   main()
     .takeBack({ id: view })
     .then((inTime) => {
+      if (inTime) sayInBar(cancelled(event));
       const sent = sents.get(view);
       // One that didn't go for something else says so itself.
       if (inTime || sent === undefined || sent.stage === 'failed') return;
-      notify(couldntCancel(sent.event, `#${number}`), 'It had already gone.', { tone: 'warning' });
+      notify(couldntCancel(sent.event, `#${number}`), HAD_GONE, { tone: 'warning' });
     })
     .catch((error: unknown) => console.error("Lo couldn't take a review back:", error));
 }
@@ -646,14 +690,16 @@ export function choose(event: ReviewEventRow): void {
 /** Chooses the next verdict that can be, or with -1 the one before, as `⇥` and `⇧⇥` do. */
 export function stepVerdict(by: 1 | -1): void {
   const { dialog } = reviewStore.getState();
-  if (!dialog || isHeld(dialog.view)) return;
+  if (!dialog || isHeld(dialog)) return;
   const next = nextVerdict(subjectOf(dialog.view), dialog.event, by);
   if (next !== dialog.event) choose(next);
 }
 
-/** Whether what the dialog on view `view` holds stays as it is: it's on its way, or may be. */
-export function isHeld(view: string): boolean {
-  return sents.get(view)?.stage === 'going' || held(submitting.get(view));
+/** Whether what `dialog` holds stays as it is: it's on its way, or may be. */
+export function isHeld(dialog: Pick<Dialog, 'view' | 'ship'>): boolean {
+  const { view } = dialog;
+  const goes = sents.get(view)?.stage === 'going' || held(submitting.get(view));
+  return goes || shipOn(dialog) !== undefined;
 }
 
 /**
@@ -689,9 +735,13 @@ interface Sends {
   readonly known: boolean;
 }
 
-/** What the dialog's main button does, and what a press of it sends, once that's known. */
+/**
+ * What the dialog's main button does, and what a press of it sends, once that's known; and the approve
+ * and merge it shows on its way instead, if there's one.
+ */
 interface Primary extends Step {
   readonly sends: Sends | undefined;
+  readonly ship?: Ship | undefined;
 }
 
 /** What the open dialog's main button does, as it shows it, or nothing while none is open. */
@@ -699,6 +749,8 @@ export function stepNow(now = Date.now()): Primary | undefined {
   const { dialog } = reviewStore.getState();
   if (!dialog) return undefined;
   const { view, event, text, as } = dialog;
+  const ship = shipOn(dialog);
+  if (ship) return { ...shipStep(ship.working), sends: undefined, ship };
   const subject = subjectOf(view);
   const { known } = summaryBox(view);
   const step = stepOf(
@@ -1208,7 +1260,7 @@ export function tried(): void {
 
 /**
  * GitHub took a review of `pull`, from view `view` or another of the same pull request: its header
- * says so, and the dialog closes where it shows that review on its way. A toast says it wherever the
+ * says so, and the dialog closes where it shows that review on its way, with nothing to follow it. A toast says it wherever the
  * header isn't on screen, once.
  */
 function landed(
@@ -1224,7 +1276,9 @@ function landed(
   endUploads(box);
   box.heard('');
   const { dialog } = reviewStore.getState();
-  if (dialog?.view === view) reviewStore.setState({ dialog: undefined });
+  // Opened on an approve and merge, it stays for the rest of that, and closes once it's over.
+  const follows = dialog?.ship !== undefined && shipOn(dialog) !== undefined;
+  if (dialog?.view === view && !follows) reviewStore.setState({ dialog: undefined });
   const known = { event: event ?? sent?.event, on: on ?? sent?.on };
   // One sent from another tab says nothing of what was pressed here.
   const here = sent?.stage === 'going' || sent?.stage === 'lost';

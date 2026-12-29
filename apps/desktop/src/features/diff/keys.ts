@@ -75,6 +75,31 @@ export default defineCommands('diff', {
     when: inCode,
   },
   /**
+   * Goes where `e` would, to the next file that isn't viewed, round the end, and marks nothing: past
+   * one to come back to. From the file `e` would mark.
+   */
+  nextUnviewed: {
+    label: 'Next unviewed file',
+    group: 'Go',
+    bar: { menu: 'Go', section: 'steps', order: 43 },
+    keys: ['] e'],
+    targets: ['line', 'header'],
+    acts: 'file',
+    jump: true,
+    when: inCodeNormal,
+  },
+  previousUnviewed: {
+    label: 'Previous unviewed file',
+    group: 'Go',
+    bar: { menu: 'Go', section: 'steps', order: 46 },
+    keys: ['[ e'],
+    // As Next unviewed file.
+    targets: ['line', 'header'],
+    acts: 'file',
+    jump: true,
+    when: inCodeNormal,
+  },
+  /**
    * The next review thread under a line, in the files' order, a closed file opening for it, and then
    * those the threads panel lists that the diff doesn't show, as the panel shows them. Beside lines
    * its popover is pinned, focus staying where it was, and a line's threads, in one popover, are one

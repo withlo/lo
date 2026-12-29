@@ -37,6 +37,7 @@ import {
   shownHidden,
 } from './store.ts';
 import { revisions, tabs } from './main.ts';
+import { SENT } from './yours.ts';
 
 /** The timeline drawn on screen: its tab, its rows, and its list. */
 export interface DrawnTimeline {
@@ -466,6 +467,9 @@ export function nextLink(by: 1 | -1): void {
   reveal(next === list ? element : next);
 }
 
+/** Why an event has no link to copy: GitHub gives it none. */
+const NO_LINK = 'No link to this event';
+
 /** The pull request's page on GitHub, and the path under it. */
 function pullPage(tab: PullTab, under = ''): string {
   return `https://github.com/${tab.owner}/${tab.repo}/pull/${tab.number}${under}`;
@@ -498,6 +502,36 @@ export function linkOf(tab: PullTab, row: Row): string {
     default:
       row satisfies never;
       return pullPage(tab);
+  }
+}
+
+/**
+ * Why there's no link to copy for `row`, if there's none: its comment is on its way still, or it's an
+ * event GitHub gives none, for which {@link linkOf} has the pull request's.
+ */
+export function whyNoLink(row: Row): string | undefined {
+  switch (row.kind) {
+    case 'sent':
+      return SENT;
+    case 'comment':
+    case 'review':
+    case 'thread':
+    case 'moreThreads':
+    case 'unread':
+      return row.url === '' ? SENT : undefined;
+    case 'forcePush':
+      return row.before !== undefined && row.after !== undefined ? undefined : NO_LINK;
+    case 'event':
+      return row.url === undefined ? NO_LINK : undefined;
+    case 'older':
+      return NO_LINK;
+    case 'description':
+    case 'push':
+    case 'checks':
+      return undefined;
+    default:
+      row satisfies never;
+      return undefined;
   }
 }
 
