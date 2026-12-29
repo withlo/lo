@@ -965,7 +965,7 @@ A repo's or a user's instructions can drop, add or reorder everything except the
   finds only then that it would go elsewhere, nothing is sent, and the box says where it goes now.
   Once sent, a comment that won't show under the block says where it went. A comment on the PR
   itself is posted at once, since it joins no review. A draft keeps the block it was written from,
-  and reopens there after a restart while the overview still has that block; otherwise it opens
+  and is there after a restart too, while the overview still has that block; otherwise it opens
   where it would have without one, in the diff for lines and files, and in the timeline's box for
   the PR. A draft opens in one box only, and an open box keeps its draft, whatever the overview
   does. When the diff is drawn again without your asking, as once the local copy's files replace
@@ -2194,14 +2194,16 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
   sign in to a proxy that needs NTLM or a password, for reads or writes.
 - **Unsent text.** Text in comment boxes is saved on this computer until it's posted: within a
   second of being typed, and at once as its box, its tab or the window closes, so none of them loses
-  it, nor a restart. After a restart its box opens again where it was, unfocused, saying when the
-  draft was saved, with a button to discard it. When a tab closes with drafts in it, a toast says
-  they're saved ("Saved draft on #41", "Saved 2 drafts on #41"), or that Lo couldn't save one, and
-  its "Open draft" opens the PR again as the same account, with the draft that was open on screen
-  and focused. A file still uploading as the tab closes goes into the draft as it stands once it's
-  uploaded, in the PR's next tab too. Only the tab a draft was last written in changes it, so an
-  older one never brings back what was sent or discarded. A comment sent just before its tab closes,
-  or before another comes on screen, still goes. If it fails, doesn't go in time or can't be
+  it, nor a restart. The box that was open is open again, unfocused, wherever a tab comes back to
+  your place in it, as after a restart or with "Reopen closed tab". Other drafts are marks on their
+  lines. With threads between the lines, where there are no marks, their boxes open too. A box says
+  when its draft was saved, with a button to discard it. When a tab closes with drafts in it, a
+  toast says they're saved ("Saved draft on #41", "Saved 2 drafts on #41"), or that Lo couldn't save
+  one, and its "Open draft" opens the PR again as the same account, with the draft that was open on
+  screen and focused. A file still uploading as the tab closes goes into the draft as it stands once
+  it's uploaded, in the PR's next tab too. Only the tab a draft was last written in changes it, so
+  an older one never brings back what was sent or discarded. A comment sent just before its tab
+  closes, or before another comes on screen, still goes. If it fails, doesn't go in time or can't be
   confirmed after that, the toast names the PR.
 - **Rate limit used up.** The header says so, and its details say when it resets. Polling pauses
   until then, and so does writing, as it does for a minute when GitHub turns a comment away as sent
