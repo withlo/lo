@@ -170,8 +170,8 @@ test('a yank up to what a search finds, either way, and none where it finds noth
 });
 
 test('a yank up to a search that waits for files still to come takes nothing', async () => {
-  const [first, { id, path, change, header }] = files as [DiffFile, DiffFile];
-  const shown = show([first, { id, path, change, header, coming: true }]);
+  const { id, path, change, header } = files[1]!;
+  const shown = show([files[0]!, { id, path, change, header, coming: true }]);
   const editor = editorOf('After');
   typed(editor, a[0]!, ['y', '/']);
   expect(entered(editor, 'b 2')).toEqual([]);

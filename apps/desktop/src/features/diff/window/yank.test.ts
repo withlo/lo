@@ -3,7 +3,7 @@
 // them, and of those that can't.
 
 import { diffText } from '@lo/diff';
-import { createDiffView, type DiffFile, type DiffView } from '@lo/ui/code';
+import { createDiffView, type DiffFile, type DiffView, type Yank } from '@lo/ui/code';
 import { isKeySource } from '@lo/ui/commands';
 import { afterEach, beforeAll, expect, test, vi } from 'vitest';
 
@@ -132,7 +132,18 @@ test('`yy` on lines of which none is loaded copies nothing, and says why', async
   expect(await yank(6)).toEqual({ copied: [], said: ['These lines aren’t loaded'] });
 });
 
-test.each([
+interface Yanked {
+  name: string;
+  /** Whole lines by default. */
+  kind?: Yank['kind'];
+  yanked: string;
+  /** How many of the lines asked for aren't loaded, and whether that's all of them. */
+  missing?: number;
+  none?: boolean;
+  said: string;
+}
+
+test.each<Yanked>([
   { name: 'part of a line', kind: 'text', yanked: 'const ', said: 'Copied text' },
   { name: 'whole lines', yanked: 'a 4\na 5', said: 'Copied lines' },
   { name: 'a file’s header', kind: 'path', yanked: 'src/a.ts', said: 'Copied path' },
@@ -150,7 +161,7 @@ test.each([
     none: true,
     said: 'These lines aren’t loaded',
   },
-] as const)(
+])(
   'a yank of $name says "$said"',
   async ({ kind = 'lines', yanked, missing = 0, none = false, said }) => {
     const bridge = installBridge({ 'tab.copy': () => undefined });
