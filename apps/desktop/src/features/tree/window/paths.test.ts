@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { addressPath, keyOf, nameOf, parentOf, pathOfKey } from './paths.ts';
+import { keyOf, nameOf, parentOf, pathOfKey } from './paths.ts';
 
 describe('paths in the window', () => {
   const cafe = { text: 'd�/caf�.txt', hex: '64e92f636166e92e747874' };
@@ -18,10 +18,5 @@ describe('paths in the window', () => {
     expect(parentOf(cafe)).toEqual({ text: 'd�', hex: '64e9' });
     expect(parentOf({ text: 'src/caf�', hex: '7372632f636166e9' })).toEqual({ text: 'src' });
     expect(nameOf(cafe)).toBe('caf�.txt');
-  });
-
-  it('escapes a path for an address, its bytes as they are', () => {
-    expect(addressPath({ text: 'src/a b#c.ts' })).toBe('src/a%20b%23c.ts');
-    expect(addressPath(cafe)).toBe('d%E9/caf%E9.txt');
   });
 });

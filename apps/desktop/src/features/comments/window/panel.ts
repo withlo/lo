@@ -9,7 +9,7 @@
 // the diff goes to the same threads: those the diff shows, and then the rest, each shown as the
 // panel shows it, going on from the last it went to for as long as the reader stays there to read.
 
-import { DEFAULT_PANEL_FILTER, panelShows, type PanelFilter } from '@lo/review';
+import { DEFAULT_PANEL_FILTER, type LineRef, panelShows, type PanelFilter } from '@lo/review';
 import { pageList, type Paging, type ThreadListGroup } from '@lo/ui';
 import type { Strayed } from '@lo/ui/code';
 import { keyLabels, runControl, type Target } from '@lo/ui/commands';
@@ -51,15 +51,17 @@ import {
   useTabState,
   type PullTab,
 } from '../../tab/window/shared.ts';
-import { orderFor } from '../../tree/window/shared.ts';
+import { fileOrder, orderFor, orderModeOf } from '../../tree/window/shared.ts';
 import type { FileVersions } from '../../diff/contract.ts';
 import type { ThreadRow, ThreadsView } from '../contract.ts';
-import { excerptOf } from './excerpts.ts';
+import { excerptOf, excerpts } from './excerpts.ts';
+import { lastMade } from './last.ts';
 import { FILTERS, focusedIn, nextFilter, rowKeys, stepRow, threadGroups } from './list.ts';
+import { refOf } from './marks.ts';
 import { isGoing, threadNamed } from './outbox.ts';
 import { placeThreads, threadOf } from './placing.ts';
 import { tell } from './Said.tsx';
-import { comparedBy, held, listed, shownAt } from './threads.ts';
+import { comparedBy, held, listed, namedAt, refsIn, shownAt } from './threads.ts';
 import { threadWhere } from './writing.ts';
 
 /**
@@ -267,25 +269,39 @@ export function viewerOf(view: string): string | undefined {
   return acting?.kind === 'account' ? acting.login : undefined;
 }
 
+const NONE: readonly ThreadRow[] = [];
+
 /**
  * The threads a view's panel can list: none until they're read, and none in a run. `threads` are
  * those the panel lists (`listed`): main's, once their openings are read.
  */
 export function listable(threads: ThreadsView | undefined): readonly ThreadRow[] {
-  return threads?.status === 'ready' ? threads.threads : [];
+  return threads?.status === 'ready' ? threads.threads : NONE;
 }
+
+/** The groups each filter last listed in each view. */
+const grouped = {
+  unresolved: lastMade<ThreadListGroup[]>(),
+  all: lastMade<ThreadListGroup[]>(),
+  yours: lastMade<ThreadListGroup[]>(),
+} satisfies Record<PanelFilter, unknown>;
 
 /** The groups of view `view`'s threads `filter` lists now, with the one that `stays` there. */
 export function groupsIn(view: string, filter: PanelFilter, stays?: string): ThreadListGroup[] {
-  const known = revisionsOf(view);
-  return threadGroups(listable(listed.get(view)), {
-    filter,
-    viewer: viewerOf(view),
-    order: (paths) => orderFor(view, paths),
-    label: (head) => revisionLabel(known, head),
-    excerpt: excerptOf,
-    stays,
-  });
+  const rows = listable(listed.get(view));
+  const viewer = viewerOf(view);
+  const on = refsIn(view);
+  const ordered = [fileOrder(view), orderModeOf()];
+  return grouped[filter](view, [rows, viewer, on, stays, excerpts.version, ...ordered], () =>
+    threadGroups(rows, {
+      filter,
+      viewer,
+      order: (paths) => orderFor(view, paths),
+      on,
+      excerpt: excerptOf,
+      stays,
+    }),
+  );
 }
 
 /** What a view's panel lists. */
@@ -825,8 +841,9 @@ export function wayTo(
   const failed = diffFailure(view);
   if (failed !== undefined) return { why: failed };
   const known = revisionsOf(view);
+  const here = refNow(view, row);
   let revision: string | undefined;
-  if (onScreenNow(view, row) === false) {
+  if (here === false) {
     const plan = planShow(row, false, known, comparisonComing(view));
     if (plan.kind === 'why') return { why: plan.why };
     if (known?.waitingFor === 'git') return { why: 'Git wasn’t found' };
@@ -834,7 +851,9 @@ export function wayTo(
     const on = comparisonFor(row, known);
     if ('label' in on) revision = on.label;
   }
-  return { where: threadWhere(row, revision) };
+  // The lines it's on in the revision compared, or in the diff not drawn yet.
+  const ref = here || { ...refOf(row, () => undefined), revision };
+  return { where: threadWhere(row, ref) };
 }
 
 /** Why view `view`'s local copy, which isn't ready, can't be compared with yet. */
@@ -881,13 +900,20 @@ export function canEnter(view: string, id: string): boolean {
   return known !== undefined && known.status !== 'loading';
 }
 
-/**
- * Whether the diff view `view` has on screen, or is drawing, has a place for `row`: its file, and
- * its lines there, as the diff places its threads. Nothing before it's drawn.
- */
+/** Whether the diff view `view` has on screen, or is drawing, has a place for `row` ({@link refNow}). */
 function onScreenNow(view: string, row: ThreadRow): boolean | undefined {
+  const ref = refNow(view, row);
+  return ref === undefined ? undefined : ref !== false;
+}
+
+/**
+ * What `row` is on in the diff view `view` has on screen, or is drawing: its file, or its lines as
+ * that numbers them, as the diff places its threads. False where that has no place for it, and
+ * nothing before it's drawn.
+ */
+function refNow(view: string, row: ThreadRow): LineRef | false | undefined {
   // Drawn in it now, while another is on its way.
-  if (diffDrawn(view) && shownAt(view, row.id) !== undefined) return true;
+  if (diffDrawn(view) && shownAt(view, row.id) !== undefined) return namedAt(view, row);
   const state = diffStateOf(view);
   if (state?.at === null || state?.at === undefined) return undefined;
   const { at, comparison, compareFrom, start } = state;
@@ -896,7 +922,9 @@ function onScreenNow(view: string, row: ThreadRow): boolean | undefined {
   const same = now?.at === at && now.comparison === comparison && now.compareFrom === compareFrom;
   const files = same ? now.files : (state.files?.map(threadedFile) ?? [anyFile(row.path)]);
   const diff = { at, comparison, compareFrom, start, files };
-  return placeThreads([row], diff, comparedBy(view, state)).threads.length > 0;
+  const known = revisionsOf(view);
+  const label = (head: string) => revisionLabel(known, head);
+  return placeThreads([row], diff, comparedBy(view, state), label).refs.get(row.id) ?? false;
 }
 
 /** File `versions` of a diff yet to be drawn, as its threads are placed on it. */

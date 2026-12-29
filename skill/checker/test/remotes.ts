@@ -128,6 +128,12 @@ export class Repos {
   }
 }
 
+/** The refs the bare repository `repo` has under `refs/lo/`. */
+export function refsIn(repo: string): Set<string> {
+  const listed = git(repo, 'for-each-ref', '--format=%(refname)', 'refs/lo/');
+  return new Set(listed.split('\n').filter((ref) => ref !== ''));
+}
+
 /** An overview of `pr`'s `artifact.md`, with a tl;dr of `tldr` and then `body`. */
 export function overviewText(
   pr: number,
@@ -151,15 +157,21 @@ export function fromFork(number: number, more: Partial<PullRequest> = {}): PullR
     head: { id: FORK_ID, name: 'them/repo' },
     state: 'open',
     mergedAt: undefined,
+    closedAt: undefined,
+    updatedAt: '2026-12-28T11:30:00Z',
     author: 'writer',
     ...more,
   };
 }
 
-/** A GitHub that has `pulls`, and maps the commits in `logins` to those accounts. */
+/**
+ * A GitHub that has `pulls`, maps the commits in `logins` to those accounts, and has the refs of
+ * the bare repository `base`.
+ */
 export function fakeGitHub(
   pulls: readonly PullRequest[],
   logins: Readonly<Record<string, string>> = {},
+  base?: string,
 ): GitHub & { asked: string[] } {
   const asked: string[] = [];
   return {
@@ -167,6 +179,16 @@ export function fakeGitHub(
     pull: async (repo, number) => {
       asked.push(`pull ${repo} ${number}`);
       return pulls.find((each) => each.number === number);
+    },
+    updated: async (repo, since) => {
+      asked.push(`updated ${repo} ${since.toISOString()}`);
+      return pulls
+        .filter(({ updatedAt }) => new Date(updatedAt) >= since)
+        .toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+    },
+    refs: async (repo) => {
+      asked.push(`refs ${repo}`);
+      return base === undefined ? new Set() : refsIn(base);
     },
     commitLogin: async (repo, id) => {
       asked.push(`commit ${repo} ${id}`);

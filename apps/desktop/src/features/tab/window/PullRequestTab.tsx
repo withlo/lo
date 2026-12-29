@@ -40,6 +40,7 @@ import {
   openedOn,
   over,
   right,
+  drawsViews,
   setViewsShown,
   status,
   useLocalCopy,
@@ -205,6 +206,7 @@ export function PullRequestTab({ tab }: { tab: PullTab }) {
   const bothWait = useAllWaiting(tab.id, want.beside ? [want.reading, want.code] : []);
   const two = want.beside && roomForTwo && !bothWait;
   const onScreen = two ? [want.reading, want.code] : shownId === undefined ? [] : [shownId];
+  drawsViews(tab.id, onScreen);
   // What it opened on, kept, so a change in Settings moves no tab that's open.
   useLayoutEffect(() => {
     if (opened !== undefined || shownId === undefined) return;

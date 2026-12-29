@@ -1,3 +1,4 @@
+import { Line, type LineRef } from '@lo/review';
 import { clock } from '@lo/ui';
 import { expect, test } from 'vitest';
 
@@ -536,6 +537,12 @@ function thread(path: string, line: number | null, comments: ThreadRow['comments
   };
 }
 
+/** What a thread is on: two lines on r2, or the file. */
+const on = ({ line }: ThreadRow): LineRef =>
+  line === null
+    ? { lines: null }
+    : { lines: { start: Line.left(line - 2), end: Line.left(line) }, revision: 'r2' };
+
 test('your pending comments are listed with where and their opening, and nobody else’s', () => {
   const threads = [
     thread('src/rate-limit.ts', 30, [
@@ -546,10 +553,10 @@ test('your pending comments are listed with where and their opening, and nobody 
       comment('\n```suggestion\nlimit: 2000\n```\nOr 2,000?', 'PENDING'),
     ]),
   ];
-  expect(pendingComments(threads, 'rozed-bot')).toMatchObject([
+  expect(pendingComments(threads, 'rozed-bot', on)).toMatchObject([
     {
       file: 'rate-limit.ts',
-      line: 'line 30, removed',
+      line: 'line 30, removed · r2',
       reply: true,
       opening: 'Thanks, linked is fine.',
     },

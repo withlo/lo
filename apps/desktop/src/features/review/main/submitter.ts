@@ -255,10 +255,16 @@ function yoursOn(facts: MergeFacts, login: string, head: string): string | undef
   return sameCommit(yours?.commit, head) ? yours?.state : undefined;
 }
 
-/** Whether a read sent at `readAt` that has `shown` as your review may be from before `taken`. */
-function mayPredate(shown: string, readAt: number, { state, at, was }: Taken): boolean {
-  if (readAt < at) return true;
-  return readAt <= at + CATCHES_UP && (shown === state || was.has(shown));
+/**
+ * Whether a read sent at `readAt` that has `shown` as your review may be from before `taken`, as Lo had
+ * read it by then. An approval it hadn't read may be too, which would let a merge go past a request for
+ * changes, so for one any read may be, until GitHub has caught up.
+ */
+function mayPredate(shown: string, readAt: number, taken: Taken): boolean {
+  if (readAt < taken.at) return true;
+  if (readAt > taken.at + CATCHES_UP) return false;
+  const { state, was } = taken;
+  return verdictOf(taken) === 'REQUEST_CHANGES' || shown === state || was.has(shown);
 }
 
 /**
@@ -977,9 +983,9 @@ export class Submitter {
   /**
    * The verdict of `login`'s on `pull` that `read` may be from before of: a request for changes from its
    * press, until it's known not to have gone, or the last that GitHub took. A review of yours that `read`
-   * has of the same revision, other than one from before, came after. One that has none says nothing of
-   * the verdict however late it's sent: GitHub doesn't show it yet, or it was dismissed. Sent late, it
-   * has Lo ask which, and the verdict counts until GitHub says it was.
+   * has of the same revision, other than one that may be from before ({@link mayPredate}), came after.
+   * One that has none says nothing of the verdict however late it's sent: GitHub doesn't show it yet, or
+   * it was dismissed. Sent late, it has Lo ask which, and the verdict counts until GitHub says it was.
    */
   verdict(
     login: string,

@@ -75,9 +75,13 @@ vi.mock('@lo/ui/code', () => ({
       goOn: () => undefined,
       viewport: () => onTop,
       writing: () => written,
-      scrollTo: (viewport) => {
+      emptyUnder: () => 40,
+      scrollTo: (viewport, empty) => {
         const { at } = viewport;
-        moved.push(`scroll ${at.kind === 'header' ? at.file : at.at.file} ${viewport.offset}`);
+        const most = empty === undefined ? '' : `, ${empty} empty`;
+        moved.push(
+          `scroll ${at.kind === 'header' ? at.file : at.at.file} ${viewport.offset}${most}`,
+        );
         return true;
       },
       // A change made with the page kept where it is, which the stand-in has none of.
@@ -692,15 +696,18 @@ describe('the comment box being written in', () => {
     written = { at: { kind: 'header', file: 'd1', side: 'new' }, offset: -200 };
     const writing = drawing?.place();
     written = undefined;
-    const reading = drawing?.place();
+    const reading = drawing!.place();
+    const cursorAt = { at: { kind: 'header', file: 'd1', side: 'new' }, offset: -90 } as const;
     moved.length = 0;
-    for (const place of [writing, reading]) {
+    for (const place of [writing, { ...reading, cursorAt }, reading]) {
       drawing?.stop();
       drawing = drawReady(loader, place);
     }
     expect(moved.filter((each) => each.startsWith('scroll'))).toEqual([
       'scroll d1 -200',
-      'scroll d0 0',
+      // As full a screen as it was, whatever's left under it.
+      'scroll d1 -90, 40 empty',
+      'scroll d0 0, 40 empty',
     ]);
   });
 });

@@ -2706,6 +2706,9 @@ describe('an approval GitHub took', () => {
     const { made } = setup({ answers: [{ review: 'PRR_3' }] });
     await made.approve('t1', HEAD);
     expect(made.verdict('rozed-bot', PULL, facts(undefined, { on: OLDER }))).toBeUndefined();
+    // Nor does yours of an older one say anything of it, however late it's read.
+    const older = facts('APPROVED', { on: OLDER, head: HEAD, after: CATCHES_UP + 1 });
+    expect(approves(made, older)).toBe(true);
   });
 
   test('isn’t known while its answer is lost, which says so, and again once it’s found', async () => {
@@ -2798,6 +2801,24 @@ describe('a request for changes', () => {
       facts('APPROVED', { after, on: pushed }),
     ];
     expect(since.map((read) => counted(made, read))).toEqual([undefined, undefined]);
+  });
+
+  test('in, counts over an approval Lo hadn’t read, until a read late enough or one you give in Lo', async () => {
+    const answers = [{ review: 'PRR_3' }, { review: 'PRR_4' }];
+    let shown: string | undefined;
+    const { made, sent } = setup({ answers, yours: () => shown });
+    await made.submit('t1', HEAD, 'REQUEST_CHANGES', 'Hold on.');
+    // Given on github.com right before, or since.
+    shown = 'APPROVED';
+    const read = (after: number) => counted(made, facts(shown, { after }));
+    expect([read(0), read(CATCHES_UP - 1)]).toEqual([ASKED, ASKED]);
+    expect(read(CATCHES_UP + 1_000)).toBeUndefined();
+    // Nor does it stand in for the one you give now, which goes and counts at once.
+    await made.submit('t1', HEAD, 'APPROVE', '');
+    expect(sent).toHaveLength(2);
+    for (const says of [undefined, 'CHANGES_REQUESTED', 'APPROVED']) {
+      expect(approves(made, facts(says))).toBe(true);
+    }
   });
 
   test('was made since a time once main had it then, until an approval takes its place', async () => {

@@ -1,8 +1,8 @@
 /**
  * `fold`: what a pull request's merge or closing does to the store at `refs/lo/terms` in the base
  * repository. The terms that wait for it are added or dropped, and its overview's Changed terms are
- * suggested: the base repository's overview, else the fork's, else the copy. Local bare repositories
- * stand in for both, and a fake GitHub for GitHub's answers.
+ * suggested: the base repository's overview, else its copy of the fork's. A local bare repository
+ * stands in for it, and a fake GitHub for GitHub's answers. The fork is never read.
  */
 
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
@@ -12,7 +12,16 @@ import { git } from '@lo/testing/git';
 
 import { ATTEMPTS, fold, gitName, type FoldOptions } from '../src/fold.ts';
 import type { PullRequest } from '../src/github.ts';
-import { fakeGitHub, fromFork, keptLog, openWorkspace, overviewText, Repos } from './remotes.ts';
+import { pullOf } from '../src/keep.ts';
+import {
+  fakeGitHub,
+  fromFork,
+  keptLog,
+  openWorkspace,
+  overviewText,
+  refsIn,
+  Repos,
+} from './remotes.ts';
 import { scratch } from './support.ts';
 
 let root: ReturnType<typeof scratch>;
@@ -26,6 +35,7 @@ beforeAll(() => {
 afterAll(() => root.remove());
 
 const PR = 7;
+const KEPT = `refs/lo/kept/pr/${PR}`;
 const MERGED = '2026-11-28T08:00:00Z';
 const NOW = new Date('2026-11-28T09:30:00.250Z');
 
@@ -83,10 +93,9 @@ function waits(term: string, definition: string, more: Record<string, unknown> =
 /** The token the glossaries below change. */
 const STORED_TOKEN = { token: entry('token', 'What a request spends.') };
 
-/** A base repository and a fork, and a way to run `fold` for them with what GitHub says. */
+/** A base repository, and a way to run `fold` for it with what GitHub says. */
 function setUp() {
   const base = repos.bare('base');
-  const fork = repos.bare('fork');
   const logins: Record<string, string> = {};
   const run = async (
     pulls: readonly PullRequest[] = [merged()],
@@ -94,18 +103,22 @@ function setUp() {
   ) => {
     const log = keptLog();
     const workspace = await openWorkspace();
+    const options: FoldOptions = {
+      pr: PR,
+      base: { name: 'us/repo', remote: { url: base } },
+      fork: () => {
+        throw new Error('The fork is never read.');
+      },
+      refs: refsIn(base),
+      github: fakeGitHub(pulls, logins),
+      log,
+      workspace,
+      now: () => NOW,
+      pause: async () => {},
+      ...more,
+    };
     try {
-      await fold({
-        pr: PR,
-        base: { name: 'us/repo', remote: { url: base } },
-        fork: () => ({ url: fork }),
-        github: fakeGitHub(pulls, logins),
-        log,
-        workspace,
-        now: () => NOW,
-        pause: async () => {},
-        ...more,
-      });
+      await fold(options, await pullOf(options));
     } finally {
       workspace.close();
     }
@@ -124,13 +137,13 @@ function setUp() {
     repos.push(base, id, 'refs/lo/terms');
     return id;
   };
-  /** Puts an overview of #7 whose glossary holds `entries` on the fork's ref. */
+  /** Puts an overview of #7 whose glossary holds `entries` in the copy of its fork's. */
   const overview = (...entries: string[]): string => {
     const id = repos.commit({ 'artifact.md': withGlossary(...entries) });
-    repos.push(fork, id, `refs/lo/pr/${PR}`);
+    repos.push(base, id, KEPT);
     return id;
   };
-  return { base, fork, logins, run, store, setStore, overview };
+  return { base, logins, run, store, setStore, overview };
 }
 
 /** What each term in `store` is defined as, by its key. */
@@ -278,13 +291,9 @@ describe('the terms that waited for a pull request', () => {
   });
 
   test('are added before the overview is read, so none of what’s wrong with it keeps them', async () => {
-    const { fork, run, store, setStore } = setUp();
+    const { base, run, store, setStore } = setUp();
     setStore(storeJson(STORED_TOKEN, { lease: LEASE }));
-    repos.push(
-      fork,
-      repos.commit({ 'artifact.md': withGlossary(TOKEN), 'extra.txt': 'x' }),
-      `refs/lo/pr/${PR}`,
-    );
+    repos.push(base, repos.commit({ 'artifact.md': withGlossary(TOKEN), 'extra.txt': 'x' }), KEPT);
     expect((await run()).at(-1)).toMatch(/^warning: #7's overview, .* isn't one Lo shows/);
     expect(store().terms.has('lease')).toBe(true);
 
@@ -410,26 +419,18 @@ describe('a merged pull request’s overview', () => {
   });
 
   test('writes its commit’s git name, not verified, when GitHub maps it to no account', async () => {
-    const { fork, run, store, setStore } = setUp();
+    const { base, run, store, setStore } = setUp();
     setStore(storeJson(STORED_TOKEN));
     repos.push(
-      fork,
+      base,
       repos.commit({ 'artifact.md': withGlossary(TOKEN) }, [], {
         name: ' A.\u202e Writer\n ',
         email: 'writer@example.invalid',
       }),
-      `refs/lo/pr/${PR}`,
+      KEPT,
     );
     await run();
     expect(byOf(store())).toEqual({ name: 'A. Writer' });
-  });
-
-  test('asks the fork for the account when the base repository doesn’t have the commit', async () => {
-    const { logins, overview, run, store, setStore } = setUp();
-    setStore(storeJson(STORED_TOKEN));
-    logins[`them/repo ${overview(TOKEN)}`] = 'forker';
-    await run([merged({ author: 'Forker' })]);
-    expect(byOf(store())).toEqual({ login: 'forker' });
   });
 
   test('leaves a store’s locks out of what’s written, and they keep nothing from being suggested', async () => {
@@ -474,7 +475,7 @@ describe('a fork, which may change its overview after the merge', () => {
       }),
     );
     overview('- **kept out** (new): At the merge.');
-    // What's read is the fork's as it is when the workflow runs.
+    // What's read is the fork's as it is when it's copied.
     overview(
       TOKEN,
       BUCKET,
@@ -505,10 +506,10 @@ describe('a fork, which may change its overview after the merge', () => {
   const AUTHOR = { name: 'A. Forker', email: '1+someone@users.noreply.github.com' };
 
   test('suggests as its commit’s git name, not verified, when the account didn’t open the pull request', async () => {
-    const { fork, logins, run, store, setStore } = setUp();
+    const { base, logins, run, store, setStore } = setUp();
     setStore(storeJson(STORED_TOKEN));
     const overview = repos.commit({ 'artifact.md': withGlossary(TOKEN) }, [], AUTHOR);
-    repos.push(fork, overview, `refs/lo/pr/${PR}`);
+    repos.push(base, overview, KEPT);
     logins[`us/repo ${overview}`] = 'someone';
     expect(await run()).toContain(
       `info: #7's overview's commit, from its fork, maps to someone, who didn't open #7, so its suggestions are by the commit's git name, "A. Forker", which isn't verified.`,
@@ -516,18 +517,18 @@ describe('a fork, which may change its overview after the merge', () => {
     expect(byOf(store())).toEqual({ name: 'A. Forker' });
   });
 
-  test('the same for the copy of a deleted fork’s overview', async () => {
+  test('the same once the fork is deleted', async () => {
     const { base, logins, run, store, setStore } = setUp();
     setStore(storeJson(STORED_TOKEN));
     const overview = repos.commit({ 'artifact.md': withGlossary(TOKEN) }, [], AUTHOR);
-    repos.push(base, overview, `refs/lo/kept/pr/${PR}`);
+    repos.push(base, overview, KEPT);
     logins[`us/repo ${overview}`] = 'someone';
     await run([merged({ head: undefined })]);
     expect(byOf(store())).toEqual({ name: 'A. Forker' });
 
     const opened = setUp();
     opened.setStore(storeJson(STORED_TOKEN));
-    repos.push(opened.base, overview, `refs/lo/kept/pr/${PR}`);
+    repos.push(opened.base, overview, KEPT);
     opened.logins[`us/repo ${overview}`] = 'someone';
     await opened.run([merged({ head: undefined, author: 'someone' })]);
     expect(byOf(opened.store())).toEqual({ login: 'someone' });
@@ -640,31 +641,19 @@ describe('what folding leaves as it was', () => {
   });
 });
 
-/** What folding `pull` suggests, with an overview at each of `kinds` of its own. */
-async function suggestedFrom(
-  kinds: readonly ('copy' | 'fork' | 'base')[],
-  pull: PullRequest,
-): Promise<Record<string, string[]>> {
-  const { base, fork, run, store, setStore } = setUp();
-  setStore(storeJson(STORED_TOKEN));
-  for (const kind of kinds) {
-    const text = withGlossary(`- **token** (changed): The ${kind}’s.`);
-    const ref = kind === 'copy' ? `refs/lo/kept/pr/${PR}` : `refs/lo/pr/${PR}`;
-    repos.push(kind === 'fork' ? fork : base, repos.commit({ 'artifact.md': text }), ref);
-  }
-  await run([pull]);
-  return suggestions(store());
-}
-
-describe('where the overview is read from', () => {
-  test('the base repository’s first, then the fork’s, then the copy', async () => {
-    const all = await suggestedFrom(['copy', 'fork', 'base'], merged());
-    expect(all).toEqual({ token: ['The base’s.'] });
-    const forked = await suggestedFrom(['copy', 'fork'], merged());
-    expect(forked).toEqual({ token: ['The fork’s.'] });
-    const gone = await suggestedFrom(['copy', 'fork'], merged({ head: undefined }));
-    expect(gone).toEqual({ token: ['The copy’s.'] });
-  });
+test('the overview is the base repository’s own, else its copy of the fork’s', async () => {
+  const { base, run, store, setStore } = setUp();
+  const before = setStore(storeJson(STORED_TOKEN));
+  const [copy, own] = ['copy', 'base'].map((whose) =>
+    repos.commit({ 'artifact.md': withGlossary(`- **token** (changed): The ${whose}.`) }),
+  );
+  repos.push(base, copy!, KEPT);
+  await run();
+  expect(suggestions(store())).toEqual({ token: ['The copy.'] });
+  repos.push(base, before, 'refs/lo/terms');
+  repos.push(base, own!, `refs/lo/pr/${PR}`);
+  await run();
+  expect(suggestions(store())).toEqual({ token: ['The base.'] });
 });
 
 describe('a store that moves as it’s pushed', () => {

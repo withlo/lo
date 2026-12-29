@@ -27,6 +27,8 @@ import {
   type Held,
 } from './store.ts';
 
+const NO_CHANGES: readonly Changed[] = [];
+
 /** The order of each tab's changed files, kept until its changes or its mode change. */
 const orders = new Map<
   string,
@@ -34,7 +36,7 @@ const orders = new Map<
 >();
 
 function orderOf(tab: string, state: TreeState | undefined, mode: Mode): readonly string[] {
-  const changes = state?.changes ?? [];
+  const changes = state?.changes ?? NO_CHANGES;
   const kept = orders.get(tab);
   if (kept && kept.changes === changes && kept.mode === mode) return kept.order;
   const order = panelOrder(changes, mode);

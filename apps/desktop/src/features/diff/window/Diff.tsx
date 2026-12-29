@@ -244,8 +244,8 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
     }
     const { compares, entries, key } = listed;
     // A newer push of what the last view compared, or its base moved: where the reader was, at the
-    // lines as it has them, and in the file at the top of the screen where the cursor's is gone, or
-    // at the next one left where both are.
+    // lines as it has them. Where the cursor's file is gone, it's that file at its new path, if they
+    // had it on screen, or the one at the top of the screen, or the next one left where both are.
     // Another comparison: the cursor's file at the top, if this one has it, unless a comment is
     // being written there.
     const { place, compares: last }: Partial<DiffPlace> = places.get(tab.id) ?? {};
@@ -254,9 +254,12 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
     const has = (file: string | undefined) => entries.some(({ id }) => id === file);
     const file = fileOf(place?.cursor);
     const top = place && fileOf(place.viewport.at);
-    const was = place && follows && !has(file) && has(top) ? onTopOf(place) : place;
+    const gone = place !== undefined && follows && !has(file);
+    const renamed = gone && place.cursorAt ? newPathOf(now, file, entries) : undefined;
+    const was = gone && has(top) ? onTopOf(place) : place;
     const goesOn =
       another &&
+      renamed === undefined &&
       (follows ? has(file) || has(top) : written.some((path) => fileAt(path, entries) === file));
     const lines = (from: Pick<Loader, 'shown'>) => (id: string, side: 'old' | 'new') =>
       from.shown(id)?.lines[side];
@@ -279,7 +282,12 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
       packaged: drawing.packaged,
       shown: drawing.shown,
       before: another && !goesOn ? undefined : before,
-      onTop: another && !goesOn ? (follows ? fileLeft(now, top, entries) : file) : undefined,
+      onTop:
+        another && !goesOn
+          ? follows
+            ? (renamed ?? fileLeft(now, top, entries))
+            : file
+          : undefined,
       marks: drawing.marks,
       held: holds,
       selected: follows && typeof selected === 'object' ? selected : undefined,
@@ -486,6 +494,21 @@ const LAYER = 'absolute inset-0 bg-bg';
  */
 const UNSEEN = 'opacity-0';
 
+/** The file of `entries` that's file `id` of `from` at a new path, or at the one it was renamed from. */
+function newPathOf(
+  from: Drawing | undefined,
+  id: string | undefined,
+  entries: readonly Entry[],
+): string | undefined {
+  const versions = id === undefined ? undefined : from?.entryOf(id)?.versions;
+  if (!versions) return undefined;
+  const { change, path, previous } = versions;
+  return (
+    fileAt(path.text, entries) ??
+    (change === 'renamed' ? fileAt(previous?.text, entries) : undefined)
+  );
+}
+
 /**
  * The file of `entries` for who was reading file `id` of `from`, which they don't have: the same file
  * at its new path, or the next they do have after it, or else the last before.
@@ -499,7 +522,7 @@ function fileLeft(
   const has = (each: string) => entries.some((entry) => entry.id === each);
   const at = from.order.indexOf(id);
   return (
-    fileAt(from.entryOf(id)?.versions.path.text, entries) ??
+    newPathOf(from, id, entries) ??
     from.order.slice(at + 1).find(has) ??
     from.order.slice(0, at).findLast(has)
   );

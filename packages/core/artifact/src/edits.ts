@@ -99,7 +99,8 @@ export function withDefinition(store: Store, key: string, next: StoreDefinition)
 }
 
 /**
- * `store` with `suggestion` first among the suggestions of the term `key`. Past the
+ * `store` with a suggestion of the term `key`, in its place by its time: before the first that's no
+ * newer, so they're the newest first in whatever order they're made. Past the
  * {@link STORE_LIMITS.suggestions} it holds, the oldest an agent wrote goes, never one a person did.
  * Undefined, for it to wait, when there's no room so, or when the term has one from the same pull
  * request and time, which name a suggestion. Throws when there's no such term.
@@ -111,12 +112,14 @@ export function withSuggestion(
 ): Store | undefined {
   const current = termOf(store, key);
   if (current.suggestions.some((each) => each.from === from && each.at === at)) return undefined;
-  let suggestions = [{ definition, written, by, from, at }, ...current.suggestions];
+  const older = current.suggestions.findIndex((each) => Date.parse(each.at) <= Date.parse(at));
+  const place = older === -1 ? current.suggestions.length : older;
+  const suggestion = { definition, written, by, from, at };
+  const suggestions = current.suggestions.toSpliced(place, 0, suggestion);
   if (suggestions.length > STORE_LIMITS.suggestions) {
     const oldest = suggestions.findLastIndex((each) => each.written === 'agent');
-    // Itself, or none.
-    if (oldest <= 0) return undefined;
-    suggestions = suggestions.toSpliced(oldest, 1);
+    if (oldest === -1 || oldest === place) return undefined;
+    suggestions.splice(oldest, 1);
   }
   return withSuggestions(store, key, suggestions);
 }

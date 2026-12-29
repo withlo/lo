@@ -197,6 +197,7 @@ vi.mock('../../diff/window/shared.ts', () => ({
       ? { claimThread: () => () => {}, openThread: () => true, hasFocus: () => said.diffFocused }
       : undefined,
   diffOnScreen: () => said.diffShown,
+  codeOnScreen: () => said.diffShown,
   showDiff: () => true,
   onDiffState(_view: string, listener: () => void) {
     said.fronts.add(listener);

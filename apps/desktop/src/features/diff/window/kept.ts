@@ -39,6 +39,8 @@ const keptPlace = z.object({
   top: keptSpot,
   /** How far above the top of the screen `top` started, in pixels. */
   offset: z.number(),
+  /** How much of the screen was empty under the last file, in pixels. */
+  empty: z.number().optional(),
   /** What's around the cursor's line, and around `top`'s. */
   near: z.object({ cursor: nearbyLines.optional(), top: nearbyLines.optional() }).optional(),
 });
@@ -62,7 +64,7 @@ function readSpot(tab: string, { file: key, side, line }: z.output<typeof keptSp
 
 /** What's kept of `at` in tab `tab`. */
 export function writePlace(at: DiffPlace, tab: string): KeptPlace | undefined {
-  const { cursor, viewport, cursorAt, near } = at.place;
+  const { cursor, viewport, cursorAt, empty, near } = at.place;
   const top = writeSpot(tab, viewport.at);
   const spot = spotOf(cursor);
   const on = spot ? writeSpot(tab, spot) : top;
@@ -73,6 +75,7 @@ export function writePlace(at: DiffPlace, tab: string): KeptPlace | undefined {
     cursorAt: cursorAt?.offset,
     top,
     offset: viewport.offset,
+    empty,
     near: near && { cursor: spot ? near.cursor?.lines : near.top, top: near.top },
   };
 }
@@ -86,6 +89,7 @@ function readPlace(kept: KeptPlace, tab: string): DiffPlace {
       cursor,
       viewport: { at: readSpot(tab, kept.top), offset: kept.offset },
       cursorAt: kept.cursorAt === undefined ? undefined : { at: cursor, offset: kept.cursorAt },
+      empty: kept.empty,
       near: kept.near && {
         cursor: { spot: cursor, lines: kept.near.cursor },
         top: kept.near.top,
