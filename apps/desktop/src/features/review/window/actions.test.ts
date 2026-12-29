@@ -1216,6 +1216,25 @@ describe('a review that waits for a comment in it', () => {
     expect(summaryBox('v0').state.text).toBe('');
   });
 
+  test('taken back with no answer from main says that it may still go, and why', async () => {
+    waits();
+    answers['review.takeBack'] = () => {
+      throw new Error('Main is gone.');
+    };
+    openDialog(TAB, 'APPROVE');
+    leave();
+    await answered();
+    expect(notices()[0]).toMatchObject({
+      title: 'Couldn’t cancel the approval of #94',
+      body: 'It may still go.',
+      details: 'Main is gone.',
+    });
+    expect(sents.get('v0')?.stage).toBe('going');
+    heard(standing(null));
+    answer.resolve({ kind: 'takenBack' });
+    await answered();
+  });
+
   test('that didn’t go as it’s taken back says why, and nothing of having gone', async () => {
     waits();
     openDialog(TAB, 'APPROVE');
@@ -1246,6 +1265,21 @@ describe('a review that waits for a comment in it', () => {
     expect(submitting.get('v0')).toBe('waiting');
     await leaves();
     expect(takesBack()).toHaveLength(1);
+  });
+
+  test('pressed in another window after one pressed here waits in this one’s header, whenever that one is answered', async () => {
+    const first = Promise.withResolvers<SubmitOutcome>();
+    answers['review.submit'] = () => first.promise;
+    open('COMMENT', 'First.');
+    submit();
+    heard(standing('sending'));
+    heard({ ...standing(null), submitted: { event: 'COMMENT', on: HEAD, id: 'PRR_0' } });
+    heard({ ...standing('waiting'), review: { event: 'APPROVE', on: HEAD } });
+    first.resolve({ kind: 'submitted', event: 'COMMENT', id: 'PRR_0' });
+    await answered();
+    expect(sents.get('v0')).toMatchObject({ event: 'APPROVE', stage: 'going' });
+    expect(submitting.get('v0')).toBe('waiting');
+    heard(standing(null));
   });
 
   const UNSENT: SubmitRefusal = { kind: 'comments', why: 'unsent', comments: ['PRRC_1'] };

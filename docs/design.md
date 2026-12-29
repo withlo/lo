@@ -674,13 +674,13 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   either end of the diff it's as near to there as the scroll goes, and back there as the layout
   changes back. A thread or a comment box that's open stays open, with focus where it was. While you
   drag a panel's edge or the window's, the diff turns inline once, and back only as the drag ends.
-  `⇥` switches sides. The seam between the sides drags to share the width between them, and `>`, `<`
-  and `=` widen, narrow and even the side the cursor is on. The share is the window's, kept for
-  every diff and across restarts. Each side keeps at least 240 px or a quarter of the diff, and a
-  diff 480 px wide splits evenly. A narrower one is always inline, and Side by side and Inline both
-  refuse, saying to widen the window first: the menu dims them and the palette leaves them out. As
-  the sides change width, the first row under the file's header stays where it is, and the rows stay
-  level.
+  `⇥` and `⇧⇥` switch sides. The seam between the sides drags to share the width between them, and
+  `>`, `<` and `=` widen, narrow and even the side the cursor is on. The share is the window's, kept
+  for every diff and across restarts. Each side keeps at least 240 px or a quarter of the diff, and
+  a diff 480 px wide splits evenly. A narrower one is always inline, and Side by side and Inline
+  both refuse, saying to widen the window first: the menu dims them and the palette leaves them out.
+  As the sides change width, the first row under the file's header stays where it is, and the rows
+  stay level.
 - **Drawn from its first files.** The diff shows once the files of its first screen are in: those
   you come back to or asked for, or else the first. The rest show their headers, with "Reading
   file…" under them, and fill in from where you are outward, while the comment box you're writing
@@ -1433,7 +1433,8 @@ trust.
 - **A comment Lo still looks for.** A review goes with no comment its dialog didn't count, and the
   dialog counts none that wasn't sent, or that Lo can't tell of. It says so under its list: "1
   comment wasn't sent, so it's left out.", and of an edit, "1 edit wasn't saved, so the old text
-  goes." One Lo couldn't tell of is in it again once a read shows it there. While Lo looks for a
+  goes." Either is said until it's sent or discarded, after a restart too. One Lo couldn't tell of
+  is in it again once a read shows it there, whatever you've added to it since. While Lo looks for a
   comment in it whose answer was lost, or an edit of one, the review waits. The dialog says that
   before you press: the comment's row ends in "Checking…", and under the list is "1 comment isn't
   confirmed yet. The review waits for it." After the press the header says "Checking… then approves
@@ -1661,7 +1662,7 @@ waiting won't fix: missing approvals (including which code owners), changes requ
 checks that failed, are running or haven't reported (each linked to its run), unresolved
 conversations, conflicts, an out-of-date branch, draft status, and other rules on the branch. `j`
 and `k` move between the rows, `gx` opens the page of the one you're on, or the PR's where it has
-none, and `]t` goes to the next unresolved conversation.
+none, and `]t` goes to the next unresolved conversation, whether or not one blocks the merge.
 
 A merge you sent shows there from the press: "Merging…", then "Merged into main", with "Open #4822"
 beside it for the PR above it in its stack. A PR that merged or closed before you came to its tab
@@ -1742,7 +1743,8 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   press. The status bar says "Cancelled the merge of #4821", or "Didn't turn on auto-merge for
   #4821". Where a chain's bottom layer had moved onto the base first, that stays, and a toast says
   both: "#4821's base branch is now main." A Cancel pressed just as the merge leaves comes too late:
-  "Couldn't cancel the merge of #4821". Turning auto-merge off merges nothing, so nothing stops it.
+  "Couldn't cancel the merge of #4821". Where Lo can't tell whether it did, the toast adds "It may
+  still go." Turning auto-merge off merges nothing, so nothing stops it.
 - **Whose commits it takes.** GitHub can take seconds to say which other PRs hold a commit, so the
   panel and its button don't wait for that, and only the press does, held the same way. What Lo knew
   before a push, to the PR or to a layer below that merges with it, says nothing of the new commits,
@@ -1833,7 +1835,8 @@ plain one.
   then Close. Cancel works as well while Lo has yet to read the PR, and while it looks for an
   approval whose answer was lost. Once the approval has left, nothing follows it, however GitHub
   answers: no merge, no queue entry, no auto-merge and no merge in its place. One toast says both,
-  "Cancelled the merge of #4821", with "Your approval had already gone."
+  "Cancelled the merge of #4821", with "Your approval had already gone." If Lo quits before GitHub
+  answers, its next start says nothing of the merge, and only how the approval went, once it knows.
 - **Never twice.** From the moment GitHub has taken your approval, Lo counts it, though what it
   reads may not show it for a while: the panel offers what's left, a merge or auto-merge. Nothing
   approves that revision again until GitHub says your approval was dismissed, not even a Lo quit
@@ -1969,7 +1972,7 @@ file, `~/.config/lo/keymap`. `?` shows every key.
 | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Move            | `j`/`k` line, `gg`/`G` top and bottom, and with Vim keys on, `w`/`b` word                                                                                                                                                                                                                                                                                             |
 | Jump            | `]c`/`[c` change, `]f`/`[f` file, `]e`/`[e` unviewed file, `]t`/`[t` thread, `]s`/`[s` stack layer, `gm` the other end of moved code                                                                                                                                                                                                                                  |
-| Act             | `c` comment, `C` comment right away, `s` suggest, `e` mark viewed, `⇥` switch side, `⇧↓`/`⇧↑` select lines, or with Vim keys on, `v`                                                                                                                                                                                                                                  |
+| Act             | `c` comment, `C` comment right away, `s` suggest, `e` mark viewed, `⇥`/`⇧⇥` switch side, `⇧↓`/`⇧↑` select lines, or with Vim keys on, `v`                                                                                                                                                                                                                             |
 | Threads         | In the diff, a thread's popover, the threads panel and the timeline: `r` reply, `x` resolve or unresolve, `i` edit your comment, `dd` delete your comment                                                                                                                                                                                                             |
 | Code            | `gd` definition, `gr` references, `K` type hover, `gh` inline type hints, `gO` outline, `⌃o`/`⌃i` back and forward                                                                                                                                                                                                                                                    |
 | Peek            | `j`/`k` pick an answer, `⏎` go to it, `gr` the references of the same name, `Esc` close it                                                                                                                                                                                                                                                                            |

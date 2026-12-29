@@ -34,7 +34,7 @@ import { github } from '../../accounts/service.ts';
 import { comparisons } from '../../revisions/service.ts';
 import { clearing, settings } from '../../settings/service.ts';
 import { openAgain, tabs } from '../../tab/service.ts';
-import { contract, type UnsaidComment } from '../contract.ts';
+import { contract } from '../contract.ts';
 import { bodies, drafts, type KeptBodies, reviews } from '../service.ts';
 import { threads as threadsSetting, vim } from '../settings.ts';
 import { Ahead, type BodiesSources, keptBodies, readAhead, readBodies } from './bodies.ts';
@@ -136,8 +136,8 @@ export default defineFeature(contract, {
     async reread({ id }) {
       await reads?.reread(id);
     },
-    draft({ id, as, place, text, home, on, waits, base }) {
-      started(writer).save(id, as, place, text, home, on, waits, base);
+    draft({ id, as, place, text, home, on, moves: heard, ...saved }) {
+      started(writer).save(id, as, place, text, home, on, { ...saved, heard });
     },
     discard({ id, as, place }) {
       started(writer).discard(id, as, place);
@@ -149,13 +149,7 @@ export default defineFeature(contract, {
       const { owner, repo, number } = asked.pull;
       return openAgain(use(tabs), { login: asked.as, pull: new PullRef(owner, repo, number) });
     },
-    unsaid: () =>
-      started(store)
-        .takeWaiting()
-        .map(({ account, pull, place }): UnsaidComment => {
-          const { owner, name: repo } = pull.repo;
-          return { pull: { kind: 'pull', owner, repo, number: pull.number }, as: account, place };
-        }),
+    unsaid: () => started(writer).unsaid(),
     unsaidActs: () => started(writer).unsaidActs(),
     saidActs({ acts }) {
       for (const { pull, as, node } of acts) {
@@ -165,17 +159,18 @@ export default defineFeature(contract, {
     },
     commentable: ({ id, on, path, previous }) => started(commentable).read(id, on, path, previous),
     numbered: ({ id, place, on }) => started(writer).numbered(id, place, on),
-    send: ({ id, as, place, text, how, moves: heard, on, send }, { use }) =>
+    send: ({ id, as, place, text, how, moves: heard, on, goes, send }, { use }) =>
       started(writer).keeping(
         id,
         as,
         place,
         text,
+        goes,
         () =>
           use(tabs).sending(id, as, () =>
-            started(writer).send(id, place, text, how, { heard, on, send }),
+            started(writer).send(id, place, text, how, { heard, on, goes, send }),
           ),
-        on,
+        { on, heard },
       ),
     check({ id, place }) {
       started(writer).check(id, place);
@@ -196,7 +191,7 @@ export default defineFeature(contract, {
     editing: ({ id, as, place, base }, { use }) =>
       use(tabs).sending(id, as, () => started(writer).editing(id, place, base)),
     edit: ({ id, as, place, text }, { use }) =>
-      started(writer).keeping(id, as, place, text, () =>
+      started(writer).keeping(id, as, place, text, 'alone', () =>
         use(tabs).sending(id, as, () => started(writer).edit(id, place, text)),
       ),
     resolve: ({ id, as, thread, resolved }, { use }, { page }) =>

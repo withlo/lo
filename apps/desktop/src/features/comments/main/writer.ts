@@ -83,8 +83,8 @@ import {
   type DraftPlaceRow,
   type DraftRow,
   type DraftsView,
-  type DraftWaits,
   type EditPlaceRow,
+  type GoesIn,
   type JoinedView,
   type Numbered,
   type OldSide,
@@ -98,6 +98,7 @@ import {
   type ThreadPlaceRow,
   type ThreadRow,
   type UnsaidAct,
+  type UnsaidComment,
   type Unsettled,
 } from '../contract.ts';
 import { CATCHES_UP, LOOKS } from '../../review/contract.ts';
@@ -119,6 +120,7 @@ import {
   type Kept,
   placeJson,
   rowPlace,
+  type SavedWith,
 } from './drafts.ts';
 import { type Destination, type Landing, sameOldSide } from './landing.ts';
 import type { PressedStore } from './pressed.ts';
@@ -225,6 +227,12 @@ const SENDS_NAMED = 100;
 interface Target {
   readonly login: string;
   readonly pull: PullRef;
+}
+
+/** What a draft is saved with, besides what's kept of it: {@link Writer.save}. */
+interface SavedAs extends SavedWith {
+  readonly lost?: GoesIn | undefined;
+  readonly heard?: number | undefined;
 }
 
 /**
@@ -593,6 +601,11 @@ export class Writer {
    * Lo looks for longer.
    */
   readonly #lostAt = new Map<string, number>();
+  /**
+   * What was sent of the last draft discarded, by its key, where nobody could tell whether it posted:
+   * once it's back, as "Undo" brings it, Lo looks for that again.
+   */
+  #letGo: { readonly key: string; readonly sent: string; readonly sentAt: number } | undefined;
   /** The comments in threads not answered for, by their drafts' keys, until each is settled. */
   readonly #unanswered = new Map<string, Unanswered>();
   /** What each review pressed that hasn't left yet goes with ({@link Writer.goesWith}). */
@@ -645,7 +658,7 @@ export class Writer {
       if (kept.sent === null) continue;
       const target = { login: account, pull };
       const { place, sent, sentAt } = kept;
-      this.#lost(target, this.#key(target, place), place, sent, sentAt, undefined, true);
+      this.#lost(target, this.#key(target, place), place, sent, sentAt, { afresh: true });
     }
     const unsent: { target: Target; act: ActRow }[] = [];
     for (const { login, pull, act, sentAt } of options.pressed.list()) {
@@ -789,9 +802,11 @@ export class Writer {
    * blank removes it. `home`, when it's given, is the overview's code block its box was written on,
    * or none. `on` is what the window says numbers its lines, on the diff's old side: where the view
    * starts elsewhere by now, it goes to its lines there. `waits` says what the comment goes in, for
-   * one pressed to go that waits for a file in it to upload. `base` is the text its box started
-   * from, if anything. Refused where another view has written it since this one closed: what's there
-   * is newer.
+   * one pressed to go that waits for a file in it to upload, and `pressed`, for one just pressed, or
+   * nothing (`null`), taken back: otherwise that stays as it is. `lost` says what one that's back
+   * went in, where nobody could tell whether it posted as it was discarded: Lo looks for it again.
+   * `base` is the text its box started from, if anything. `heard` is as for {@link Writer.send}.
+   * Refused where another view has written it since this one closed: what's there is newer.
    */
   save(
     id: string,
@@ -800,16 +815,17 @@ export class Writer {
     text: string,
     home?: DraftHomeRow | null,
     on?: Numbered,
-    waits?: DraftWaits,
-    base?: string,
+    { heard, lost, ...saved }: SavedAs = {},
   ): void {
     const { login, pull } = this.wrote(id, as);
     const { drafts } = this.#options;
     const old = this.#asWritten(id, place, on);
-    // Its lines may have got other numbers since, which the window has yet to hear: it goes on there.
-    const at = text.trim() === '' ? place : drafts.whereNow(login, pull, place, old);
-    this.#writes(id, as, at);
-    const key = this.#key({ login, pull }, at);
+    // It may have gone to a newer push since, or its lines have got other numbers, which the window
+    // has yet to hear: it goes on there.
+    const from = heard === undefined ? place : drafts.followed(login, pull, place, heard);
+    const at = text.trim() === '' ? place : drafts.whereNow(login, pull, from, old);
+    const target = this.#writes(id, as, at);
+    const key = this.#key(target, at);
     // What's typed after it didn't post says nothing more of it. Whether one Lo can't tell of
     // posted still stands.
     if (this.#sending.get(key) === 'notPosted') this.#sending.delete(key);
@@ -817,10 +833,31 @@ export class Writer {
     const block =
       home && kept && at !== place && at.kind === 'thread' ? homeOn(home, at, kept) : home;
     const begun = text.trim() !== '' && drafts.get(login, pull, at) === undefined;
-    const changed = drafts.save(login, pull, at, text, block, kept, waits, base);
-    if (changed) this.#changed({ login, pull });
+    const settled = drafts.get(login, pull, at)?.sent == null;
+    const back = settled && lost !== undefined && this.#letGo?.key === key;
+    const again = back ? this.#letGo : undefined;
+    const goes = again ? { ...saved, pressed: lost } : saved;
+    const changed = drafts.save(login, pull, at, text, block, kept, goes);
+    if (again) {
+      this.#letGo = undefined;
+      const { sent, sentAt } = again;
+      drafts.markSent(login, pull, at, sent, sentAt);
+      this.#lost(target, key, at, sent, sentAt, { afresh: true, stands: 'unknown' });
+    } else if (changed) this.#changed(target);
     this.#toItsLines(id, at, kept);
     if (begun) this.#toLatest(id, at);
+  }
+
+  /**
+   * The comments that waited for a file to upload as the window they were pressed in went, so they
+   * didn't go: each once.
+   */
+  unsaid(): UnsaidComment[] {
+    return this.#options.drafts.takeWaiting().map(({ account, pull, place }) => {
+      this.#changed({ login: account, pull });
+      const { owner, name: repo } = pull.repo;
+      return { pull: { kind: 'pull', owner, repo, number: pull.number }, as: account, place };
+    });
   }
 
   /**
@@ -887,22 +924,24 @@ export class Writer {
 
   /**
    * Runs `send`, of the text at `place` on view `id` written as `as`, its lines on the old side
-   * numbered as `on` says, and keeps it as `as`'s draft where it's refused before it began: once the
-   * view acts as another account, or its tab has closed.
+   * numbered as `on` says, and keeps it as `as`'s draft, which `goes` in the review or alone, where
+   * it's refused before it began: once the view acts as another account, or its tab has closed.
+   * `heard` is as for {@link Writer.send}.
    */
   async keeping<T>(
     id: string,
     as: string,
     place: DraftPlaceRow,
     text: string,
+    goes: GoesIn,
     send: () => Promise<T>,
-    on?: Numbered,
+    { on, heard }: { on?: Numbered | undefined; heard?: number | undefined } = {},
   ): Promise<T> {
     try {
       return await send();
     } catch (error) {
       if (error instanceof IpcError && (error.code === 'account' || error.code === 'missing')) {
-        this.save(id, as, place, text, undefined, on);
+        this.save(id, as, place, text, undefined, on, { pressed: goes, heard });
       }
       throw error;
     }
@@ -910,14 +949,17 @@ export class Writer {
 
   /**
    * Removes the draft at `place` on view `id` of the account that wrote it, `as`, as "Discard" does:
-   * whatever Lo was looking for of it on GitHub, it stops.
+   * whatever Lo was looking for of it on GitHub, it stops, until it's back ({@link Writer.save}).
    */
   discard(id: string, as: string, place: DraftPlaceRow): void {
     const target = this.#writes(id, as, place);
     const key = this.#key(target, place);
     const had = this.#sending.delete(key);
     this.#forgetSend(target, key);
-    if (this.#options.drafts.take(target.login, target.pull, place) || had) this.#changed(target);
+    const was = this.#options.drafts.take(target.login, target.pull, place);
+    if (was || had) this.#changed(target);
+    const { sent = null, sentAt } = was ?? {};
+    this.#letGo = sent === null ? undefined : { key, sent, sentAt: sentAt ?? this.#now() };
     this.#tellReviews(key, 'notGone');
   }
 
@@ -928,7 +970,8 @@ export class Writer {
    * pressed: one whose draft has gone from `pressed` since is sent from where it is, as `pressed`
    * names other lines now. `on` is what the window says numbers its lines, on the diff's old side:
    * it goes only where GitHub has the same ones, as numbered there or as the view numbers them now.
-   * `send` names the send, for {@link Writer.named}.
+   * `goes` is what it goes in, as the window has it, and `send` names the send, for
+   * {@link Writer.named}.
    */
   send(
     id: string,
@@ -938,8 +981,14 @@ export class Writer {
     {
       heard = 0,
       on,
+      goes = how === 'review' ? 'review' : 'alone',
       send = crypto.randomUUID(),
-    }: { heard?: number | undefined; on?: Numbered | undefined; send?: string } = {},
+    }: {
+      heard?: number | undefined;
+      on?: Numbered | undefined;
+      goes?: GoesIn;
+      send?: string;
+    } = {},
   ): Promise<SendOutcome> {
     const info = this.#options.view(id);
     if (!info) throw new IpcError('missing', 'There’s no pull request’s tab with that id.');
@@ -963,7 +1012,9 @@ export class Writer {
     // window holds what comes after the answer. The refusals above come first (`refusedAtOnce`).
     this.#options.drafts.writes(target.login, target.pull, place, id);
     const old = place === pressed ? this.#asWritten(id, place, on) : (kept?.old ?? null);
-    this.#options.drafts.save(target.login, target.pull, place, text, undefined, old);
+    this.#options.drafts.save(target.login, target.pull, place, text, undefined, old, {
+      pressed: goes,
+    });
     const pull = target.pull.key;
     this.#sends.set(key, send);
     this.#sending.set(key, this.#lastWrite.has(pull) ? 'waiting' : 'sending');
@@ -1094,7 +1145,7 @@ export class Writer {
     const key = this.#key(target, place);
     const kept = this.#options.drafts.get(target.login, target.pull, place);
     if (kept?.sent == null || this.#sending.get(key) !== 'unknown') return;
-    this.#lost(target, key, place, kept.sent, kept.sentAt, undefined, true);
+    this.#lost(target, key, place, kept.sent, kept.sentAt, { afresh: true });
   }
 
   /**
@@ -1116,7 +1167,7 @@ export class Writer {
     }
     // As for a comment, the refusals above come before the drafts say anything.
     this.#options.drafts.writes(login, pull, place, id);
-    this.#options.drafts.save(login, pull, place, text);
+    this.#options.drafts.save(login, pull, place, text, undefined, null, { pressed: 'alone' });
     this.#sending.set(key, this.#lastWrite.has(pull.key) ? 'waiting' : 'sending');
     this.#changed(target);
     this.#askedSince(place.comment, 'changed');
@@ -1578,6 +1629,7 @@ export class Writer {
       }
     }
     for (const key of this.#lostAt.keys()) if (key.startsWith(own)) this.#lostAt.delete(key);
+    if (this.#letGo?.key.startsWith(own)) this.#letGo = undefined;
     // One on its way says itself how it went.
     for (const key of [...this.#reviews].flatMap(({ left }) => [...left.keys()])) {
       if (key.startsWith(own) && !this.#sending.has(key)) this.#tellReviews(key, 'settled');
@@ -1715,7 +1767,7 @@ export class Writer {
         sent = await this.#sendReview(poller, target, write, { made });
       } catch (error) {
         this.#expectLost(error, 'a comment');
-        this.#lost(target, key, place, text, sentAt, how);
+        this.#lost(target, key, place, text, sentAt, { how });
         return { kind: 'lost' };
       }
       if ('refusal' in sent) {
@@ -1743,7 +1795,7 @@ export class Writer {
         if (thread !== undefined && sent.comment !== undefined) {
           this.#maybeGone.set(key, { thread, comment: sent.comment });
         }
-        this.#lost(target, key, place, text, sentAt, how);
+        this.#lost(target, key, place, text, sentAt, { how });
         return { kind: 'lost', thread };
       }
       this.#knowMade(key, sent.comment);
@@ -2455,7 +2507,7 @@ export class Writer {
    * One whose own delete may have been done ({@link Writer.#maybeGone}) is settled only by such a
    * late read, whatever that finds: one before then may show it as it goes. With `afresh`, as for one
    * sent before Lo started, only threads read from now on settle it: those kept may be from before
-   * such a delete.
+   * such a delete. It `stands` as `unknown` meanwhile where it did already, and its box is open.
    *
    * One whose draft has gone meanwhile, as with its account, is looked for no more.
    */
@@ -2465,8 +2517,11 @@ export class Writer {
     place: DraftPlaceRow,
     text: string,
     sentAt: number | null,
-    how?: 'review' | 'now',
-    afresh = false,
+    {
+      how,
+      afresh = false,
+      stands = 'checking',
+    }: { how?: 'review' | 'now'; afresh?: boolean; stands?: 'checking' | 'unknown' } = {},
   ): void {
     const { login, pull } = target;
     if (this.#options.drafts.get(login, pull, place)?.sent == null) {
@@ -2474,7 +2529,7 @@ export class Writer {
       return;
     }
     const at = sentAt ?? this.#now();
-    this.#sending.set(key, 'checking');
+    this.#sending.set(key, stands);
     // One sent before Lo started has no name: the window draws it by one from here.
     if (place.kind !== 'edit' && !this.#sends.has(key)) this.#sends.set(key, crypto.randomUUID());
     this.#changed(target);
@@ -2846,6 +2901,8 @@ export class Writer {
       text: kept.text,
       savedAt: Math.max(0, Math.round(kept.savedAt)),
       restored: kept.restored,
+      // One that waits for a file is still to go.
+      ...(kept.pressed === null || kept.waits !== null ? {} : { pressed: kept.pressed }),
       sending: this.#standing(key, kept) ?? null,
       ...(send === undefined ? {} : { send }),
       sent: kept.sent,

@@ -65,11 +65,11 @@ it('keeps one merge a pull request, the last confirmed, from its press on', () =
 it('keeps when one was pressed whose approval was taken, before the rest goes and after', () => {
   const store = new PressedStore(database());
   // Nothing's kept of one forgotten meanwhile, as with its account.
-  store.approved(PLAN, 1_000);
+  store.goesOn(PLAN, 1_000);
   expect(store.list()).toEqual([]);
   store.keep(PLAN);
   store.unsent(PLAN.key);
-  store.approved(PLAN, 1_000);
+  store.goesOn(PLAN, 1_000);
   expect(store.list()).toMatchObject([{ plan: PLAN, approved: 1_000, unsent: true }]);
   store.keep(PLAN, 2_000);
   expect(store.list()).toMatchObject([{ plan: PLAN, approved: 2_000, unsent: false }]);
