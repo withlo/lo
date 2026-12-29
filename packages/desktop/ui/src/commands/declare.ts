@@ -194,6 +194,11 @@ export interface Declaration {
    * (`checkRoutes`) fails on a command with none.
    */
   readonly control?: string;
+  /**
+   * What says why it can't run: its `key` alone, where its label, dimmed in a menu or on a control,
+   * says it all, as Back's does with nowhere to go. Without it, all of them do.
+   */
+  readonly why?: 'key';
 }
 
 /** A feature's declarations, as `keys.ts` exports them. */

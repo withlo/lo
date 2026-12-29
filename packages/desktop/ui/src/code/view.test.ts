@@ -914,8 +914,11 @@ describe('folds', () => {
     expect(collapsed()).toBe(2);
     shown.fold(onLine('a', 'old', 12), 'close');
     expect(collapsed()).toBe(3);
+    expect(shown.canFold(onHeader('a', 'new'), 'file')).toBe(true);
     shown.fold(onLine('a', 'new', 1), 'file');
     expect(collapsed()).toBe(0);
+    // Whole, it has no more to open.
+    expect(shown.canFold(onLine('a', 'new', 1), 'file')).toBe(false);
     shown.fold(onHeader('a', 'new'), 'toggle');
     expect(notes()).toEqual(['Expand file']);
     shown.fold(onLine('a', 'new', 3), 'toggle');
@@ -3889,6 +3892,24 @@ describe('files on their way', () => {
     },
   );
 
+  test('`]t` says when it stops short at a header, and when the reader leaves it', () => {
+    for (const comes of [false, true]) {
+      const strayed = vi.fn<NonNullable<DiffEvents['strayed']>>();
+      const shown = onTheWay({ ...events(), strayed });
+      shown.reveal(onLine('b', 'new', 10));
+      strayed.mockClear();
+      pressJump(shown, 'thread', 1);
+      expect(shown.probe.cursor()?.at).toEqual(onHeader('a', 'new'));
+      // Waiting there for its lines is no more of a move.
+      if (!comes) pressJump(shown, 'thread', 1);
+      expect(strayed.mock.calls).toEqual([['short']]);
+      if (comes) shown.setLines([brought(a)]);
+      vimIn('After').keys('j');
+      expect(strayed.mock.calls).toEqual([['short'], ['moved']]);
+      closeView(shown);
+    }
+  });
+
   test('from the arrows in its header, with the cursor in another file, the change waits there too', async () => {
     for (const [by, line] of [
       [1, 5],
@@ -4370,6 +4391,7 @@ describe('gaps', () => {
     const other = { old: eOld, new: eOld.map((each, index) => (index === 4 ? `${each}!` : each)) };
     shown.setLines([{ id: 'e', lines: other }]);
     expect(notes()).toEqual(['Comparing…']);
+    expect(shown.canFold(onHeader('e', 'new'), 'file')).toBe(true);
     shown.fold(onHeader('e', 'new'), 'file');
     shown.setDiff('e', diffOf(other));
     expect(runs()).toEqual([]);
