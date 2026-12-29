@@ -8351,15 +8351,26 @@ function sameCounts(
   return before.old.length === after.old.length && before.new.length === after.new.length;
 }
 
-/** Whether two files' rows draw alike: as many, each collapsed or not, with the same sides. */
+/**
+ * Whether two files' rows draw alike: as many, each collapsed or not, with the same sides, and as
+ * many lines where only one side has any.
+ */
 function sameShape(a: FileRows, b: FileRows): boolean {
   if (a.collapsed.length !== b.collapsed.length) return false;
   for (let row = 0; row < a.collapsed.length; row++) {
     if (a.collapsed[row] !== b.collapsed[row]) return false;
     if (a.oldFirst[row]! < 0 !== b.oldFirst[row]! < 0) return false;
     if (a.newFirst[row]! < 0 !== b.newFirst[row]! < 0) return false;
+    const paired = a.oldFirst[row]! >= 0 && a.newFirst[row]! >= 0;
+    if (!paired && linesIn(a, row) !== linesIn(b, row)) return false;
   }
   return true;
+}
+
+/** How many lines row `row` has, both sides' together: a side with none is -1 at both ends. */
+function linesIn(rows: FileRows, row: number): number {
+  const old = rows.oldLast[row]! - rows.oldFirst[row]!;
+  return old + rows.newLast[row]! - rows.newFirst[row]! + 1;
 }
 
 /** The moves at each file's ends, by file, written out to compare. */
