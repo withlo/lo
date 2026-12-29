@@ -183,6 +183,11 @@ export interface PullFiles {
    */
   head: string | undefined;
   /**
+   * Whether each page says so. One whose files were all deleted doesn't, nor one past the last, so
+   * GitHub may have listed it at another head than the rest.
+   */
+  named: boolean;
+  /**
    * Why reading stopped with pages left, if it did. GitHub's own limit of {@link MAX_FILES} can
    * also end the pages without a link to more; the pull request's `changed_files` tells.
    */
@@ -274,7 +279,9 @@ export async function readPullFiles(
   const left = Math.max(mayRead(), 0) + begun.length;
   const listed = Math.ceil(count / FILES_PER_PAGE) || Math.max(begun.length, 1);
   const said = Math.min(listed, most, left);
-  if (said <= 0) return { files: [], head: undefined, cutShort: 'rateLimit', etags: [] };
+  if (said <= 0) {
+    return { files: [], head: undefined, named: false, cutShort: 'rateLimit', etags: [] };
+  }
   const known = Array.from({ length: said }, (_, at) => filesPath(pull, at + 1));
   /** How many may be asked for again, beside those asked for now. */
   let again = left - Math.max(said, begun.length);
@@ -305,7 +312,13 @@ export async function readPullFiles(
     pages.push(...(await Promise.all(rest.map((path) => filesPage(client, path)))));
   }
   const files = pages.flatMap((page) => page.files);
-  return { files, head: filesHead(files), cutShort, etags: pages.map(({ etag }) => etag) };
+  return {
+    files,
+    head: filesHead(files),
+    named: pages.length > 0 && pages.every((page) => filesHead(page.files) !== undefined),
+    cutShort,
+    etags: pages.map(({ etag }) => etag),
+  };
 }
 
 /** Which page of a list `url` is. */

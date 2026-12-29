@@ -41,7 +41,7 @@ function pagesRead(pages: number, log: string[]) {
         release();
       }
     }
-    return { files: [], head: undefined, cutShort: undefined, etags: [] };
+    return { files: [], head: undefined, named: false, cutShort: undefined, etags: [] };
   };
 }
 
@@ -129,7 +129,7 @@ test('a first page nobody can use is let go of, and the files are read as ever',
     const shared = new SharedPullFiles(
       async (_pull, _limits, _gate, _head, begun = []) => {
         given.push(...(await Promise.all(begun)));
-        return { files: [], head: undefined, cutShort: undefined, etags: [] };
+        return { files: [], head: undefined, named: false, cutShort: undefined, etags: [] };
       },
       undefined,
       async (_pull, _limits, gate) => {

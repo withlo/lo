@@ -2527,8 +2527,9 @@ export class Poller {
   /**
    * `pull`'s files at `head`, as GitHub lists them ({@link readPullFiles}), within `limits`, for
    * `asker`: read once for everyone who asks, as the diff and the tree each do as a tab opens
-   * ({@link SharedPullFiles}). Where no file says which head the list is of, it's the one GitHub is
-   * at once the list is read, and none where `limits` leave no request to ask.
+   * ({@link SharedPullFiles}). Where a page of the list doesn't say which head it's of, the list is of
+   * the one GitHub is at once it's read, or of the one the other pages say where `limits` leave no
+   * request to ask, if any does.
    */
   pullFiles(pull: PullRef, head: string, limits: ReadFiles, asker: FilesAsker): Promise<PullFiles> {
     return this.#pullFiles.read(pull, head, limits, asker);
@@ -2559,7 +2560,8 @@ export class Poller {
     const listed = await this.#answered((client) =>
       readPullFiles(client.gated(gate), pull, limits, count, begun),
     );
-    return { ...listed, head: listed.head ?? (await this.#headNow(pull, limits, gate)) };
+    if (listed.named) return listed;
+    return { ...listed, head: (await this.#headNow(pull, limits, gate)) ?? listed.head };
   }
 
   /** The head GitHub says `pull` is at now: free where that's the one Lo has. */

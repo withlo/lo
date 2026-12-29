@@ -288,7 +288,7 @@ test('pages asked for before that came to nothing are asked for while requests a
   expect(files.map(({ filename }) => filename)).toEqual(['1.ts', '2.ts']);
   expect(cutShort).toBe('rateLimit');
   const none = await readPullFiles(client, PULL, { ...ALL_PAGES, keepRequests: 61 }, 250, nothing);
-  expect(none).toEqual({ files: [], head: undefined, cutShort: 'rateLimit', etags: [] });
+  expect(none).toMatchObject({ files: [], head: undefined, cutShort: 'rateLimit', etags: [] });
   expect(github.asked).toEqual([1, 1, 2]);
 });
 

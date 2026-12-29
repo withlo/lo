@@ -1405,10 +1405,10 @@ test('a prs first page of files is asked for before its head is known, and used 
 });
 
 /**
- * The links of a deleted file name its base, so a list of nothing else says no head. After a push,
- * it's of another than the one asked for.
+ * The links of a deleted file name its base, so a page of nothing else says no head. After a push,
+ * it's of another than the one asked for, and than the pages that came before it.
  */
-test('a prs files that name no head are of the head its at once theyre read', async () => {
+test('a prs files are of the head its at once theyre read where a page names none', async () => {
   const r = recorded();
   const pull = at(r, 0);
   const summary = readPullSummary(pull.response.body);
@@ -1428,29 +1428,40 @@ test('a prs files that name no head are of the head its at once theyre read', as
   ];
   const limits = { maxPages: MAX_PAGES, keepRequests: 100 };
   const asker: FilesAsker = { wanted: () => true, priority: () => 'foreground' };
-  for (const [name, files, now, asked, head] of [
-    ['the same', [removed], answer(pull, 304, [], ''), true, sha],
-    ['none', [], answer(pull, 304, [], ''), true, sha],
-    ['pushed', [removed], moved, true, 'the next head'],
-    ['named', [removed, changed], moved, false, sha],
-    ['no requests to spare', [removed], moved, false, undefined],
+  const next = `<${pr(1).restPath()}/files?per_page=100&page=2>; rel="next"`;
+  for (const [name, pages, now, asked, head] of [
+    ['the same', [[removed]], answer(pull, 304, [], ''), true, sha],
+    ['none', [[]], answer(pull, 304, [], ''), true, sha],
+    ['pushed', [[removed]], moved, true, 'the next head'],
+    ['named', [[removed, changed]], moved, false, sha],
+    ['named by each', [[changed], [changed]], moved, false, sha],
+    ['pushed before the second', [[changed], [removed]], moved, true, 'the next head'],
+    ['pushed, and shorter now', [[changed], []], moved, true, 'the next head'],
+    ['the second as it was', [[changed], [removed]], answer(pull, 304, [], ''), true, sha],
+    ['no requests to spare', [[removed]], moved, false, undefined],
   ] as const) {
     const left = name === 'no requests to spare' ? few : [];
+    const page = (what: string) => {
+      const link: [string, string][] = pages.length > 1 ? [['link', next]] : [];
+      return what.includes('&page=2')
+        ? answer(pull, 200, left, JSON.stringify(pages[1]))
+        : answer(pull, 200, [...left, ...link], JSON.stringify(pages[0]));
+    };
     const t = await Polling.start(`pull_files_${name}`, r, {
       delay: 1000,
-      there: (what) =>
-        what.includes('/files') ? answer(pull, 200, left, JSON.stringify(files)) : now,
+      there: (what) => (what.includes('/files') ? page(what) : now),
     });
     void t.poller.setOpen(pr(1), Promise.resolve(summary));
     const read = t.poller.pullFiles(pr(1), sha, limits, asker);
-    await t.runUntil(2);
+    await t.runUntil(3);
     const asks = t.requests().filter(([, what]) => what.startsWith('GET /pulls/1'));
     expect({ name, head: (await read).head, asks }).toEqual({
       name,
       head,
       asks: [
         [0, 'GET /pulls/1/files?per_page=100'],
-        ...(asked ? [[1, 'GET /pulls/1 (since)']] : []),
+        ...(pages.length > 1 ? [[1, 'GET /pulls/1/files?per_page=100&page=2']] : []),
+        ...(asked ? [[pages.length, 'GET /pulls/1 (since)']] : []),
       ],
     });
   }
