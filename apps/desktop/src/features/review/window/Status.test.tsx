@@ -94,6 +94,13 @@ test('until Lo knows whether you approved, thereâ€™s only the room of "Approveâ€
   merge.read = { yours: null, readAt: 0 };
 });
 
+/** `ms` go by, with fake timers. */
+function passes(ms: number): void {
+  act(() => {
+    vi.advanceTimersByTime(ms);
+  });
+}
+
 test.each([
   ['your approval', { event: 'APPROVE', on: HEAD }, 'You approved aaaaaaa'],
   ['your request', { event: 'REQUEST_CHANGES', on: HEAD }, 'You requested changes on aaaaaaa'],
@@ -111,13 +118,13 @@ test.each([
   const comment = { event: 'COMMENT', on: HEAD, pending: undefined } as const;
   for (const away of [60_000, 5_000]) {
     // The header has been there for a while.
-    act(() => vi.advanceTimersByTime(away));
+    passes(away);
     act(() => sents.set('v0', { ...comment, stage: 'going' }));
     expect(approve()?.textContent).toBe('You commented on aaaaaaa');
     act(() => sents.set('v0', { ...comment, stage: 'done', at: Date.now() }));
-    act(() => vi.advanceTimersByTime(SAYS_COMMENTED - 1));
+    passes(SAYS_COMMENTED - 1);
     expect(approve()?.textContent).toBe('You commented on aaaaaaa');
-    act(() => vi.advanceTimersByTime(1));
+    passes(1);
     expect(approve()?.textContent).toContain(stands);
   }
 });
