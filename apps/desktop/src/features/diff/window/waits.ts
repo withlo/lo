@@ -125,7 +125,7 @@ function waitsFor(
   { named, past, shown }: { named: boolean; past: boolean; shown: boolean },
 ): Wait | undefined {
   const at = loader.snapshot().state?.at;
-  const now = at !== undefined && showsNow(tab, at);
+  const now = typeof at === 'string' && showsNow(tab, at);
   const asked = named || now;
   // Where there's nothing to draw, as where it can't be read, a comment holds what says so.
   const drawn = files ? diffOf(files.ready, files.entries, loader) : NOTHING;

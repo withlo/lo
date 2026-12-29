@@ -361,7 +361,7 @@ function onScreen(host: HTMLElement) {
     held: box?.hasAttribute('data-lo-held') ?? false,
     head: headOnScreen(TAB.id),
     line: target.kind === 'line' && 'line' in target.at ? target.at.line : undefined,
-    note: host.querySelector('[role="status"]')?.textContent,
+    note: host.querySelector('[role="status"]')?.textContent || undefined,
   };
 }
 
@@ -770,9 +770,9 @@ test('the push waits for the lines of the file the reader has gone to', async ()
   // Those that are slow to come are waited for no longer than the reader wants.
   const never = Promise.withResolvers<void>();
   onTestFinished(() => never.resolve());
-  work.texts = (places) => (places.includes(0) ? never.promise : Promise.resolve());
+  work.texts = (places) => (places.includes(12) ? never.promise : Promise.resolve());
   act(() => mainAt(R6, files));
-  goTo(20, 0);
+  goTo(20, 12);
   await settled();
   expect(onScreen(host)).toMatchObject({ held: true, head: R5 });
   await vi.waitFor(async () => {
