@@ -506,12 +506,48 @@ describe('resolving', () => {
     fake.threads.now = { nodes: [], missing: 1 };
     await vi.advanceTimersByTimeAsync(10_000);
     expect(fake.readAt).toHaveLength(1);
+    // Nor does it say it didn't go once a read would.
+    await vi.advanceTimersByTimeAsync(20_000);
     expect(stands()).toMatchObject([{ stands: 'checking' }]);
     fake.threads.now = threadIs(true);
     await vi.advanceTimersByTimeAsync(30_000);
     expect(stands()).toEqual([]);
     expect(fake.sent).toHaveLength(1);
   });
+
+  test('pressed again while Lo looks whether it went, it’s on its way already, and never sent twice', async () => {
+    vi.useFakeTimers();
+    const fake = poller([lost()]);
+    const { made } = writer(fake);
+    await made.resolve('t1', THREAD, true);
+    const refusal = { kind: 'busy' };
+    expect(await made.resolve('t1', THREAD, true)).toEqual({ kind: 'refused', refusal });
+    expect(await made.resolve('t1', THREAD, false)).toEqual({ kind: 'refused', refusal });
+    expect(fake.sent).toHaveLength(1);
+  });
+
+  test.each([true, false])(
+    'an answer that was lost to resolved: %s is settled as soon as the threads show it',
+    async (to) => {
+      vi.useFakeTimers();
+      const fake = poller([lost()]);
+      fake.clock.ahead = 0;
+      const can = { viewerCanResolve: to, viewerCanUnresolve: !to };
+      const as = (isResolved: boolean): ReviewThreadList => ({
+        nodes: [thread([], { isResolved, ...can })],
+        missing: 0,
+      });
+      fake.threads.held = as(!to);
+      const { made, stands } = writer(fake);
+      await made.resolve('t1', THREAD, to);
+      fake.reads();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(stands()).toMatchObject([{ stands: 'checking' }]);
+      fake.reads(as(to));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(stands()).toEqual([]);
+    },
+  );
 
   test('one found to have gone is in the threads as it’s said to be, so taking it back is sent', async () => {
     vi.useFakeTimers();
@@ -793,10 +829,15 @@ describe('deleting', () => {
   test('an answer that was lost is settled by whether a read made after finds the comment', async () => {
     vi.useFakeTimers();
     const fake = poller([lost()]);
+    fake.clock.ahead = 0;
     const { made, stands } = writer(fake);
     fake.comments.set(MINE, { body: 'Start higher?' });
     expect(await made.remove('t1', THREAD, MINE, asked)).toEqual({ kind: 'lost' });
     expect(stands()).toMatchObject([{ change: 'delete', comment: MINE, stands: 'checking' }]);
+    // The threads say nothing of it, which may be from before it went.
+    fake.reads();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(stands()).toMatchObject([{ stands: 'checking' }]);
     await vi.advanceTimersByTimeAsync(30_000);
     expect(stands()).toMatchObject([{ stands: 'notDone' }]);
     // Asked again, it's gone by the time the read is made.
@@ -1372,17 +1413,32 @@ describe('a change whose window has gone', () => {
     const view = info();
     const fake = poller([lost(), lost()]);
     fake.comments.set(MINE, { body: 'Start higher?' });
-    const { made, undone } = writer(fake, view);
+    const { made, undone, database } = writer(fake, view);
     await made.remove('t1', THREAD, MINE, asked, page());
     await vi.advanceTimersByTimeAsync(30_000);
-    // Its tab open, that says it.
+    // Its tab open, that says it, and no later run does.
     expect([undone.times, made.unsaidActs()]).toEqual([0, []]);
+    expect(new PressedStore(database).list()).toEqual([]);
     await made.remove('t1', THREAD, MINE, asked, page());
     Object.assign(view, { id: 'closed' });
     made.follow('t1');
     await vi.advanceTimersByTimeAsync(30_000);
     expect(undone.times).toBe(1);
     expect(made.unsaidActs()).toEqual([left({ comment: MINE, change: 'delete' }, null)]);
+    expect(new PressedStore(database).list()).toHaveLength(1);
+  });
+
+  test('that nobody could tell of is said no more once it’s asked to be looked for again', async () => {
+    vi.useFakeTimers();
+    const fake = poller([lost()]);
+    const { made, stands } = writer(fake);
+    await made.resolve('t1', THREAD, true);
+    fake.threads.now = new GithubError({ kind: 'notFound', message: 'gone' });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(made.unsaidActs()).toEqual([left({ stands: 'unknown' })]);
+    made.checkAct('t1', THREAD);
+    expect(stands()).toMatchObject([{ stands: 'checking' }]);
+    expect(made.unsaidActs()).toEqual([]);
   });
 
   test('is forgotten with its account, and as another is asked of the thread', async () => {
@@ -1419,11 +1475,23 @@ describe('a change whose window has gone', () => {
       await first;
       const refusal = { kind: 'github', message: 'The account was removed.' };
       expect(await waiting).toEqual({ kind: 'refused', refusal });
-      await vi.advanceTimersByTimeAsync(10_000);
+      await vi.advanceTimersByTimeAsync(30_000);
       expect([undone.times, made.unsaidActs()]).toEqual([0, []]);
       expect(new PressedStore(database).list()).toEqual([]);
       expect(fake.sent).toHaveLength(1);
     }
+  });
+
+  test('is looked for no more once its account is removed', async () => {
+    vi.useFakeTimers();
+    const fake = poller([lost()]);
+    const { made, database, undone } = writer(fake);
+    await made.resolve('t1', THREAD, true);
+    made.forget('rozed-bot');
+    fake.threads.now = threadIs(false);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect([undone.times, made.unsaidActs(), fake.readAt]).toEqual([0, [], []]);
+    expect(new PressedStore(database).list()).toEqual([]);
   });
 });
 

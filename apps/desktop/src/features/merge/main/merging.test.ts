@@ -1651,6 +1651,20 @@ describe('how it ends', () => {
     expect(run.sent).toHaveLength(1);
   });
 
+  it.each<[string, Setup, object]>([
+    ['is still merging it', { followFor: 0 }, { why: 'stillPending', askAgain: true }],
+    [
+      'says something Lo doesn’t know',
+      { results: [answer({ unknown: 'held' })] },
+      { why: 'status', text: 'held', askAgain: true },
+    ],
+  ])('can’t tell where GitHub %s, and can ask it again', async (_, options, state) => {
+    const run = setup(options);
+    run.confirm(await run.offer());
+    expect((await run.ended('unknown')).state).toMatchObject(state);
+    expect(run.sent).toHaveLength(1);
+  });
+
   it('holds the pull request after a lost answer until a read made after it ended settles it', async () => {
     const run = setup({
       submitted: () =>
@@ -2723,6 +2737,37 @@ describe('approve and ship', () => {
     expect((await pushed.ended('refused')).state).toMatchObject({
       refusal: { kind: 'newerPush', newer: { from: HEAD, to: NEWER } },
     });
+
+    // With its tab closed by then, nothing says there was one.
+    const later = approving();
+    const closed = setup({ facts: reviewing(), approve: later.approve });
+    closed.confirm(await closed.offer('ship'));
+    closed.set.closed();
+    later.says({ kind: 'refused', why });
+    expect((await closed.ended('refused')).state).toMatchObject({
+      refusal: { kind: 'notApproved', text: why },
+    });
+  });
+
+  it('says no more of an approval it couldn’t tell of once another merge was pressed', async () => {
+    for (const kind of ['refused', 'approved'] as const) {
+      const run = setup({
+        facts: reviewing(),
+        approve: () => Promise.resolve({ kind: 'unknown', why: 'GitHub didn’t respond.' }),
+      });
+      run.confirm(await run.offer('ship'));
+      await run.ended('unknown');
+      // Someone else approved it meanwhile.
+      run.set.facts(factsOf());
+      const plan = await run.offer();
+      run.confirm(plan);
+      await run.ended('merged');
+      const said = run.published.length;
+      run.settle(kind === 'approved' ? { kind } : { kind, why: 'GitHub said no.' });
+      await moment();
+      expect(run.published).toHaveLength(said);
+      expect(run.merging.list()).toMatchObject([{ key: plan.key, state: { kind: 'merged' } }]);
+    }
   });
 
   it('sends nothing after an approval it can’t tell of, though it’s found taken once asked again', async () => {
@@ -2871,6 +2916,7 @@ describe('approve and ship', () => {
       state: { refusal: { kind: 'failed', text: 'It couldn’t be sent.', details: 'boom' } },
     });
     expect([run.sent, run.turns.busy(PULL.repo, [138])]).toEqual([[], []]);
+    expect(run.merging.list()).toMatchObject([{ approval: 'done', state: { kind: 'refused' } }]);
   });
 
   it('merges, once, where GitHub won’t turn auto-merge on as it can merge now', async () => {
@@ -3235,6 +3281,20 @@ describe('a press without an approval, cancelled', () => {
 });
 
 describe('a write that doesn’t go', () => {
+  it('is refused where it fails before GitHub is asked, and nothing is kept of it', async () => {
+    const run = setup();
+    const plan = await run.offer();
+    vi.spyOn(run.jobs, 'merge').mockImplementation(() => {
+      throw new Error('boom');
+    });
+    expect(run.confirm(plan)).toMatchObject({
+      kind: 'refused',
+      refusal: { kind: 'failed', text: 'It couldn’t be sent.', details: 'boom' },
+    });
+    expect([run.merging.list(), run.pressed.list()]).toEqual([[], []]);
+    expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
+  });
+
   it('says why, whatever stops it', async () => {
     const stopped = setup();
     const offer = await stopped.offer();
@@ -4247,6 +4307,7 @@ describe('quitting', () => {
     await vi.waitFor(() => expect(next.asked).toEqual([UUID]));
     await moment();
     expect(next.published.map(({ state }) => state.kind)).not.toContain('unknown');
+    expect(next.merging.list(next.window.page())).toEqual([]);
     next.release();
     await next.ended('merged');
     expect(next.published.map(({ state }) => state.kind)).not.toContain('unknown');
@@ -4292,12 +4353,30 @@ describe('quitting', () => {
     expect((await next.ended('unknown')).state).toMatchObject({
       why: 'stopped',
       text: 'GitHub hadn’t responded when Lo quit.',
+      askAgain: false,
       shows: 'open',
     });
     expect(next.sent).toEqual([]);
     expect(next.pressed.list()).toEqual([]);
     // Another merge of it may go now.
     expect(next.turns.busy(PULL.repo, [138])).toEqual([]);
+  });
+
+  it('leaves alone the merge confirmed before its account is back, which the reader sees end', async () => {
+    const kept = database();
+    const run = setup({ kept, submitted: silent });
+    run.confirm(await run.offer());
+    await quit(run, 1);
+
+    const next = setup({ kept });
+    next.hold.poller();
+    next.merging.resume();
+    const plan = await next.offer();
+    expect(next.confirm(plan)).toEqual({ kind: 'sent' });
+    next.release();
+    expect(await next.ended('merged')).toMatchObject({ key: plan.key });
+    expect(next.published.map(({ key }) => key)).not.toContain(run.published.at(-1)?.key);
+    expect(next.sent).toHaveLength(1);
   });
 
   it('looks once more for one it already couldn’t tell the end of', async () => {
@@ -4414,6 +4493,16 @@ describe('quitting', () => {
       });
       expect(next.asked).toEqual([]);
       expect(next.pressed.list()).toEqual([]);
+    });
+
+    it('says GitHub refused it where nothing of it went, and asks nothing', async () => {
+      const kept = database();
+      const run = stacked({ kept, submitted: () => Promise.resolve({ refusal: 'headMoved' }) });
+      run.confirm(await run.offer());
+      await quit(run, LONG);
+      const next = startedAgain({ kept });
+      expect((await next.ended('refused')).state).toMatchObject({ refusal: { kind: 'headMoved' } });
+      expect([next.asked, next.sent]).toEqual([[], []]);
     });
 
     it('asks GitHub again how it went where what landed wasn’t read by then, and reads it', async () => {
