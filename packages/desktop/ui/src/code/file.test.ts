@@ -730,6 +730,25 @@ describe('a push', () => {
     expect(shown.finder.found?.count).toBe(1);
   });
 
+  test('a search goes on from where it was, and back to where it began, by their lines, or to the last left', () => {
+    const shown = open();
+    shown.reveal(onLine(13, 2));
+    shown.finder.find('line 3');
+    expect(cursorAt(shown)).toMatchObject({ at: at(30) });
+    shown.setFile({ lines: pushed, changes, marks: [] });
+    shown.finder.find('line 35');
+    expect(cursorAt(shown)).toMatchObject({ at: at(36) });
+    shown.finder.find('');
+    expect(cursorAt(shown)).toEqual({ kind: 'line', at: { ...at(14), column: 2 } });
+
+    shown.finder.find('line 35');
+    const cut = [{ old: { start: 9, end: pushed.length + 1 }, new: { start: 9, end: 9 } }];
+    shown.setFile({ lines: pushed.slice(0, 8), changes: cut, marks: [] });
+    expect(shown.finder.found?.count).toBe(0);
+    shown.finder.find('');
+    expect(cursorAt(shown)).toMatchObject({ at: at(8) });
+  });
+
   test('a peek open closes, and focus in it goes to the code', () => {
     const shown = open();
     shown.focus();

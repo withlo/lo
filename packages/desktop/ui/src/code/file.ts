@@ -123,6 +123,19 @@ const peekField = StateField.define<DecorationSet>({
 /** The reader's input in the view, after which hints waiting for it come. */
 const INPUT = ['wheel', KEY_EVENT, 'click'] as const;
 
+/** Where a line of a text a push changes is in the one it makes: always one of its lines. */
+type LineInto = (line: number) => number;
+
+/**
+ * Where each line of a file of `count` lines is once `changes` make it one of `lines`, as the editor
+ * counts them: what's in its place where it's gone, or the last line where nothing is. The one line
+ * drawn of a file that had none is where the first is.
+ */
+function lineInto(changes: readonly LineChange[], count: number, lines: number): LineInto {
+  if (count === 0) return () => 1;
+  return (line) => Math.min(lineAfter(changes, line).line, lines);
+}
+
 class WholeFile implements FileView {
   readonly dom: HTMLElement;
   readonly finder: Finder;
@@ -130,6 +143,8 @@ class WholeFile implements FileView {
   readonly #on: FileEvents;
   readonly #id: string;
   readonly #side: Side;
+  /** Where each push put the lines there were before it, first to last, for places kept since. */
+  readonly #pushes: LineInto[] = [];
   /** How many lines the file has. A file with none shows one empty line, which is its header. */
   #count: number;
   #starts: Int32Array;
@@ -226,19 +241,21 @@ class WholeFile implements FileView {
       },
     });
     hearFind(view, on.find);
+    const go = (pos: number) => {
+      const line = view.state.doc.lineAt(pos);
+      this.#goTo(line.number, pos - line.from);
+    };
     this.finder = docFinder(view, {
       here: () => this.#readerAt(),
-      go: (pos) => {
-        const line = view.state.doc.lineAt(pos);
-        this.#goTo(line.number, pos - line.from);
-      },
+      go,
+      follow: (pos) => this.#follow(pos),
       keep: () => {
-        const { from } = view.state.selection.main;
-        const line = view.state.doc.lineAt(from);
-        const top = this.viewport();
+        const cursor = this.#follow(view.state.selection.main.from);
+        const { line, offset } = this.viewport();
+        const top = this.#follow(view.state.doc.line(line).from);
         return () => {
-          this.#goTo(line.number, from - line.from);
-          this.scrollTo(top);
+          go(cursor());
+          this.scrollTo({ line: view.state.doc.lineAt(top()).number, offset });
         };
       },
     });
@@ -289,8 +306,10 @@ class WholeFile implements FileView {
     view.lineBlockAtHeight(0);
     const edits = view.state.changes(editsOf(view.state.doc, this.#count, changes, lines));
     const doc = edits.apply(view.state.doc);
-    const read = this.#readAcross(changes, doc);
-    const cursor = this.#count === 0 ? undefined : this.#cursorAcross(changes, edits, doc);
+    const lineIn = lineInto(changes, this.#count, doc.lines);
+    this.#pushes.push(lineIn);
+    const read = this.#readAcross(changes, lineIn);
+    const cursor = this.#cursorAcross(lineIn, edits, doc);
     this.#count = lines.length;
     this.#starts = lineStarts(lines);
     this.#tokens = tokens && { tokens, starts: this.#starts };
@@ -345,21 +364,34 @@ class WholeFile implements FileView {
   }
 
   /**
-   * The line that stays where it is on screen as `changes` are made: the one it is in `next`, the
-   * text they make, and how far under the top of the box. It's the cursor's, while that's on screen,
-   * or else the first there, of those `changes` leave as they are; or where there's none, what's in
-   * the first one's place, or the last line, where they take out all from there on. None in a file
-   * that had no lines, whose new ones show from the first.
+   * Where position `pos` of the text is by the time that's asked, whatever pushes did to the text:
+   * on the line it was on, at its column, or on what's in that line's place.
+   */
+  #follow(pos: number): () => number {
+    const { number, from } = this.#view.state.doc.lineAt(Math.max(0, pos));
+    const since = this.#pushes.length;
+    return () => {
+      const line = this.#pushes.slice(since).reduce((at, lineIn) => lineIn(at), number);
+      const now = this.#view.state.doc.line(line);
+      return now.from + Math.min(pos - from, now.length);
+    };
+  }
+
+  /**
+   * The line that stays where it is on screen as `changes` are made: the one it is then, which
+   * `lineIn` says of each, and how far under the top of the box. It's the cursor's, while that's on
+   * screen, or else the first there, of those `changes` leave as they are; or where there's none,
+   * what's in the first one's place.
    */
   #readAcross(
     changes: readonly LineChange[],
-    next: Text,
+    lineIn: LineInto,
   ): { line: number; down: number } | undefined {
     const view = this.#view;
     const { doc, selection } = view.state;
     const screen = this.dom.getBoundingClientRect();
     const first = lineOnScreen(view, screen);
-    if (!first || this.#count === 0) return undefined;
+    if (!first) return undefined;
     const at = (number: number) => {
       const top = drawnTop(view, doc.line(number).from);
       return top !== undefined && top < screen.bottom ? top - screen.top : undefined;
@@ -367,35 +399,28 @@ class WholeFile implements FileView {
     const top = doc.lineAt(first.pos).number;
     const { from, number: cursor } = doc.lineAt(selection.main.head);
     const own = partlyOnScreen(view, from, screen) ? at(cursor) : undefined;
-    if (own !== undefined) {
-      const now = lineAfter(changes, cursor);
-      if (now.same) return { line: now.line, down: own };
+    if (own !== undefined && linesStay(changes, cursor, cursor)) {
+      return { line: lineIn(cursor), down: own };
     }
     for (let line = top; line <= doc.lines; line += 1) {
       const down = at(line);
       if (down === undefined) break;
-      const now = lineAfter(changes, line);
-      if (now.same) return { line: now.line, down };
+      if (linesStay(changes, line, line)) return { line: lineIn(line), down };
     }
-    const line = Math.min(lineAfter(changes, top).line, next.lines);
-    return { line, down: first.top - screen.top };
+    return { line: lineIn(top), down: first.top - screen.top };
   }
 
   /**
-   * The cursor as `changes`, `edits` of the text that make it `doc`, are made: on its line, at its
-   * column, or on what's in its line's place. Nothing where the editor takes it there itself, as it
-   * does what's selected.
+   * The cursor as `edits` of the text, which make it `doc`, are made: on its line, which `lineIn` says
+   * where is, at its column, or on what's in its line's place. Nothing where the editor takes it
+   * there itself, as it does what's selected.
    */
-  #cursorAcross(
-    changes: readonly LineChange[],
-    edits: ChangeSet,
-    doc: Text,
-  ): { anchor: number } | undefined {
+  #cursorAcross(lineIn: LineInto, edits: ChangeSet, doc: Text): { anchor: number } | undefined {
     const { state } = this.#view;
     const { head, empty } = state.selection.main;
     if (!empty) return undefined;
     const was = state.doc.lineAt(head);
-    const line = doc.line(Math.min(lineAfter(changes, was.number).line, doc.lines));
+    const line = doc.line(lineIn(was.number));
     const anchor = line.from + Math.min(head - was.from, line.length);
     return edits.mapPos(head, -1) === anchor ? undefined : { anchor };
   }
