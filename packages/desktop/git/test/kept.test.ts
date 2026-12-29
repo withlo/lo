@@ -141,7 +141,7 @@ test('a clone that lacks a file kept answers name says so, as git does', async (
 });
 
 /** The answers kept in a new folder by a git, with what each says going in and coming out. */
-function keeping(clone = tempFolder(), by = 'git 2.50.1 at /usr/bin/git') {
+function keeping(clone = tempFolder(), by = ['git 2.50.1 at /usr/bin/git', '-c', 'gc.auto=0']) {
   const log: string[] = [];
   const answers = new KeptAnswers(clone, by, (line) => log.push(line));
   const read = async (...args: string[]) => (await answers.read(args))?.toString();
@@ -159,7 +159,13 @@ test('an answer is the one git’s that gave it, to what it was asked', async ()
   expect(await read('diff', 'a b')).toBeUndefined();
   expect(await read('check-attr')).toBeUndefined();
   expect((await answers.read(['check-attr'], Buffer.from('x')))?.toString()).toBe('of x');
-  expect(await keeping(clone, 'git 2.51.0 at /usr/bin/git').read('diff', 'a', 'b')).toBeUndefined();
+  // Nor another version's, or the same one's from before Lo gave it another setting.
+  for (const other of [
+    ['git 2.51.0 at /usr/bin/git', '-c', 'gc.auto=0'],
+    ['git 2.50.1 at /usr/bin/git', '-c', 'gc.auto=1'],
+  ]) {
+    expect(await keeping(clone, other).read('diff', 'a', 'b')).toBeUndefined();
+  }
   expect(await keeping(clone).read('diff', 'a', 'b')).toBe('said');
 });
 

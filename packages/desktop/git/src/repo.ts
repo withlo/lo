@@ -49,6 +49,7 @@ import {
 import type { ProxySource } from './cache.ts';
 import { checkoutGitDir } from './cleanup.ts';
 import { removeLocksLeft, removeTemporaryPacks, removeUnfinishedPacks } from './leftovers.ts';
+import { configArguments } from './environment.ts';
 import { type FetchFailure, GitError } from './errors.ts';
 import { type Fetching, failureMessage, type GitCommand, type Runner } from './git.ts';
 import { KeptAnswers } from './kept.ts';
@@ -266,8 +267,11 @@ export class Repo {
     this.#reader = parts.reader;
     this.#replays = parts.replays;
     this.#checkouts = parts.checkouts;
-    this.#answers = new KeptAnswers(this.folder, String(this.#runner.git), (line) =>
-      this.#cache.note(`${this.name}: ${line}`),
+    const { git, remote } = this.#runner;
+    this.#answers = new KeptAnswers(
+      this.folder,
+      [String(git), ...configArguments(remote, false)],
+      (line) => this.#cache.note(`${this.name}: ${line}`),
     );
   }
 

@@ -3,10 +3,12 @@
  * time Lo starts: which files a large pull request changes, and which were renamed, take git a tenth
  * of a second and more to work out, and the same commits always give the same answer.
  *
- * Only for a git asked about commits and trees by their IDs, whose answer nothing else decides. What
- * it was asked names the file, with which git it was, so another git's answer is never read. A sum
- * goes before each answer: one cut short, altered or put in another's place is no answer, and git is
- * asked again. They go with the clone, and the longest unread go first.
+ * Only for a git asked about commits and trees by their IDs, whose answer nothing in the clone
+ * decides: Lo's git takes no attributes from its `HEAD`, and Lo opens no clone with settings or
+ * attributes of its own (`trust.ts`). What it was asked names the file, with which git it was and
+ * the settings Lo gives it, so another git's answer is never read, nor one from before Lo changed
+ * them. A sum goes before each answer: one cut short, altered or put in another's place is no
+ * answer, and git is asked again. They go with the clone, and the longest unread go first.
  */
 
 import { createHash, randomUUID } from 'node:crypto';
@@ -35,15 +37,18 @@ const LEFT_BEHIND = 60 * 60 * 1000;
 /** The answers kept in one clone. Nothing here fails: at worst, git is asked again. */
 export class KeptAnswers {
   readonly #folder: string;
-  readonly #git: string;
+  readonly #git: readonly string[];
   readonly #log: (line: string) => void;
   /** What's still to be written, by its file's name. */
   readonly #unwritten = new Map<string, Uint8Array>();
   /** The last write, which the next waits for. */
   #writing: Promise<void> = Promise.resolve();
 
-  /** The answers that `git`, a program and its version, gave in the clone at `clone`. */
-  constructor(clone: string, git: string, log: (line: string) => void) {
+  /**
+   * The answers that `git`, a program and its version and then the settings Lo gives it, gave in the
+   * clone at `clone`.
+   */
+  constructor(clone: string, git: readonly string[], log: (line: string) => void) {
     this.#folder = join(clone, FOLDER);
     this.#git = git;
     this.#log = log;
