@@ -31,6 +31,7 @@ import {
   type EmptyAction,
   type HeaderConnection,
 } from '@lo/ui';
+import { LEAVES_OPEN } from '@lo/ui/code';
 import { NO_TARGET } from '@lo/ui/commands';
 import {
   useCallback,
@@ -679,7 +680,7 @@ export function Banners({ tab, view }: { tab: PullTab; view: PullView | undefine
     );
   return (
     <>
-      <div ref={row} className="flex flex-none flex-col" data-lo-banners>
+      <div ref={row} className="flex flex-none flex-col" data-lo-banners {...{ [LEAVES_OPEN]: '' }}>
         <Collapse open={entry !== undefined}>
           <BannerPlaceProvider value={place}>
             <Swap id={entry?.id ?? 'none'}>{body}</Swap>

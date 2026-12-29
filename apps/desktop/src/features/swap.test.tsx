@@ -49,7 +49,8 @@ import { DIFF_VIEW } from './diff/window/whole.ts';
 import { compareEnds, openPicker, setEnd } from './revisions/window/actions.ts';
 import revisions from './revisions/window/index.ts';
 import { headOnScreen, showRevision } from './revisions/window/shared.ts';
-import { run } from './tab/window/Notes.tsx';
+import type { PullView } from './tab/contract.ts';
+import { Banners, run } from './tab/window/Notes.tsx';
 import { refresh } from './tab/window/refresh.ts';
 import { asksForDiff, type PullTab, setViewsShown } from './tab/window/shared.ts';
 import { showFiles, showPull, showTabs } from './tab/window/store.ts';
@@ -236,22 +237,27 @@ async function compared(at: string, files: readonly FileVersions[] = FILES): Pro
   await settled();
 }
 
-/**
- * Main says the pull request is at `at`, before the diff says it is too, with `newer` on GitHub, and
- * compared `since` r2, if it is.
- */
-function loadedAt(at: string, newer: string | null = null, since: string | null = null): void {
-  showPull({
+/** The pull request as main has it, at `shown`, with `newer` on GitHub. */
+function pullAt(shown: string, newer: string | null): PullView {
+  return {
     id: TAB.id,
     loading: false,
     acting: { kind: 'account', login: 'rozed-bot' },
     header: null,
     connection: { kind: 'live' },
     problem: null,
-    shown: at,
+    shown,
     newer,
-  });
-  const revision = { pushedAt: { kind: 'unknown' }, forced: false, pusher: null };
+  };
+}
+
+/**
+ * Main says the pull request is at `at`, before the diff says it is too, with `newer` on GitHub, and
+ * compared `since` r2, if it is.
+ */
+function loadedAt(at: string, newer: string | null = null, since: string | null = null): void {
+  showPull(pullAt(at, newer));
+  const revision = { pushedAt: { kind: 'unknown' }, forced: false, pusher: 'rozed-bot' };
   bridge.push('revisions.comparison', {
     id: TAB.id,
     status: 'ready',
@@ -575,6 +581,9 @@ async function comesTrue(check: () => void, within = 1_000): Promise<void> {
 async function noteSays(host: HTMLElement, text: string | undefined): Promise<void> {
   await comesTrue(() => expect(onScreen(host).note).toBe(text));
 }
+
+/** The banner's button that shows the push. */
+const showsPush = () => document.querySelector<HTMLElement>('[data-lo-banner="action"]');
 
 /** Draws `node`, which takes the keys over the diff, in a root of its own until the test ends. */
 function over(node: ReactNode): void {
@@ -1154,6 +1163,59 @@ test.each([
   },
 );
 
+/** The file at `path`, renamed from `previous`. */
+const renameOf = (path: string, previous: string): FileVersions => ({
+  ...versions(path),
+  change: 'renamed',
+  previous: { text: previous },
+});
+
+/** The diff of three files, `was` the last, the cursor in that, on screen `at` pixels down, if it is. */
+async function underAnother(was: FileVersions, at: number | undefined) {
+  const kept = [versions('src/a.ts'), versions('src/c.ts')];
+  const { host } = await opened([...kept, was]);
+  goTo(20, 2);
+  const { view } = drawnFor(TAB.id)!;
+  const end = { at: { kind: 'line', at: lineOn(40, 1) }, offset: 0 } as const;
+  vi.spyOn(view, 'viewport').mockReturnValue(end);
+  vi.spyOn(view.probe, 'spotTop').mockReturnValue(at);
+  const layer = host.querySelector('.lo-diffview')!.parentElement!;
+  layer.getBoundingClientRect = () => DOMRect.fromRect({ height: 800 });
+  return kept;
+}
+
+/** The file the cursor is in, by its path, and whether it's on its header. */
+function cursorIn() {
+  const { view, loader } = drawnFor(TAB.id)!;
+  const { target } = view.keyState();
+  const file =
+    target.kind === 'header' ? target.file : target.kind === 'line' ? target.at.file : '';
+  return { kind: target.kind, path: loader.ids.keyOf(file) };
+}
+
+test.each([
+  ['renames', versions('src/d.ts'), renameOf('src/0.ts', 'src/d.ts')],
+  ['renames once more', renameOf('src/d.ts', 'src/e.ts'), renameOf('src/0.ts', 'src/e.ts')],
+  ['has back at its old path', renameOf('src/d.ts', 'src/e.ts'), versions('src/e.ts')],
+])(
+  'where the push %s the file the cursor’s in, on screen under the end of another, it’s at the top there',
+  async (_, was, is) => {
+    const kept = await underAnother(was, 300);
+    act(() => mainAt(R5, [is, ...kept]));
+    await settled();
+    expect(headOnScreen(TAB.id)).toBe(R5);
+    expect(cursorIn()).toEqual({ kind: 'header', path: is.path.text });
+  },
+);
+
+test('where the push renames the file the cursor’s in, off the screen, the reader stays in the one that’s on it', async () => {
+  const kept = await underAnother(versions('src/d.ts'), undefined);
+  act(() => mainAt(R5, [renameOf('src/0.ts', 'src/d.ts'), ...kept]));
+  await settled();
+  expect(headOnScreen(TAB.id)).toBe(R5);
+  expect(cursorIn()).toEqual({ kind: 'line', path: 'src/c.ts' });
+});
+
 test.each(['beside', 'between'])(
   'lines selected are in the push, and the cursor, with a comment open on others, threads %s the lines',
   async (how) => {
@@ -1219,6 +1281,29 @@ test.each([
     expect(drawnFor(TAB.id)!.view.pinned()).toEqual(pinned);
   },
 );
+
+test('a press on the banner’s “Show r5” leaves the thread in its popover open, and so has the push', async () => {
+  settingsAre({ 'comments.threads': 'beside' });
+  onTestFinished(() => settingsAre({}));
+  await opened(FILES, [thread('T1', 20, R4)]);
+  over(<Banners tab={TAB} view={pullAt(R4, R5)} />);
+  act(() => mainAt(R4, FILES, null, START, R5));
+  act(() => void drawnFor(TAB.id)!.view.pinThread('T1', true));
+  work.asked = () => {
+    mainAt(R5, FILES);
+    threadsAre([{ ...thread('T1', 23, R5, R4), originalLine: 20 }]);
+    return R5;
+  };
+  await comesTrue(() => expect(showsPush()?.textContent).toBe('Show r5'));
+  act(() => {
+    for (const each of ['pointerdown', 'pointerup'])
+      showsPush()!.dispatchEvent(new PointerEvent(each, { bubbles: true }));
+    showsPush()!.click();
+  });
+  await settled();
+  expect(headOnScreen(TAB.id)).toBe(R5);
+  expect(drawnFor(TAB.id)!.view.pinned()).toEqual(['T1']);
+});
 
 test('a reply being written in a thread’s popover goes on in the push, focus and all', async () => {
   settingsAre({ 'comments.threads': 'beside' });
@@ -1687,6 +1772,13 @@ test('what the reader has open is open in the push: a thread’s popover, once i
   // GitHub hasn't said yet where the thread is in it.
   await noteSays(host, 'r5 waits for the open thread');
   expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
+  // A press on the button that shows it leaves the thread open, as the push may have it.
+  const shows = [...host.querySelectorAll('button')].find((each) =>
+    /Show r5/.test(each.textContent),
+  );
+  for (const each of ['pointerdown', 'pointerup'])
+    act(() => void shows!.dispatchEvent(new PointerEvent(each, { bubbles: true })));
+  expect(drawnFor(TAB.id)!.view.pinned()).toEqual(['T1']);
   act(() => threadsAre([{ ...thread('T1', 23, R5, R4), originalLine: 20 }]));
   await settled();
   expect(onScreen(host)).toMatchObject({ held: false, head: R5 });

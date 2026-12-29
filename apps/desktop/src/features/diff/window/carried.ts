@@ -178,12 +178,13 @@ export function carried(place: Place, linesOf: LinesOf, linesWere?: LinesOf): Pl
       ? { kind: 'header', file, side }
       : { kind: 'line', at: { ...spot.at, line } };
   };
-  const { cursor, viewport, cursorAt, written, near } = place;
+  const { cursor, viewport, cursorAt, written, empty, near } = place;
   const at = near?.cursor && moved(near.cursor.spot, near.cursor.lines);
   return {
     cursor: at ?? cursor,
     viewport: { ...viewport, at: moved(viewport.at, near?.top) },
     cursorAt: cursorAt && { ...cursorAt, at: at ?? cursorAt.at },
     written: written && { ...written, at: moved(written.at, near?.written) },
+    empty,
   };
 }
