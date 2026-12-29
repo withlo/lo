@@ -68,8 +68,11 @@ const label = (head: string) => (head === FIRST ? 'r1' : head === HEAD ? 'r2' : 
 const plain = (markdown: string) =>
   markdown.replaceAll(/[*`_]/g, '').replaceAll(/\s+/g, ' ').trim();
 
+/** The files in the order their threads came. */
+const order = (paths: readonly string[]) => paths;
+
 function options(overrides: Partial<ListOptions> = {}): ListOptions {
-  return { filter: 'all', viewer: 'rozed-bot', order: [], label, excerpt: plain, ...overrides };
+  return { filter: 'all', viewer: 'rozed-bot', order, label, excerpt: plain, ...overrides };
 }
 
 describe('the filter', () => {
@@ -138,15 +141,16 @@ describe('where a row says its thread is', () => {
 });
 
 describe('the groups', () => {
-  it('go in the left panel’s order, then the files it doesn’t list, by path', () => {
+  it('are one for each file, in the files’ order', () => {
     const rows = [
       row('z', { path: 'z.ts' }),
       row('b', { path: 'src/b.ts' }),
       row('a', { path: 'src/a.ts' }),
-      row('y', { path: 'y.ts' }),
+      row('z too', { path: 'z.ts' }),
     ];
-    const groups = threadGroups(rows, options({ order: ['src/b.ts', 'src/a.ts'] }));
-    expect(groups.map((group) => group.label)).toEqual(['src/b.ts', 'src/a.ts', 'y.ts', 'z.ts']);
+    const groups = threadGroups(rows, options({ order: (paths) => paths.toSorted() }));
+    expect(groups.map((group) => group.label)).toEqual(['src/a.ts', 'src/b.ts', 'z.ts']);
+    expect(groups.map((group) => group.rows.length)).toEqual([1, 1, 2]);
     expect(groups.every((group) => group.file === true)).toBe(true);
   });
 

@@ -11,7 +11,7 @@ import { useChangedFiles, useLocalCopy, useTabState, type Files } from '../../ta
 import type { Changed, TreePath, TreeState } from '../contract.ts';
 import { mode as modeSetting } from '../settings.ts';
 import { countsChanged, countWith, type FileCounter } from './counts.ts';
-import { foldersOf, namesInOrder, panelOrder, type Mode } from './model.ts';
+import { foldersOf, namesInOrder, panelOrder, pathsInOrder, type Mode } from './model.ts';
 import { keyOf, pathOfKey } from './paths.ts';
 import {
   choices,
@@ -89,6 +89,14 @@ export function orderIn(changes: readonly Changed[], mode: OrderMode): readonly 
  */
 export function orderByName(paths: readonly string[], mode: OrderMode): readonly string[] {
   return namesInOrder(paths, mode);
+}
+
+/**
+ * `paths` in the order the panel lists `tab`'s changed files in: by their names alone until those are
+ * known, and a file that isn't one of them stays where its name puts it.
+ */
+export function orderFor(tab: string, paths: readonly string[]): readonly string[] {
+  return pathsInOrder(paths, fileOrder(tab), orderModeOf());
 }
 
 /**

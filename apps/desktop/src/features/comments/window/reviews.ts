@@ -129,10 +129,7 @@ export function reviewLines(
   };
   const lines = new Map<string, ReviewLine[]>();
   for (const [review, own] of said) {
-    const files = byFile(
-      [...own.keys()],
-      order([...new Set([...own.keys()].map((row) => row.path))]),
-    );
+    const files = byFile([...own.keys()], order);
     lines.set(
       review,
       files.flatMap((file) => file.rows.map((row) => lineOf(review, row, own.get(row)!))),
