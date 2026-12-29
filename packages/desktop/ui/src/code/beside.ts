@@ -890,8 +890,12 @@ export class Beside {
     return this.#pop?.pinned ?? false;
   }
 
-  /** The number of the popover pinned with threads in it, if there's one. */
+  /**
+   * The number of the popover pinned with threads in it, if there's one: none while a comment box is
+   * open in it, which is what the reader has in hand then, and goes on with the popover around it.
+   */
   pinning(): number | undefined {
+    if (this.#box && this.#box.at.key === this.#pop?.at?.key) return undefined;
     return this.pinned().length > 0 ? this.#lastPin : undefined;
   }
 

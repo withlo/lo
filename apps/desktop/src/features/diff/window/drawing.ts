@@ -1111,10 +1111,11 @@ export function draw(options: DrawOptions): Drawing {
         root: () => parent,
         holds: (element) => parent.contains(element) && inCodeOf(element, 'diff'),
         here: () => entryAt(view.keyState().target),
-        // A thread's popover pinned over the diff, or a new comment's, closes on `Esc` in the
-        // diff, and then an overview's note open in it.
+        // `Esc` in the diff ends what's selected of a thread's words, then closes a thread's popover
+        // pinned over it, or a new comment's, and then an overview's note open in it.
         escape: (focused) => {
           if (!parent.contains(focused)) return undefined;
+          if (view.inHand().words !== undefined) return () => view.endWords();
           if (view.popoverPinned()) return () => void view.closePopover();
           return view.hasOpenNote() ? () => view.closeNote() : undefined;
         },

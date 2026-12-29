@@ -48,6 +48,13 @@ function inField(): boolean {
   return activeElement instanceof HTMLInputElement || activeElement instanceof HTMLTextAreaElement;
 }
 
+/** Ends what's selected in `element` that's in no editor's text. */
+export function endWords(element: Element): void {
+  const selection = document.getSelection();
+  if (!selection?.anchorNode || inText(selection.anchorNode)) return;
+  if (element.contains(selection.anchorNode)) selection.removeAllRanges();
+}
+
 /** Ends the selection in every editor on screen but `kept`. */
 function endOthers(kept?: EditorView): void {
   for (const view of editors) {

@@ -243,7 +243,7 @@ import { heldByScreenKey } from './screen.ts';
 import { searchesWait, type Waiting } from './search.ts';
 import { sameSpans, type Selected, type SelectedEnd } from './selected.ts';
 import { cursorBox, lineInSight, lineOn, movesLine } from './sight.ts';
-import { type SelectedWords, wordsIn } from './single.ts';
+import { endWords, type SelectedWords, wordsIn } from './single.ts';
 import { commentIn, named, newNames, rangeNamed, type ThreadHost, Threads } from './threads.ts';
 import { cover, covering, uncover } from './unseen.ts';
 import {
@@ -3622,6 +3622,10 @@ class View implements DiffView {
     if (place) this.reveal(this.#lineTarget(place, 0));
     else if (what !== 'selected' && this.#beside.backToPinned()) return;
     this.focus();
+  }
+
+  endWords(): void {
+    endWords(this.dom);
   }
 
   closePopover(): boolean {

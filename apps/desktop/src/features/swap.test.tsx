@@ -1056,10 +1056,9 @@ test.each(['beside', 'between'])(
     saysSelection();
     await noteSays(host, 'r5 waits for your selection');
     expect(document.getSelection()!.toString()).toBe('Why?');
-    document.getSelection()!.removeAllRanges();
-    saysSelection();
-    pressIn(document.activeElement, { key: 'Shift' });
+    pressIn(document.activeElement, { key: 'Escape' });
     await settled();
+    expect(document.getSelection()!.toString()).toBe('');
     expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
   },
 );

@@ -32,6 +32,7 @@ import { whenSettled } from '../motion.ts';
 import { reveal } from '../reveal.ts';
 import { uncovered } from '../sight.ts';
 import type { PopoverContent, PopoverView, Reading, RenderPopover } from './api.ts';
+import { endWords } from './single.ts';
 
 /** How long the pointer rests on a mark before its preview opens, in milliseconds. */
 export const REST = 200;
@@ -614,6 +615,8 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
     this.#aside = false;
     clearTimeout(this.#crossing);
     this.#host.shown(undefined);
+    // Before it fades: what's selected in it is in hand no longer.
+    endWords(this.dom);
     if (held && focus) this.#host.focusLine(at);
     this.dom.dataset.endingStyle = '';
     this.#leaving?.();

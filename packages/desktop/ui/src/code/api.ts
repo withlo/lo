@@ -984,6 +984,8 @@ export interface DiffView extends KeySource {
   inHand(): InHand;
   /** Goes back to `what` they have in hand, wherever they've scrolled since, with focus there. */
   backTo(what: keyof InHand): void;
+  /** Ends what they've selected of the words in a card. */
+  endWords(): void;
   /**
    * Closes the popover, as `Esc` does: focus in it goes to its line. A comment box open in it
    * closes first, keeping its draft. Says whether one was open.
