@@ -155,6 +155,11 @@ export interface Declaration {
    * key goes in a scope that holds no field (`checkEditingKeys`).
    */
   readonly editsField?: true;
+  /**
+   * It opens a field with focus in it, as a comment box, so the reader may type on at once. Said of
+   * one that can be refused: what's typed right after that was meant for the field, and is no command.
+   */
+  readonly opensField?: true;
   /** Running it records the place it leaves in the tab's history first. */
   readonly jump?: boolean;
   /** A held key runs it again with each repeat. Without it, a held key runs it once. */
@@ -327,6 +332,7 @@ export function defineCommands<const D extends Record<string, Declaration>>(
           'repeat',
           'overVim',
           'editsField',
+          'opensField',
         ] as const
       )
         .filter((field) => declaration[field] !== undefined)

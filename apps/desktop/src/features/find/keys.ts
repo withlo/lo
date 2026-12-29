@@ -20,6 +20,7 @@ export default defineCommands(
         { keys: 'cmd+f', on: 'mac' },
         { keys: 'cmd+shift+f', on: 'linux' },
       ],
+      opensField: true,
       when: {
         except: [
           'menu',

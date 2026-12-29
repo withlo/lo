@@ -49,6 +49,8 @@ export interface RegistryOptions {
    * on its target now. So the person who asked is told, rather than nothing happening.
    */
   readonly onRefused?: (reason: string, id: string) => void;
+  /** `run` was asked for a command, before anything comes of it. */
+  readonly onAsked?: (command: Command) => void;
 }
 
 /** A keydown, as the listener reads it. */
@@ -99,6 +101,7 @@ export class Registry {
   private readonly now: () => number;
   private readonly onError: (error: unknown, command: Command | undefined) => void;
   private readonly onRefused: ((reason: string, id: string) => void) | undefined;
+  private readonly onAsked: ((command: Command) => void) | undefined;
   private readonly listeners = new Set<() => void>();
   private readonly runs = new Set<(id: string) => void>();
   private keymap: Keymap = { lines: [], errors: [] };
@@ -138,6 +141,7 @@ export class Registry {
         console.error(`${command ? command.id : 'A code view'} failed:`, error);
       });
     this.onRefused = options.onRefused;
+    this.onAsked = options.onAsked;
     this.bindings = this.rebuild();
   }
 
@@ -358,6 +362,8 @@ export class Registry {
    * it back in place of acting on it, with nothing to say.
    */
   run(id: string, target: Target, count?: number, asKey = false): true | string {
+    const asked = this.byId.get(id);
+    if (asked) this.onAsked?.(asked);
     const bringBack = asKey ? this.hidden(id, target) : undefined;
     if (bringBack) {
       try {

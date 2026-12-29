@@ -16,7 +16,8 @@ import { readFileSync } from 'node:fs';
 
 import type { ElectronApplication, Page } from '@playwright/test';
 
-import type { DiffLayout } from '../src/code/index.ts';
+import { buildCss, declarations } from '../scripts/stylesheet.ts';
+import type { DiffLayout, ThreadsMode } from '../src/code/index.ts';
 import { buildPage, expect, launch, test, utilities } from './electron.ts';
 
 /** How tall the file's header pinned over the top of the diff is, as `--lo-file-header-h` has it. */
@@ -40,8 +41,12 @@ const CODE_STYLE = readFileSync(
   'utf8',
 );
 
+/** The page's styles, with how a threads' popover scrolls, as the app's own stylesheet has it. */
+const styles = async () =>
+  `${STYLE}\n.thread-pop { ${declarations(await buildCss(['thread-pop']), 'thread-pop')} }`;
+
 /** Where the page is built, once in each worker. */
-const harness = () => buildPage('code.ts', 'Code', STYLE);
+const harness = () => buildPage('code.ts', 'Code', styles);
 
 let app: ElectronApplication | undefined;
 
@@ -2712,17 +2717,25 @@ test('a drag from the `+` whose column stops being drawn, let go before the poin
 // The wheel, wherever the pointer is -------------------------------------------------------------
 
 /**
- * The page in `layout`, 480 px square, with a thread and an open box in it, the folds between its
- * hunks, and the file's header pinned over its code.
+ * The page in `layout`, 480 px wide, with the folds between its hunks, the file's header pinned over
+ * its code, and a thread and an open box: each under its line, or both in the popover of one, which
+ * makes the diff no taller.
  */
-async function openAll(layout: DiffLayout): Promise<Page> {
+async function openAll(layout: DiffLayout, mode: ThreadsMode): Promise<Page> {
   const page = await openPicking(layout);
-  await page.evaluate(() => {
-    window.harness.setHeight(480);
+  await page.evaluate((beside) => {
+    window.harness.setHeight(beside ? 360 : 480);
     window.harness.narrow(480);
-    window.harness.threads([{ id: 't', line: 8, height: 60 }], true);
-    window.harness.compose(48, 'a comment');
-  });
+    if (beside) {
+      window.harness.threadsMode('beside');
+      window.harness.markedThreads([{ id: 't', line: 8 }]);
+      window.harness.pin('t');
+      window.harness.compose(8, 'a comment');
+    } else {
+      window.harness.threads([{ id: 't', line: 8, height: 60 }], true);
+      window.harness.compose(48, 'a comment');
+    }
+  }, mode === 'beside');
   await drawn(page, ['t']);
   await wheelBy(page, 60);
   return page;
@@ -2732,8 +2745,10 @@ async function openAll(layout: DiffLayout): Promise<Page> {
 const PARTS = [
   ['the `+`', '.lo-gutteradd'],
   ['a file’s header', '.lo-diffpin, .lo-diffhead'],
-  ['a thread', '.card'],
+  ['a box in the popover', '.lo-threadpop .lo-diffcomposer'],
+  ['a thread in the popover', '.lo-threadpop .card'],
   ['a box', '.lo-diffcomposer'],
+  ['a thread', '.card'],
   ['a fold', '.lo-collapsed'],
 ] as const;
 
@@ -2781,13 +2796,17 @@ async function wheelOver(
   return turned;
 }
 
-for (const layout of ['split', 'inline'] as const) {
-  test(`${layout}, the wheel scrolls the diff wherever the pointer is, on the \`+\` as on what’s beside it`, async () => {
-    const page = await openAll(layout);
+for (const [layout, mode, parts] of [
+  ['split', 'between', ['a fold', 'a box', 'a thread']],
+  // The popover is over the folds.
+  ['inline', 'beside', ['a box in the popover', 'a thread in the popover']],
+] as const) {
+  test(`${layout}, a thread and a box ${mode} lines, the wheel scrolls the diff wherever the pointer is, on them and on the \`+\` as on the code`, async () => {
+    const page = await openAll(layout, mode);
     const turned = await wheelOver(page, '.lo-diffview');
     expect(turned.filter(({ by }) => by === 0)).toEqual([]);
     expect(new Set(turned.map(({ under }) => under))).toEqual(
-      new Set(['code', ...PARTS.map(([name]) => name)]),
+      new Set(['code', 'the `+`', 'a file’s header', ...parts]),
     );
   });
 }
@@ -2831,6 +2850,73 @@ for (const [where, layout, editor, line, scroller] of [
     await expect(page.locator('.lo-gutteradd')).toBeHidden();
   });
 }
+
+test('a swipe over a thread’s popover scrolls the diff, the popover going with its line, open, and the box in it as it was; one over a popover longer than it shows stays in it to its end, and the next goes on to the diff', async () => {
+  const page = await openAll('inline', 'beside');
+  await page.evaluate(() =>
+    document.querySelector<HTMLElement>('.lo-threadpop .cm-content')!.focus(),
+  );
+  await page.keyboard.type(', now');
+  await frames(page);
+  /** Where the popover is, and its line, what's scrolled, and what's in the box. */
+  const now = () =>
+    page.evaluate(() => {
+      const pop = document.querySelector('[data-thread-pop]')!;
+      const { left, top, width } = pop.getBoundingClientRect();
+      const text = pop.querySelector('.cm-content');
+      return {
+        at: { x: left + width / 2, y: top + 20 },
+        under: top - window.harness.textTop('a 8')!,
+        pop: pop.scrollTop,
+        diff: document.querySelector('.lo-diffview')!.scrollTop,
+        box: { text: text?.textContent, focus: text === document.activeElement },
+      };
+    });
+  const before = await now();
+  expect(before.box).toEqual({ text: 'a comment, now', focus: true });
+  await swipe(page, before.at, -40);
+  const after = await now();
+  expect(after).toMatchObject({ diff: before.diff - 40, pop: 0, box: before.box });
+  expect(after.under).toBeCloseTo(before.under, 0);
+
+  // Six threads on the line, more than the popover shows at once.
+  await page.evaluate(() =>
+    window.harness.markedThreads(
+      Array.from({ length: 6 }, (_, index) => ({ id: `t${index}`, line: 8 })),
+    ),
+  );
+  await frames(page);
+  const long = await now();
+  await swipe(page, long.at, 2000);
+  const end = await now();
+  expect(end.diff).toBe(long.diff);
+  expect(end.pop).toBeGreaterThan(0);
+  await swipe(page, end.at, 40);
+  expect(await now()).toMatchObject({ diff: end.diff + 40, pop: end.pop, box: before.box });
+});
+
+test('a swipe over a thread’s preview scrolls the diff, the preview going with its line, open for as long as the pointer is on it', async () => {
+  const page = await openPicking('inline');
+  await page.evaluate(() => {
+    window.harness.setHeight(300);
+    window.harness.threadsMode('beside');
+    window.harness.markedThreads([{ id: 't', line: 8 }]);
+  });
+  await frames(page);
+  const mark = (await page.locator('.lo-threadlane .lo-bubble:visible').boundingBox())!;
+  await page.mouse.move(mark.x + mark.width / 2, mark.y + mark.height / 2);
+  const preview = page.locator('.lo-threadpop');
+  await expect(preview).toBeVisible();
+  const { x, y, width, height } = (await preview.boundingBox())!;
+  const at = { x: x + width / 2, y: y + height / 2 };
+  await page.mouse.move(at.x, at.y);
+  await frames(page);
+  await swipe(page, at, 20);
+  await expect(preview).toBeVisible();
+  expect((await preview.boundingBox())!.y).toBeCloseTo(y - 20, 0);
+  await swipe(page, at, 80);
+  await expect(preview).toBeHidden();
+});
 
 test('through a drag from the `+` that scrolls, the `+` stays beside its first line, cut where that’s under the pinned header, gone while the line is out of sight, and back with it', async () => {
   const page = await openPicking('split');

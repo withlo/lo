@@ -112,14 +112,14 @@ const render: RenderThread = (host, thread) => {
 const ignore = (): void => {};
 
 /**
- * The threads' popover, beside lines, as a caller draws it: a card 120 px tall for each thread, and
- * the slot a new comment's box goes in, where one is open in it.
+ * The threads' popover, beside lines, as a caller draws it, scrolling as Lo's does (`thread-pop`): a
+ * card 120 px tall for each thread, and the slot a new comment's box goes in, where one is open in
+ * it.
  */
 const popover: RenderPopover = (host, shown) => {
   const pane = document.createElement('div');
   pane.setAttribute('data-thread-pop', '');
-  pane.style.maxHeight = 'var(--lo-pop-max)';
-  pane.style.overflowY = 'auto';
+  pane.className = 'thread-pop';
   const list = document.createElement('div');
   pane.append(list);
   const slot = document.createElement('div');
