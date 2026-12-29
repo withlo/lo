@@ -3,6 +3,7 @@
 // a control's name and its key, after the pointer rests on it, and never a state or an error. A
 // control that can't run says why instead.
 
+import { KEY_EVENT } from '../commands/index.ts';
 import { keyCap } from '../keyCap.ts';
 
 /** What a control's tooltip says: its name, or why it can't run, and its key. */
@@ -175,7 +176,7 @@ export function tips(
   root.addEventListener('mousemove', onMove);
   root.addEventListener('mouseout', onOut);
   root.addEventListener('mousedown', onPress, true);
-  root.addEventListener('keydown', onKey, true);
+  root.addEventListener(KEY_EVENT, onKey, true);
   root.addEventListener('wheel', onScroll, { capture: true, passive: true });
   root.addEventListener('scroll', onScroll, { capture: true, passive: true });
   return () => {
@@ -184,7 +185,7 @@ export function tips(
     root.removeEventListener('mousemove', onMove);
     root.removeEventListener('mouseout', onOut);
     root.removeEventListener('mousedown', onPress, true);
-    root.removeEventListener('keydown', onKey, true);
+    root.removeEventListener(KEY_EVENT, onKey, true);
     root.removeEventListener('wheel', onScroll, true);
     root.removeEventListener('scroll', onScroll, true);
   };
