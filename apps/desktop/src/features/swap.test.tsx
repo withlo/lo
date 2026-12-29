@@ -978,7 +978,7 @@ test.each([
 
 test('in a file closed around the cursor, keys act on its header, not on the line out of sight', async () => {
   const { host } = await opened();
-  const listed = FILES.map(({ path }) => ({ path: path.text!, viewed: 'UNVIEWED' as const }));
+  const listed = FILES.map(({ path }) => ({ path: path.text, viewed: 'unviewed' as const }));
   act(() => showFiles({ id: TAB.id, files: listed, total: listed.length }));
   goTo(20);
   await commentOn(0, 20);
