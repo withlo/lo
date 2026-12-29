@@ -645,7 +645,7 @@ the tree.
 
 What changed takes no download once the copy has the commits, but for one thing: telling a renamed
 file from one deleted and another added takes what's in them. Where that takes GitHub longer than
-five seconds, or fails, the tree shows both files, and the one renamed file once it's known.
+three seconds, or fails, the tree shows both files, and the one renamed file once it's known.
 
 ## 6. Diffs
 

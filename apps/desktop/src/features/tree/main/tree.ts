@@ -78,7 +78,7 @@ export function retryWait(failures: number): number {
  * How long the tree waits to hear which files were renamed, which takes their contents, before it shows
  * each as one gone and another come, in ms.
  */
-const RENAMES_WAIT = 5_000;
+const RENAMES_WAIT = 3_000;
 
 /** What a tab's tree reads with. */
 export interface TreeReads {
