@@ -426,6 +426,9 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
   // drawn and takes focus. Shown again with nothing new asked, as after `` ` ``, it takes focus
   // that's free.
   const settled = content !== undefined && isIn(content);
+  // Without a local copy, the note that says so takes focus once, and the place asked for is kept
+  // for when there is one.
+  const ends = settled || (stuck && content?.kind === 'waiting');
   useEffect(() => {
     if (!shown) return;
     const fresh = asks(tab.id, open);
@@ -461,11 +464,15 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
       return;
     }
     if ((fresh && open.ask.focus) || focusIsFree(scope.current)) {
-      if (settled || !open) scope.current?.focus();
+      if (ends || !open) scope.current?.focus();
       else focusNowhere();
     }
-    if (open && fresh && settled) answered.set(tab.id, open.ask.count);
-  }, [tab.id, open, lines, settled, shown, seeks, goes, stuck, waits]);
+    if (!fresh) return;
+    if (settled) answered.set(tab.id, open.ask.count);
+    else if (ends && open.ask.focus) {
+      opened.set(tab.id, { ...open, ask: { ...open.ask, focus: false } });
+    }
+  }, [tab.id, open, lines, settled, ends, shown, seeks, goes, stuck, waits]);
 
   // Readings for the smoke test, in a build run from source, while it's on screen.
   useEffect(() => {

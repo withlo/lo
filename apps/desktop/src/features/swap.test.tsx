@@ -2670,6 +2670,40 @@ test.each([
   },
 );
 
+test('without a local copy, what a file shown whole says takes the keys once, and the line asked for is gone to when there is one', async () => {
+  const { host, draw } = await openedWhole();
+  work.gone = 'waiting';
+  act(() => {
+    showLocal({ id: TAB.id, state: { kind: 'failed', failure: 'network' } });
+    mainAt(R7, FILES);
+  });
+  asksLine(25, R7);
+  await settled();
+  expect(host.textContent).toContain('The local copy can’t be used.');
+  const view = host.querySelector('[data-lo-scope="file"]');
+  expect(document.activeElement).toBe(view);
+  pressIn(view, { key: 'y' });
+  pressIn(view, { key: 'p' });
+  await settled();
+  expect(bridge.calls.map(([name]) => name)).toContain('tab.copy');
+
+  // The reader goes elsewhere, and to the diff and back.
+  const elsewhere = document.createElement('button');
+  host.append(elsewhere);
+  elsewhere.focus();
+  draw(false, false);
+  draw();
+  await settled();
+  expect(document.activeElement).toBe(elsewhere);
+  work.gone = undefined;
+  const ready = { base: START, mergeBase: START, offline: false, folder: '/lo' };
+  act(() => showLocal({ id: TAB.id, state: { kind: 'ready', head: R7, ...ready } }));
+  await settled();
+  const there = { commit: R7.slice(0, 7), line: 25, marked: ['line 22, rewritten'] };
+  expect(wholeOnScreen(host)).toMatchObject(there);
+  expect(document.activeElement).toBe(elsewhere);
+});
+
 test('a push that leaves a file shown whole alone is at once what it’s at, whatever the reader has selected', async () => {
   const { host } = await openedWhole();
   pressIn(document.activeElement, { key: 'ArrowDown', shiftKey: true });
