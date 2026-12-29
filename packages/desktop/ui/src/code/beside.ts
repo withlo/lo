@@ -904,11 +904,13 @@ export class Beside {
     return this.#pop?.pinned === true && this.#pop.at?.notes === true ? this.#lastPin : undefined;
   }
 
-  /** Goes back to the popover pinned, focus in it. Says whether one is. */
+  /** Goes back to the popover pinned, in sight, with focus in it. Says whether one is. */
   backToPinned(): boolean {
-    const at = this.#pop?.pinned ? this.#pop.at : undefined;
-    if (at) this.#pin(at).focus();
-    return at !== undefined;
+    if (!this.#pop?.pinned) return false;
+    this.#settleScroll();
+    this.#pop.bring(this.pinned()[0] ?? '');
+    this.#pop.focus();
+    return true;
   }
 
   /** Whether thread `id` can be seen in the popover pinned with it; nothing while none is. */
