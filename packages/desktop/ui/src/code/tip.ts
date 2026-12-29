@@ -30,8 +30,8 @@ export const TIP_DELAY = 500;
 const GAP = 6;
 const EDGE = 8;
 
-/** How far the pointer goes, in pixels, before it has moved: a hand on a mouse is never quite still. */
-const TWITCH = 2;
+/** How far the pointer goes, in pixels, to have moved: a hand on a mouse is never quite still. */
+const MOVED = 2;
 
 /**
  * What marks an element as a control with a tip: the command it runs, a tip of its own, or an end
@@ -136,7 +136,7 @@ export function tips(
 
   const onMove = (event: MouseEvent): void => {
     pointer = { x: event.clientX, y: event.clientY };
-    if (still && Math.hypot(pointer.x - still.x, pointer.y - still.y) > TWITCH) still = undefined;
+    if (still && Math.hypot(pointer.x - still.x, pointer.y - still.y) >= MOVED) still = undefined;
     const control = still ? undefined : controlAt(event.target);
     if (control !== undefined && control === over) return;
     // Off a control, this also stops the wait a scroll started: the pointer is no longer at rest.

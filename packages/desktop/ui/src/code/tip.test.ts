@@ -149,9 +149,10 @@ for (const [what, quiet] of [
       // The rows moved, by a scroll or not: the browser says the pointer is on another control.
       root.dispatchEvent(new Event('scroll'));
       move(next, 'mouseover');
+      move(next, 'mousemove', { clientX: 4, clientY: 5 });
       vi.advanceTimersByTime(TIP_DELAY);
       expect(shown()).toBeUndefined();
-      move(next, 'mousemove', { clientX: 4, clientY: 9 });
+      move(next, 'mousemove', { clientX: 4, clientY: 6 });
       vi.advanceTimersByTime(TIP_DELAY);
       expect(shown()).toBe('Show threade');
       move(root.querySelector('p')!, 'mousemove', { clientX: 4, clientY: 20 });
