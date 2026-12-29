@@ -309,10 +309,15 @@ function canComment(target: CommentTarget): true | string {
   return enabled(target.kind === 'thread' ? writable : inDiff)();
 }
 
-/** Whether view `view`'s threads' first read has ended: asked of main once, if it's said nothing. */
+/**
+ * Whether what view `view`'s threads are on is drawn without waiting for them: beside lines, where
+ * one moves nothing as it comes, and between them once their first read has ended. Main is asked
+ * for them once, if it's said nothing.
+ */
 function settled(view: string): boolean {
   const threads = held.get(view).threads;
   if (threads === undefined) catchUp(view);
+  if (threadsMode() === 'beside') return true;
   return threads !== undefined && threads.status !== 'loading';
 }
 
