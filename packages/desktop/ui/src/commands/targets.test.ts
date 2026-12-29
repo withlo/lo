@@ -77,7 +77,9 @@ test('a line under an overview note gives the note, where no thread or draft tak
   expect(plainTarget(noted)).toEqual(noted);
 });
 
-test('a thread, a draft and a note are never on one line together, so their keys may be the same', () => {
+test('a thread, a draft and a note are never on one line together, so their keys may be the same, but for a draft on a card’s line', () => {
+  expect(together('thread', 'draft')).toBe(false);
+  expect(together('card', 'draft')).toBe(true);
   expect(together('thread', 'note')).toBe(false);
   expect(together('draft', 'note')).toBe(false);
   expect(together('note', 'note')).toBe(true);
@@ -86,13 +88,15 @@ test('a thread, a draft and a note are never on one line together, so their keys
   expect(together('header', 'thread')).toBe(false);
 });
 
-test('a line with a draft’s mark gives the draft, but where it gives a thread, or is lines', () => {
+test('a line with a draft’s mark gives the draft, beside a thread too, but not where it’s lines', () => {
   const at = { file: 'a.ts', side: 'new', line: 4 } as const;
   const drafted: LineTarget = { kind: 'line', at, draft: true };
   expect(fit(['draft'], drafted)).toEqual({ kind: 'draft', at });
   expect(isOn(drafted, 'draft')).toBe(true);
-  expect(fit(['draft'], { ...drafted, thread: 't1' })).toBeUndefined();
-  expect(isOn({ ...drafted, thread: 't1' }, 'draft')).toBe(false);
+  const both: LineTarget = { ...drafted, thread: 't1', card: true };
+  expect(fit(['draft'], both)).toEqual({ kind: 'draft', at });
+  expect(isOn(both, 'draft')).toBe(true);
+  expect(isOn(both, 'card')).toBe(true);
   expect(fit(['draft'], { kind: 'line', at })).toBeUndefined();
   const lines: LineTarget = {
     kind: 'line',
@@ -102,6 +106,16 @@ test('a line with a draft’s mark gives the draft, but where it gives a thread,
   expect(fit(['draft'], lines)).toBeUndefined();
   expect(plainTarget(drafted)).toEqual(drafted);
   expect(plainTarget({ kind: 'draft', at })).toEqual({ kind: 'draft', at });
+});
+
+test('a header with a draft’s mark gives its file’s draft to a click, and a key on it is on the header', () => {
+  const header: Target = { kind: 'header', file: 'a.ts', side: 'new', draft: true };
+  const draft: Target = { kind: 'draft', at: { file: 'a.ts', side: 'new', line: 0 } };
+  expect(fit(['draft'], header)).toEqual(draft);
+  expect(isOn(header, 'draft')).toBe(false);
+  expect(plainTarget(header)).toEqual(header);
+  expect(plainTarget(draft)).toEqual(draft);
+  expect(fit(['draft'], { kind: 'header', file: 'a.ts', side: 'new' })).toBeUndefined();
 });
 
 test('a target that fits none of the kinds is refused', () => {

@@ -169,10 +169,13 @@ export interface FindSource {
 }
 
 /**
- * How much of the top of a view its find bar is over, in px, with the room it keeps around it
- * (`find-bar` in `styles.css`), so a match never lands under it.
+ * How much of the top of a view `width` px wide its find bar is over, in px, with the room it keeps
+ * around it, so a match never lands under it. In a narrow view it can be two rows (`find-bar` in
+ * `styles.css`).
  */
-export const FIND_ROOM = 52;
+export function barRoom(width: number): number {
+  return width < 680 ? 80 : 52;
+}
 
 /** How long is searched at a time, in milliseconds: half a frame. */
 const SLICE = 8;

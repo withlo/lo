@@ -115,6 +115,49 @@ const escapesIn = (within: readonly string[]) => [
   paletteItems(registry(), 'diff', NO_TARGET, within).some(({ id }) => id === 'diff.escape'),
 ];
 
+it('“Here” on a selection lists what works on one: not a key of normal mode, nor one after Vim’s `y`', () => {
+  const lines = defineCommands('lines', {
+    comment: {
+      label: 'Comment',
+      group: 'Review',
+      keys: ['c'],
+      overVim: true,
+      when: { mode: ['normal', 'visual'] },
+    },
+    copy: {
+      label: 'Copy lines',
+      group: 'Code',
+      keys: ['y y'],
+      overVim: true,
+      when: { mode: ['normal', 'visual'] },
+    },
+    link: {
+      label: 'Copy link to line',
+      group: 'Code',
+      keys: ['y l'],
+      overVim: true,
+      when: { mode: 'normal' },
+    },
+    threads: { label: 'Threads', group: 'View', keys: [] },
+  });
+  const commands = handlers(lines, { comment: run, copy: run, link: run, threads: run });
+  const live = new Registry({ system: 'mac', commands });
+  const listed = (view: HelpOptions['view']) =>
+    idsOf(helpHere(live, 'diff', NO_TARGET, { vim: view?.plain !== true, view, all: true }));
+  expect(listed({ mode: 'normal' })).toEqual([
+    'lines.comment',
+    'lines.copy',
+    'lines.link',
+    'lines.threads',
+  ]);
+  expect(listed({ mode: 'visual' })).toEqual(['lines.comment', 'lines.threads']);
+  expect(listed({ mode: 'visual', plain: true })).toEqual([
+    'lines.comment',
+    'lines.copy',
+    'lines.threads',
+  ]);
+});
+
 describe('keyboard shortcuts', () => {
   it('lists the groups in their fixed order, with each command on this system', () => {
     const groups = helpAll(registry(), vim);
