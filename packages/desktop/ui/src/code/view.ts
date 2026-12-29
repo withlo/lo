@@ -325,7 +325,10 @@ function sameKept(
 }
 
 /** What a file's note says while its lines are still coming. */
-const COMING: ReadonlySet<FileNote> = new Set(['loading', 'pending']);
+const COMING: ReadonlySet<FileNote> = new Set(['loading', 'showing', 'pending']);
+
+/** What it says while its lines come only when the reader asks for them. */
+const LOADS: ReadonlySet<FileNote> = new Set(['too-large', 'failed']);
 
 /**
  * How many frames in a row a view's box must be where it was before the view, first seen while the
@@ -1462,10 +1465,8 @@ class View implements DiffView {
     this.#takeProblem(file);
     this.#refresh(file);
     // A jump that waited at its header stays there, where it says so.
-    if (this.#short?.file === file) {
-      this.#short = undefined;
-      this.#aimed = undefined;
-    }
+    if (this.#short?.file === file) this.#short = undefined;
+    if (this.#aimed?.file === file) this.#aimed = undefined;
     this.#searchOn([file]);
   }
 
@@ -1759,8 +1760,11 @@ class View implements DiffView {
           const now = byPlace.get(key);
           if (now && sameIds(was, now) && sameMarks(was, now)) continue;
           this.#laneDirty.add(file);
-          // A file's own threads' bubble is in its header.
-          if (key === 'new:0') redraw.add(file);
+          // A file's own threads' bubble is in its header, and so are drafts in those of its lines
+          // while it shows none.
+          if (key === 'new:0' || (this.#noteOf(file) && this.#beside.hasDrafts(file))) {
+            redraw.add(file);
+          }
           if (!seen) continue;
           const before = new Set((was ?? []).map((thread) => thread.id));
           for (const { id } of now ?? []) if (!before.has(id)) this.#beside.arrive(id);
@@ -3427,7 +3431,7 @@ class View implements DiffView {
     const found = this.#atOf({ kind: 'thread', thread: id });
     if (!found) return false;
     const { file, line } = found.place;
-    if (line > 0 && this.#noteOf(file) !== undefined) this.#enter(file);
+    if (line > 0) this.#enterFor(file);
     this.#walk = { ...found.place, thread: id };
     this.#moveCursor(found);
     this.#aim(found.place, () => this.showThread(id));
@@ -3467,6 +3471,15 @@ class View implements DiffView {
 
   setDrafts(drafts: readonly DraftMark[]): void {
     this.#beside.setDrafts(drafts);
+    // A draft's line shows among collapsed ones from then on, as one a comment box opened on does.
+    const redraw = new Set<number>();
+    for (const { file, side, line } of this.#beside.draftEnds()) {
+      const kept = this.#keep[file]!;
+      this.#boxLines[file]![side].add(line);
+      this.#keepAt(file);
+      if (!sameKept(kept, this.#keep[file]!)) redraw.add(file);
+    }
+    if (redraw.size > 0) this.#keepTop(() => this.#refreshAll([...redraw]));
   }
 
   openDraft(at: Place | { readonly thread: string }): boolean {
@@ -3525,6 +3538,11 @@ class View implements DiffView {
       viewOf: (pane) => this.#viewOf(pane),
       hasLines: (pane, file) => pane !== 'inline' || Boolean(this.#inline?.layout.lines[file]),
       drawsLine: (at) => at.line === 0 || this.#noteOf(at.file) === undefined,
+      hides: (file) => {
+        const note = this.#noteOf(file);
+        return note !== undefined && !COMING.has(note);
+      },
+      enter: (file) => this.#enterFor(file),
       docLine: (pane, at) => this.#docLine(pane, at),
       placeAt: (pane, line) => this.#placeAt(pane, line),
       otherRow: (pane, line) => {
@@ -3624,7 +3642,8 @@ class View implements DiffView {
    * as far as it got, and `go` takes it there once they're in.
    */
   #aim({ file, line }: At, go: () => void): void {
-    this.#aimed = line > 0 && this.#coming.has(file) ? { file, go } : undefined;
+    const comes = this.#coming.has(file) || this.#loading.has(file);
+    this.#aimed = line > 0 && comes ? { file, go } : undefined;
   }
 
   revealAtTop(at: Target): boolean {
@@ -4568,7 +4587,7 @@ class View implements DiffView {
     const { head } = selection.main;
     const lines = selectedLines(view);
     const headLine = doc.line(lines.head);
-    const at = this.#placeAt(pane, headLine.number);
+    const at = this.#asSeen(this.#placeAt(pane, headLine.number));
     const column = Math.max(0, Math.min(head - headLine.from, headLine.length));
     const target = this.#lineTarget(at, column);
     if (vimMode(view) !== 'visual') {
@@ -4679,20 +4698,30 @@ class View implements DiffView {
     return spans;
   }
 
+  /**
+   * Where the reader sees the cursor that's at `at`: on the header, in a file that shows none of its
+   * lines.
+   */
+  #asSeen(at: At): At {
+    return this.#noteOf(at.file) === undefined ? at : { ...at, line: 0 };
+  }
+
   /** What a key or a click at `at` acts on: the line and its thread, or the header. */
   #lineTarget(at: At, column?: number): LineTarget | HeaderTarget {
     const thread = this.#threadAt(at);
     if (at.line === 0) {
       const header: HeaderTarget = { kind: 'header', file: this.#ids[at.file]!, side: at.side };
       if (thread !== undefined) header.thread = thread;
+      const { own, within } = this.#beside.headerDrafts(at.file);
+      if (own.length + within.length > 0) header.draft = true;
       return header;
     }
     const line: LineTarget = { kind: 'line', at: this.#outward(at, column) };
     if (thread !== undefined) line.thread = thread;
     // A draft's mark on it: what `⏎` there, and a click on the mark, open.
-    else if (this.#beside.draftOn(at)) line.draft = true;
+    if (this.#beside.opensDraft(at, thread)) line.draft = true;
     // An overview note over it, which `⏎` opens where neither takes it.
-    else if (this.#noteKeys(this.#outward(at)).length > 0) line.note = true;
+    else if (thread === undefined && this.#noteKeys(this.#outward(at)).length > 0) line.note = true;
     return line;
   }
 
@@ -7646,6 +7675,17 @@ class View implements DiffView {
     this.setCollapsed(id, false);
   }
 
+  /**
+   * Goes into file `file` for a line of it the reader asked for: if it shows none, it opens, or, as
+   * one too large to show unasked or that couldn't be read, loads, as `za` on it does.
+   */
+  #enterFor(file: number): void {
+    const note = this.#noteOf(file);
+    if (note === undefined) return;
+    if (LOADS.has(note)) this.#toggleFile(file);
+    else this.#enter(file);
+  }
+
   /** Whether `]t` stops at a thread, as the caller says. */
   readonly #wantsStop = ({ id }: ThreadView): boolean => this.#on.stopsAt?.(id) ?? true;
 
@@ -7797,9 +7837,7 @@ class View implements DiffView {
 
   /** Where the cursor is as a stop of `]t`, on line `line` of `pane`, with the thread landed on there. */
   #cursorStop(pane: Pane, line: number): At & { thread?: string } {
-    const cursor = this.#placeAt(pane, line);
-    // In a file that shows none of its lines, the cursor is on its header, as the reader sees it.
-    const here = this.#noteOf(cursor.file) === undefined ? cursor : { ...cursor, line: 0 };
+    const here = this.#asSeen(this.#placeAt(pane, line));
     const landed = this.#landed;
     if (landed?.file !== here.file || landed.line !== here.line) return here;
     return here.line === 0 || landed.side === here.side ? { ...here, thread: landed.thread } : here;
@@ -8291,7 +8329,7 @@ class View implements DiffView {
   /** `za`: loads a file kept out, or closes a file into one block, or opens it again. */
   #toggleFile(file: number): void {
     const note = this.#noteOf(file);
-    if (note === 'too-large' || note === 'failed') {
+    if (note && LOADS.has(note)) {
       this.#failed.delete(file);
       this.#closed.delete(file);
       if (note === 'failed') this.#rereading.add(file);
