@@ -60,13 +60,18 @@ export interface Submissions {
    */
   onChange(heard: (pull: PullRef, login: string) => void): () => void;
   /**
-   * The verdict of `login`'s on `pull`'s head that GitHub took and that `read`, what its merge needs as
-   * Lo last read it, may be from before of, if there's one: it doesn't show it, nor any verdict of yours
-   * since. A comment since takes none back. One it took before Lo last quit counts from its start.
+   * The verdict of `login`'s on `pull` that `read`, what its merge needs as Lo last read it, may be from
+   * before of, if there's one: it doesn't show it, nor any verdict of yours since. An approval of its
+   * head counts once GitHub took it; a request for changes from its press, and while Lo can't tell
+   * whether GitHub took it, through a push too. A comment since takes none back. One GitHub took before
+   * Lo last quit counts from its start.
    */
-  verdict(login: string, pull: PullRef, read: Cached<MergeFacts>): YourVerdict['event'] | undefined;
-  /** Whether that {@link Submissions.verdict} is an approval. */
-  given(login: string, pull: PullRef, read: Cached<MergeFacts>): boolean;
+  verdict(login: string, pull: PullRef, read: Cached<MergeFacts>): YourVerdict | undefined;
+  /**
+   * Whether `login` has pressed a request for changes on `pull` at `since` or after, by this computer's
+   * clock, that's on its way or in, as far as Lo knows, with no approval since.
+   */
+  requested(login: string, pull: PullRef, since: number): boolean;
   /** The verdict of the review `login` pressed for `pull` that isn't in yet: none goes beside it. */
   onItsWay(login: string, pull: PullRef): ReviewEventRow | undefined;
   /** Whether Lo can't tell yet whether GitHub took the last review `login` sent to `pull`. */

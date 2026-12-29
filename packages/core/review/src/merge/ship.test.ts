@@ -13,7 +13,7 @@ import {
   type Viewer,
 } from '../merge.ts';
 import type { PendingReview } from '../pending.ts';
-import type { Blocker } from './blockers.ts';
+import { blockers as blockersOf, type Blocker } from './blockers.ts';
 import type { MergeStateStatus, ReviewDecision, ReviewState } from './github.ts';
 import {
   afterPush,
@@ -21,6 +21,7 @@ import {
   approves,
   countsYourApproval,
   onceYouApproved,
+  onceYouRequestedChanges,
   showsYourApproval,
   type Approval,
   type ApproveAndShip,
@@ -837,6 +838,73 @@ test('an approval github took counts from then on, whatever it says of it yet', 
     approved(reviewing({ requiredChecks }), 'APPROVED', 'BLOCKED'),
   ];
   for (const given of counted) expect(onceYouApproved(given)).toBe(given);
+});
+
+test('changes you requested read as github has them once it shows them', () => {
+  const free = reviewing({ rules: reviewRules(), mergeState: 'CLEAN', reviewDecision: undefined });
+  const yours = [review('alice', 'APPROVED', HEAD)];
+  const asked: ReviewRequest = {
+    reviewer: { kind: 'user', login: 'Alice' },
+    asCodeOwner: false,
+  };
+  const team = codeOwner('rozed-dev/github');
+  const owned = reviewRules({ codeOwnerReview: true });
+  const cases: [MergeSnapshot, MergeStateStatus, Blocker[]][] = [
+    // A review is required: it's blocked, whatever let it merge before.
+    [reviewing(), 'BLOCKED', [approvals(1)]],
+    [approved(reviewing(), 'APPROVED', 'CLEAN'), 'BLOCKED', [approvals(1)]],
+    [
+      { ...free, rules: owned, reviewRequests: [team], reviews: yours, mergeState: 'UNSTABLE' },
+      'BLOCKED',
+      [{ kind: 'approvals', more: 0, codeOwners: [team.reviewer] }],
+    ],
+    [reviewing({ mergeState: 'DIRTY' }), 'DIRTY', [approvals(1)]],
+    // None is, so GitHub lets it merge all the same.
+    [free, 'CLEAN', []],
+    [{ ...free, reviews: yours, mergeState: 'UNSTABLE' }, 'UNSTABLE', []],
+  ];
+  for (const [given, mergeState, others] of cases) {
+    const before = { ...given, reviewRequests: [...given.reviewRequests, asked] };
+    const after = onceYouRequestedChanges(before, OLD_HEAD);
+    const reviews = [
+      { ...review('alice', 'CHANGES_REQUESTED', OLD_HEAD), onBehalfOf: ['rozed-dev/github'] },
+    ];
+    expect(after).toEqual({ ...given, reviews, mergeState, reviewDecision: 'CHANGES_REQUESTED' });
+    const found = blockersOf(after).filter(({ kind }) => kind !== 'conflicts');
+    expect(found).toEqual([{ kind: 'changesRequested', by: ['alice'] }, ...others]);
+  }
+});
+
+test('changes you requested leave the rest as github has it, and count for nothing without write access', () => {
+  const others = [review('dana', 'CHANGES_REQUESTED', HEAD), review('alice', 'APPROVED', HEAD)];
+  const given = reviewing({ reviews: others, reviewDecision: 'CHANGES_REQUESTED' });
+  expect(blockersOf(onceYouRequestedChanges(given, HEAD))).toContainEqual({
+    kind: 'changesRequested',
+    by: ['dana', 'alice'],
+  });
+  // All of it is GitHub's own once it shows them.
+  const mine = [review('alice', 'CHANGES_REQUESTED', HEAD), others[0]!];
+  const shown = { ...given, reviews: mine };
+  expect(onceYouRequestedChanges(shown, HEAD)).toBe(shown);
+  const undecided = { ...shown, reviewDecision: 'APPROVED', mergeState: 'CLEAN' } as const;
+  expect(onceYouRequestedChanges(undecided, HEAD)).toMatchObject({
+    reviewDecision: 'CHANGES_REQUESTED',
+    mergeState: 'BLOCKED',
+  });
+  const reader = withViewer(approved(reviewing(), 'APPROVED', 'CLEAN'), { approvalCounts: false });
+  expect(onceYouRequestedChanges(reader, HEAD)).toEqual({
+    ...reader,
+    reviews: [{ ...review('alice', 'CHANGES_REQUESTED', HEAD), counts: false }],
+  });
+});
+
+test('an approval takes the place of changes you requested', () => {
+  for (const given of [reviewing(), approved(reviewing(), 'APPROVED', 'CLEAN')]) {
+    expect(thePlan(onceYouRequestedChanges(given, HEAD))).toMatchObject({
+      approval: APPROVE,
+      follows: SQUASH,
+    });
+  }
 });
 
 test('a merge state lo doesnt know never merges', () => {

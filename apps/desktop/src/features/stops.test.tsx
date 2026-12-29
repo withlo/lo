@@ -5,7 +5,7 @@
 // main say takes a moment to come, so a Cancel pressed as the merge leaves can come too late, which it
 // says then. An approval that goes first can be cancelled while Lo has yet to read the pull request, and
 // while it looks for one whose answer was lost. Once the header has said how a press ends, only a refusal
-// takes that back.
+// takes that back. A request for changes submitted while a press waits stops what hasn't left of it too.
 
 import {
   GithubError,
@@ -303,6 +303,11 @@ class Github {
     return this.#facts;
   }
 
+  /** From now on a read shows `facts`, as once GitHub has caught up with what another computer did. */
+  shows(facts: MergeFacts): void {
+    this.#facts = facts;
+  }
+
   /** The reviews GitHub has of rozed-bot's. */
   get reviews(): ReviewNode[] {
     if (this.#took === undefined) return [];
@@ -334,11 +339,12 @@ class Github {
   }
 
   /** Submits a review, which `going` hears of right before. */
-  async review({ kind }: ReviewWrite, going?: () => void) {
+  async review(write: ReviewWrite, going?: () => void) {
     await this.#takes();
     going?.();
-    this.writes.push({ what: kind === 'review' ? 'approval' : kind, at: Date.now() });
-    this.#took = Date.now();
+    const asks = write.kind === 'review' && write.variables.event === 'REQUEST_CHANGES';
+    this.writes.push({ what: asks ? 'request for changes' : 'approval', at: Date.now() });
+    if (!asks) this.#took = Date.now();
     await this.#takes();
     if (!this.loses) return { review: 'PRR_1' };
     throw new GithubError({
@@ -431,9 +437,7 @@ async function joined(
   { loses = false, refuses = false, reads = 0, busy = 0 } = {},
 ) {
   database = emptyDatabase();
-  const random = numbersFrom(567);
-  const wait: Wait = (least, most) =>
-    new Promise((resolve) => setTimeout(resolve, least + random() * (most - least)));
+  const wait = waits();
   const github = new Github(facts, () => wait(60, 400));
   github.loses = loses;
   github.refuses = refuses;
@@ -478,6 +482,13 @@ function emptyDatabase(): Database {
 
 /** Takes from `least` to `most` milliseconds. */
 type Wait = (least: number, most: number) => Promise<void>;
+
+/** Waits that look random, the same each time. */
+function waits(): Wait {
+  const random = numbersFrom(567);
+  return (least, most) =>
+    new Promise((resolve) => setTimeout(resolve, least + random() * (most - least)));
+}
 
 /**
  * The window joined to a main that starts, as {@link joined} has them, on what the last one kept. Gives
@@ -557,7 +568,8 @@ function connected(github: Github, wait: Wait, reads = 0) {
     approvals: {
       summary: (id) => submitter.summaryOf(id),
       uploading: (id) => submitter.uploading(id),
-      given: (...given) => submitter.given(...given),
+      verdict: (...read) => submitter.verdict(...read),
+      requested: (...since) => submitter.requested(...since),
       onItsWay: (...goes) => submitter.onItsWay(...goes),
       unsure: (...unsure) => submitter.unsure(...unsure),
       approve: (...approve) => submitter.approve(...approve),
@@ -590,6 +602,12 @@ function connected(github: Github, wait: Wait, reads = 0) {
       const key = String(Reflect.get(Object(input), 'key'));
       const went = merges.letGo(key);
       return { went, moved: merges.movesFirst(key) };
+    });
+
+  asks['review.submit'] = () =>
+    asking(() => {
+      const press = { page, at: Date.now(), shown: { count: 0, ids: [] }, known: true };
+      return submitter.submit(TAB.id, HEAD, 'REQUEST_CHANGES', 'Hold on.', press);
     });
 
   merges.resume();
@@ -839,6 +857,41 @@ describe.each(['merge', 'queue', 'auto-merge', 'plain merge'] as const)('%s', (n
       new Set(['stopped', 'tooLate', 'closed', ...(plain ? [] : ['stoppedWhole'])]),
     );
   });
+});
+
+test.each([
+  ['merge', ['approval'], 'Not merged'],
+  ['queue', ['approval'], 'Not added to merge queue'],
+  ['auto-merge', ['approval'], 'Auto-merge not turned on'],
+  ['plain merge', [], 'Not merged'],
+] as const)('%s: a request for changes stops what waits in line', async (name, gone, said) => {
+  const { github, headers } = await joined(CASES[name], { busy: 4_000 });
+  await pass(3_000);
+  expect(github.writes.map(({ what }) => what)).toEqual(gone);
+  void asks['review.submit']?.(undefined);
+  await pass(10_000);
+  expect(github.writes.map(({ what }) => what)).toEqual([...gone, 'request for changes']);
+  expect(headers.at(-1)?.says).toBe(said);
+  expect(document.body.textContent).toContain('You requested changes');
+});
+
+test('an approval GitHub shows only once it has your request for changes merges nothing', async () => {
+  database = emptyDatabase();
+  const wait = waits();
+  const github = new Github(factsOf(), () => wait(60, 400));
+  const offers = connected(github, wait);
+  const { merge } = await offers();
+  if (merge.kind !== 'goes') throw new Error('Not offered');
+  void asks['review.submit']?.(undefined);
+  await pass(1_000);
+  // Given on github.com before that, and read by Lo only now.
+  github.shows(factsOf({ reviews: APPROVED, reviewDecision: 'APPROVED' }));
+  expect((await offers()).merge.kind).not.toBe('goes');
+  // Nor does a press of what was offered before go.
+  const { key } = merge.offer;
+  void asks['merge.confirm']?.({ key, method: null, title: '', message: '' });
+  await pass(10_000);
+  expect(github.writes.map(({ what }) => what)).toEqual(['request for changes']);
 });
 
 describe.each([

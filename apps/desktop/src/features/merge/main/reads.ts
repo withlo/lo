@@ -57,7 +57,7 @@ export interface MergeReadsOptions<P extends MergePoller> {
    * lacks it: nothing when it can't tell, as before the copy is there.
    */
   readonly holds: (id: string, tip: string, head: string) => Promise<boolean | undefined>;
-  /** The verdict of `login`'s on the head that GitHub took and this read may be from before of. */
+  /** The verdict of `login`'s that this read may be from before of. */
   readonly verdict: Submissions['verdict'];
   /** Where each pull request sits, worked out as its status is read, and said again as it changes. */
   readonly placing: Pick<Placing, 'known' | 'again'>;
@@ -483,17 +483,15 @@ export class MergeReads<P extends MergePoller> {
     // A chain's bottom layer that moves onto the root first merges under the root's rules, so whether
     // it can, and why not, are theirs too.
     const rules = typeof place?.onto === 'function' ? place.onto(facts) : facts;
-    const verdict = this.#options.verdict(poller.login, followed.pull, cached);
     const local: Local = {
       headOnScreen,
       preferredMethod: this.#options.method(followed.pull.repo),
       headContainsBase: this.#holds(followed, info, rules),
-      approved: verdict === 'APPROVE',
+      yours: this.#options.verdict(poller.login, followed.pull, cached),
     };
     const state = stateOf({
       facts: rules,
       local,
-      verdict,
       readAt: cached.fetchedAt,
       stale: followed.failedAgain,
       stall: followed.stall,

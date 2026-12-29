@@ -1500,7 +1500,7 @@ trust.
   header, or in a toast where that isn't on screen.
 - **What stands after a comment.** It gives no verdict and takes none back, so "You commented on r5"
   makes way after 4 seconds for what a restart would show: your verdict on that revision, or
-  "Approve…". Requested changes count from GitHub's answer on, as an approval does (section 11).
+  "Approve…". Changes you request count from the press (section 11).
 - **A comment Lo still looks for.** A review goes with no comment its dialog didn't count, and the
   dialog counts none that wasn't sent, or that Lo can't tell of. It says so under its list: "1
   comment wasn't sent, so it's left out.", and of an edit, "1 edit wasn't saved, so the old text
@@ -1854,6 +1854,15 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   aren't met, without asking, where a branch protection exempts admins, nor through GraphQL's
   `mergePullRequest`, untried there. The GitHub client refuses to send either, and
   `lo/no-older-merge` says so where one is written.
+- **Changes you requested.** GitHub merges past them where no review is required, so Lo holds the
+  merge itself, from the press on "Request changes": the panel says what it will once GitHub shows
+  them, and offers no merge, queue entry or auto-merge. While Lo can't tell whether GitHub has them,
+  they count. Once they didn't go, were cancelled or were dismissed, the offer is back. A merge
+  pressed before them that hasn't left doesn't go, a stack's with a layer you requested them on
+  included: "Not merged", with "You requested changes." One that has left goes on. A merge past the
+  rules can still name them. Approving in Lo takes their place at once, and approving elsewhere
+  within half a minute, since a read may still show an approval from before them. Another account's
+  count once GitHub shows them.
 - **Sending.** One merge write goes to a PR at a time, across tabs and accounts: a merge, a queue
   entry, auto-merge, a removal from the queue, and an approval with what follows it take turns. A
   merge goes on whatever tab is on screen. On its own tab the header says how it goes, and the

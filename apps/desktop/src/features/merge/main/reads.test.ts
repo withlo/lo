@@ -258,9 +258,10 @@ test('a first read that fails says why, and a later failure keeps what was read'
   expect(kept.followed.current('t1').kind).toBe('known');
 });
 
-test('an approval GitHub took counts as soon as Lo is told, without a read', async () => {
+/** mira-chen's #138, into a base that asks for `approvals`. */
+function reviewing(approvals: number, pull: Partial<MergeFacts['pullRequest']>): MergeFacts {
   const rule = {
-    requiredApprovals: 1,
+    requiredApprovals: approvals,
     codeOwnerReview: false,
     conversationResolution: false,
     dismissStaleReviews: false,
@@ -269,16 +270,15 @@ test('an approval GitHub took counts as soon as Lo is told, without a read', asy
     requiredReviewers: false,
     extraApprovalForCopilot: false,
   };
-  const owed = factsOf(
-    {
-      author: 'mira-chen',
-      viewerDidAuthor: false,
-      mergeState: 'BLOCKED',
-      reviewDecision: 'REVIEW_REQUIRED',
-    },
+  return factsOf(
+    { author: 'mira-chen', viewerDidAuthor: false, ...pull },
     { rules: { ...noBranchRules('main'), rules: [{ kind: 'pullRequest', rule }] } },
   );
-  const taken = new Map<string, YourVerdict['event']>();
+}
+
+test('an approval GitHub took counts as soon as Lo is told, without a read', async () => {
+  const owed = reviewing(1, { mergeState: 'BLOCKED', reviewDecision: 'REVIEW_REQUIRED' });
+  const taken = new Map<string, YourVerdict>();
   const poller = fakePoller(owed);
   const { followed, fake } = reads({
     poller,
@@ -292,22 +292,61 @@ test('an approval GitHub took counts as soon as Lo is told, without a read', asy
     return view.kind === 'known' ? view.state : undefined;
   };
   expect(now()).toMatchObject({ verdict: 'waiting', yours: null });
-  taken.set(`rozed-bot ${PULL.key}`, 'APPROVE');
+  taken.set(`rozed-bot ${PULL.key}`, { event: 'APPROVE', on: HEAD });
   followed.placed(PULL, 'rozed-bot');
   expect(now()).toMatchObject({
     verdict: 'ready',
     yours: { event: 'APPROVE', on: HEAD },
     approvedBy: ['rozed-bot'],
   });
-  // So does a request for changes, which merges nothing.
-  taken.set(`rozed-bot ${PULL.key}`, 'REQUEST_CHANGES');
-  followed.placed(PULL, 'rozed-bot');
-  expect(now()).toMatchObject({
-    verdict: 'waiting',
-    yours: { event: 'REQUEST_CHANGES', on: HEAD },
-    approvedBy: [],
-  });
   expect(fake.asked).toHaveLength(1);
+});
+
+/** rozed-bot's review of #138's head. */
+function mine(state: string): MergeFacts['pullRequest']['reviews'] {
+  return [{ author: 'rozed-bot', state, commit: HEAD, authorCanPush: true, onBehalfOf: [] }];
+}
+
+test('a request for changes says from its press all that it does once GitHub shows it', async () => {
+  const autoMerge = { method: 'SQUASH', enabledBy: 'mira-chen' };
+  const cases: [approvals: number, Partial<MergeFacts['pullRequest']>, now: string][] = [
+    // No review is required, so GitHub would merge it.
+    [0, { mergeState: 'CLEAN' }, 'CLEAN'],
+    [0, { mergeState: 'BLOCKED', checksPending: true, autoMerge }, 'BLOCKED'],
+    [0, { mergeState: 'CLEAN', queueRequired: true, inQueue: true, queuePosition: 2 }, 'CLEAN'],
+    [1, { mergeState: 'CLEAN', reviewDecision: 'APPROVED' }, 'BLOCKED'],
+    [1, { mergeState: 'BLOCKED', reviewDecision: 'REVIEW_REQUIRED' }, 'BLOCKED'],
+  ];
+  for (const [approvals, pull, mergeState] of cases) {
+    const asked = { reviewer: 'rozed-bot', team: false, asCodeOwner: false };
+    const reviews = pull.reviewDecision === 'APPROVED' ? mine('APPROVED') : [];
+    const before = reviewing(approvals, { ...pull, reviews, reviewRequests: [asked] });
+    let pressed = false;
+    const { followed, fake } = reads({
+      poller: fakePoller(before),
+      verdict: (_login, _pull, { value }) =>
+        pressed && value === before ? { event: 'REQUEST_CHANGES', on: HEAD } : undefined,
+    });
+    followed.follow('t1');
+    await settled();
+    const now = () => {
+      const view = followed.current('t1');
+      return view.kind === 'known' ? { ...view.state, readAt: 0 } : undefined;
+    };
+    pressed = true;
+    followed.placed(PULL, 'rozed-bot');
+    const atPress = now();
+    expect(atPress).toMatchObject({
+      verdict: pull.inQueue ? 'queued' : 'blocked',
+      yours: { event: 'REQUEST_CHANGES', on: HEAD },
+      approvedBy: [],
+      action: { kind: 'notPossible' },
+      auto: { kind: 'notPossible' },
+    });
+    const decided = { mergeState, reviewDecision: 'CHANGES_REQUESTED' };
+    fake.read(reviewing(approvals, { ...pull, ...decided, reviews: mine('CHANGES_REQUESTED') }));
+    expect(now()).toEqual(atPress);
+  }
 });
 
 /** #138 blocked, into a base whose rules want the head up to date with it. */

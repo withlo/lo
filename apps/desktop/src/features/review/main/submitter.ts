@@ -20,9 +20,10 @@
 // again" looks again. Until Lo knows it wasn't submitted, nothing more is sent. Nothing is ever sent
 // again by itself.
 // An approval GitHub took counts from then on, whatever a read that may be from before it says, so
-// nothing approves that revision again by mistake. What the merge needs leaves a dismissed review out,
-// as it does one GitHub doesn't show yet, so where it shows none of yours for long, Lo asks GitHub for
-// your reviews, which say which it is.
+// nothing approves that revision again by mistake. A request for changes counts from its press, and
+// goes on counting while Lo can't tell whether GitHub took it, so nothing merges past it. What the
+// merge needs leaves a dismissed review out, as it does one GitHub doesn't show yet, so where it shows
+// none of yours for long, Lo asks GitHub for your reviews, which say which it is.
 // As Lo quits, what was pressed still goes, for as long as the comments feature waits for the writes
 // under way. Each review pressed is kept until it settles (`./pressed.ts`), and one that didn't go
 // until a page has been told: the one that pressed it hears from its answer, and once that has gone
@@ -99,6 +100,12 @@ export type SubmitPoller = Pick<
   Poller,
   'pullRequest' | 'cachedRead' | 'readOnce' | 'readAfresh' | 'pendingReview' | 'writesHeldUntil'
 >;
+
+/** A review pressed, and when it reached main, by this computer's clock: not for one from before Lo started. */
+type Pressed = PressedReview & { readonly pressedAt?: number | undefined };
+
+/** The last verdict GitHub took, and when it was {@link Pressed}. */
+type LastTaken = Taken & Pick<Pressed, 'pressedAt'>;
 
 /** One of your reviews, as `YourReviews` reads it. */
 export interface ReviewNode {
@@ -236,24 +243,28 @@ function verdictOf({ state }: Taken): YourVerdict['event'] | undefined {
   return state === STATES.REQUEST_CHANGES ? 'REQUEST_CHANGES' : undefined;
 }
 
-/**
- * What `facts` say of `login`'s latest review, where it's of `head`, the pull request's: its state. None
- * where it was dismissed: GitHub leaves it out.
- */
-function yoursOn(
-  { pullRequest }: MergeFacts,
-  login: string,
-  head = pullRequest.head,
-): string | undefined {
-  if (!sameCommit(pullRequest.head, head)) return undefined;
-  const yours = pullRequest.reviews.findLast((review) => sameLogin(review.author, login));
+/** `login`'s latest review, as `facts` have it. None where it was dismissed: GitHub leaves it out. */
+function yoursIn({ pullRequest }: MergeFacts, login: string) {
+  return pullRequest.reviews.findLast((review) => sameLogin(review.author, login));
+}
+
+/** What `facts` say of `login`'s latest review, where it's of `head`, the pull request's: its state. */
+function yoursOn(facts: MergeFacts, login: string, head: string): string | undefined {
+  if (!sameCommit(facts.pullRequest.head, head)) return undefined;
+  const yours = yoursIn(facts, login);
   return sameCommit(yours?.commit, head) ? yours?.state : undefined;
 }
 
-/** Whether a read sent at `readAt` that has `shown` as your review may be from before `taken`. */
-function mayPredate(shown: string, readAt: number, { state, at, was }: Taken): boolean {
-  if (readAt < at) return true;
-  return readAt <= at + CATCHES_UP && (shown === state || was.has(shown));
+/**
+ * Whether a read sent at `readAt` that has `shown` as your review may be from before `taken`, as Lo had
+ * read it by then. An approval it hadn't read may be too, which would let a merge go past a request for
+ * changes, so for one any read may be, until GitHub has caught up.
+ */
+function mayPredate(shown: string, readAt: number, taken: Taken): boolean {
+  if (readAt < taken.at) return true;
+  if (readAt > taken.at + CATCHES_UP) return false;
+  const { state, was } = taken;
+  return verdictOf(taken) === 'REQUEST_CHANGES' || shown === state || was.has(shown);
 }
 
 /**
@@ -505,7 +516,7 @@ export class Submitter {
   /** How submitting stands, by account and pull request. */
   readonly #submitting = new Map<string, Submitting>();
   /** What each review pressed is, by account and pull request, while submitting it stands. */
-  readonly #pressed = new Map<string, PressedReview>();
+  readonly #pressed = new Map<string, Pressed>();
   /**
    * The page each was pressed in, which says what comes of it, or {@link ITSELF}, by account and
    * pull request: none for one pressed before Lo started.
@@ -536,7 +547,7 @@ export class Submitter {
    * The last approval GitHub took, or request for changes, by account and pull request, before Lo last
    * quit too.
    */
-  readonly #taken = new Map<string, Taken>();
+  readonly #taken = new Map<string, LastTaken>();
   /**
    * The last look for whether an approval was dismissed, by account and pull request: after which read
    * of what the merge needs, sent when, and what it's over with.
@@ -751,7 +762,9 @@ export class Submitter {
     if (this.#options.reviews.uploading(login, pull)) {
       return { kind: 'refused', refusal: { kind: 'uploading' } };
     }
-    this.#press(target, { event, on: at, pending: undefined }, press);
+    // Its window may have held it for a moment since its press, which nothing here knew of.
+    const pressedAt = this.#now();
+    this.#press(target, { event, on: at, pending: undefined, pressedAt }, press);
     // Its tab may close before its turn comes, and the poller lets go of the pull request then.
     const identity = this.#pullOf(target);
     // Said once its turn comes.
@@ -870,7 +883,12 @@ export class Submitter {
           // From here it may be on GitHub, until GitHub says otherwise: a restart keeps that.
           const sentAt = this.#now();
           this.#options.drafts.markSummarySent(login, pull, body, sentAt);
-          this.#press(target, { event, on: at, pending: review.pending?.id }, press, true);
+          this.#press(
+            target,
+            { event, on: at, pending: review.pending?.id, pressedAt },
+            press,
+            true,
+          );
           let sent;
           try {
             sent = await turn.send(planned, going);
@@ -963,30 +981,50 @@ export class Submitter {
   }
 
   /**
-   * The verdict of `login`'s on `pull`'s head that GitHub took and `read` may be from before of. A review
-   * of yours that `read` has of it, other than one from before, came after. One that has none says
-   * nothing of the verdict however late it's sent: GitHub doesn't show it yet, or it was dismissed. Sent
-   * late, it has Lo ask which, and the verdict counts until GitHub says it was.
+   * The verdict of `login`'s on `pull` that `read` may be from before of: a request for changes from its
+   * press, until it's known not to have gone, or the last that GitHub took. A review of yours that `read`
+   * has of the same revision, other than one that may be from before ({@link mayPredate}), came after.
+   * One that has none says nothing of the verdict however late it's sent: GitHub doesn't show it yet, or
+   * it was dismissed. Sent late, it has Lo ask which, and the verdict counts until GitHub says it was.
    */
   verdict(
     login: string,
     pull: PullRef,
     { value, fetchedAt }: Cached<MergeFacts>,
-  ): YourVerdict['event'] | undefined {
+  ): YourVerdict | undefined {
     const target = { login, pull };
+    const asks = this.#asks(target);
+    if (asks) return { event: 'REQUEST_CHANGES', on: asks.on };
     const taken = this.#taken.get(keyOf(target));
-    if (!taken || !sameCommit(value.pullRequest.head, taken.head)) return undefined;
-    const shown = yoursOn(value, login);
+    const event = taken && verdictOf(taken);
+    if (!event) return undefined;
+    // An approval is of its head alone. GitHub keeps a request for changes through a push.
+    const stays = event === 'REQUEST_CHANGES';
+    if (!stays && !sameCommit(value.pullRequest.head, taken.head)) return undefined;
+    const yours = yoursIn(value, login);
+    const shown = sameCommit(yours?.commit, taken.head) ? yours?.state : undefined;
     if (shown !== undefined && !mayPredate(shown, fetchedAt, taken)) return undefined;
     if (shown === undefined && fetchedAt > taken.at + CATCHES_UP) {
+      // One of a later push's.
+      if (stays && yours) return undefined;
       this.#lookDismissed(target, taken, fetchedAt);
     }
-    return verdictOf(taken);
+    return { event, on: taken.head };
   }
 
-  /** Whether that {@link Submitter.verdict} is an approval. */
-  given(login: string, pull: PullRef, read: Cached<MergeFacts>): boolean {
-    return this.verdict(login, pull, read) === 'APPROVE';
+  /** The request for changes on its way to `target`, or that Lo can't tell of. */
+  #asks(target: Target): Pressed | undefined {
+    const pressed = this.#pending(target) && this.#pressed.get(keyOf(target));
+    return pressed?.event === 'REQUEST_CHANGES' ? pressed : undefined;
+  }
+
+  /** {@link Submissions.requested}. */
+  requested(login: string, pull: PullRef, since: number): boolean {
+    const target = { login, pull };
+    const taken = this.#taken.get(keyOf(target));
+    const asked =
+      this.#asks(target) ?? (taken && verdictOf(taken) === 'REQUEST_CHANGES' ? taken : undefined);
+    return asked?.pressedAt !== undefined && asked.pressedAt >= since;
   }
 
   /**
@@ -1043,7 +1081,7 @@ export class Submitter {
       return shown === STATES.APPROVE;
     }
     if (taken.state !== STATES.APPROVE) return false;
-    if (read && this.given(login, pull, read)) await this.#looks.get(key)?.over;
+    if (read && this.verdict(login, pull, read)) await this.#looks.get(key)?.over;
     return this.#taken.get(key) === taken;
   }
 
@@ -1092,7 +1130,7 @@ export class Submitter {
    * dialog submits, with the summary kept, and no pending comment that wasn't `shown`. Nor once Lo
    * knows of a newer push, which the merge after it would refuse, nor while a file that goes with it
    * may still be on its way in ({@link Submitter.uploading}). Where GitHub took one of `head` before
-   * ({@link Submitter.given}), that's it, and one with nothing new isn't sent. When GitHub's answer is
+   * ({@link Submitter.verdict}), that's it, and one with nothing new isn't sent. When GitHub's answer is
    * lost, it resolves once a read of your reviews says how it went. It was pressed at `at`, `going` is
    * called right before it goes, and it's taken back until then through `signal`. Who asks says what
    * comes of it, so nothing here does.
@@ -1270,6 +1308,7 @@ export class Submitter {
         head: on,
         at: this.#now(),
         was: this.#before.get(key) ?? new Set(),
+        pressedAt: this.#pressed.get(key)?.pressedAt,
       });
     } else if (event !== 'COMMENT') {
       // It took the last one's place, or Lo can't tell what it says.
@@ -1367,7 +1406,7 @@ export class Submitter {
    * what comes of it. One another feature asked for is kept only once it `goes`, for a Lo started
    * again to look for: until then that feature keeps that it never went.
    */
-  #press(target: Target, review: PressedReview, { page, asker }: Press, goes = false): void {
+  #press(target: Target, review: Pressed, { page, asker }: Press, goes = false): void {
     const { login, pull } = target;
     const key = keyOf(target);
     this.#pressed.set(key, review);
