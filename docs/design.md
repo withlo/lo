@@ -2041,10 +2041,11 @@ of it.
   folds in Markdown. `⌘⏎` opens what has a match in it: of unchanged code, three lines around each,
   or the whole of a run with matches all over it.
 - **What it can't look in** it says too: "2 files still to come", "1 file too large", "Older events
-  not read", "1 section collapsed". While some of it is on its way it's "No matches so far", not "No
-  matches", and the first match takes you there as its file comes, unless you've done something else
-  since. A diff's bar finds code, and not the comments on it or the files' names, so there it's "No
-  matches in code".
+  not read", "1 section collapsed". A figure's caption is searched, and the words drawn in it
+  aren't: "1 figure not searched". While some of the view is on its way it's "No matches so far",
+  not "No matches", and the first match takes you there as its file comes, unless you've done
+  something else since. A diff's bar finds code, and not the comments on it or the files' names, so
+  there it's "No matches in code".
 - **However much there is,** it's searched from where you are on, a few milliseconds at a time, so
   typing waits for nothing, and every match is counted. `⏎`, `⇧⏎` or `⌘⏎` pressed before it's done
   goes where it would have, as soon as that's known. Until a view that comes back has been searched,

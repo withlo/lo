@@ -57,6 +57,9 @@ const slowCheck = (what: string) => (what === 'PullRequestCheck' ? 9000 : undefi
 /** A write that GitHub takes at once. */
 const taken = () => Promise.resolve('taken');
 
+/** A write whose answer never came. */
+const neverAnswered = () => Promise.reject(new Error('its answer was lost'));
+
 test('what was pressed has the queue to itself as Lo quits', async () => {
   const r = recorded();
   const there = living(r, { head: 'one', title: 'Title' });
@@ -571,6 +574,24 @@ function stacked(r: readonly Interaction[]): Interaction {
     ).response,
   };
 }
+
+test('a write whose answer says it changed nothing yet has nothing read again, and one that failed does', async () => {
+  const t = await Polling.start('write_taken', recorded());
+  void t.poller.setOpen(pr(1));
+  await t.run();
+  await t.runUntil(5);
+  t.requests();
+  const changes = vi.fn<() => 'nothing'>(() => 'nothing');
+  await t.finish(t.poller.writeChanging([pr(1)], taken, { changes }));
+  await t.run();
+  expect(changes).toHaveBeenCalledWith('taken');
+  expect(t.requests()).toEqual([]);
+
+  await t.runUntil(6);
+  await t.finish(outcome(t.poller.writeChanging([pr(1)], neverAnswered, { changes })));
+  await t.run();
+  expect(t.requests()).toEqual(log([6, 'GET /pulls/1 (since)'], [6, 'PullRequestCheck']));
+});
 
 test('a stack write reads each pull request and their repository again', async () => {
   const r = recorded();
