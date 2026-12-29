@@ -468,7 +468,8 @@ export class DraftStore {
    * says nothing. `waits` says what it goes in, for one pressed to go that waits for a file in it
    * to upload. `pressed` says what it was just pressed to go in, or, taken back, nothing (`null`): a
    * save of what's typed says nothing of it, since its window may not have heard yet what GitHub has.
-   * `base` is the text its box started from, if anything: an edit keeps the one it has. Says whether anything changed.
+   * `base` is the text its box started from, if anything: an edit keeps the one it has. Says whether
+   * anything changed.
    */
   save(
     account: string,
