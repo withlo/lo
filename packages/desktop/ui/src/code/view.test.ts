@@ -914,8 +914,11 @@ describe('folds', () => {
     expect(collapsed()).toBe(2);
     shown.fold(onLine('a', 'old', 12), 'close');
     expect(collapsed()).toBe(3);
+    expect(shown.canFold(onHeader('a', 'new'), 'file')).toBe(true);
     shown.fold(onLine('a', 'new', 1), 'file');
     expect(collapsed()).toBe(0);
+    // Whole, it has no more to open.
+    expect(shown.canFold(onLine('a', 'new', 1), 'file')).toBe(false);
     shown.fold(onHeader('a', 'new'), 'toggle');
     expect(notes()).toEqual(['Expand file']);
     shown.fold(onLine('a', 'new', 3), 'toggle');
@@ -3889,6 +3892,24 @@ describe('files on their way', () => {
     },
   );
 
+  test('`]t` says when it stops short at a header, and when the reader leaves it', () => {
+    for (const comes of [false, true]) {
+      const strayed = vi.fn<NonNullable<DiffEvents['strayed']>>();
+      const shown = onTheWay({ ...events(), strayed });
+      shown.reveal(onLine('b', 'new', 10));
+      strayed.mockClear();
+      pressJump(shown, 'thread', 1);
+      expect(shown.probe.cursor()?.at).toEqual(onHeader('a', 'new'));
+      // Waiting there for its lines is no more of a move.
+      if (!comes) pressJump(shown, 'thread', 1);
+      expect(strayed.mock.calls).toEqual([['short']]);
+      if (comes) shown.setLines([brought(a)]);
+      vimIn('After').keys('j');
+      expect(strayed.mock.calls).toEqual([['short'], ['moved']]);
+      closeView(shown);
+    }
+  });
+
   test('from the arrows in its header, with the cursor in another file, the change waits there too', async () => {
     for (const [by, line] of [
       [1, 5],
@@ -4370,6 +4391,7 @@ describe('gaps', () => {
     const other = { old: eOld, new: eOld.map((each, index) => (index === 4 ? `${each}!` : each)) };
     shown.setLines([{ id: 'e', lines: other }]);
     expect(notes()).toEqual(['Comparing…']);
+    expect(shown.canFold(onHeader('e', 'new'), 'file')).toBe(true);
     shown.fold(onHeader('e', 'new'), 'file');
     shown.setDiff('e', diffOf(other));
     expect(runs()).toEqual([]);
@@ -4936,6 +4958,11 @@ function popped() {
 /** The threads' popover's layer, beside lines. */
 function layer(): HTMLElement {
   return parent!.querySelector<HTMLElement>('.lo-threadpop')!;
+}
+
+/** What the mark of a draft on a file says, in its header. */
+function fileDraft(): string | null | undefined {
+  return parent!.querySelector('.lo-diffhead__bubble[data-draft]')?.getAttribute('aria-label');
 }
 
 /** The bubble in the threads' lane of the new side. */
@@ -5516,12 +5543,34 @@ describe('writing beside lines', () => {
     expect(shown.openDraft(at('a', 'new', 6))).toBe(true);
     expect(shown.openDraft(at('a', 'new', 5))).toBe(false);
     expect(opened).toEqual(['draft']);
-    // Between lines nothing draws it, and no line is a draft's.
+    // Between lines too.
     shown.setThreadsMode('between');
-    expect(lane('After')).toEqual([]);
+    expect(lane('After')).toEqual([
+      's0 mid-edge muted, tick s0 muted',
+      's0 edge-edge muted',
+      's0 edge-mark muted, muted Draft · lines 4–6',
+    ]);
+    expect(newBubble().dataset.command).toBe(viewControls.draft);
     shown.reveal(onLine('a', 'new', 6));
-    expect(shown.keyState().target).not.toHaveProperty('draft');
-    expect(shown.openDraft(at('a', 'new', 6))).toBe(false);
+    expect(shown.keyState().target).toMatchObject({ at: at('a', 'new', 6), draft: true });
+    expect(shown.openDraft(at('a', 'new', 6))).toBe(true);
+    expect(opened).toEqual(['draft', 'draft']);
+  });
+
+  test('between lines, a draft closed in a thread, or on a file, is on the thread’s mark, or the file’s header', () => {
+    const shown = open(events(), { threads: 'between' });
+    shown.setThreads([ranged('one', at('a', 'new', 8), undefined)], plain().render, {});
+    const drafts = [
+      { at: { thread: 'one' }, words: '', open: () => undefined },
+      { at: { file: 'a' }, words: 'file', open: () => undefined },
+    ];
+    shown.setDrafts(drafts);
+    expect(lane('After')).toEqual(['amber Unresolved thread · line 8 · draft']);
+    expect(fileDraft()).toBe('Draft · file');
+    // Its box open under the header is its sign.
+    shown.setDrafts([{ ...drafts[1]!, shown: true }]);
+    expect(fileDraft()).toBeUndefined();
+    expect(lane('After')).toEqual(['amber Unresolved thread · line 8']);
   });
 
   test('in a cell with a draft’s stem or bubble beside a thread’s stem, the pointer means the thread', () => {

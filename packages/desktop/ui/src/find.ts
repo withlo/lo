@@ -34,6 +34,8 @@ export const UNSEARCHED = [
   'row',
   /** A walkthrough's steps that aren't the one it's at, whose code isn't shown. */
   'step',
+  /** An overview's figures: their captions are searched, and the words drawn in them aren't. */
+  'figure',
   /** The threads on an overview's code, however they show. */
   'comments',
 ] as const;
@@ -149,6 +151,11 @@ export interface FindSource {
   /** Where the reader is: at the match they were last taken to, until they go anywhere else. */
   here(): FindPlace;
   /**
+   * Follows `place` as parts come and go around it. What it returns says where that is by now, or
+   * nothing once what it was in is gone.
+   */
+  follow(place: FindPlace): () => FindPlace | undefined;
+  /**
    * Keeps where the reader is, and what's on screen, for a search that finds nothing to take them
    * back to. What it returns does.
    */
@@ -206,6 +213,9 @@ interface Spot {
  */
 type Ask = 0 | 1 | -1 | 'more';
 
+/** A place the search keeps, wherever that is by now. */
+type Followed = ReturnType<FindSource['follow']>;
+
 const NONE: readonly number[] = [];
 
 /** Finds text in the view that `source` speaks for. */
@@ -222,16 +232,16 @@ export class Finder implements ViewFinder {
   #slicing: ReturnType<typeof setTimeout> | undefined;
   #current: FindPlace | undefined;
   /** Where the reader was as they started typing, which each letter searches from again. */
-  #from: FindPlace | undefined;
+  #from: Followed | undefined;
   /** Where they were before the search took them anywhere, and what takes them back there. */
-  #began: { readonly at: FindPlace; readonly back: () => void } | undefined;
+  #began: { readonly at: Followed; readonly back: () => void } | undefined;
   /** Where the search took them last: to a match, or back to where it began. */
-  #put: FindPlace | undefined;
+  #put: Followed | undefined;
   #went = false;
   /** What they've asked for that's still to do, first to last. */
   #asked: readonly Ask[] = [];
   /** Where the first of those goes on from, where that isn't where they are. */
-  #origin: FindPlace | undefined;
+  #origin: Followed | undefined;
 
   constructor(source: FindSource, within?: 'code') {
     this.#source = source;
@@ -265,13 +275,15 @@ export class Finder implements ViewFinder {
       return;
     }
     const here = this.#source.here();
+    const at = this.#source.follow(here);
     // Gone anywhere since but where the search took them, they start again from there.
-    const taken = this.#put !== undefined && isSame(this.#put, here);
+    const put = this.#put?.();
+    const taken = put !== undefined && isSame(put, here);
     if (!taken) {
-      this.#began = { at: here, back: this.#source.keep() };
+      this.#began = { at, back: this.#source.keep() };
       this.#went = false;
     }
-    if (this.#from === undefined || !taken) this.#from = here;
+    if (this.#from === undefined || !taken) this.#from = at;
     this.#sought = sought;
     this.#hits = [];
     this.#current = undefined;
@@ -279,7 +291,7 @@ export class Finder implements ViewFinder {
     this.#origin = taken && !stay ? this.#from : undefined;
     // What's on screen is marked before anything moves, the bar's room counting from then on.
     this.#draw();
-    this.#search(this.#origin ?? here);
+    this.#search(this.#origin?.() ?? here);
   }
 
   step(by: 1 | -1): void {
@@ -404,7 +416,7 @@ export class Finder implements ViewFinder {
     while (this.#asked.length > 0) {
       const [ask, ...rest] = this.#asked;
       const next =
-        ask === 'more' ? undefined : this.#nearest(this.#origin ?? this.#source.here(), ask!);
+        ask === 'more' ? undefined : this.#nearest(this.#origin?.() ?? this.#source.here(), ask!);
       if (next) {
         this.#take(next);
         gone = true;
@@ -469,7 +481,7 @@ export class Finder implements ViewFinder {
   /** Makes the match at `place` the one the reader is at, and takes them there. */
   #take(place: FindPlace): void {
     this.#source.go(place);
-    this.#put = place;
+    this.#put = this.#source.follow(place);
     this.#went = true;
     this.#current = place;
     this.#draw();

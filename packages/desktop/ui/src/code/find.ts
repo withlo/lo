@@ -311,6 +311,7 @@ export function diffFinder(host: DiffHost): Finder {
         const at = place.line === 0 ? -1 : (partOf(file)?.at(place) ?? -1);
         return { part: file, at };
       },
+      follow: (place) => () => place,
       keep: () => host.keep(),
       draw(marks) {
         const on = marks?.current;
@@ -365,6 +366,7 @@ export function docFinder(
     },
     missed: () => [],
     here: () => ({ part: 0, at: here() }),
+    follow: (place) => () => place,
     keep,
     draw: (marks) => highlightMatches(view, marks?.sought, marks?.current?.at),
     go: ({ at }) => go(at),

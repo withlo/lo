@@ -232,7 +232,8 @@ export const goDown = {
 
 /**
  * `-` in the file tree: goes up to the stack's tree, at the layer on screen, when the view on screen
- * has one; otherwise it's `-` as in the code, back to the file on screen in the file tree.
+ * has one; otherwise it's `-` as in the code, back to the file on screen in the file tree, and it
+ * says why there's no stack.
  */
 export function goUp(): void {
   const tab = pullOnScreen();
@@ -240,6 +241,8 @@ export function goUp(): void {
   const tree = treeOnScreen();
   if (!tree) {
     goToTree(tab.id);
+    const none = stacks.get(tab.id)?.kind === 'stack' ? undefined : stepOnScreen(1);
+    if (typeof none === 'string') refuse(none);
     return;
   }
   focused.set(tab.id, tab.number);

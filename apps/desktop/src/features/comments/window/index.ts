@@ -20,7 +20,8 @@ import {
 } from '@lo/ui/commands';
 import { createElement } from 'react';
 
-import { registry } from '../../../window/commands/registry.ts';
+import { refuse } from '../../../window/commands/notices.tsx';
+import { pressAgain, registry } from '../../../window/commands/registry.ts';
 import type { WindowFeature } from '../../../window/features.ts';
 import { redrawBot } from '../../../window/images.ts';
 import { defineView } from '../../../window/slots.tsx';
@@ -48,6 +49,7 @@ import { setLayerCounts } from '../../stacks/window/shared.ts';
 import { viewIds } from '../../tab/contract.ts';
 import {
   activeTab,
+  copy,
   dialogs,
   floating,
   onActiveTab,
@@ -106,6 +108,7 @@ import {
   goOnInBox,
   keepBoxesOf,
   keepsDiff,
+  keepOpenAcross,
   keptAway,
   knowPull,
   landEdits,
@@ -119,7 +122,6 @@ import {
   noteFocusIn,
   noteSoon,
   offering,
-  openDraftsBetween,
   reopenAll,
   restore,
   restoreSoon,
@@ -321,6 +323,23 @@ function actOn(run: (tab: PullTab, target: ThreadKeyTarget) => unknown) {
   };
 }
 
+/** Does `act` with the page on GitHub of the comment, or the thread, that `target` names. */
+function onPage(act: (url: string) => Promise<void>) {
+  return {
+    run: async (target: ThreadTarget): Promise<void> => {
+      const tab = pullOnScreen();
+      const page = typeof tab === 'string' ? undefined : pageOf(tab.id, target);
+      if (page && 'url' in page) await act(page.url);
+    },
+    enabled: (target: ThreadTarget): true | string => {
+      const tab = pullOnScreen();
+      if (typeof tab === 'string') return tab;
+      const page = pageOf(tab.id, target);
+      return 'url' in page || page.why;
+    },
+  };
+}
+
 export default {
   commands: handlers(keys, {
     comment: { run: writing('review'), enabled: canComment, named: commentOnNamed },
@@ -391,10 +410,15 @@ export default {
     },
     reply: { run: actOn(reply), enabled: enabled(writable) },
     resolve: {
-      // From the line beside lines, the thread's popover pins first, and that's all: where it
-      // can't, nothing changes a thread that isn't on screen.
+      // From the line beside lines, the thread's popover pins first, and the status bar says the next
+      // press resolves it: where it can't pin, nothing changes a thread that isn't on screen.
       run: actOn((tab, target) => {
-        if (pinFirst(tab, target) === 'shown') resolve(tab, target);
+        const was = pinFirst(tab, target);
+        if (was === 'shown') resolve(tab, target);
+        if (was !== 'pinned') return;
+        const act = onResolved(target) ? 'unresolve' : 'resolve';
+        const again = pressAgain(registry(), 'comments.resolve', act);
+        if (again !== undefined) refuse(again);
       }),
       enabled: free,
       // Named by what it would do to the thread it's on, as its card shows it: in the thread's own
@@ -414,19 +438,8 @@ export default {
       }),
       enabled: onComment('delete', free),
     },
-    openOnGithub: {
-      run: async (target) => {
-        const tab = pullOnScreen();
-        const page = typeof tab === 'string' ? undefined : pageOf(tab.id, target);
-        if (page && 'url' in page) await tabs().openExternal({ url: page.url });
-      },
-      enabled: (target) => {
-        const tab = pullOnScreen();
-        if (typeof tab === 'string') return tab;
-        const page = pageOf(tab.id, target);
-        return 'url' in page || page.why;
-      },
-    },
+    openOnGithub: onPage((url) => tabs().openExternal({ url })),
+    copyLink: onPage((url) => copy(url, 'link')),
     discard: discarding,
     undiscard: undiscarding,
     sendAnyway: offering('sendAgain'),
@@ -518,9 +531,9 @@ export default {
     void askNonce();
     followSizes();
     followVim();
-    // Between lines no mark shows a draft: each one's box opens in the flow, as Lo starts.
-    followThreadsMode((next) => {
-      if (next === 'between') queueMicrotask(openDraftsBetween);
+    followThreadsMode(() => {
+      const open = keepOpenAcross();
+      return () => queueMicrotask(open);
     });
     // An overview's code blocks are gone while overviews are off, and the comments on them.
     followOverviews((on) => registry().setOff(['comments.commentOnBlock'], !on));
