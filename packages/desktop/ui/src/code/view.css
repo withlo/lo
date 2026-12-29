@@ -173,8 +173,12 @@
   background: var(--lo-fg-muted);
   box-shadow: none;
 }
-/* Its review threads, as the file tree counts them: bright while any is unresolved. */
-.lo-diffhead .lo-count {
+/*
+ * Its review threads, as the file tree counts them: bright while any is unresolved. So is what a
+ * fold's row says of those that came inside it.
+ */
+.lo-diffhead .lo-count,
+.lo-collapsed .lo-count {
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -182,7 +186,8 @@
   font: var(--lo-text-micro);
   color: var(--lo-fg-muted);
 }
-.lo-diffhead .lo-count.is-open {
+.lo-diffhead .lo-count.is-open,
+.lo-collapsed .lo-count.is-open {
   color: var(--lo-fg);
 }
 .lo-diffhead__ball.is-stale {
@@ -797,6 +802,10 @@
   font: var(--lo-text-micro);
   cursor: pointer;
   user-select: none;
+}
+/* On a fold it came inside of, it's beside the row's words, and a press on it is one on the row. */
+.lo-collapsed .lo-arrived {
+  position: static;
 }
 /* It's a button, which a keyboard can reach: its ring is the focus ring, round its own edge. */
 .lo-arrived:focus-visible {

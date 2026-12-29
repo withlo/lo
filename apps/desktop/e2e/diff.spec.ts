@@ -418,6 +418,30 @@ test('draws every changed file in the left panel’s order, each as it starts ou
   expect(count).toBeGreaterThan(0);
   expect(count).toBeLessThan(elements / 2);
 
+  // What opens over the window comes last in it. One rule that asks about what's in a last child, and
+  // it works out every element's. The pointer goes by where the ball is, since a locator has styles
+  // of its own worked out as it finds it.
+  const ball = view.locator('.cm-editor:visible .lo-diffhead--end [role="checkbox"]').last();
+  const box = (await ball.boundingBox())!;
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  for (const [what, open, close] of [
+    ['.lo-tip', () => page.mouse.move(x, y), () => page.mouse.move(0, 0)],
+    [
+      '[role="menu"]',
+      () => page.mouse.click(x, y, { button: 'right' }),
+      () => press(page, 'Escape'),
+    ],
+    ['[role="dialog"]', () => press(page, 'ControlOrMeta+Shift+p'), () => press(page, 'Escape')],
+  ] as const) {
+    const opened = await styled(page, async () => {
+      await open();
+      await page.waitForSelector(what);
+    });
+    expect(opened, what).toBeLessThan(elements / 2);
+    await close();
+    await expect(page.locator(what)).toHaveCount(0);
+  }
+
   // Everything in the left panel's style worked out again, as when a view is shown: each element's
   // once, but for a few. A `::selection` that names more has its own, and both highlights', worked
   // out with it: four for each.

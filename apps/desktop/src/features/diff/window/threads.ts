@@ -2,10 +2,11 @@
 // the comments, places and draws. The diff asks for them each time it's drawn and each time they
 // change, saying what each of its columns shows, and gives them to the view, which has the
 // threader draw each one in an element of its own. A file's header counts what its threads hold.
-// A thread that comes on a line on screen waits for the line to leave the screen, so nothing the
-// reader is looking at moves: a diff waits a moment for its tab's threads before it's first drawn,
-// so those on its first screen come with it. As another diff takes the place of the one on screen,
-// the threader has the comment boxes open in it go across, or the other wait for one that can't.
+// Beside its line, a thread shows as it comes. Between lines, one that comes on a line on screen
+// waits for the line to leave the screen, so nothing the reader is looking at moves: a diff waits a
+// moment for its tab's threads there before it's first drawn, so those on its first screen come with
+// it. As another diff takes the place of the one on screen, the threader has the comment boxes open
+// in it go across, or the other wait for one that can't.
 
 import type {
   CommentLines,
@@ -109,8 +110,9 @@ export interface Threader {
    */
   enters?(tab: string): boolean;
   /**
-   * Whether tab `tab`'s threads' first read has ended: with its threads, with why there are none,
-   * or with none to read.
+   * Whether tab `tab`'s diff waits for its threads no longer: beside lines it never does, and between
+   * them until their first read ends: with its threads, with why there are none, or with none to
+   * read.
    */
   settled(tab: string): boolean;
   /**
@@ -152,7 +154,7 @@ export interface Threader {
 
 /**
  * How long, in milliseconds, a view's threads' first read has, from the view's first coming on
- * screen, before its diff is drawn without them.
+ * screen, before its diff is drawn without them, where they show between lines.
  */
 export const WAIT_FOR_THREADS = 1_000;
 
