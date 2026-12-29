@@ -873,48 +873,49 @@ test('a file that comes to show what changed since after the diff is drawn moves
   }
 });
 
-test('a large file the reader loaded is loaded in the next push too, stays open as another’s mark changes, and closes as it’s marked viewed', async ({
+test('a large file the reader loaded stays open as another’s mark changes, closes as it’s marked viewed, and is loaded in the next push too', async ({
   page,
 }) => {
   test.setTimeout(60_000);
   await shown(page);
   const id = await openE2e(page);
-  const compare = (to: string) =>
-    page.evaluate((input) => window.lo.invoke('revisions.compare', input), { id, from: null, to });
   const LARGE = 'data/numbers.txt';
   const button = page.locator('[data-lo-diff]').getByText('Show 5,001 lines');
   const first = page.locator('[data-lo-diff] .cm-line').filter({ hasText: /^00001 7919$/ });
-  /** Goes to the large file, and says whether its lines show without being asked for. */
-  const isOpen = async () => {
-    await cursorTo(page, LARGE);
-    await expect(first.or(button).first()).toBeVisible();
-    return first.isVisible();
-  };
-
-  // The first push whole, so the second comes as a newer push does.
-  expect(await compare(APP_PULL.firstHead)).toMatchObject({ ok: true });
-  await expect.poll(() => cursorPath(page)).toBeDefined();
-  await expect(page.getByRole('note', { name: 'Comparison' })).toHaveText(/^base → r1/);
-  await expect(page.locator('[data-lo-diff][data-lo-held]')).toHaveCount(0);
-  expect(await isOpen()).toBe(false);
+  await cursorTo(page, LARGE);
+  await expect(button).toBeVisible();
   await page.keyboard.press('z');
   await page.keyboard.press('a');
   await expect(first).toBeVisible();
 
-  await cursorTo(page, 'src/text/wrap.ts');
-  expect(await compare(APP_PULL.head)).toMatchObject({ ok: true });
-  await expect(page.getByRole('note', { name: 'Comparison' })).toHaveCount(0, { timeout: 20_000 });
-  await expect(page.locator('[data-lo-diff][data-lo-held]')).toHaveCount(0);
-  expect(await isOpen()).toBe(true);
-
-  // At the diff's end, none of its lines are on screen.
+  // Another marked at the diff's end, where none of its lines are on screen.
   await page.keyboard.press('Shift+G');
   await atRest(page, 'src/legacy.ts');
   await headerBall(page, 'src/legacy.ts').click();
   await expect(ball(page, 'src/legacy.ts')).toHaveAttribute('aria-label', 'Viewed');
   await page.waitForTimeout(300);
-  expect(await isOpen()).toBe(true);
-  // Marked viewed itself, it closes as any does.
+  await cursorTo(page, LARGE);
+  await expect(first).toBeVisible();
+
   await page.keyboard.press('e');
   await expect.poll(() => closed(page, LARGE)).toBe(true);
+  await cursorTo(page, LARGE);
+  await page.keyboard.press('e');
+  await expect(first).toBeVisible();
+
+  // The first push whole, read elsewhere, and then the second, as a newer push comes.
+  for (const head of [APP_PULL.firstHead, APP_PULL.head]) {
+    await cursorTo(page, 'src/text/wrap.ts');
+    const asked = await page.evaluate((input) => window.lo.invoke('revisions.compare', input), {
+      id,
+      from: null,
+      to: head,
+    });
+    expect(asked).toMatchObject({ ok: true });
+    const note = page.getByRole('note', { name: 'Comparison' });
+    await expect(note).toHaveCount(head === APP_PULL.head ? 0 : 1);
+    await expect(page.locator('[data-lo-diff][data-lo-held]')).toHaveCount(0);
+    await cursorTo(page, LARGE);
+    await expect(first).toBeVisible();
+  }
 });
