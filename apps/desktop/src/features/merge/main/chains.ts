@@ -120,6 +120,8 @@ export class ChainRun {
   #phase: Phase;
   #text: string | null = null;
   #over = false;
+  /** Its first move, while GitHub has it and after, where the bottom layer moves onto the root first. */
+  #first: Promise<boolean> | undefined;
   /** It moves nothing by itself, but looks which layers have moved: Lo quit since it was confirmed. */
   #looks: boolean;
   /** The layers it moves again, as the reader asked once it had stopped without them. */
@@ -184,7 +186,8 @@ export class ChainRun {
   async moveFirst(): Promise<boolean> {
     const first = this.#moves.find((move) => move.before);
     if (!first) return true;
-    const went = await this.#run(first);
+    this.#first = this.#run(first);
+    const went = await this.#first;
     if (this.#over) return false;
     if (!went) {
       this.#skipRest();
@@ -194,6 +197,18 @@ export class ChainRun {
     this.#phase = 'merging';
     this.#changed();
     return true;
+  }
+
+  /**
+   * The bottom layer, and the root it moved onto before the merge, once GitHub has answered that, or it
+   * can't tell whether it did: nothing where it stays where it was, or was there already.
+   */
+  async movedFirst(): Promise<{ pr: number; to: string; sure: boolean } | undefined> {
+    await this.#first;
+    const first = this.#moves.find((move) => move.before);
+    if (first?.status !== 'done' && first?.status !== 'unknown') return undefined;
+    const { pr, to } = first.move;
+    return { pr, to, sure: first.status === 'done' };
   }
 
   /**

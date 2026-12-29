@@ -165,21 +165,28 @@ test("reads a pull request's overview as its tab opens, and gives the window its
   );
   expect(other).toMatchObject({ ok: false, error: { code: 'moved' } });
 
-  // What Lo asked GitHub for the overview: the ref, the tree of its commit by the commit's ID,
-  // artifact.md, raw, the figure it names first, raw, then the commit for its byline.
+  // What Lo asked GitHub for the overview: the ref, the tree of its commit by the commit's ID with
+  // artifact.md beside it, the figure it names first, raw, then the commit for its byline.
   const asked = github.replay.seen
     .map(({ url, headers }) => [new URL(url).pathname, headers.get('accept')])
     .filter(([path]) =>
-      ['/git/matching-refs/', '/commits/', `/git/trees/${APP_PULL.overview}`, '/git/blobs/'].some(
-        (part) => path?.includes(part),
-      ),
+      [
+        '/git/matching-refs/',
+        '/commits/',
+        `/git/trees/${APP_PULL.overview}`,
+        '/contents/',
+        '/git/blobs/',
+      ].some((part) => path?.includes(part)),
     );
-  expect(asked.filter(([path]) => !path?.includes('matching-refs'))).toEqual([
-    [`/repos/rozed-dev/e2e/git/trees/${APP_PULL.overview}`, 'application/vnd.github+json'],
-    [
-      '/repos/rozed-dev/e2e/git/blobs/a481067b4846c72fa4b637d20e40108b20985b66',
-      'application/vnd.github.raw+json',
-    ],
+  const read = asked.filter(([path]) => !path?.includes('matching-refs'));
+  // The first two go at once, so either may come first.
+  expect(read.slice(0, 2)).toEqual(
+    expect.arrayContaining([
+      ['/repos/rozed-dev/e2e/contents/artifact.md', 'application/vnd.github+json'],
+      [`/repos/rozed-dev/e2e/git/trees/${APP_PULL.overview}`, 'application/vnd.github+json'],
+    ]),
+  );
+  expect(read.slice(2)).toEqual([
     [
       '/repos/rozed-dev/e2e/git/blobs/9e34eac2018965ce2375440252619e90d6b45b33',
       'application/vnd.github.raw+json',
