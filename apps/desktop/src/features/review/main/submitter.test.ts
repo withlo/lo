@@ -301,7 +301,10 @@ function setup({
   let standsNow = answered(goesWith);
   /** GitHub, asked for the pull request read alone, for a write, or for a review's comments. */
   const client = {
-    get: () => Promise.resolve({ id: 'PR_94', head: latest, author }),
+    get: async () => {
+      await past(reading);
+      return { id: 'PR_94', head: latest, author };
+    },
     async graphqlWithErrors(_document: unknown, { id }: { id: string }) {
       looked.times += 1;
       await past(reading);
@@ -2326,6 +2329,19 @@ describe('an approval GitHub took', () => {
     // Its summary went with it, and never again.
     expect(sent).toHaveLength(1);
     expect(summary()).toBeUndefined();
+  });
+
+  test('goes once, though it’s in while Lo reads the pull request for an approve and merge pressed before', async () => {
+    vi.useFakeTimers();
+    const answers = [{ review: 'PRR_3' }, { review: 'PRR_4' }];
+    const { made, sent, details } = setup({ takes: 1_000, reading: 1_000, answers });
+    void made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+    await vi.advanceTimersByTimeAsync(500);
+    details.closed = true;
+    const merges = made.approve('t1', HEAD);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(sent).toHaveLength(1);
+    await expect(merges).resolves.toMatchObject({ kind: 'refused' });
   });
 
   test('is the dialog’s to take back until it leaves, though approve and merge was pressed beside it', async () => {

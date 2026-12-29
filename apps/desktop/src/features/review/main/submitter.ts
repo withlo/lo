@@ -722,11 +722,8 @@ export class Submitter {
     const { login, pull } = target;
     const key = keyOf(target);
     const kept = this.#options.drafts.summary(login, pull);
-    const stands = this.#standing(key, kept?.sent ?? null);
-    if (stands === 'waiting') return { kind: 'refused', refusal: { kind: 'busy', why: 'sending' } };
-    if (stands === 'sending' || stands === 'checking' || stands === 'unknown') {
-      return { kind: 'refused', refusal: { kind: 'busy', why: stands } };
-    }
+    const busy = this.#busy(target);
+    if (busy) return { kind: 'refused', refusal: busy };
     this.#options.drafts.writesSummary(login, pull, id);
     const at = on.toLowerCase();
     const notShown = press.known ? '' : (this.#wroteOver.get(id) ?? kept?.text ?? '');
@@ -1078,6 +1075,9 @@ export class Submitter {
     const kept = target && this.#options.drafts.summary(target.login, target.pull)?.text;
     const uploading = this.uploading(id);
     if (uploading !== undefined) return notApproved(uploading);
+    // At the press: one on its way takes the summary with it, which could be while Lo reads below.
+    const busy = target && this.#busy(target);
+    if (busy) return stoppedBy(busy);
     let outcome: SubmitOutcome;
     try {
       if (target && (await this.#pullOf(target)).head.toLowerCase() !== head.toLowerCase()) {
@@ -1471,6 +1471,14 @@ export class Submitter {
    */
   #standing(key: string, sent: string | null): Submitting | undefined {
     return this.#submitting.get(key) ?? (sent === null ? undefined : 'checking');
+  }
+
+  /** Why no other review goes to `target` now: one is on its way, or Lo can't tell yet if one went. */
+  #busy(target: Target): SubmitRefusal | undefined {
+    const kept = this.#options.drafts.summary(target.login, target.pull);
+    const stands = this.#standing(keyOf(target), kept?.sent ?? null);
+    if (stands === undefined || stands === 'notSubmitted') return undefined;
+    return { kind: 'busy', why: stands === 'waiting' ? 'sending' : stands };
   }
 
   /** Submitting on `target` stands as `now`, or not at all, and `submitted` was, if anything. */
