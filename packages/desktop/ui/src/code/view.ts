@@ -3758,7 +3758,10 @@ class View implements DiffView {
     const down =
       top || first.line === 0
         ? 0
-        : Math.max(HEADER_HEIGHT + findRoom(view), Math.round(height * LAND_AT));
+        : Math.max(
+            HEADER_HEIGHT + findRoom(view, this.dom.clientWidth),
+            Math.round(height * LAND_AT),
+          );
     // Room for it to come to the top, there before the editor scrolls: what's left below the screen
     // goes as the scroll comes.
     if (down === 0) this.#setRoom(Math.max(this.#roomHeight, height));
@@ -3818,7 +3821,8 @@ class View implements DiffView {
     if (top === undefined || bottom === undefined) return false;
     const screen = this.dom.getBoundingClientRect().top;
     const under = room * this.views.new.defaultLineHeight;
-    const over = first.line === 0 ? 0 : HEADER_HEIGHT + findRoom(this.views.new);
+    const over =
+      first.line === 0 ? 0 : HEADER_HEIGHT + findRoom(this.views.new, this.dom.clientWidth);
     return top >= screen + over - 1 && bottom + under <= screen + this.dom.clientHeight + 1;
   }
 
