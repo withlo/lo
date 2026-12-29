@@ -72,6 +72,12 @@ export interface Submissions {
    * clock, that's on its way or in, as far as Lo knows, with no approval since.
    */
   requested(login: string, pull: PullRef, since: number): boolean;
+  /**
+   * Whether `login`'s request for changes on `pull` stands, where all that's read of it, at `readAt`, is
+   * whether anyone's does (`shown`), as of a stack's layers: from its press, until a read late enough
+   * shows none.
+   */
+  stands(login: string, pull: PullRef, shown: boolean, readAt: number): boolean;
   /** The verdict of the review `login` pressed for `pull` that isn't in yet: none goes beside it. */
   onItsWay(login: string, pull: PullRef): ReviewEventRow | undefined;
   /** Whether Lo can't tell yet whether GitHub took the last review `login` sent to `pull`. */

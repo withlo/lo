@@ -1009,6 +1009,9 @@ test('what’s next after a merge is the pull request above it, where one sat on
 
 test('a GitHub stack’s layer says where it stands as it merges, once its state was read', () => {
   expect(layerLine({ review: 'approved', checks: 'passing' })).toBe('Approved · checks passed');
+  expect(layerLine({ review: 'youRequestedChanges', checks: 'passing' })).toBe(
+    'You requested changes · checks passed',
+  );
   expect(layerLine({ review: 'changesRequested', checks: 'failing' })).toBe(
     'Changes requested · checks failed',
   );

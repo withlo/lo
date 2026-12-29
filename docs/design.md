@@ -1963,11 +1963,13 @@ plain one.
 Merging a layer of a GitHub stack merges the open layers below it with it. The panel's button says
 "Merge 3 layers", or adds them to the queue. The panel lists every layer with its title, its review
 and its checks, names each at the head GitHub's Stacks API gave, and says the layers above stay open
-and move onto the base branch. Lo submits it through the async merge API, and the panel, opened
-while it runs, shows each layer's state. GitHub checks the branch's rules as the merge runs, and its
-docs disagree on whether a stack merge is all or nothing, so Lo promises neither. If GitHub stops
-partway, Lo says which layers landed ("Merged #232 only."), that none did ("Nothing merged."), or
-that it can't tell.
+and move onto the base branch. A layer you requested changes on says so in the warning color, from
+the press: "You requested changes · checks passed". It merges all the same where no rule stops it,
+since you saw it. If changes were requested on a layer since the panel showed it, yours or not, the
+press asks again. Lo submits it through the async merge API, and the panel, opened while it runs,
+shows each layer's state. GitHub checks the branch's rules as the merge runs, and its docs disagree
+on whether a stack merge is all or nothing, so Lo promises neither. If GitHub stops partway, Lo says
+which layers landed ("Merged #232 only."), that none did ("Nothing merged."), or that it can't tell.
 
 Other chains are offered "Make this a GitHub stack" first (section 4), and nothing merges until it
 is one. When that isn't possible, the panel lists why, and Lo merges one layer at a time, from the

@@ -17,6 +17,7 @@ import {
   takingOf,
   togetherChanged,
   togetherOf,
+  withYours,
   type TakingView,
 } from './together.ts';
 import type { Where } from './where.ts';
@@ -293,6 +294,14 @@ describe('what a merge names', () => {
     expect(namesOf(5, chain)).toEqual([5, 6, 7]);
   });
 
+  it('says whose changes are requested on a layer, where they’re yours', () => {
+    const reviews = (together: Together | null) =>
+      together?.kind === 'stack' && together.below.map(({ review }) => review);
+    const yours = withYours(stack, ({ number }) => number === 11);
+    expect(reviews(yours)).toEqual([null, 'youRequestedChanges']);
+    expect(withYours(chain, () => true)).toBe(chain);
+  });
+
   it('says what changed since the confirmation named it', () => {
     expect(togetherChanged(stack, stack)).toBeUndefined();
     expect(
@@ -307,6 +316,20 @@ describe('what a merge names', () => {
     expect(togetherChanged(stack, { ...stack, above: [] })).toBe(
       'The layers above it have changed.',
     );
+    // Changes requested on a layer since, by you or not, and not once they're gone.
+    const [bottom, top] = stack.below;
+    const asked = (review: 'approved' | 'changesRequested' | 'youRequestedChanges') => ({
+      ...stack,
+      below: [bottom!, { ...top!, review }],
+    });
+    for (const now of ['changesRequested', 'youRequestedChanges'] as const) {
+      const why = 'Changes were requested on #11.';
+      expect(togetherChanged(stack, asked(now))).toBe(why);
+      expect(togetherChanged(asked('approved'), asked(now))).toBe(why);
+      expect(togetherChanged(asked('changesRequested'), asked(now))).toBeUndefined();
+      expect(togetherChanged(asked('youRequestedChanges'), asked(now))).toBeUndefined();
+      expect(togetherChanged(asked(now), asked('approved'))).toBeUndefined();
+    }
     // Named as merging alone, while Lo was still reading what it takes.
     expect(togetherChanged(null, stack)).toBe('#10 and #11 would merge with it.');
     expect(togetherChanged(null, chain)).toBe('#6 would move with it.');

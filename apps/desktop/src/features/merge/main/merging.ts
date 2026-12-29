@@ -63,6 +63,7 @@ import {
   isFullSha,
   isRefusal,
   MERGE_FACTS,
+  STACK_LAYERS,
   mergeFactsComplete,
   pullRequestCheck,
   PullRef,
@@ -158,7 +159,7 @@ import { ChainRun, type Looked } from './chains.ts';
 import type { Place, Placing, PlacingPoller } from './placing.ts';
 import type { PressedMerge, PressedStore, SentPlan } from './pressed.ts';
 import { bypassedOf, namedOf } from './status.ts';
-import { convertFirst, namesOf, togetherChanged, togetherOf } from './together.ts';
+import { convertFirst, namesOf, togetherChanged, togetherOf, withYours } from './together.ts';
 import type { MergeTurns } from './turns.ts';
 import type { Shipped } from './watch.ts';
 
@@ -257,6 +258,7 @@ export interface MergingOptions {
     | 'uploading'
     | 'verdict'
     | 'requested'
+    | 'stands'
     | 'onItsWay'
     | 'unsure'
     | 'approve'
@@ -1196,7 +1198,13 @@ export class Merging {
     if (why !== undefined) return { kind: 'no', why };
     // A chain's bottom layer that moves onto the root first merges under the root's rules.
     const rules = goes.onto(facts);
-    const plan = this.#planOf(asked, view, poller.login, rules, choice, goes.together, yours);
+    const readAt = poller.cachedRead(pull, STACK_LAYERS)?.fetchedAt ?? 0;
+    const together = withYours(goes.together, ({ number, review }) => {
+      const layer = PullRef.of(pull.repo, number);
+      const shown = review === 'changesRequested';
+      return this.#options.approvals.stands(poller.login, layer, shown, readAt);
+    });
+    const plan = this.#planOf(asked, view, poller.login, rules, choice, together, yours);
     return plan ? goesWith(plan, commits) : { kind: 'status' };
   }
 

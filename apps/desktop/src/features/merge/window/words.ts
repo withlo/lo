@@ -1581,6 +1581,9 @@ export function layerLine(layer: Pick<StackLayer, 'review' | 'checks'>): string 
     case 'changesRequested':
       said.push('Changes requested');
       break;
+    case 'youRequestedChanges':
+      said.push('You requested changes');
+      break;
     case 'reviewRequired':
       said.push('Review required');
       break;
