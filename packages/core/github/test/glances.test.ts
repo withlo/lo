@@ -344,6 +344,21 @@ for (const [what, refuse] of [
   });
 }
 
+for (const status of [404, 422]) {
+  test(`a look at a commit GitHub answers ${status} for, as one of its servers can just after a push, is made once more`, async () => {
+    const { github, until } = await building();
+    github.refused = refused(status, 'No commit found for SHA');
+    expect((await until(4)).looks).toEqual([3]);
+    github.refused = undefined;
+    expect((await until(19)).looks).toEqual([6, 9, 12, 15, 18]);
+    // Unknown twice, it isn't there to ask about.
+    github.head = 'f'.repeat(40);
+    await until(21);
+    github.refused = refused(status, 'No commit found for SHA');
+    expect((await until(38)).looks).toEqual([23, 26]);
+  });
+}
+
 test('a look GitHub fails while it’s in trouble is made again with the next glance', async () => {
   const { t, github, until } = await building();
   github.refused = refused(502, 'Bad gateway');
