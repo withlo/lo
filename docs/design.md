@@ -1282,9 +1282,11 @@ trust.
   comment's first line that isn't a quote, whether it leaves your pending review and whether its
   thread goes with it: `⌘⏎` deletes it and `Esc` leaves it. Lo changes only your own comments, even
   where GitHub would let you change someone else's: theirs are for GitHub's page, which `gx` in the
-  popover opens at the comment you're on. `c` there comments on the thread's line again. Between
-  lines, a reply box and a comment box on the same line can both be open; beside lines the popover
-  holds one box at a time, and the one open closes as another opens, keeping its draft.
+  popover opens at the comment you're on. On a comment that isn't yours, or a thread with none of
+  yours, the menu dims Edit and Delete, with why, and the keys say the same. `c` there comments on
+  the thread's line again. Between lines, a reply box and a comment box on the same line can both be
+  open; beside lines the popover holds one box at a time, and the one open closes as another opens,
+  keeping its draft.
 - **Edits and deletes.** An edit keeps the text it started from with its draft, through a restart.
   GitHub's edit doesn't check what it replaces, so before saving Lo reads the comment again, and
   saves only if GitHub's text is still the one the edit started from. If it was edited elsewhere
