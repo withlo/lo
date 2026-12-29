@@ -56,6 +56,7 @@ import { onPendingReview } from './comments/window/shared.ts';
 import { layComment, takeReview, takeThreads } from './comments/window/threads.ts';
 import type { ReviewEventRow, ShownComments, Submission } from './review/contract.ts';
 import { PressedStore } from './review/main/pressed.ts';
+import { TakenStore } from './review/main/taken.ts';
 import { Submitter, type SubmitPoller } from './review/main/submitter.ts';
 import {
   closeDialog,
@@ -473,6 +474,7 @@ function main(
     },
     drafts: summaries(() => store),
     pressed: new PressedStore(database),
+    taken: new TakenStore(database),
     readReviews: () => Promise.resolve({ reviews: [], ahead: 0 }),
     publish: (each) => {
       said.push(each);

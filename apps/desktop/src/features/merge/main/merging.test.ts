@@ -581,9 +581,6 @@ function setup(options: Setup = {}) {
         const now = yoursIn(value);
         return now === undefined || now === given.was || now === 'APPROVED';
       },
-      took(_login, _pull, head) {
-        given = { head, was: undefined };
-      },
       unsure: () => unsure,
       settled: () => new Promise((resolve) => settling.push(resolve)),
       look() {
@@ -3013,9 +3010,9 @@ describe('approve and ship', () => {
         const approved = { kind: 'approved' } as const;
         for (const when of [{ before: approved }, { after: approved }]) {
           const taken = await startsAgain(when);
-          await vi.waitFor(() => expect(taken.pressed.list()).toEqual([]));
-          // What it reads may be from before the approval: another isn't offered.
-          expect((await taken.offers()).ship).toEqual({ kind: 'status' });
+          // It's the review feature's to count, and nothing's left to say.
+          expect(taken.pressed.list()).toEqual([]);
+          await moment();
           expect(taken.published).toEqual([]);
         }
         const no = await startsAgain({ before: { kind: 'refused', why: 'GitHub said no.' } });
@@ -3178,8 +3175,6 @@ describe('approve and ship', () => {
     again.merging.resume();
     expect(await again.ended('notSent')).toMatchObject({ ...never, approval: 'done' });
     expect([next.approved, again.approved]).toEqual([[], []]);
-    // What it reads may be from before the approval: only what's left is offered, not another.
-    expect((await again.offers()).ship).toEqual({ kind: 'status' });
     expect((await next.offers()).ship).toMatchObject({ kind: 'goes' });
 
     // Refused with no window left to hear it, it's said here, with why: nothing else does.

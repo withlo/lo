@@ -15,6 +15,7 @@ import { openAgain, tabs } from '../../tab/service.ts';
 import { contract } from '../contract.ts';
 import { submissions, type Submissions } from '../service.ts';
 import { PressedStore } from './pressed.ts';
+import { TakenStore } from './taken.ts';
 import { type ReviewNode, Submitter } from './submitter.ts';
 
 const log = (line: string) => console.error(`review: ${line}`);
@@ -46,7 +47,6 @@ export default defineFeature(contract, {
         return () => changeHeard.delete(heard);
       },
       given: (login, pull, read) => submitter?.given(login, pull, read) ?? false,
-      took: (login, pull, head, at) => submitter?.took(login, pull, head, at),
       unsure: (login, pull) => submitter?.unsure(login, pull) ?? false,
       approve: (...asking) => started().approve(...asking),
       settled: (login, pull) => started().settled(login, pull),
@@ -86,6 +86,7 @@ export default defineFeature(contract, {
       reviews: use(reviews),
       drafts: use(drafts),
       pressed: new PressedStore(database),
+      taken: new TakenStore(database),
       async readReviews(login, pull) {
         const poller = await use(github).poller(login);
         const { owner, name } = pull.repo;

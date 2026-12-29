@@ -15,7 +15,7 @@ import { sameCommentText } from '@lo/review';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { IpcError } from '../../../ipc/contract.ts';
-import { openDatabase } from '../../../main/database.ts';
+import { type Database, openDatabase } from '../../../main/database.ts';
 import { migrate } from '../../../main/migrations.ts';
 import { TestWindow } from '../../../main/test/window.ts';
 import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
@@ -47,6 +47,7 @@ import {
   type SubmitterOptions,
   unseen,
 } from './submitter.ts';
+import { KEPT_FOR, TakenStore } from './taken.ts';
 
 // The feature's migrations, named by their paths in the app, as main finds them.
 const migrations = Object.fromEntries(
@@ -59,11 +60,16 @@ const migrations = Object.fromEntries(
   ).map(([path, sql]) => [path.replace(/^\.\.\//, '/src/features/review/'), sql]),
 );
 
-/** The reviews pressed, in a database of their own. */
-function pressedStore(): PressedStore {
+/** A database with the feature's tables, as Lo starts on it. */
+function reviewsDatabase(): Database {
   const database = openDatabase(':memory:');
   migrate(database, migrations);
-  return new PressedStore(database);
+  return database;
+}
+
+/** The reviews pressed, in a database of their own. */
+function pressedStore(): PressedStore {
+  return new PressedStore(reviewsDatabase());
 }
 
 const HEAD = 'a'.repeat(40);
@@ -134,6 +140,8 @@ interface Setup {
   kept?: Map<string, SummaryDraft>;
   /** The reviews pressed that haven't settled, as the database keeps them through a restart. */
   pressed?: PressedStore;
+  /** The last verdicts GitHub took, as the database keeps them through a restart. */
+  taken?: TakenStore;
   /** GitHub's head, as Lo last read it. */
   latest?: string;
   /** What your latest review of the head says, as the merge's facts were last read, if they were. */
@@ -249,6 +257,7 @@ function setup({
   added = [],
   kept = new Map(),
   pressed = pressedStore(),
+  taken = new TakenStore(reviewsDatabase()),
   latest = HEAD,
   yours = () => undefined,
   writes = () => true,
@@ -366,6 +375,7 @@ function setup({
     reviews,
     drafts,
     pressed,
+    taken,
     readReviews() {
       readAt.push(Date.now());
       const next = reads.length > 1 ? reads.shift() : reads[0];
@@ -2299,17 +2309,71 @@ describe('an approval GitHub took', () => {
     expect(given(CATCHES_UP + 4)).toBe(false);
   });
 
-  test('before Lo last quit counts from its start, unless a later one took its place', async () => {
-    const { made, sent, approvals } = setup({ answers: [{ review: 'PRR_3' }] });
-    const at = Date.now();
-    made.took('Rozed-Bot', PULL, HEAD.toUpperCase(), at - 1_000);
-    expect(approvals).toHaveLength(1);
-    expect(made.given('rozed-bot', PULL, facts())).toBe(true);
-    await expect(made.approve('t1', HEAD)).resolves.toMatchObject({ kind: 'refused' });
-    expect(sent).toEqual([]);
-    await made.submit('t1', HEAD, 'REQUEST_CHANGES', 'Hold on.');
-    made.took('rozed-bot', PULL, HEAD, at - 500);
-    expect(made.given('rozed-bot', PULL, facts())).toBe(false);
+  test('before Lo last quit counts from its start, until a later one takes its place', async () => {
+    const taken = new TakenStore(reviewsDatabase());
+    const first = setup({
+      taken,
+      answers: [{ review: 'PRR_3' }],
+      yours: () => 'CHANGES_REQUESTED',
+    });
+    await first.made.approve('t1', HEAD);
+    const next = setup({ taken, answers: [{ review: 'PRR_4' }, { review: 'PRR_5' }] });
+    const given = (read: Cached<MergeFacts>) => next.made.given('rozed-bot', PULL, read);
+    // What Lo reads may still be from before the approval.
+    expect([given(facts()), given(facts('CHANGES_REQUESTED'))]).toEqual([true, true]);
+    expect(given(facts('DISMISSED'))).toBe(false);
+    await expect(next.made.approve('t1', HEAD)).resolves.toMatchObject({ kind: 'refused' });
+    expect(next.sent).toEqual([]);
+    // A comment leaves it as it is.
+    await next.made.submit('t1', HEAD, 'COMMENT', 'Reads well.');
+    expect(setup({ taken }).made.given('rozed-bot', PULL, facts())).toBe(true);
+    await next.made.submit('t1', HEAD, 'REQUEST_CHANGES', 'Hold on.');
+    expect(setup({ taken }).made.given('rozed-bot', PULL, facts())).toBe(false);
+  });
+
+  test('counts no more in a Lo started again once GitHub said it was dismissed, or its account was removed', async () => {
+    vi.useFakeTimers();
+    const taken = new TakenStore(reviewsDatabase());
+    const counts = () => setup({ taken }).made.given('rozed-bot', PULL, facts());
+    for (const goes of [
+      ({ made }: ReturnType<typeof setup>) =>
+        made.given('rozed-bot', PULL, facts(undefined, { after: CATCHES_UP + 1 })),
+      ({ made }: ReturnType<typeof setup>) => made.forget('Rozed-Bot'),
+    ]) {
+      const run = setup({
+        taken,
+        answers: [{ review: 'PRR_3' }],
+        reads: [approvalAs('DISMISSED')],
+      });
+      await run.made.approve('t1', HEAD);
+      expect(counts()).toBe(true);
+      goes(run);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(counts()).toBe(false);
+    }
+  });
+
+  test('is kept for a day, and one Lo can’t read is left out', () => {
+    const database = reviewsDatabase();
+    let now = Date.now();
+    const taken = new TakenStore(database, () => now);
+    const approval = {
+      state: 'APPROVED',
+      head: HEAD,
+      sentAt: now - 2,
+      at: now,
+      was: new Set(['']),
+    };
+    taken.keep('rozed-bot', PULL, approval);
+    taken.keep('elle-kzn', PULL, approval);
+    database.exec("UPDATE review_taken SET was = '{' WHERE login = 'elle-kzn'");
+    now += KEPT_FOR;
+    expect(taken.list()).toEqual([{ login: 'rozed-bot', pull: PULL, taken: approval }]);
+    now += 1;
+    expect(taken.list()).toEqual([]);
+    // It's gone for good.
+    now -= 1;
+    expect(taken.list()).toEqual([]);
   });
 
   test('goes again from the dialog with words of its own, or another verdict', async () => {

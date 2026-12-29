@@ -91,6 +91,7 @@ import {
 } from '../contract.ts';
 import type { Approved, Approving, SummaryKept } from '../service.ts';
 import type { PressedReview, PressedStore } from './pressed.ts';
+import type { Taken, TakenStore } from './taken.ts';
 
 /** What submitting uses of an account's poller. */
 export type SubmitPoller = Pick<
@@ -132,6 +133,8 @@ export interface SubmitterOptions {
   readonly drafts: DraftsService;
   /** The reviews pressed that haven't settled, for a Lo started again. */
   readonly pressed: Pick<PressedStore, 'list' | 'keep' | 'refused' | 'drop' | 'forget'>;
+  /** The last verdict GitHub took of each account's on each pull request, for a Lo started again. */
+  readonly taken: Pick<TakenStore, 'list' | 'keep' | 'drop' | 'forget'>;
   /** `login`'s latest reviews on `pull`, read afresh from GitHub. */
   readonly readReviews: (login: string, pull: PullRef) => Promise<ReviewsRead>;
   readonly publish: (submission: Submission) => void;
@@ -222,19 +225,6 @@ const DISMISSED = 'DISMISSED';
 /** The verdict a submitted review's state says, if it says one. */
 function eventOf(state: string): ReviewEvent | null {
   return REVIEW_EVENTS.find((event) => STATES[event] === state) ?? null;
-}
-
-/** The last review GitHub took that approves or asks for changes. */
-interface Taken {
-  /** GraphQL's `PullRequestReviewState` of it, as it was submitted. */
-  readonly state: string;
-  /** The head it's of. */
-  readonly head: string;
-  /** When it was sent, and when GitHub had taken it, by this computer's clock. */
-  readonly sentAt: number;
-  readonly at: number;
-  /** What your reviews of that head said before it, as far as Lo knows: what still says so is from before. */
-  readonly was: ReadonlySet<string>;
 }
 
 /**
@@ -540,7 +530,10 @@ export class Submitter {
   readonly #staying = new Map<string, (refusal?: SubmitRefusal) => void>();
   /** Who waits to hear how an approval whose answer was lost settles, by account and pull request. */
   readonly #settling = new Map<string, ((approved: Approved) => void)[]>();
-  /** The last approval GitHub took, or request for changes, by account and pull request. */
+  /**
+   * The last approval GitHub took, or request for changes, by account and pull request, before Lo last
+   * quit too.
+   */
   readonly #taken = new Map<string, Taken>();
   /**
    * The last look for whether an approval was dismissed, by account and pull request: after which read
@@ -560,6 +553,9 @@ export class Submitter {
   constructor(options: SubmitterOptions) {
     this.#options = options;
     this.#now = options.now ?? Date.now;
+    for (const { login, pull, taken } of options.taken.list()) {
+      this.#taken.set(keyOf({ login, pull }), taken);
+    }
   }
 
   /**
@@ -978,15 +974,6 @@ export class Submitter {
     return true;
   }
 
-  /** {@link Submissions.took}. */
-  took(login: string, pull: PullRef, head: string, at: number): void {
-    const key = keyOf({ login, pull });
-    if ((this.#taken.get(key)?.at ?? 0) > at) return;
-    const state = STATES.APPROVE;
-    this.#taken.set(key, { state, head: head.toLowerCase(), sentAt: at, at, was: new Set() });
-    this.#options.approvalChanged(pull, login);
-  }
-
   /**
    * Asks GitHub whether `taken`, `target`'s approval, was dismissed, once for each read of what the
    * merge needs that shows none, sent at `readAt`, and one at a time: then it counts no more.
@@ -1002,6 +989,7 @@ export class Submitter {
         const read = await this.#options.readReviews(target.login, target.pull);
         if (this.#stopped || this.#taken.get(key) !== taken || !dismissedIn(read, taken)) return;
         this.#taken.delete(key);
+        this.#safely(() => this.#options.taken.drop(target.login, target.pull));
         this.#options.approvalChanged(target.pull, target.login);
       } catch (error) {
         this.#options.log(`looking whether an approval was dismissed: ${describe(error)}`);
@@ -1149,6 +1137,7 @@ export class Submitter {
    */
   forget(login: string): void {
     this.#options.pressed.forget(login);
+    this.#options.taken.forget(login);
     const own = `${login.toLowerCase()}|`;
     for (const [key, never] of this.#staying) if (key.startsWith(own)) never();
     const [pressed, askers, refusals] = [this.#pressed, this.#askers, this.#refusals];
@@ -1267,9 +1256,15 @@ export class Submitter {
       // It took the last one's place, or Lo can't tell what it says.
       this.#taken.delete(key);
     }
-    const { drafts, pressed } = this.#options;
-    // A Lo started again that had only one of them would say it wasn't submitted.
-    const settled = () => drafts.tookSummary(login, pull, sent, () => pressed.drop(login, pull));
+    const { drafts, pressed, taken } = this.#options;
+    const now = this.#taken.get(key);
+    const settles = () => {
+      pressed.drop(login, pull);
+      if (now) taken.keep(login, pull, now);
+      else taken.drop(login, pull);
+    };
+    // A Lo started again that had only some of them would say it wasn't submitted, or offer it again.
+    const settled = () => drafts.tookSummary(login, pull, sent, settles);
     this.#summaryChanges(target, () => this.#safely(settled));
     this.#settled(target, null, submitted);
     if (submitted?.event !== 'COMMENT') this.#readMerge(target);

@@ -1815,11 +1815,10 @@ plain one.
   answers, its next start says nothing of the merge, and only how the approval went, once it knows.
 - **Never twice.** From the moment GitHub has taken your approval, Lo counts it, though what it
   reads may not show it for a while: the panel offers what's left, a merge or auto-merge. Nothing
-  approves that revision again until GitHub says your approval was dismissed, not even a Lo quit
-  before the rest went and started again. What the merge needs leaves a dismissed review out, as it
-  does one GitHub doesn't show yet, so where your approval isn't there 30 seconds on, Lo asks GitHub
-  for your reviews, which say which it is. Only the review dialog approves again, with a summary or
-  comments to go with it.
+  approves that revision again until GitHub says your approval was dismissed, after a restart too.
+  What the merge needs leaves a dismissed review out, as it does one GitHub doesn't show yet, so
+  where your approval isn't there 30 seconds on, Lo asks GitHub for your reviews, which say which it
+  is. Only the review dialog approves again, with a summary or comments to go with it.
 - **An approval Lo can't tell of.** Its answer lost, Lo reads your reviews, and sends nothing more
   until it knows. If they don't show it 30 seconds on, GitHub didn't take it: "Couldn't approve".
   Where Lo can't read them for a minute, the header says "Approval not confirmed", and "Check again"
