@@ -1103,6 +1103,19 @@ it('holds a press to approve first made while Lo still reads where it sits, once
   expect(problems()).toEqual(['#137 would merge too']);
 });
 
+it('takes a held approve and merge back with `Esc`, and says that it was your approval', async () => {
+  await opened(owedOf({ place: null }));
+  act(() => ship());
+  await later();
+  send();
+  goes({ ...heldJob({ kind: 'checking' }), approval: 'waits' });
+  await later();
+  escape();
+  await until(() => notices().length > 0);
+  expect(asked('merge.letGo')).toEqual([{ key: HELD }]);
+  expect(saying()).toEqual([['Cancelled your approval', '']]);
+});
+
 /** One in the merge queue, where your approval is all there is to give. */
 function queuedOf(): MergeState {
   const { offers, ...owed } = owedOf();
