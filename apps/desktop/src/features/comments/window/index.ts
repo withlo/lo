@@ -106,7 +106,6 @@ import {
   focusAgainIn,
   frameWith,
   goOnInBox,
-  joinReview,
   keepBoxesOf,
   keepsDiff,
   keepOpenAcross,
@@ -147,6 +146,7 @@ import {
   inPanel,
   lastStop,
   stoppedOn,
+  movePage,
   moveRow,
   onThread,
   pullOnScreen,
@@ -159,9 +159,10 @@ import {
   stopsAt,
   strayed,
   threadsSpent,
+  unresolvedOf,
 } from './panel.ts';
 import { Said, tell } from './Said.tsx';
-import { ThreadsPanel, UnresolvedCount, unresolvedOf } from './ThreadsPanel.tsx';
+import { ThreadsPanel, UnresolvedCount } from './ThreadsPanel.tsx';
 import { followThreadsMode, threadsMode } from './mode.ts';
 import { askNonce } from './page.ts';
 import {
@@ -188,7 +189,7 @@ import {
   sameCounts,
   shownAt,
   takeReview,
-  whenReviewComes,
+  threadOn,
   whenThreadsCome,
 } from './threads.ts';
 import { followVim, switchVim } from './vim.ts';
@@ -307,10 +308,15 @@ function canComment(target: CommentTarget): true | string {
   return enabled(target.kind === 'thread' ? writable : inDiff)();
 }
 
-/** Whether view `view`'s threads' first read has ended: asked of main once, if it's said nothing. */
+/**
+ * Whether what view `view`'s threads are on is drawn without waiting for them: beside lines, where
+ * one moves nothing as it comes, and between them once their first read has ended. Main is asked
+ * for them once, if it's said nothing.
+ */
 function settled(view: string): boolean {
   const threads = held.get(view).threads;
   if (threads === undefined) catchUp(view);
+  if (threadsMode() === 'beside') return true;
   return threads !== undefined && threads.status !== 'loading';
 }
 
@@ -475,6 +481,10 @@ export default {
     },
     nextThread: { run: () => moveRow(1), enabled: rowsListed },
     previousThread: { run: () => moveRow(-1), enabled: rowsListed },
+    top: { run: () => movePage('top'), enabled: rowsListed },
+    bottom: { run: () => movePage('bottom'), enabled: rowsListed },
+    pageDown: { run: () => movePage('pageDown'), enabled: rowsListed },
+    pageUp: { run: () => movePage('pageUp'), enabled: rowsListed },
     // In the menu of a thread's row, not of its card, which is in the code already.
     showThread: { run: showTarget, enabled: onThread, listed: ({ row }) => row === true },
     filterThreads: { run: stepFilter, enabled: inPanel },
@@ -604,7 +614,6 @@ export default {
     // A comment sent from here, and a change asked, are drawn with them from the press, until they
     // have GitHub's.
     drawThreadsWith(changed);
-    whenReviewComes(joinReview);
     main().subscribe('review', takeReview);
     main().subscribe('acts', takeActs);
     // What was asked of a thread and didn't go, or may not have, with no window there to hear it.
@@ -624,6 +633,7 @@ export default {
       pathOf: (view, thread) =>
         held.get(view).threads?.threads.find((row) => row.id === thread)?.path,
       has: (view, thread) => shownAt(view, thread) !== undefined,
+      on: threadOn,
       sought: fileSought,
       written: filesWritten,
       keeps: keepsDiff,

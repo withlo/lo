@@ -1,7 +1,12 @@
-import { handlers, type History, type NoTarget, type TabTarget } from '@lo/ui/commands';
+import {
+  commandsChanged,
+  handlers,
+  type History,
+  type NoTarget,
+  type TabTarget,
+} from '@lo/ui/commands';
 import { createElement } from 'react';
 
-import { menuStale } from '../../../window/commands/bar.ts';
 import { openMenuOf } from '../../../window/commands/menus.tsx';
 import { remark } from '../../../window/commands/notices.tsx';
 import { registry } from '../../../window/commands/registry.ts';
@@ -133,6 +138,9 @@ function stepMiddle(step: 1 | -1): void {
   if (next !== undefined) bringView(tab.id, next, two);
 }
 
+/** Why the middle views aren't stepped through, or put side by side, before there are two. */
+const ONE_SO_FAR = 'Only one view so far';
+
 /**
  * Why the middle view can't change: there's no pull request on screen, or one view at most, or
  * with the code beside, one reading view.
@@ -143,18 +151,20 @@ function middleSteps(): true | string {
   const two = besideDrawn();
   const listed = steppedThrough(two).filter(Boolean).length;
   if (listed > 1) return true;
-  return two ? 'No other view to show' : 'Only one view so far';
+  return two ? 'No other view to show' : ONE_SO_FAR;
 }
 
 /** Why the code can't be put beside a reading view, or taken away, in the tab on screen. */
 function besideSwitch(): true | string {
-  const tab = activeTab();
-  // Recent, Settings and a merge queue have no row to lay out.
-  if (tab?.kind !== 'pull') return '';
   const why = rowless();
   if (why !== undefined) return why;
-  if (viewCounts.reading === 0 || viewCounts.code === 0) return '';
+  if (viewCounts.reading === 0 || viewCounts.code === 0) return ONE_SO_FAR;
   return besideDrawable();
+}
+
+/** Whether the window's layout has anything to put back, in the tab on screen, or why not. */
+function layoutMoved(): true | string {
+  return rowless() ?? (!firstLayout() || 'Already the default layout');
 }
 
 /** Why `\` has no other view to go to, where the tab shows one. */
@@ -402,10 +412,7 @@ export default {
     widen: { run: () => stepWidth(1), enabled: () => steppable(1) },
     narrow: { run: () => stepWidth(-1), enabled: () => steppable(-1) },
     resetWidth: { run: resetWidth, enabled: resettable },
-    resetLayout: {
-      run: resetLayout,
-      enabled: () => (rowless() === undefined && !firstLayout()) || '',
-    },
+    resetLayout: { run: resetLayout, enabled: layoutMoved },
     nextView: { run: () => stepMiddle(1), enabled: middleSteps },
     previousView: { run: () => stepMiddle(-1), enabled: middleSteps },
     openOnGithub: { run: openThere, enabled: linkable, listed: onPull },
@@ -511,7 +518,7 @@ export default {
     // as the layout changes, and as the row's width puts a panel away or brings it back, but not at
     // each frame of a drag.
     for (const store of [tabsStore, panels, layout, refreshingStore]) {
-      store.subscribe(() => menuStale());
+      store.subscribe(() => commandsChanged());
     }
     let choice = choosable(activeTab());
     for (const store of [pullsStore, switchesStore]) {
@@ -519,7 +526,7 @@ export default {
         const now = choosable(activeTab());
         if (now === choice) return;
         choice = now;
-        menuStale();
+        commandsChanged();
       });
     }
     let shownRow = rowShown();
@@ -527,7 +534,7 @@ export default {
       const now = rowShown();
       if (now === shownRow) return;
       shownRow = now;
-      menuStale();
+      commandsChanged();
     });
     tabs
       .list()

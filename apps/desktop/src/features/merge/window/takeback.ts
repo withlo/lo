@@ -2,8 +2,8 @@
 // approval, for as long as main says something of it hasn't left. Whatever hasn't by then never goes, and
 // the reader hears how much of it that was, and what stays changed.
 
-import { notify, sayInBar } from '../../../window/commands/notices.tsx';
-import { CANCELLED_APPROVAL, HAD_GONE } from '../../review/contract.ts';
+import { notify, saidBy, sayInBar } from '../../../window/commands/notices.tsx';
+import { CANCELLED_APPROVAL, HAD_GONE, MAY_GO } from '../../review/contract.ts';
 import { withoutBidi } from '../../tab/window/shared.ts';
 import type { JobView, Moved } from '../contract.ts';
 import { main } from './main.ts';
@@ -48,5 +48,5 @@ export function cancel(press: Press & { readonly approves: boolean }): void {
           went satisfies never;
       }
     })
-    .catch((error: unknown) => console.error('Lo couldn’t take the merge back:', error));
+    .catch((error: unknown) => notify(couldntCancel(press), MAY_GO, { details: saidBy(error) }));
 }

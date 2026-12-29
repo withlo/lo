@@ -5,7 +5,7 @@
 // view's diff and counts them for its tree, as the diff and the tree ask.
 
 import { sameLogin } from '@lo/github';
-import type { ThreadView } from '@lo/ui/code';
+import type { Place, ThreadView } from '@lo/ui/code';
 
 import { tabState } from '../../tab/window/shared.ts';
 import type { DrawnDiff } from '../../diff/window/shared.ts';
@@ -325,20 +325,11 @@ export function takeThreads(view: ThreadsView): boolean {
   return changed;
 }
 
-/** What follows main's pending review of a view, as it comes: given by the window feature. */
-let afterReview: (view: string) => void = () => {};
-
-/** Takes `given` as what follows main's pending review of a view, once it's held. */
-export function whenReviewComes(given: (view: string) => void): void {
-  afterReview = given;
-}
-
 /** Takes the pending review main sent. */
 export function takeReview(view: ReviewView): void {
   said.update(view.id, (now) => ({ ...now, review: view }));
   holdReview(view.id, view, said.get(view.id).threads);
   layOver(view.id);
-  afterReview(view.id);
 }
 
 /** What draws a view's threads again, wherever they're drawn: given by the window feature. */
@@ -429,6 +420,19 @@ export function placeIn(view: string, drawn: DrawnDiff): Placed {
 /** Where thread `id` is in view `view`'s diff as last placed: nowhere when it isn't there. */
 export function shownAt(view: string, id: string): ThreadView['at'] | undefined {
   return shown.get(view).get(id);
+}
+
+/**
+ * The thread whose bubble is on line `at` of view `view`'s diff as last placed: the first unresolved
+ * one, or else the first.
+ */
+export function threadOn(view: string, at: Place): string | undefined {
+  const there = (held.get(view).threads?.threads ?? []).filter(({ id }) => {
+    const on = shownAt(view, id);
+    if (!on || !('line' in on)) return false;
+    return on.file === at.file && on.side === at.side && on.line === at.line;
+  });
+  return (there.find(({ resolved }) => !resolved) ?? there[0])?.id;
 }
 
 /** What view `view`'s threads hold in each file of its diff as last placed, by the tree's key. */

@@ -11,7 +11,7 @@ import { orderIn, orderModeOf } from '../../tree/window/shared.ts';
 import type { DiffState } from '../contract.ts';
 import { Loader, type Shown, type Snapshot } from './loader.ts';
 import { diffJobs, main } from './main.ts';
-import type { DrawnDiff } from './threads.ts';
+import { type DrawnDiff, threader } from './threads.ts';
 
 const loaders = new Map<string, Loader>();
 
@@ -28,6 +28,7 @@ export function loaderOf(id: string): Loader {
     moves: (input, signal) => diffJobs().moves(input, { signal }),
     highlight: (input, signal) => diffJobs().highlight(input, { signal }),
     order: (changes) => orderIn(changes, orderModeOf()),
+    writing: () => (threader()?.written?.(id) ?? []).length > 0,
     log: (message, error) => console.error(message, error),
   });
   loader = made;

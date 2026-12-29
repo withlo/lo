@@ -751,6 +751,28 @@ describe('a press on the window around the views', () => {
     expect(pressOn(words)).toBe(true);
   });
 
+  test('leaves focus in the box being written in, on its edge or its heading, and not on what it has', () => {
+    const popover = document.createElement('div');
+    popover.tabIndex = -1;
+    popover.dataset['loScope'] = 'thread';
+    const box = document.createElement('div');
+    box.dataset['loScope'] = 'box';
+    box.innerHTML =
+      '<p>Reply</p><button>Preview</button><div contenteditable="true" tabindex="0"></div><div class="lo-selectable"><i>Words</i></div>';
+    popover.append(box);
+    document.body.append(popover);
+    const [heading, button, text, words] = ['p', 'button', '[contenteditable]', 'i'].map(
+      (selector) => box.querySelector<HTMLElement>(selector)!,
+    );
+    // Focus elsewhere, the press is the popover's.
+    expect(pressOn(box)).toBe(true);
+    text!.focus();
+    expect(pressOn(box)).toBe(false);
+    expect(pressOn(heading!)).toBe(false);
+    expect([button, text, words].map((each) => pressOn(each!))).toEqual([true, true, true]);
+    expect(pressOn(popover)).toBe(true);
+  });
+
   test('goes to a page from its ground, and leaves focus where it is on a control in it', () => {
     const page = document.createElement('div');
     page.dataset['loPage'] = '';

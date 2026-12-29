@@ -10,7 +10,7 @@ export type Theme = z.output<typeof theme>;
 
 /**
  * Whether Lo has a git it can run, so the window can say when it hasn't: `checking` until Lo has
- * looked, which it does once the window is up; `found`, with its version; or why not.
+ * looked, which it does as the window loads; `found`, with its version; or why not.
  */
 export const gitInfo = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('checking') }),

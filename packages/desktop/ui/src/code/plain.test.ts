@@ -164,6 +164,30 @@ describe('a code view with Vim keys off', () => {
     expect(press(content, 'Escape').defaultPrevented).toBe(false);
   });
 
+  test('so does it of part of a line, though other keys act on the line there, as with nothing selected', () => {
+    const { shown, editor, content } = open();
+    content.focus();
+    expect(keyState(shown).selects).toBe(false);
+    editor.dispatch({ selection: { anchor: 0, head: 3 } });
+    expect(keyState(shown)).toMatchObject({ mode: 'normal', selects: true });
+    expect(press(content, 'Escape').defaultPrevented).toBe(true);
+    expect(editor.state.selection.main).toMatchObject({ anchor: 3, head: 3 });
+    expect(keyState(shown).selects).toBe(false);
+  });
+
+  test('with nothing selected, `⌘C` copies the cursor’s line, and of a blank one its line break', () => {
+    const blank = { old: [], new: ['one', '', 'two'] };
+    const { shown, content } = open({ ...file, change: 'added', lines: blank });
+    content.focus();
+    for (const [line, text] of [
+      [1, 'one'],
+      [2, '\n'],
+    ] as const) {
+      shown.reveal({ kind: 'line', at: { file: 'a', side: 'new', line } });
+      expect(copied(content)).toBe(text);
+    }
+  });
+
   test('a selection up to a fold’s start leaves it, and one into it takes it whole, marked as it’s copied', async () => {
     const changed = ['line 1, changed', ...lines.slice(1)];
     const { shown, editor, content } = open({

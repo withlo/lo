@@ -4,10 +4,9 @@
 // stand: the app menu greys the rest, and the palette says why when one is chosen anyway. A check
 // says what it found in a note; main refuses a command that doesn't apply now, and a note says why.
 
-import { handlers } from '@lo/ui/commands';
+import { commandsChanged, handlers } from '@lo/ui/commands';
 import { createElement } from 'react';
 
-import { menuStale } from '../../../window/commands/bar.ts';
 import { announce } from '../../../window/commands/notices.tsx';
 import type { WindowFeature } from '../../../window/features.ts';
 import { client } from '../../../window/ipc.ts';
@@ -95,7 +94,7 @@ export default {
         menuKey(next.state, next.checking, next.how) !==
         menuKey(before.state, before.checking, before.how)
       ) {
-        menuStale();
+        commandsChanged();
       }
     });
   },

@@ -41,6 +41,7 @@ import {
   type Target,
   type VimKey,
 } from '../commands/index.ts';
+import { keepToastsClear } from '../clear.ts';
 import { SEEN, sinceSame } from '../commands/press.ts';
 import { iconElement } from '../iconElement.ts';
 import { reveal, scrollPane } from '../reveal.ts';
@@ -857,7 +858,12 @@ export class CommentBox implements BoxHost, KeySource {
       dismiss: () => (options.dismiss ? options.dismiss(this) : options.close(this, false)),
       leave: () => this.#escape(this),
       keep: () => this.keep(),
-      move: (at) => options.move?.(this, at) ?? false,
+      move: (at) => {
+        const moved = options.move?.(this, at) ?? false;
+        // A toast that's up may be over the lines it's on now.
+        if (moved) keepToastsClear();
+        return moved;
+      },
     };
   }
 

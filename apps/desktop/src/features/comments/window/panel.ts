@@ -10,7 +10,7 @@
 // panel shows it, going on from the last it went to for as long as the reader stays there to read.
 
 import { DEFAULT_PANEL_FILTER, panelShows, type PanelFilter } from '@lo/review';
-import type { ThreadListGroup } from '@lo/ui';
+import { pageList, type Paging, type ThreadListGroup } from '@lo/ui';
 import type { Strayed } from '@lo/ui/code';
 import { keyLabels, runControl, type Target } from '@lo/ui/commands';
 import { z } from 'zod';
@@ -381,6 +381,21 @@ export function moveRow(step: 1 | -1): void {
   moves.update(tab.id, (count) => count + 1);
 }
 
+/**
+ * `gg`, `G`, `PgDn` and `PgUp`: scrolls the panel to an end, or by a page, and puts the keyboard on a
+ * thread that's on screen then, leaving the one it's on as {@link moveRow} does.
+ */
+export function movePage(to: Paging): void {
+  const tab = pullOnScreen();
+  if (typeof tab === 'string') return;
+  const rows = document.querySelectorAll<HTMLElement>(`${PANEL_LIST} [role="option"]`);
+  const next = pageList([...rows], to)?.dataset['key'];
+  if (next === undefined) return;
+  const { on } = panelRows(tab.id);
+  putKeyboard(tab.id, next);
+  if (next === on) leaveKeyboard(tab.id);
+}
+
 /** The thread the keyboard is on in view `view`'s panel, if it's listed, as a command takes it. */
 export function panelTarget(view: string): Target {
   const { on } = panelRows(view);
@@ -637,6 +652,12 @@ export const GONE = 'That thread was deleted elsewhere';
 /** Thread `id` in the threads main sent, or why there's none to act on. */
 export function threadIn(threads: ThreadsView | undefined, id: string): ThreadRow | string {
   return threadNamed(threads?.threads ?? [], id) ?? GONE;
+}
+
+/** A view's unresolved threads, yours not yet sent among them: nothing until they're read. */
+export function unresolvedOf(threads: ThreadsView | undefined): number | undefined {
+  if (threads?.status !== 'ready') return undefined;
+  return threads.threads.filter((row) => !row.resolved).length;
 }
 
 /** `⏎` in the panel, or Show in diff from the palette. */

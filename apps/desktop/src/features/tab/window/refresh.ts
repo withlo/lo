@@ -13,6 +13,7 @@ import { createStore } from 'zustand/vanilla';
 import { inputsSoFar } from '../../../window/inputs.ts';
 import { writingIn } from '../../comments/window/shared.ts';
 import { frontView, type FrontView } from '../contract.ts';
+import { asksForDiff } from './asks.ts';
 import { newestOf } from './banners.ts';
 import { main } from './main.ts';
 import { dismissedNewer } from './newer.ts';
@@ -97,6 +98,7 @@ function takesPush(view: string): () => void {
     activeOf(tabsStore.getState())?.id === view &&
     !writingIn(view);
   const load = () => {
+    asksForDiff(view);
     main()
       .reload({ id: view })
       .catch((error: unknown) => console.error("Lo couldn't show the newer push:", error));

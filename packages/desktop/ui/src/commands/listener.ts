@@ -36,6 +36,14 @@ type Win = Window & typeof globalThis;
  */
 export const KEY_EVENT = 'lo-key';
 
+/** Whether `event`, a {@link KEY_EVENT}, is of a key that repeats as it's held down. */
+export function isRepeat(event: Event): boolean {
+  return event instanceof CustomEvent && event.detail === REPEAT;
+}
+
+/** What a {@link KEY_EVENT} of a key that repeats carries. */
+const REPEAT = 'repeat';
+
 /** The part of `navigator.keyboard` Lo reads, where Chromium has it. */
 interface Keyboard {
   getLayoutMap?(): Promise<Layout>;
@@ -250,8 +258,11 @@ export function listen(win: Win, registry: Registry, options: ListenOptions = {}
         nowhere: isNowhere(element),
         editable: isEditable(element),
       },
-      () =>
-        (element ?? win.document.body).dispatchEvent(new win.Event(KEY_EVENT, { bubbles: true })),
+      () => {
+        const detail = event.repeat ? REPEAT : undefined;
+        const heard = new win.CustomEvent(KEY_EVENT, { bubbles: true, detail });
+        (element ?? win.document.body).dispatchEvent(heard);
+      },
     );
     if (handled.kind === 'pass') {
       if (chord && toFront(element, event, strokes, false)) return;
@@ -331,11 +342,20 @@ export function listen(win: Win, registry: Registry, options: ListenOptions = {}
 
   // A press on the window's bars and controls, where there's nothing to type in or select, would
   // take focus, and with it the keys, from the view the reader is in. A page's ground isn't one of
-  // them: it's for the page, which gives its list the keys.
+  // them: it's for the page, which gives its list the keys. One on the edge of the box being written
+  // in, on its heading or between its buttons, would give them to what the box is in, whose commands
+  // the next letters would run.
   const keepFocus = (event: MouseEvent) => {
     const { target } = event;
-    if (!(target instanceof win.Element) || findScope(target).name !== 'window') return;
-    if (textKind(target) !== undefined) return;
+    if (!(target instanceof win.Element) || textKind(target) !== undefined) return;
+    const { name, element } = findScope(target);
+    if (name === 'box') {
+      const own = target.closest('button, a, input, label, [tabindex], .lo-selectable');
+      if (own !== null && element?.contains(own)) return;
+      if (element?.contains(win.document.activeElement)) event.preventDefault();
+      return;
+    }
+    if (name !== 'window') return;
     if (target.closest('button, a, [tabindex], [data-lo-page]')?.matches('[data-lo-page]')) return;
     if (win.getComputedStyle(target).userSelect === 'none') event.preventDefault();
   };

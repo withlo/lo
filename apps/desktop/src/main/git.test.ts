@@ -18,6 +18,7 @@ import {
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 
 import { type Cache, DEFAULT_CAP, type GitStatus } from '@lo/git';
 import { gitProgram } from '@lo/testing/git';
@@ -796,6 +797,30 @@ describe('createGit', () => {
       .toContain("can't clean up the cache: the disk is on fire");
   });
 
+  it('opens the cache before the window is up, and cleans it up after', async () => {
+    const { promise: up, resolve: isUp } = Promise.withResolvers<void>();
+    const cleanUp = vi.fn<(cache: Cache) => Promise<void>>().mockResolvedValue();
+    const { git } = testGit({ cleanUp, up });
+    const heard = vi.fn<(cache: Cache) => void>();
+    git.onCache(heard);
+    await git.check();
+    expect(heard).toHaveBeenCalledWith(git.cache);
+    expect(cleanUp).not.toHaveBeenCalled();
+    isUp();
+    await expect.poll(() => cleanUp.mock.calls).toEqual([[git.cache]]);
+  });
+
+  it('never cleans up a cache Lo closed as it quit before the window was up', async () => {
+    const { promise: up, resolve: isUp } = Promise.withResolvers<void>();
+    const cleanUp = vi.fn<(cache: Cache) => Promise<void>>().mockResolvedValue();
+    const { git } = testGit({ cleanUp, up });
+    await git.check();
+    await git.stop();
+    isUp();
+    await setImmediate();
+    expect(cleanUp).not.toHaveBeenCalled();
+  });
+
   it('notes a cache it can’t open, and goes on without one', async () => {
     const blocked = join(folder(), 'file');
     writeFileSync(blocked, '');
@@ -875,35 +900,35 @@ describe('createGit', () => {
 });
 
 describe('onceUp', () => {
-  it('looks once the window is up, and only once', () => {
+  it('calls once the window is up, and only once', () => {
     vi.useFakeTimers();
     onTestFinished(() => {
       vi.useRealTimers();
     });
-    const look = vi.fn<() => void>();
+    const then = vi.fn<() => void>();
     let up: (() => void) | undefined;
 
-    onceUp((ready) => (up = ready), look, 3000);
-    expect(look).not.toHaveBeenCalled();
+    onceUp((ready) => (up = ready), then, 3000);
+    expect(then).not.toHaveBeenCalled();
     up?.();
-    expect(look).toHaveBeenCalledTimes(1);
+    expect(then).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(5000);
     up?.();
-    expect(look).toHaveBeenCalledTimes(1);
+    expect(then).toHaveBeenCalledTimes(1);
   });
 
-  it('looks anyway when the window never says it’s up', () => {
+  it('calls anyway when the window never says it’s up', () => {
     vi.useFakeTimers();
     onTestFinished(() => {
       vi.useRealTimers();
     });
-    const look = vi.fn<() => void>();
+    const then = vi.fn<() => void>();
 
-    onceUp(() => undefined, look, 3000);
+    onceUp(() => undefined, then, 3000);
     vi.advanceTimersByTime(2999);
-    expect(look).not.toHaveBeenCalled();
+    expect(then).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
-    expect(look).toHaveBeenCalledTimes(1);
+    expect(then).toHaveBeenCalledTimes(1);
   });
 });
 

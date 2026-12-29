@@ -303,10 +303,12 @@ where the action's target is.
   and the popover's Resolve's words, then its count, before either cuts its lines. With nothing left
   to give up, it cuts its words at their end: never under its buttons. A row that a list can have
   hundreds of, as a thread's line under a review in the timeline, takes `useGiveUpInList`, which
-  measures them all together. That line gives up who wrote the last reply, then "replies", then its
-  tags, each for its mark, then its lines, and cuts its file's name last, at its start
-  (`cut-start`), since a name's end tells it from the others. Its words take the room it has to
-  spare, and none under 48 px (`cut-or-none`).
+  measures them all together. That line's words take the room it has to spare, 48 px at least
+  (`w-cut`). For that, it gives up who wrote the last reply, then "replies", then its tags, each for
+  its mark, then its lines, and cuts its file's name, at its start (`cut-start`), since a name's end
+  tells it from the others. Its words go last: a reader picks a comment by what it says, not by "Out
+  of date". The lines under one review are a `group`: each gives up as much as the one with the
+  least room for what it says.
 - **A choice of two to four is one `SegmentedControl`,** never buttons or pills drawn by hand: the
   header's view switch, the Files panel's Tree and Review order, the threads' filter, a comment
   box's Write and Preview, and Settings' choices are all one. Its thumb slides to the segment
@@ -376,6 +378,9 @@ time.
 - Anything that appears, leaves or changes size uses one of these moves, but a pane's width, which
   never animates (see [The window](#the-window)).
 - Exits are faster than entrances.
+- What a press brings is on screen in the next frame, though it's still coming in. A transition's
+  own first frame shows only what was there before it, so a Pop and a Sheet are a frame in as
+  they're first painted (`--move-ahead`). One with an anchor comes a frame later, once it's placed.
 - Nothing waits on an animation. Input is live from the first frame. A popup gives focus back, and
   runs what was chosen, as it starts to leave, not once it has faded. A key pressed again cancels
   the last move and never queues behind it.
@@ -716,9 +721,13 @@ that floats.
   you're at and of how many, and the buttons that step and close it. It moves none of the view, and
   nothing in it moves as the count does: the count keeps the room of the most it says, and what
   comes, "5 more collapsed", or what it can't look in, "2 files still to come", comes before the
-  field. While more is on its way it's "No matches so far". Its buttons leave focus where it is. A
-  match is drawn on `lo-code-match`, the one you're at on `lo-code-match-current`, and each lands
-  clear of the bar.
+  field, or in a view narrower than 680 px on a row of its own under it. What it can't look in is
+  never cut: it's whole, with a reason that neighbours share said once ("2 steps’ code, 1 figure not
+  searched"), or, where that would leave the field under 160 px, short ("3 parts not searched",
+  "More still to come") with a tooltip that has it whole. `whole-or-short` draws whichever there's
+  room for. While more is on its way the count is "No matches so far". Its buttons leave focus where
+  it is. A match is drawn on `lo-code-match`, the one you're at on `lo-code-match-current`, and each
+  lands clear of the bar.
 - **`Palette`** is the box that finds things by typing, from the top of the window. A command that
   does one of two things is named there by which it would do, from its handler's `labelled`:
   "Unresolve thread" on a resolved thread. Its foot's `PaletteHint`s say what a key does, then the
@@ -772,9 +781,11 @@ that floats.
   `ya` from the diff. Keep each toast the same object while it shows. To show one again, as a second
   "Copied path", put a new object with the same `id` in `toasts`: it stays in its place and its time
   starts over. Toasts keep clear of the comment box being written in, the `box` scope that has
-  focus: they go over it, or to its left where its pane has no room over it. Once over it they go up
-  as it grows, and down only as it goes, and none moves while the pointer or focus is on it. A box
-  that has focus before it shows calls `keepToastsClear` as it does.
+  focus, and of the lines a new comment is on, which the view it's in gives `keepClearOfLines`:
+  where they'd cover any of those in their corner they go over them all, or to the box's left where
+  its pane has no room for that, or else as far over the box as it has. Once over it they go up as
+  it grows, and down only as it goes, and none moves while the pointer or focus is on it. A box that
+  has focus before it shows calls `keepToastsClear` as it does.
 - **`Problem`** is something that went wrong, in one shape: what failed, why, the one thing to do,
   and the raw text behind Details with Copy. The action's label starts with a verb, and is a node,
   so a name that's code stays code in it: "Open `settings.json`". `layout="view"` takes a failed

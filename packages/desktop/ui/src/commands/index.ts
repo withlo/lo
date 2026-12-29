@@ -29,9 +29,11 @@ export {
   type VimMeeting,
 } from './checks.ts';
 export {
+  commandsChanged,
   controlOf,
   heldRegistry,
   holdRegistry,
+  onCommandsChanged,
   runControl,
   type CommandControl,
 } from './control.ts';
@@ -63,6 +65,7 @@ export {
   helpAll,
   helpAreas,
   helpHere,
+  noKey,
   noSequence,
   paletteItems,
   plainLabel,
@@ -92,7 +95,7 @@ export {
   type KeymapLine,
 } from './keymap.ts';
 export { CAUGHT_ATTRIBUTE, catchFocus, movedByKey } from './focus.ts';
-export { KEY_EVENT, listen, takeKeys, type ListenOptions } from './listener.ts';
+export { isRepeat, KEY_EVENT, listen, takeKeys, type ListenOptions } from './listener.ts';
 export { cameUp, isModifier } from './press.ts';
 export { takeTyping, typesText, type Typing } from './typing.ts';
 export {
@@ -103,6 +106,7 @@ export {
   isTextEditing,
   match,
   matchAny,
+  startsOperator,
   startsWith,
   textEditingKeys,
   type Binding,

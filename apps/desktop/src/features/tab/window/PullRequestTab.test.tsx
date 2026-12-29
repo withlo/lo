@@ -4,12 +4,11 @@
 // drawn, which draws none of what stopped it. And one opened from a list, whose title and state its
 // header shows from the first, until GitHub gives them.
 
-import { commandsOf, NO_TARGET } from '@lo/ui/commands';
+import { commandsOf, NO_TARGET, onCommandsChanged } from '@lo/ui/commands';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { onMenuStale } from '../../../window/commands/bar.ts';
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { defineView, Slots } from '../../../window/slots.tsx';
 import { FIRST_LAYOUT, type PullState, type PullView } from '../contract.ts';
@@ -92,7 +91,7 @@ describe('a tab still choosing whether to stay on the view it opened on', () => 
     expect(checked()).toBe(false);
 
     let told = 0;
-    onTestFinished(onMenuStale(() => (told += 1)));
+    onTestFinished(onCommandsChanged(() => (told += 1)));
     act(() => {
       choosing = false;
       for (const listener of listeners) listener();

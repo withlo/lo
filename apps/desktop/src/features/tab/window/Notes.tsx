@@ -78,6 +78,7 @@ import {
   type BannerDo,
   type BannerSpec,
 } from './banners.ts';
+import { asksForDiff } from './asks.ts';
 import { answerLocalCopies } from './localCopy.ts';
 import { main } from './main.ts';
 import { dismissedNewer, useSaysNewer } from './newer.ts';
@@ -124,6 +125,7 @@ export function run(id: string, action: BannerDo): Promise<boolean> {
         return Promise.resolve();
       }
       case 'reload':
+        asksForDiff(id);
         return main().reload({ id });
       case 'whole':
         return main().showWhole({ id });

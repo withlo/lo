@@ -43,6 +43,7 @@ import {
   setScopeSource,
   type Target,
 } from '../commands/index.ts';
+import { keepClearOfLines } from '../clear.ts';
 import { UNSEARCHED_ATTRIBUTE } from '../find.ts';
 import { handOffFocus } from '../focus.ts';
 import { reveal, ROWS_ATTRIBUTE } from '../reveal.ts';
@@ -95,6 +96,7 @@ import {
   vimMode,
   vimOn,
   vimPending,
+  plainSelects,
 } from './keys.ts';
 import { keepsFocus } from './keepfocus.ts';
 import { landLine } from './landing.ts';
@@ -144,6 +146,24 @@ export interface ExcerptLines {
 
 /** How many of a change's lines past a range's last line an excerpt shows. */
 export const CHANGE_REST = 50;
+
+/**
+ * The most lines an excerpt draws whole: past what any overview names, 200, with the lines a change in
+ * them deleted. A longer one draws those by the screen.
+ */
+const DRAWN_WHOLE = 500;
+
+/**
+ * Has `view` draw all its lines and measure them wherever on the page it is, so it's as tall far from
+ * the screen as it is on it, and nothing under it moves as it's first seen. CodeMirror draws some of
+ * the lines of an editor off the screen, and guesses how tall each is, except as it's printed.
+ */
+function drawWhole(view: EditorView): void {
+  // It has no option for it: this is what it sets to print, and its types leave it out.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  const { viewState } = view as unknown as { viewState: { printing: boolean } };
+  viewState.printing = true;
+}
 
 /**
  * The lines an excerpt of `range` shows, in order: those of the rows from the range's first line
@@ -498,6 +518,7 @@ class Excerpt implements ExcerptView {
       }),
     });
     this.#view = view;
+    if (text.length <= DRAWN_WHOLE) drawWhole(view);
     hearFind(view, on.find);
     addCodeEditor(view, {
       // Lo's motions stop at changes, files and threads, which an excerpt doesn't go between.
@@ -829,7 +850,7 @@ class Excerpt implements ExcerptView {
   }
 
   /**
-   * A control's tip: what a click on it does. The `+` and a draft's own mark run a command, whose
+   * A control's tip: what a click on it does. The `+` and a draft's mark run a command, whose
    * label and key it says, or why it can't run, which also dims it. A thread's mark beside lines has
    * none: what the pointer resting on it shows is its thread.
    */
@@ -884,7 +905,7 @@ class Excerpt implements ExcerptView {
   }
 
   /**
-   * A click on a draft's own mark opens its box again, as `⏎` on its line does. One on a thread's
+   * A click on a draft's mark opens its box again, as `⏎` on its line does. One on another thread's
    * bubble collapses its thread, or expands it again; beside lines, one on its mark pins its popover
    * and takes focus into it, or closes it.
    */
@@ -1198,6 +1219,7 @@ class Excerpt implements ExcerptView {
               { side: at.side, line: Math.max(at.from, at.to) },
             );
       this.#boxSpans.set(box, { from: Math.min(span?.from ?? line, line), to: line });
+      keepClearOfLines(box.dom, this.dom);
     }
     this.#drawBlocks();
     this.#show(line, box.dom);
@@ -1935,8 +1957,8 @@ class Excerpt implements ExcerptView {
   }
 
   height(): number {
-    // Off screen, CodeMirror sizes the gutters by its guess at each line's height; the lines
-    // themselves are laid out as they'll be.
+    // Until it has measured them, as off screen in one too long to draw whole, CodeMirror sizes the
+    // gutters by its guess at each line's height; the lines themselves are laid out as they'll be.
     const view = this.#view;
     const around = this.dom.getBoundingClientRect().height - view.scrollDOM.offsetHeight;
     return around + view.contentDOM.getBoundingClientRect().height;
@@ -2003,6 +2025,7 @@ class Excerpt implements ExcerptView {
       target,
       away: this.#away(target),
       plain: !vimOn(),
+      selects: plainSelects(view),
     };
   }
 
@@ -2148,16 +2171,16 @@ class Excerpt implements ExcerptView {
   }
 
   /**
-   * What a key or a click on document line `line` acts on: its line and thread, or the header.
-   * Beside lines, a draft's own mark on a line with no thread is said too (`draft`).
+   * What a key or a click on document line `line` acts on: its line, thread and draft, or the
+   * header.
    */
   #targetAt(line: number, column?: number): LineTarget | HeaderTarget {
     const spot = this.#spot(line, column);
     if (spot.kind !== 'line') return spot;
     const thread = this.#threadOn(line);
-    if (thread !== undefined) return { kind: 'line', at: spot.at, thread };
     const target: LineTarget = { kind: 'line', at: spot.at };
-    if (this.#beside.draftOn(this.#placeAt(line))) target.draft = true;
+    if (thread !== undefined) target.thread = thread;
+    if (this.#beside.opensDraft(this.#placeAt(line), thread)) target.draft = true;
     return target;
   }
 

@@ -117,6 +117,7 @@ import {
 import { showNow, showRevision } from '../../revisions/window/shared.ts';
 import {
   activeTab,
+  asksForDiff,
   insteadShown,
   localCopyOf,
   namedIn,
@@ -138,6 +139,7 @@ import {
   type DraftPlaceRow,
   type DraftRow,
   type DraftsView,
+  type GoesIn,
   type JoinedView,
   numbered as numberedAs,
   type Numbered,
@@ -641,16 +643,24 @@ export class Box {
   wentAt = 0;
   /** What makes the tree of its text ahead of its send. */
   readonly tree = new TreeAhead();
+  /** Whether its comment goes in the reader's pending review: as it was pressed, or as GitHub said. */
+  joins = false;
   /**
-   * Whether its comment goes in the reader's pending review: as it was sent, or as GitHub said. Not
-   * known, for one main says was sent, until there's such a review ({@link joinReview}).
+   * Whether its comment, or its edit, was pressed to go, and GitHub isn't known to have it: whatever's
+   * typed in it since, and before this window was there, as main keeps it.
    */
-  joins: boolean | undefined = false;
+  pressed = false;
   /**
-   * That its comment, or its edit, was pressed and didn't go, or whether nobody can say it did
-   * (`unsure`): until it's on its way again, whatever's typed in it since.
+   * What main has yet to hear of that: what it was pressed to go in, or, once it's taken back, nothing
+   * (`null`). The rest is main's to say, which alone hears what GitHub has: a save of what's typed says
+   * nothing of it.
    */
-  notSent: { readonly unsure: boolean } | undefined;
+  untold: GoesIn | null | undefined;
+  /**
+   * What it went in, where nobody could tell whether it was sent as it was discarded, and it's back:
+   * until main has heard, which looks for it again, and says how that stands from then on.
+   */
+  lost: GoesIn | undefined;
   /**
    * Its comment is drawn as the comment it is, and the box is closed: from the press, until it's
    * known not to have gone ({@link follow}).
@@ -717,8 +727,6 @@ export class Box {
   saved: Promise<Saved> = Promise.resolve('saved');
   /** Its editor is taking main's text, not the reader's typing, which isn't saved again. */
   taking = false;
-  /** Whether an input method has a word half written in it, which moving its editor would lose. */
-  composing = false;
   /**
    * What takes focus once the box goes while it had it, where the view it's drawn in doesn't take
    * it back itself, as the timeline's list does.
@@ -782,7 +790,6 @@ export class Box {
       been.add(this);
     }
     noteSoon();
-    this.#noteNotSent(was);
     follow(this);
     // Frozen as it's sent, it's written in again where it doesn't go.
     if (!drawing.has(this) && !sendingNow(this.#state)) this.composer?.freeze(false);
@@ -793,17 +800,13 @@ export class Box {
     missedChanged(this.view);
   }
 
-  /** Notes whether its comment is {@link notSent}, as the box stands, since it stood as `was`. */
-  #noteNotSent(was: BoxState): void {
-    const { sending } = this.#state;
-    if (sendingNow(this.#state)) this.notSent = undefined;
-    else if (sending !== null || sendingNow(was)) this.notSent = { unsure: sending === 'unknown' };
-  }
-
-  /** The word an input method was halfway through is in. */
-  composed(): void {
-    this.composing = false;
-    boxesChanged(this.view);
+  /**
+   * That its comment, or its edit, was pressed and didn't go, or whether nobody can say it did
+   * (`unsure`): nothing while it's on its way.
+   */
+  get notSent(): { readonly unsure: boolean } | undefined {
+    if (!this.pressed || drawing.has(this) || sendingNow(this.#state)) return undefined;
+    return { unsure: this.#state.sending === 'unknown' };
   }
 
   /** Focus left it for `to`, if for anything. */
@@ -998,7 +1001,7 @@ function boxesOf(view: string): Map<string, Box> {
 
 /**
  * Has main keep `text` as `box`'s draft at `place`, of the account it's written as, with whether its
- * comment waits for a file to upload.
+ * comment waits for a file to upload, and what main has yet to hear of how it was pressed.
  */
 function save(box: Box, place: DraftPlaceRow, text: string, home: DraftHomeRow | null): void {
   const { view, login } = box;
@@ -1007,14 +1010,20 @@ function save(box: Box, place: DraftPlaceRow, text: string, home: DraftHomeRow |
   const settle = placeKey(place) === box.key ? box.asksSave() : undefined;
   // What main couldn't save of it before is older: it never goes over this.
   const again = settle && isGone(box) ? forgetUnsaved(box, login) : undefined;
-  const waits =
-    settle && box.state.uploading ? (goesInReview(box) ? 'review' : 'alone') : undefined;
+  const waits = settle && box.pressed && box.state.uploading ? goesOf(box) : undefined;
+  const pressed = settle && box.untold;
+  const lost = settle && box.lost;
   const on = numbersOf(place, box.numbered);
+  const moves = heard.get(view);
+  const base = baseOf(box, text);
   const saved = main()
-    .draft({ id: view, as: login, place, text, home, on, waits, base: baseOf(box, text) })
+    .draft({ id: view, as: login, place, text, home, on, waits, pressed, lost, moves, base })
     .then(
       (): Saved => {
-        settle?.(true);
+        if (settle?.(true) === true) {
+          if (box.untold === pressed) box.untold = undefined;
+          box.lost = undefined;
+        }
         if (again !== undefined) savedAfterAll(again);
         return 'saved';
       },
@@ -1103,7 +1112,7 @@ function keepUnsaved(box: Box, login: string): void {
   if (!hasWords(box) || !pull) return;
   const own = unsaved.get(pullKey(pull)) ?? new Map<string, Unsaved>();
   unsaved.set(pullKey(pull), own);
-  own.set(unsavedKey(login, box.state.place), { ...asItIs(box), login });
+  own.set(unsavedKey(login, box.state.place), { ...asItIs(box), untold: box.untold, login });
   // Switched back, or open again, already.
   for (const open of views.keys()) {
     if (!takeUnsaved(open)) continue;
@@ -1144,10 +1153,11 @@ function saveAgainSoon(): void {
 function saveUnsaved(): void {
   for (const [pull, own] of unsaved) {
     for (const [key, each] of own) {
-      const { view, login, place, text, home, base } = each;
+      const { view, login, place, text, base, untold: pressed, lost } = each;
       const on = numbersOf(place, each.numbered);
+      const home = homeRow(each.home);
       main()
-        .draft({ id: view, as: login, place, text, home: homeRow(home), on, base })
+        .draft({ id: view, as: login, place, text, home, on, pressed, lost, base })
         .then(
           () => {
             if (own.get(key) === each) own.delete(key);
@@ -1739,6 +1749,8 @@ interface Kept {
   readonly focused: boolean;
   /** How much the reader had done as it was taken down: focus comes back with nothing since. */
   readonly inputs: number;
+  /** It wasn't open, and the reader asked for it: it opens only with nothing done since. */
+  readonly asked?: boolean;
 }
 
 /**
@@ -1941,6 +1953,11 @@ export function restore(view: string): void {
     const awaited = box.askedAt === inputsSoFar();
     if (box.askedAt !== undefined && !awaited) box.focusOnOpen = false;
     box.askedAt = undefined;
+    // Nor does one open whose file's lines came after they went on to something else.
+    if (box.kept?.asked && box.kept.inputs !== inputsSoFar()) {
+      box.kept = undefined;
+      box.focusOnOpen = false;
+    }
     // A box opens as the reader asks for it: a draft that would open by itself stays closed, its mark
     // on its lines, and so does one the reader asked for that couldn't open. One the diff took down
     // as it was drawn again opens as it was, and so does one that was open, as its tab comes back.
@@ -2091,7 +2108,7 @@ export function keepsDiff(view: string, next: DrawnDiff): boolean {
   if (sentFromDiff(view).some((box) => !goesThere(box))) return true;
   return inDiffNow(view).some((box) => {
     if (sendingNow(box.state) || !(box.state.focused || !isBlank(box))) return false;
-    if (box.composing || seeksLines(box, next) || numbersElse(box, next)) return true;
+    if (seeksLines(box, next) || numbersElse(box, next)) return true;
     return !goesThere(box, samePlaceIn(box, next));
   });
 }
@@ -2105,18 +2122,30 @@ function sentFromDiff(view: string): Box[] {
 
 /**
  * Where box `box` is in `next`, another revision's diff than the one on screen: with nothing typed
- * in it, so that main has no draft of it to move, on the same lines of that revision, where it
- * leaves the file as it was.
+ * in it, so that main has no draft of it to move, on the same lines of that revision, where the side
+ * they're on is the same file there.
  */
 function samePlaceIn(box: Box, next: DrawnDiff): DraftPlaceRow {
   const { place, text } = box.state;
   if (text.trim() !== '' || place.kind !== 'thread') return place;
   const fileIn = (drawn: DrawnDiff | undefined) =>
-    drawn?.files.find((each) => !each.since && githubPath(each) === place.path)?.blobs;
+    drawn?.files.find((each) => githubPath(each) === place.path);
   const was = fileIn(writingDiff(box.view)?.drawn());
   const now = fileIn(next);
-  const same = was?.new !== undefined && was.new === now?.new && was.old === now.old;
+  if (!was || !now) return place;
+  const ends = place.lines ? [place.lines.start ?? place.lines.end, place.lines.end] : [];
+  const same = ends.every(({ side }) => {
+    // Shown from a revision of its own, its older side is that's.
+    if (side === 'LEFT')
+      return !was.since && !now.since && sameBlob(was.blobs?.old, now.blobs?.old);
+    return sameBlob(was.blobs?.new, now.blobs?.new);
+  });
   return same ? { ...place, commit: next.at } : place;
+}
+
+/** Whether `was` and `now` are known, and are the same file. */
+function sameBlob(was: string | undefined, now: string | undefined): boolean {
+  return was !== undefined && was === now;
 }
 
 /**
@@ -2419,9 +2448,12 @@ export function takeDrafts(given: DraftsView): void {
   heard.set(view, given.moves ?? 0);
   takeUnsaved(view);
   const rows = new Map(given.drafts.map((row) => [placeKey(row.place), row]));
+  // One dropped here as main moved it goes from there too, once main hears.
+  const gone = (given.moved ?? []).filter(({ from }) => dropped.get(view)?.has(placeKey(from)));
   const left = (given.moved ?? []).filter(({ from, to }) =>
     takeMoved(view, from, to, rows.get(placeKey(to)), rows.has(placeKey(from))),
   );
+  for (const { to } of gone) holdDroppedAt(view, placeKey(to));
   // A draft dropped here is gone, whatever main sent before it heard; once it says so, it's done.
   const dropping = dropped.get(view);
   for (const key of dropping ?? []) {
@@ -2449,7 +2481,12 @@ export function takeDrafts(given: DraftsView): void {
       }
       continue;
     }
-    if (box.composer || box.saving || box.state.busy) continue;
+    if (box.saving || box.state.busy) continue;
+    if (box.composer) {
+      // Discarded in another tab, which no review is missing: what's in the box is a new comment.
+      if (box.untold === undefined) box.pressed = false;
+      continue;
+    }
     own.delete(key);
     // Discarded elsewhere before it went.
     if (box.laid) lift(box);
@@ -2550,6 +2587,7 @@ function takeMoved(
     there.key = placeKey(next);
     own.set(there.key, there);
     there.set({ place: next });
+    goesElsewhere(there);
     if (begun.trim() !== '') save(there, next, begun, homeRow(there.home));
   }
   if (!composer || box.drawnIn !== 'diff') return again;
@@ -2575,11 +2613,17 @@ function takeRow(box: Box, row: DraftRow): void {
   // What was typed or moved since is the window's to say.
   if (!box.unsaved) box.numbered = row.old;
   box.sentMark = row.sent !== null;
+  // Main says how it was pressed, but not in a row from before it heard of the last press, as any may
+  // be while it's on its way. One it says nothing of any more is on GitHub, or was taken back: what's
+  // typed in it since is a draft like any other.
+  if (box.untold === undefined && !box.state.busy) {
+    box.pressed = row.pressed !== undefined;
+    if (row.pressed !== undefined) box.joins = row.pressed === 'review';
+  }
   // One on its way as the window was loaded, or that main looks for, is that send of it.
   if (row.send !== undefined && row.send !== box.send) {
     box.send = row.send;
     box.wentAt = row.sentAt ?? Date.now();
-    box.joins = joinsPending(box.view) || undefined;
   }
   box.writtenAt = Math.max(box.writtenAt, row.savedAt);
   // When it went, by GitHub's clock, once main knows: a send here, or one before, as after a restart.
@@ -2773,6 +2817,7 @@ function relocate(box: Box, to: DraftPlaceRow, diff: WritingDiff): void {
   if (text.trim() === '') return;
   box.dropSave();
   // Its draft is saved at its new place, then leaves its old one.
+  goesElsewhere(box);
   save(box, box.state.place, text, homeRow(box.home));
   save(box, was, '', null);
   holdDroppedAt(box.view, placeKey(was));
@@ -3334,7 +3379,7 @@ function blockReliningOf(box: Box): BlockRelining | string {
  */
 function heldWhere(box: Box): string | undefined {
   if (sendingNow(box.state) || drawing.has(box)) return 'Sending…';
-  return box.sentMark ? CHECK_FIRST : undefined;
+  return box.sentMark || box.state.sending === 'unknown' ? CHECK_FIRST : undefined;
 }
 
 /** Where the lines of the box being relined in the diff go as they change `how`, or why they can't. */
@@ -3664,6 +3709,7 @@ function landOnBlock(box: Box, { place, numbered, home }: BlockGoes): void {
   box.dropSave();
   dropped.get(view)?.delete(key);
   const text = composer?.text ?? box.state.text;
+  if (old !== key) goesElsewhere(box);
   if (old === key || text.trim() !== '') save(box, place, text, home);
   if (old !== key) {
     save(box, was, '', null);
@@ -3824,6 +3870,7 @@ function moveTo(relining: Relining, lines: Lines): boolean {
   // Its draft is saved at its new place, then leaves its old one, which main may still name until
   // it hears.
   dropped.get(view)?.delete(key);
+  goesElsewhere(box);
   if (composer.text.trim() !== '') save(box, place, composer.text, homeRow(box.home));
   save(box, was, '', null);
   holdDroppedAt(view, old);
@@ -4028,6 +4075,9 @@ export async function send(box: Box, how: Send): Promise<void> {
   } finally {
     handed();
   }
+  // Refused before main took it, main hasn't heard that it was pressed.
+  const here = !isGone(box) && boxesOf(box.view).get(box.key) === box;
+  if (here && box.untold !== undefined && box.notSent && hasWords(box)) keepNow(box);
 }
 
 /**
@@ -4062,7 +4112,17 @@ function nameSend(box: Box, how: Send): string {
 /** Notes that box `box`'s comment was pressed to go as `how` says, and whether that joins the review. */
 function pressedAs(box: Box, how: Send): void {
   box.lastHow = how;
+  box.pressed = true;
   box.joins = how === 'review' || joinsPending(box.view);
+  box.untold = goesOf(box);
+}
+
+/**
+ * Box `box`'s draft goes from its place to one main has none at: what its comment was pressed to go in
+ * goes with it.
+ */
+function goesElsewhere(box: Box): void {
+  box.untold = box.pressed ? goesOf(box) : undefined;
 }
 
 /** Each box whose comment waits for a file still on its way into it, with what gives up the wait. */
@@ -4106,20 +4166,16 @@ function keepNow(box: Box): void {
 }
 
 /**
- * Box `box`'s comment, if it waits for a file, doesn't go: it's a draft like any other again, its
- * files still on their way in. Says whether it waited.
+ * Box `box`'s comment, if it waits for a file, doesn't go: it's a draft again, its files still on
+ * their way in.
  */
-function stopWaiting(box: Box): boolean {
+function stopWaiting(box: Box): void {
   const giveUp = awaiting.get(box);
-  if (!giveUp) return false;
+  if (!giveUp) return;
   awaiting.delete(box);
   giveUp();
   box.set({ busy: false, uploading: false });
-  // It's as the reader asked, so a review isn't missing it.
-  box.notSent = undefined;
-  missedChanged(box.view);
   keepNow(box);
-  return true;
 }
 
 /** View `view`'s box whose comment, `id` as it's drawn, or an edit of `id`, waits for a file. */
@@ -4140,7 +4196,12 @@ export const missed = tabState<readonly Missed[]>(() => []);
 
 /** Whether box `box`'s comment, as it was pressed last, goes in the reader's pending review. */
 function goesInReview({ joins, state: { place } }: Box): boolean {
-  return joins === true && (place.kind === 'thread' || place.kind === 'reply');
+  return joins && (place.kind === 'thread' || place.kind === 'reply');
+}
+
+/** What box `box`'s comment, as it was pressed last, goes in, as main keeps it. */
+function goesOf(box: Box): GoesIn {
+  return goesInReview(box) ? 'review' : 'alone';
 }
 
 /** What's {@link missed} of box `box`, if anything is. */
@@ -4156,20 +4217,6 @@ function missedOf(box: Box): Missed | undefined {
 function missedChanged(view: string): void {
   const now = [...(views.get(view)?.values() ?? [])].flatMap((box) => missedOf(box) ?? []);
   if (JSON.stringify(now) !== JSON.stringify(missed.get(view))) missed.set(view, now);
-}
-
-/**
- * Main sent view `view`'s pending review: with one, the comments main says were sent, as before this
- * window was there, go in it from here on, as far as Lo knows.
- */
-export function joinReview(view: string): void {
-  if (!joinsPending(view)) return;
-  for (const box of views.get(view)?.values() ?? []) {
-    if (box.joins !== undefined) continue;
-    box.joins = true;
-    if (box.laid) lay(box);
-  }
-  missedChanged(view);
 }
 
 /**
@@ -4200,7 +4247,11 @@ export function waitsForFile(view: string, id: string): boolean {
  */
 export function takeBack(view: string, id: string): boolean {
   const box = awaitingAs(view, id);
-  if (!box || !stopWaiting(box)) return false;
+  if (!box) return false;
+  // It's as the reader asked, so a review isn't missing it.
+  box.pressed = false;
+  box.untold = null;
+  stopWaiting(box);
   showDraft(box);
   return true;
 }
@@ -4217,11 +4268,12 @@ async function sendOn(box: Box, how: Send, handed: () => void): Promise<void> {
   // other lines than the box is on.
   if (waits) {
     const said = saysOf(box);
-    box.saveNow();
     pressedAs(box, how);
     drawing.add(box);
     sendsWaiting.add(box);
     box.set({ busy: true, refusal: undefined });
+    // Main has it as pressed before the wait, in case it doesn't go.
+    keepNow(box);
     let why: string | undefined;
     try {
       why = await relinings.get(box);
@@ -4257,9 +4309,13 @@ async function sendOn(box: Box, how: Send, handed: () => void): Promise<void> {
     name = await filesFor(box, how);
     if (name === undefined) return;
   } else if (pull && box.state.place.kind !== 'conversation') {
-    // Saved as it is, in case it doesn't go.
-    box.saveNow();
     drawing.add(box);
+    // Main has it as pressed first, in case it doesn't go: but an edit that changes nothing isn't kept.
+    if (waits || !hasWords(box)) box.saveNow();
+    else {
+      pressedAs(box, how);
+      keepNow(box);
+    }
     try {
       await within(drawWritten(view, box.state.text, pull), TREE_WAIT);
     } finally {
@@ -4282,6 +4338,8 @@ async function sendOn(box: Box, how: Send, handed: () => void): Promise<void> {
   if (name === undefined) name = nameSend(box, how);
   else {
     box.wentAt = Date.now();
+    // Main has it as one that waits, until it's told otherwise.
+    box.untold = goesOf(box);
     // Its files' links are in its text since it was drawn.
     wroteText(view, text);
   }
@@ -4302,6 +4360,7 @@ async function sendOn(box: Box, how: Send, handed: () => void): Promise<void> {
             how,
             moves: heard.get(view) || undefined,
             on: numbersOf(place, box.numbered),
+            goes: goesOf(box),
             send: name,
           });
     handed();
@@ -4309,6 +4368,8 @@ async function sendOn(box: Box, how: Send, handed: () => void): Promise<void> {
     answeredYet = true;
     // What main's drafts said of it on its way, still to come, changes nothing at its place.
     answer.answered(asked, saidFirst(outcome));
+    // Main took it on, so it has how it was pressed.
+    if (outcome.kind !== 'refused' || !refusedAtOnce(outcome.refusal)) box.untold = undefined;
     switch (outcome.kind) {
       case 'done':
         box.editedAt = outcome.editedAt;
@@ -4496,18 +4557,20 @@ function showElsewhere(box: Box): void {
 }
 
 /**
- * Opens box `box` in its view's diff, `diff`, focused. Where its line isn't drawn, it opens there as
- * the line comes, or, in a file closed as viewed, under the file's header, and takes focus only if
- * the reader has done nothing since.
+ * Opens box `box` in its view's diff, `diff`, focused. Where its line isn't drawn, it opens under its
+ * file's header, as in a file closed as viewed, or, while the line is on its way, there as it comes.
+ * If the reader has done something else by then, it stays closed, as its mark, or, brought back open
+ * (`back`), it opens unfocused.
  */
-function openInDiff(box: Box, diff: WritingDiff | undefined): void {
+function openInDiff(box: Box, diff: WritingDiff | undefined, back = false): void {
   box.open = true;
   box.focusOnOpen = true;
   box.askedAt = undefined;
   box.kept = undefined;
   if (show(box, diff)) return;
   const { text } = box.state;
-  box.kept = { box: { text, editor: undefined }, focused: true, inputs: inputsSoFar() };
+  const inputs = inputsSoFar();
+  box.kept = { box: { text, editor: undefined }, focused: true, inputs, asked: !back };
   restore(box.view);
 }
 
@@ -5006,9 +5069,7 @@ function lay(box: Box): void {
     wroteText(view, text);
     const edit = place.kind === 'edit';
     box.went =
-      home.kind === 'block' && !edit
-        ? wentFrom(view, home.block, place, box.joins === true)
-        : undefined;
+      home.kind === 'block' && !edit ? wentFrom(view, home.block, place, box.joins) : undefined;
     // Its view keeps the box drawn until the comment is, in the same place: where it's drawn
     // elsewhere, the box goes now. An edit's comment is there already.
     if (box.drawnIn === 'timeline' && !edit) followOnPull(box);
@@ -5046,9 +5107,7 @@ function goingOf(box: Box, state: Outgoing['state']): Outgoing | undefined {
   if (name === undefined || login === undefined) return undefined;
   const on = place.kind === 'thread' ? place.commit : (pullOf(view)?.shown ?? null);
   const sent = { send: name, place, text, author: login, on, state, at: wentAt };
-  return place.kind === 'edit'
-    ? { ...sent, over, pending: false }
-    : { ...sent, pending: joins === true };
+  return place.kind === 'edit' ? { ...sent, over, pending: false } : { ...sent, pending: joins };
 }
 
 /** What names `box`'s comment, sent, among those on their way: its send, or, an edit's, its box. */
@@ -5221,6 +5280,7 @@ export function act(box: Box, offer: Offer): void {
       return;
     case 'loadNewer': {
       const inputs = inputsSoFar();
+      asksForDiff(view);
       tabs()
         .reload({ id: view })
         .then((head) => {
@@ -5276,13 +5336,26 @@ export interface Discarded {
   /** The text it started from, which nobody wrote, for one never pressed to go. */
   readonly base: string | undefined;
   readonly where: BoxWhere | undefined;
+  /** What it was last pressed to go in, for one that didn't go, or that nobody can tell of (`unsure`). */
+  readonly pressed: GoesIn | undefined;
+  readonly unsure: boolean;
+  /** What of that main has yet to hear, as it's back ({@link Box.untold}, {@link Box.lost}). */
+  readonly untold: GoesIn | null | undefined;
+  readonly lost: GoesIn | undefined;
 }
 
-/** Box `box`'s draft as it is, for what brings it back. */
+/** Box `box`'s draft as it is, for what brings it back once main has nothing of it. */
 function asItIs(box: Box): Discarded {
   const { view, numbered, home } = box;
   const { place, primary, text, where } = box.state;
-  return { view, place, numbered, home, primary, text, base: baseOf(box, text), where };
+  const base = baseOf(box, text);
+  const pressed = box.pressed ? goesOf(box) : undefined;
+  const unsure = box.state.sending === 'unknown';
+  const tells = unsure
+    ? { untold: undefined, lost: pressed }
+    : { untold: pressed, lost: undefined };
+  const goes = { pressed, unsure, ...tells };
+  return { view, place, numbered, home, primary, text, base, where, ...goes };
 }
 
 /** How long "Undo" is offered for a draft discarded, in ms. */
@@ -5332,7 +5405,7 @@ export function undiscard(): void {
   dropped.get(view)?.delete(placeKey(place));
   const box = putBack(last);
   if (box.composer) box.composer.focus();
-  else if (opensAt(box).kind === 'diff') openInDiff(box, writingDiff(view));
+  else if (opensAt(box).kind === 'diff') openInDiff(box, writingDiff(view), true);
   else {
     // As its block or its timeline is drawn, if the reader has done nothing since.
     box.focusOnOpen = true;
@@ -5348,6 +5421,7 @@ export function undiscard(): void {
  */
 function putBack(draft: Discarded): Box {
   const { view, place, numbered, home, primary, text, base = '', where } = draft;
+  const { pressed, unsure, untold, lost } = draft;
   const own = boxesOf(view);
   const key = placeKey(place);
   let box = own.get(key);
@@ -5365,11 +5439,22 @@ function putBack(draft: Discarded): Box {
     if (box.composer) box.composer.replace(0, box.composer.text.length, whole);
     else box.set({ text: whole, restored: undefined });
   }
+  if (pressed !== undefined) comesPressed(box, pressed);
+  if (untold !== undefined) box.untold = untold;
+  if (lost !== undefined) box.lost = lost;
+  // It's as the reader last had it, until main says how it stands once it has looked again.
+  if (unsure && !sendingNow(box.state)) box.set({ sending: 'unknown' });
   box.open = true;
   takeUploads(box);
   // Saved in a moment, as typing is: main's drafts from before it hears leave the box be meanwhile.
   box.saveSoon();
   return box;
+}
+
+/** Box `box` takes the words of a comment that was pressed to go in `goes`, and didn't go. */
+function comesPressed(box: Box, goes: GoesIn): void {
+  box.pressed = true;
+  box.joins = goes === 'review';
 }
 
 /** "Undo", for the draft last discarded: in the palette while there's one to bring back. */
@@ -5388,7 +5473,7 @@ function discard(box: Box): void {
 function discardAt(view: string, login: string | undefined, place: DraftPlaceRow): void {
   if (login === undefined) return;
   main()
-    .discard({ id: view, as: login, place })
+    .discard({ id: view, as: login, place, moves: heard.get(view) })
     .catch((error: unknown) => console.error("Lo couldn't discard a draft:", error));
 }
 
@@ -5470,7 +5555,7 @@ function toFile(box: Box, chose = false): void {
   if (place.kind !== 'thread') return;
   const diff = writingDiff(view);
   if (home.kind === 'diff' && !diff) return;
-  const base = baseOf(box, text);
+  const { base, pressed } = asItIs(box);
   const onFile: DraftPlaceRow = { ...place, lines: null };
   // Of blocks drawn the same, it opens again in the one it's in.
   const block = box.drawnBlock;
@@ -5481,6 +5566,10 @@ function toFile(box: Box, chose = false): void {
   const kept = there.composer.text.replace(/\s+$/, '');
   const moved = kept === '' ? text : `${kept}\n\n${text}`;
   if (kept === '') there.base = base ?? '';
+  if (pressed !== undefined) {
+    comesPressed(there, pressed);
+    there.untold = pressed;
+  }
   there.composer.replace(0, there.composer.text.length, moved);
   there.composer.focus();
 }
@@ -6054,7 +6143,6 @@ export function claimBriefly(diff: WritingDiff, thread: string, at?: ThreadView[
 export function takenDown(box: Box, composer: Composer): void {
   if (box.composer !== composer) return;
   box.composer = undefined;
-  box.composing = false;
   // A block goes as its overview changes: its boxes open where they open now, once it's gone. One
   // whose comment is on its way says how that went in a toast, unless it's drawn again first.
   if (box.drawnIn === 'block') {

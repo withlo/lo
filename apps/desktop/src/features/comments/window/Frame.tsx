@@ -12,6 +12,7 @@ import {
   CommentBoxFootBar,
   CommentBoxHeadBar,
   CommentBoxNotes,
+  Glyphs,
   type CommentBoxAction,
   type CommentBoxFoot,
   type CommentBoxHead,
@@ -207,7 +208,7 @@ function Head({ box, composer }: { box: Box; composer: Composer }): ReactNode {
         },
         previewKeys: boxKeys('preview'),
         where: state.where?.head ?? whereText(place),
-        why: state.ahead ?? state.where?.why,
+        why: state.ahead === undefined ? state.where?.why : <Glyphs text={state.ahead} />,
         account,
         close: closes ? { keys: boxKeys('close'), onClick: () => composer.leave() } : undefined,
         // On a new comment's lines, the words are a button whose menu changes them.
@@ -298,20 +299,8 @@ export function frameOf(box: Box): BoxFrame {
       const to = event.relatedTarget;
       if (!(to instanceof Node) || !frame?.contains(to)) box.blurred(to);
     };
-    // An input method's word half written keeps the editor where it is, until its letters are in. The
-    // next can start in the keystroke that ended it.
-    let ended: ReturnType<typeof setTimeout> | undefined;
-    const composing = () => {
-      clearTimeout(ended);
-      box.composing = true;
-    };
-    const composed = () => {
-      ended = setTimeout(() => box.composed());
-    };
     frame?.addEventListener('focusin', into);
     frame?.addEventListener('focusout', out);
-    frame?.addEventListener('compositionstart', composing);
-    frame?.addEventListener('compositionend', composed);
     if (frame?.contains(document.activeElement)) box.set({ focused: true });
     // An image's address pasted or dropped where the view takes no uploads goes in as an image.
     const stopAddresses = frame ? takeAddresses(frame, box) : undefined;
@@ -319,9 +308,6 @@ export function frameOf(box: Box): BoxFrame {
       destroy() {
         frame?.removeEventListener('focusin', into);
         frame?.removeEventListener('focusout', out);
-        frame?.removeEventListener('compositionstart', composing);
-        frame?.removeEventListener('compositionend', composed);
-        clearTimeout(ended);
         stopAddresses?.();
         // Before focus is let go: a box the diff takes down as it's drawn again takes focus there
         // again if it had it.

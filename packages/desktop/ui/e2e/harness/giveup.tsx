@@ -9,6 +9,7 @@ import { createRoot } from 'react-dom/client';
 
 import { AccountButton } from '../../src/AccountButton.tsx';
 import { Button } from '../../src/Button.tsx';
+import { Collapse } from '../../src/Collapse.tsx';
 import { useGiveUp } from '../../src/giveUp.ts';
 import { HintRow } from '../../src/HintRow.tsx';
 import { Key } from '../../src/Key.tsx';
@@ -165,7 +166,10 @@ function Scene() {
         </PRHeader>
       </div>
       <div id="note" style={{ width: '1440px' }}>
-        <NoteRow />
+        {/* It comes and goes in one, which is no wider for it. */}
+        <Collapse open>
+          <NoteRow />
+        </Collapse>
       </div>
     </>
   );

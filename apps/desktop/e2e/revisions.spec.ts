@@ -377,6 +377,7 @@ test('the diff takes every key until the comparison is there, and a comment open
   // diff can't scroll by, and its ring never goes: it's one box throughout.
   await expect.poll(() => page.locator('[data-lo-diff] .lo-diffview').count()).toBe(1);
   const boxes = await page.evaluate(() => window.loBoxes ?? []);
+  expect(boxes.length).toBeGreaterThan(5);
   const tops = boxes.map(({ top }) => top);
   expect(boxes.filter(({ ringed }) => !ringed)).toEqual([]);
   expect(

@@ -10,9 +10,10 @@ import { defineCommands, handlers, KEY_EVENT, listen, Registry } from '@lo/ui/co
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import type * as TabShared from '../../tab/window/shared.ts';
+import { showFile } from '../../tree/window/shared.ts';
 import type { DiffState, FileVersions } from '../contract.ts';
 import { keyOf, Loader } from './loader.ts';
-import { goToThread, keepPlaces, showPlace, showThread } from './places.ts';
+import { goToThread, keepPlaces, showPlace, showThread, showTreeFiles } from './places.ts';
 import type * as Tabs from './tabs.ts';
 import { wantedIn } from './wanted.ts';
 import { opened } from './whole.ts';
@@ -122,6 +123,7 @@ function loader(): Loader {
     moves: never,
     highlight: never,
     order: () => [],
+    writing: () => false,
     log: () => undefined,
   });
   seen.loader = made;
@@ -267,10 +269,44 @@ describe('showPlace', () => {
   });
 });
 
-/** The diff drawn beside a reading view, which says what was asked of it. */
-function drawnDiff() {
+describe('a file the tree asks for', () => {
+  const parser = keyOf(changed('src/parser.ts'));
+
+  it('shows with focus left in the tree, or as the tree goes to its code, there', () => {
+    const diff = loader();
+    diff.take(state([changed('src/parser.ts')]));
+    showTreeFiles();
+    const target = { kind: 'file', file: idOf(diff, 'src/parser.ts') };
+    showFile('diff', 't1', parser);
+    showFile('diff', 't1', parser, true);
+    expect(seen.reveals).toEqual([
+      { target, focus: false, top: true },
+      { target, focus: true, top: true },
+    ]);
+    // Drawn already.
+    const asked = drawnDiff([target.file]);
+    seen.beside = false;
+    showFile('diff', 't1', parser);
+    expect(asked).toEqual(['top file']);
+    showFile('diff', 't1', parser, true);
+    expect(asked).toEqual(['top file', 'top file', 'focus']);
+  });
+
+  it('goes to the code of one shown whole too', () => {
+    loader();
+    showTreeFiles();
+    showFile('whole', 't1', 'README.md');
+    expect(opened.get('t1')).toMatchObject({ key: 'README.md', ask: { focus: false } });
+    showFile('whole', 't1', 'README.md', true);
+    expect(opened.get('t1')).toMatchObject({ key: 'README.md', ask: { focus: true } });
+  });
+});
+
+/** The diff drawn beside a reading view, with the files `order` in it, which says what was asked. */
+function drawnDiff(order: readonly string[] = []) {
   const asked: string[] = [];
   seen.drawn = {
+    order,
     toTop: () => asked.push('top file'),
     view: {
       reveal: (at: { kind: string }) => asked.push(`reveal ${at.kind}`),

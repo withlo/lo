@@ -14,11 +14,13 @@
 // - Vim's jumplist goes (`jumps.ts`), and the keys that go by the screen go by the box that scrolls
 //   (`screen.ts`).
 // - A search that finds nothing waits for a diff's files still on their way (`search.ts`).
+// - What it yanks in a code view goes to the window to copy, as well as in a register (`yank.ts`).
 // - Each editor says its mode while it has focus, for the status bar (`mode.ts`).
 
 import {
   Annotation,
   Compartment,
+  EditorSelection,
   EditorState,
   type Extension,
   findClusterBreak,
@@ -27,13 +29,14 @@ import {
 import { EditorView, ViewPlugin } from '@codemirror/view';
 import { CodeMirror, type CodeMirrorV, getCM, vim, Vim } from '@replit/codemirror-vim';
 
-import type { JumpTo, Mode, VimKey } from './api.ts';
+import type { JumpTo, Mode, Unloaded, VimKey } from './api.ts';
 import { diffMotions } from './api.ts';
 import { installJumps, type JumpSink, sendJumps } from './jumps.ts';
 import { type ModeName, onVim, sayMode, switchWith, vimOn } from './mode.ts';
 import { passPlain, plainPending } from './plain.ts';
 import { defineScreenKeys } from './screen.ts';
 import { stillToCome, waitsForFiles } from './search.ts';
+import { yanked } from './yank.ts';
 
 export { onVim, setVim, vimOn } from './mode.ts';
 
@@ -45,6 +48,18 @@ export interface CodeEditor {
   jumped: JumpSink;
   /** Vim finished with a key, and anything it tried that a read-only editor refuses is undone. */
   settled(): void;
+  /** What `⌘C` takes of what's selected in `state`, its own, where it draws more than code. */
+  copied?(state: EditorState): Copied;
+}
+
+/** What `⌘C` takes of what's selected in a view that draws more than code. */
+export interface Copied {
+  /** The code alone: none where nothing is selected, or no code that's loaded. */
+  readonly text: string | undefined;
+  /** What of it isn't loaded. */
+  readonly without: Unloaded;
+  /** Files' headers are all that's selected. */
+  readonly headers: boolean;
 }
 
 /** Where each editor has Vim, or its plain keys in Vim's place. */
@@ -95,6 +110,8 @@ function vimOf(view: EditorView): CodeMirrorV['state']['vim'] | undefined {
 const editors = new WeakMap<EditorView, CodeEditor>();
 /** The editors Vim is handling a key in, whose state is passing until it's done. */
 const busy = new WeakSet<EditorView>();
+/** The one Vim is handling a key in now, or its prompt's `Enter`: what it yanks is from there. */
+let current: EditorView | undefined;
 
 /**
  * Vim's jumps by what's around the cursor: a paragraph's ends, a bracket's other one, and lines on
@@ -178,8 +195,8 @@ export function addCodeEditor(view: EditorView, editor: CodeEditor): void {
   installVim();
   editors.set(view, editor);
   sendJumps(view, editor.jumped);
-  // Vim's prompt runs an Ex command as its `Enter` is pressed, outside `handleKey`.
-  view.dom.addEventListener('keydown', (event) => guardEx(view, editor, event), { capture: true });
+  // Vim's prompt does what was typed there as its `Enter` is pressed, outside `handleKey`.
+  view.dom.addEventListener('keydown', (event) => atPrompt(view, editor, event), { capture: true });
 }
 
 /**
@@ -214,21 +231,38 @@ export function editsText(input: string): boolean {
 }
 
 /**
- * As `Enter` in Vim's `:` prompt runs an Ex command in `view`, keeps the cursor where it was if
- * the command would edit, and never leaves insert mode on: as `handleKey` does for a key.
+ * As `Enter` in one of Vim's prompts in `view` runs an Ex command, or searches, which ends a yank
+ * waiting on where to, as `y/text`: what's yanked is from `view`.
  */
-function guardEx(view: EditorView, editor: CodeEditor, event: KeyboardEvent): void {
+function atPrompt(view: EditorView, editor: CodeEditor, event: KeyboardEvent): void {
   const input = event.target;
   if (!vimOn()) return;
   if (event.key !== 'Enter' || !(input instanceof HTMLInputElement) || busy.has(view)) return;
-  if (input.previousSibling?.textContent !== ':' || view.contentDOM.contains(input)) return;
-  const before = view.state.selection;
-  const edits = editsText(input.value);
-  busy.add(view);
+  const prompt = input.previousSibling?.textContent ?? '';
+  if (![':', '/', '?'].includes(prompt) || view.contentDOM.contains(input)) return;
+  const settle = prompt === ':' ? guardEx(view, editor, input.value) : undefined;
+  current = view;
   let done = false;
   const after = (): void => {
     if (done) return;
     done = true;
+    current = undefined;
+    settle?.();
+  };
+  // Vim's own listener on the prompt does it; this one, added later, runs after it.
+  input.addEventListener('keydown', after, { once: true });
+  setTimeout(after, 0);
+}
+
+/**
+ * Before `command`, an Ex command, runs in `view`: what to do after it, so that the cursor is where
+ * it was if the command would edit, and insert mode is never left on, as `handleKey` does for a key.
+ */
+function guardEx(view: EditorView, editor: CodeEditor, command: string): () => void {
+  const before = view.state.selection;
+  const edits = editsText(command);
+  busy.add(view);
+  return () => {
     busy.delete(view);
     const cm = getCM(view);
     if (cm && hasVim(cm) && cm.state.vim.insertMode) {
@@ -238,9 +272,6 @@ function guardEx(view: EditorView, editor: CodeEditor, event: KeyboardEvent): vo
     if (edits) view.dispatch({ selection: before, scrollIntoView: true });
     editor.settled();
   };
-  // Vim's own listener on the prompt runs the command; this one, added later, runs after it.
-  input.addEventListener('keydown', after, { once: true });
-  setTimeout(after, 0);
 }
 
 function viewOf(cm: unknown): EditorView | undefined {
@@ -286,6 +317,18 @@ export function installVim(): void {
     const line = editor.jump(to, motionArgs.forward ?? true, head.line + 1, motionArgs.repeat);
     return line === undefined ? head : { line: line - 1, ch: 0 };
   });
+  const registers = Vim.getRegisterController();
+  const push = registers.pushText.bind(registers);
+  registers.pushText = (name, operator, text, linewise, blockwise) => {
+    const view = current;
+    if (view === undefined || operator !== 'yank' || name === '_') {
+      push(name, operator, text, linewise, blockwise);
+      return;
+    }
+    // `"+` is the clipboard, which the window has none of its own of: Vim would try to write there.
+    push(name === '+' ? undefined : name, operator, text, linewise, blockwise);
+    yankedIn(view, text, linewise === true);
+  };
   // Every key Vim handles passes through here, typed, mapped, replayed or repeated with `.`.
   const handleKey = Vim.handleKey.bind(Vim);
   Vim.handleKey = (cm, key, origin) => {
@@ -300,14 +343,52 @@ export function installVim(): void {
       searchOn(view, cm);
     }
     busy.add(view);
+    const outer = current;
+    current = view;
     try {
       return refuseEdits(view, cm, () => handleKey(cm, key, origin));
     } finally {
       busy.delete(view);
+      current = outer;
       handling.delete(view);
       editor.settled();
     }
   };
+}
+
+/**
+ * Has the window copy what Vim yanks in `view`, one of a code view's own editors, whole `lines` or
+ * not: what's selected there meanwhile, or from `:y`, which selects nothing, `text`. Files' headers
+ * alone are their paths, as `⌘C` has them, which is what `text` is there.
+ */
+function yankedIn(view: EditorView, text: string, lines: boolean): void {
+  const { selection } = view.state;
+  const taken = selection.ranges.every(({ empty }) => empty)
+    ? undefined
+    : editors.get(view)?.copied?.(lines ? withoutBreak(view.state) : view.state);
+  const kind = lines ? 'lines' : 'text';
+  if (taken && !taken.text && taken.without.lines > 0) {
+    yanked({ kind, text: '', without: { ...taken.without, none: true } });
+  } else if (taken?.text !== undefined) {
+    if (taken.text === '' && !lines) return;
+    yanked({ kind, text: taken.text, without: { ...taken.without, none: false } });
+  } else {
+    // A blank line by itself too, which has nothing to select.
+    const all = lines ? text.replace(/\n$/, '') : text;
+    if (all === '' && !lines) return;
+    const paths = all.includes('\n') ? 'paths' : 'path';
+    const without = { lines: 0, files: 0, none: false };
+    yanked({ kind: taken?.headers === true && lines ? paths : kind, text: all, without });
+  }
+}
+
+/** `state` with what's selected in it, whole lines, without the last one's break. */
+function withoutBreak(state: EditorState): EditorState {
+  const { doc, selection } = state;
+  const ranges = selection.ranges.map(({ from, to }) =>
+    EditorSelection.range(from, to > from && doc.lineAt(to).from === to ? to - 1 : to),
+  );
+  return state.update({ selection: EditorSelection.create(ranges, selection.mainIndex) }).state;
 }
 
 /** The editors whose Vim stops at folds, and whose searches wait. */
@@ -316,13 +397,18 @@ const adapted = new WeakSet<object>();
 /** What Vim says where a search finds nothing starts with. */
 const NO_MATCH = 'No match found ';
 
+/** What Vim says of a yank: how many lines, however little it took of them. The window says its own. */
+const YANKED = /^\d+ lines yanked/;
+
 /**
  * Has a search of Vim's that finds nothing wait for the files still to come to `view`, where some
- * are, and say so, in place of saying there's no match: which is where Vim lets it be heard.
+ * are, and say so, in place of saying there's no match: which is where Vim lets it be heard. A yank
+ * it says nothing of.
  */
 function searchOn(view: EditorView, cm: Parameters<typeof Vim.handleKey>[0]): void {
   const say = cm.openNotification.bind(cm);
   cm.openNotification = (template, options) => {
+    if (YANKED.test(template.textContent ?? '')) return () => {};
     if (!template.textContent?.startsWith(NO_MATCH)) return say(template, options);
     // oxlint-disable-next-line no-underscore-dangle -- Vim's own name for it.
     const query = vimOf(view)?.searchState_?.getQuery();
@@ -465,6 +551,19 @@ export function vimMode(view: EditorView): Mode {
   const state = vimOf(view);
   if (state?.insertMode) return 'insert';
   return state?.visualMode ? 'visual' : 'normal';
+}
+
+/**
+ * Whether anything is selected in `view`, which has no Vim: a word even, which leaves it in normal
+ * mode to Lo's other keys. With Vim, `Esc` out of visual mode is Vim's anyway.
+ */
+export function plainSelects(view: EditorView): boolean {
+  return !vimOn() && !view.state.selection.main.empty;
+}
+
+/** Whether anything is selected in `view`, by Vim or without it. */
+export function hasSelected(view: EditorView): boolean {
+  return plainSelects(view) || vimMode(view) === 'visual';
 }
 
 /**

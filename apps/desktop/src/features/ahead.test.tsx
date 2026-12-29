@@ -362,7 +362,7 @@ async function opened(): Promise<HTMLElement> {
   });
   await settled();
   // By a click, so nothing's left of what the last test pressed.
-  for (const event of ['pointerdown', 'mousedown']) {
+  for (const event of ['pointerdown', 'mousedown', 'pointerup']) {
     list(host).dispatchEvent(new MouseEvent(event, { bubbles: true }));
   }
   list(host).focus();
@@ -808,8 +808,10 @@ test('it waits for a word an input method is halfway through', async () => {
   await r1Comes();
   expect(boxes(host)).toMatchObject([{ ahead: true, focused: true }]);
   act(() => void content.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })));
-  await settled();
-  expect(boxes(host)).toMatchObject([{ ahead: false, focused: true }]);
+  await vi.waitFor(async () => {
+    await settled();
+    expect(boxes(host)).toMatchObject([{ ahead: false, focused: true }]);
+  });
 });
 
 test('`c` opens a comment on the thread’s line, on the revision that shows it', async () => {
@@ -974,7 +976,7 @@ test('a box put in the diff on screen while the next is on its way holds that ba
   expect(boxes(host)).toMatchObject([{ text: 'Yes, doubling' }]);
 });
 
-test('told of its thread by the diff on screen and by the next, the box goes in once', async () => {
+test('told of its thread by the diff on screen, and again once it’s in, the box goes in once', async () => {
   const { promise, resolve } = Promise.withResolvers<void>();
   const host = await r1Waits([outdated('T1')], promise);
   press('r');
@@ -991,12 +993,17 @@ test('told of its thread by the diff on screen and by the next, the box goes in 
   await settled();
   expect([drawnFor(TAB.id)?.held, told.mock.calls.length]).toEqual([true, 1]);
   resolve();
+  // Nor does the next come from under it.
   await settled();
-  expect([drawnFor(TAB.id)?.held, told.mock.calls.length]).toEqual([false, 2]);
+  expect([drawnFor(TAB.id)?.held, told.mock.calls.length]).toEqual([true, 1]);
   expect(boxes(host)).toEqual([{ ahead: true, text: 'Yes.', focused: true }]);
+  // It goes in the one on screen, and across to the next with that.
   composes('compositionend');
-  await settled();
-  expect(boxes(host)).toEqual([{ ahead: false, text: 'Yes.', focused: true }]);
+  await vi.waitFor(async () => {
+    await settled();
+    expect([drawnFor(TAB.id)?.held, told.mock.calls.length]).toEqual([false, 1]);
+    expect(boxes(host)).toEqual([{ ahead: false, text: 'Yes.', focused: true }]);
+  });
   // Told once more, it takes no focus back.
   list(host).focus();
   act(() => waits!.shown());

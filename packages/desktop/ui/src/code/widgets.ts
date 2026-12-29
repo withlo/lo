@@ -471,6 +471,13 @@ export class HeaderWidget extends WidgetType {
     return block;
   }
 
+  /** The thread, the box or the `Problem` under it that `part` is in, which the next block takes. */
+  holding(part: Element): HTMLElement | undefined {
+    const { threads = [], boxes = [] } = this.under ?? {};
+    const held = [...threads, ...boxes, ...(this.problem ? [this.problem] : [])];
+    return held.find(({ dom }) => dom.contains(part))?.dom;
+  }
+
   /** Its header stops fitting itself as it's taken down. */
   override destroy(dom: HTMLElement): void {
     const head = dom.matches('.lo-diffhead')
@@ -543,6 +550,7 @@ const FOLD_TIPS: Record<FoldEnd, string> = {
  * dimmed, with the reason as the tooltip: nothing can show them until the whole file comes.
  */
 export class CollapsedWidget extends WidgetType {
+  readonly sign: FoldSign | undefined;
   readonly key: string;
   readonly text: string;
   readonly row: string | undefined;
@@ -553,7 +561,7 @@ export class CollapsedWidget extends WidgetType {
   /**
    * `key` tells blocks apart: equal keys draw the same. `row` is its row's key, if it has one.
    * `missing` lines are placeholders; `quiet` draws the ground alone. `ends` are those it opens
-   * from, some at a time: without them, it opens whole.
+   * from, some at a time: without them, it opens whole, or, with a `sign`, at the threads inside it.
    */
   constructor(
     key: string,
@@ -562,6 +570,7 @@ export class CollapsedWidget extends WidgetType {
     quiet = false,
     missing = false,
     ends?: Readonly<Record<FoldEnd, boolean>>,
+    sign?: FoldSign,
   ) {
     super();
     this.key = key;
@@ -570,6 +579,7 @@ export class CollapsedWidget extends WidgetType {
     this.quiet = quiet;
     this.missing = missing;
     this.ends = ends;
+    this.sign = sign;
   }
 
   override eq(other: CollapsedWidget): boolean {
@@ -578,7 +588,8 @@ export class CollapsedWidget extends WidgetType {
       other.quiet === this.quiet &&
       other.text === this.text &&
       other.ends?.first === this.ends?.first &&
-      other.ends?.last === this.ends?.last
+      other.ends?.last === this.ends?.last &&
+      sameSign(other.sign, this.sign)
     );
   }
 
@@ -591,7 +602,8 @@ export class CollapsedWidget extends WidgetType {
     } else {
       block.dataset.command = viewControls.open;
     }
-    const { ends } = this;
+    const { ends, sign } = this;
+    if (sign && !this.missing) block.dataset.tip = sign.waits ? SHOW_NEW_THREAD : SHOW_THREAD;
     if (ends) {
       setFoldEnd(block, ends.first ? 'first' : 'last');
       if (ends.first && ends.last) block.dataset.ends = '';
@@ -601,6 +613,7 @@ export class CollapsedWidget extends WidgetType {
       return block;
     }
     block.append(element('span', '', this.text));
+    if (sign) block.append(signElement(sign));
     if (ends) {
       const more = element('span', 'lo-collapsed__more');
       for (const end of ['first', 'last'] as const) {
@@ -621,6 +634,26 @@ export class CollapsedWidget extends WidgetType {
   override get estimatedHeight(): number {
     return 20;
   }
+}
+
+/** What a fold's row says of the threads that came inside it while it was on screen. */
+export interface FoldSign {
+  readonly total: number;
+  readonly unresolved: number;
+  /** Whether it says so as a line does where someone else's new thread waits, rather than how many. */
+  readonly waits: boolean;
+}
+
+function sameSign(a: FoldSign | undefined, b: FoldSign | undefined): boolean {
+  return a?.total === b?.total && a?.unresolved === b?.unresolved && a?.waits === b?.waits;
+}
+
+/** A fold's `sign`: a mark, not a control, since a press on it is one on its row. */
+function signElement({ total, unresolved, waits }: FoldSign): HTMLElement {
+  if (waits) return element('span', 'lo-arrived', NEW_THREAD);
+  const count = threadCount(total, unresolved);
+  delete count.dataset.tip;
+  return count;
 }
 
 /** A word in a fold's row that shows some of its lines. A press on it leaves focus where it is. */
@@ -1092,6 +1125,8 @@ export class HintWidget extends WidgetType {
 export const NEW_THREAD = 'New thread';
 /** What a click on the marker does, as its name and its tooltip. */
 export const SHOW_NEW_THREAD = 'Show new thread';
+/** What a press on a fold does where threads came inside it, as its tooltip. */
+export const SHOW_THREAD = 'Show thread';
 
 /**
  * Someone else's new thread on a line on screen, which waits there so nothing moves under the

@@ -8,6 +8,7 @@ import {
   helpAll,
   helpAreas,
   helpHere,
+  isKeySource,
   keyLabels,
   paletteItems,
   parseKeys,
@@ -44,6 +45,8 @@ interface From {
   /** The scopes that one is in, the nearest first. */
   readonly within: readonly string[];
   readonly target: Target;
+  /** How the code view it's in stands, if it's in one. */
+  readonly view: HelpOptions['view'];
   /** The element, where focus goes back to before a command runs. */
   readonly from: Element | null;
 }
@@ -94,7 +97,9 @@ export function askedFrom(): Element | null {
 function focusedNow(): From {
   const from = document.activeElement;
   const scope = findScope(from);
-  return { scope: scope.name, within: scopesOver(scope), target: focusedTarget(), from };
+  const { source } = scope;
+  const view = isKeySource(source) ? source.keyState() : undefined;
+  return { scope: scope.name, within: scopesOver(scope), target: focusedTarget(), view, from };
 }
 
 /** Opens keyboard shortcuts, for what has focus now, showing the command `show` if given. */
@@ -176,7 +181,7 @@ function vimOnly(command: Command): boolean {
 
 /** Keyboard shortcuts' lists, for what had focus as it opened. */
 function helpOf(open: Extract<Overlay, { kind: 'help' }> | undefined, vim: boolean) {
-  const options: HelpOptions = { vim, vimOnly, all: true };
+  const options: HelpOptions = { vim, vimOnly, all: true, view: open?.view };
   const here = open ? helpHere(registry(), open.scope, open.target, options, open.within) : [];
   const show = open?.show;
   // A command shown is shown in "Here" if it's there, or else in the first area it works in.

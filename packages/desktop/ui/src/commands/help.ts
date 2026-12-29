@@ -3,6 +3,7 @@
 // they're Vim's.
 
 import { groups, isOwned, listOf, type Command, type Group } from './declare.ts';
+import { startsOperator, type Focus } from './match.ts';
 import { ariaShortcut, keyLabels, writeStrokes, type Stroke } from './notation.ts';
 import type { Registry } from './registry.ts';
 import { NO_TARGET, type Target } from './targets.ts';
@@ -68,7 +69,9 @@ const areas: readonly (readonly [scope: string, name: string])[] = [
   ['tree', 'Files'],
   ['stack', 'Stack'],
   ['overview', 'Overview'],
+  ['glossary', 'Glossary'],
   ['timeline', 'Timeline'],
+  ['video', 'Video'],
   ['revisions', 'Revisions'],
   ['merge', 'Merge panel'],
   ['commit', 'Commit message'],
@@ -106,13 +109,16 @@ const places: ReadonlyMap<string, string> = new Map([
 /**
  * What says why `strokes`, pressed one after another in `scope`, inside the scopes `within`, did
  * nothing: where they run a command, or that they run none: "`]f` works in the diff", "`]x` isn’t a
- * shortcut". The code a whole file and an overview show has the diff's name with it.
+ * shortcut". The code a whole file and an overview show has the diff's name with it, and there a
+ * thread's own keys, pressed on its line (`onThread`), wait for it to show. A thread's popover, over
+ * the diff, goes without saying where the diff does.
  */
 export function noSequence(
   registry: Registry,
   strokes: readonly Stroke[],
   scope: string,
   within: readonly string[] = [],
+  onThread = false,
 ): string {
   const keys = `\`${keyLabels(strokes, registry.system).join('')}\``;
   const commands = registry.boundTo(strokes);
@@ -122,11 +128,35 @@ export function noSequence(
   if (here.some(({ when }) => when?.mode !== undefined))
     return `${keys} works with nothing selected`;
   const scopes = new Set(commands.flatMap((command) => listOf(command.when?.scope)));
+  if (scopes.has('diff')) scopes.delete('thread');
   if (scopes.has('file')) scopes.delete('diff');
+  if (scope === 'file' && here.length === 0) {
+    if (onThread && commands.some(({ acts }) => acts === 'thread')) return 'Show the thread first';
+    if (scopes.has('diff')) return `${keys} works in the diff`;
+  }
   const named = [...places].flatMap(([each, name]) => (scopes.has(each) ? [name] : []));
   if (here.length > 0 || named.length === 0) return `${keys} doesn’t work here`;
   const last = named.pop()!;
   return `${keys} works in ${named.length > 0 ? `${named.join(', ')} and ` : ''}${last}`;
+}
+
+/**
+ * What says why `stroke`, a character typed alone that does nothing in `scope`, did nothing, as
+ * {@link noSequence} does: in code with fewer keys than the diff's, a file shown whole or an
+ * overview's, for one of the diff's. Anywhere else it goes without saying.
+ */
+export function noKey(
+  registry: Registry,
+  stroke: Stroke,
+  scope: string,
+  within: readonly string[] = [],
+  onThread = false,
+): string | undefined {
+  const bound = registry.boundTo([stroke]);
+  if (scope !== 'file' || !bound.some(({ when }) => listOf(when?.scope).includes('diff'))) {
+    return undefined;
+  }
+  return noSequence(registry, [stroke], scope, within, onThread);
 }
 
 /** What keyboard shortcuts lists. */
@@ -140,6 +170,8 @@ export interface HelpOptions {
   readonly vimOnly?: ((command: Command) => boolean) | undefined;
   /** Commands with no key are listed too, as "Show all commands" asks. */
   readonly all?: boolean | undefined;
+  /** How the code view that had focus stands, for "Here": on a selection, only its keys are there. */
+  readonly view?: Pick<NonNullable<Focus['view']>, 'mode' | 'plain'> | undefined;
 }
 
 /** Whether `command` is on the registry's system. */
@@ -258,6 +290,18 @@ function appliesIn(command: Command, scope: string, within: readonly string[]): 
 }
 
 /**
+ * Whether a key of `command`'s works in a code view as `view` has it, where that's on a selection: not
+ * one for normal mode alone, nor with Vim keys on, one that waits after an operator, as `y y`.
+ */
+function worksIn(registry: Registry, command: Command, view: HelpOptions['view']): boolean {
+  if (view?.mode !== 'visual') return true;
+  const modes = listOf(command.when?.mode);
+  if (modes.length > 0 && !modes.includes('visual')) return false;
+  const keys = registry.keysOf(command.id);
+  return view.plain === true || keys.length === 0 || !keys.every(startsOperator);
+}
+
+/**
  * The keys that work in what had focus, keyboard shortcuts' first tab, "Here": every command whose
  * keys apply in `scope`, inside the scopes `within`, and can run on `target` now, as its key would,
  * by group. One that the registry never runs, one of Vim's or an editor's own, is there wherever it
@@ -270,8 +314,8 @@ export function helpHere(
   options: HelpOptions,
   within: readonly string[] = [],
 ): HelpGroup[] {
-  const applying = listedCommands(registry, options).filter((command) =>
-    appliesIn(command, scope, within),
+  const applying = listedCommands(registry, options).filter(
+    (command) => appliesIn(command, scope, within) && worksIn(registry, command, options.view),
   );
   const runs = (command: Command) =>
     isOwned(command) || registry.enabled(command.id, target, true) === true;
@@ -362,7 +406,8 @@ const MOST_USED = 5;
  * and `target`. Every command on this system that applies there and can run on the target now, as its
  * key would, but Vim's own keys and an editor's, which nothing here runs, and the palette's own.
  * First come those for `scope` alone, and scopes like it, the ones run most from the palette first,
- * as `uses` counts them by id; then the few others run most; then the rest, in the groups' order.
+ * as `uses` counts them by id; then the few others run most; then the rest, in the groups' order. Of
+ * commands that would read the same there, as `⏎` and `za` on a file's header, one is listed.
  */
 export function paletteItems(
   registry: Registry,
@@ -371,7 +416,14 @@ export function paletteItems(
   within: readonly string[] = [],
   uses: ReadonlyMap<string, number> = new Map(),
 ): PaletteItem[] {
-  const commands = registry
+  const labelOf = (command: Command): string =>
+    withDetail(
+      registry.labelled(command.id, target) ?? command.label,
+      registry.detail(command.id, target),
+    );
+  const describe = (command: Command): string | undefined =>
+    registry.described(command.id, target) ?? command.description;
+  const running = registry
     .commands()
     .filter(
       (command) =>
@@ -381,6 +433,16 @@ export function paletteItems(
         appliesIn(command, scope, within) &&
         registry.enabled(command.id, target, true) === true,
     );
+  // The one with a key, or else the first.
+  const told = new Map<string, Command>();
+  for (const command of running) {
+    const reads = JSON.stringify([labelOf(command), describe(command)]);
+    const other = told.get(reads);
+    const keyed = (each: Command): boolean => registry.keysOf(each.id).length > 0;
+    if (!other || (!keyed(other) && keyed(command))) told.set(reads, command);
+  }
+  const listed = new Set(told.values());
+  const commands = running.filter((command) => listed.has(command));
   const usesOf = (command: Command) => uses.get(command.id) ?? 0;
   const byUse = (one: Command, other: Command) => usesOf(other) - usesOf(one);
   const inGroups = groups.flatMap((group) => commands.filter((each) => each.group === group));
@@ -397,8 +459,8 @@ export function paletteItems(
     const named = registry.labelled(command.id, target);
     return {
       id: command.id,
-      label: withDetail(named ?? command.label, registry.detail(command.id, target)),
-      description: registry.described(command.id, target) ?? command.description,
+      label: labelOf(command),
+      description: describe(command),
       group: command.group,
       heading,
       keys: liveKeys(registry, command)[0],

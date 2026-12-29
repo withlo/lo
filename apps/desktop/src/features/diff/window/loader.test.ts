@@ -113,6 +113,7 @@ function work(order: readonly string[] = []) {
     highlight: ({ files }) =>
       Promise.resolve(files.map(() => ({ new: Uint32Array.from([0, 1, 1]) }))),
     order: () => order,
+    writing: () => false,
     log: () => undefined,
   };
   return {

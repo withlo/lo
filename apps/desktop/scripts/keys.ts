@@ -21,6 +21,7 @@ import {
   modesOf,
   parseKeymap,
   parseKeys,
+  startsOperator,
   systemNames,
   systemStrokes,
   systems,
@@ -86,7 +87,17 @@ function where(command: Command): string {
   let text = parts.join(' ');
   const modes = listOf(when?.mode);
   const inCode = scopes.length === 0 || scopes.some((scope) => modesOf(scope)[0] !== undefined);
-  if (modes.length > 0 && inCode) text += `; in code views, only in ${listed(modes)} mode`;
+  if (modes.length > 0 && inCode) {
+    // On a selection, Vim's `y` acts at once, so a sequence that starts with it isn't Lo's.
+    const vims =
+      modes.includes('visual') &&
+      command.keys.every((spec) =>
+        startsOperator(systemStrokes(parseKeys(specOf(spec).keys), 'mac')),
+      );
+    const its = modes.filter((mode) => !(vims && mode === 'visual'));
+    text += `; in code views, only in ${listed(its)} mode`;
+    if (vims) text += ', or with Vim keys off, in visual mode';
+  }
   if (when?.on !== undefined)
     text += `; only on a ${when.on === 'card' ? "thread's card" : when.on}`;
   if (command.vim === 'motion') text += "; in code views with Vim keys on, Vim's motion";
@@ -203,11 +214,11 @@ function scopeSection(features: readonly Declarations[]): string[] {
     '',
     "A key pressed in `window`, on one of the window's own controls or on nothing, goes to what's in front: the view on screen, which takes focus where it had it last, or a dialog, menu or popover that's open. Only the keys a control has itself stay on it, such as `Space` and `⏎`, and the arrows on a switch, and so does a chord that means something anywhere, while nothing is open over the view. It's the same press there: one held goes on being held. A click on the bars around the view, or on their controls, leaves focus in the view.",
     '',
-    "Vim keys are a setting, `editor.vim`, off as Lo starts. Off, a code view has a plain caret: Lo's keys run there as they do anywhere, and of the keys listed as Vim's own the code view runs `j`, `k`, `g g`, `G`, `/`, `n` and `N` itself. A comment box is typed in from the moment it has focus, so only chords are Lo's there. With Vim keys on, keys in a code view follow Vim's mode. In insert mode, and while Vim waits for the rest of a command (after a count or an operator), only chords are Lo's, and other keys go to Vim, but for the keys of Lo's commands that take a count, after a count alone in normal mode (see [Counts](#counts)). In a text field, typing and moving through the text are the field's.",
+    "Vim keys are a setting, `editor.vim`, off as Lo starts. Off, a code view has a plain caret: Lo's keys run there as they do anywhere, and of the keys listed as Vim's own the code view runs `j`, `k`, `g g`, `G`, `/`, `n` and `N` itself. `Esc` first ends what's selected there, a word even. A comment box is typed in from the moment it has focus, so only chords are Lo's there. With Vim keys on, keys in a code view follow Vim's mode. In insert mode, and while Vim waits for the rest of a command (after a count or an operator), only chords are Lo's, and other keys go to Vim, but for the keys of Lo's commands that take a count, after a count alone in normal mode (see [Counts](#counts)). In a text field, typing and moving through the text are the field's.",
     '',
     `In a field that can be edited, a comment box's text among them, so are the keys that edit text, chords too, and they run no command there but one that edits that field itself: ${editingKeys('mac')} on macOS, and ${editingKeys('linux')} on Linux. A read-only field, and a code view's own text, edit nothing, so Lo's keys run there.`,
     '',
-    `A key that starts one of Lo's sequences waits for the rest, however long it takes, as Vim's own \`y\` and \`g\` do. A key that doesn't go on with it runs nothing: both are dropped, and the status bar says where they'd work, as \`] f\` works in the diff, or that they're no shortcut. In a code view with Vim keys on, both go to Vim instead, so \`y w\` still yanks a word. A chord Lo runs drops the waiting key, as do \`Esc\`, focus leaving, a click, by the pointer or as VoiceOver and Voice Control click, and a tab switch. A key typed with focus nowhere in particular, rather than on a button or another control, as while a pull request's tab is still loading, isn't dropped when Lo gives a view focus: it goes on there, if one of the view's sequences starts with it, as if it were typed there. The status bar shows the keys waiting, after any count, as Vim shows a command it's waiting on the rest of.`,
+    `A key that starts one of Lo's sequences waits for the rest, however long it takes, as Vim's own \`y\` and \`g\` do. A key that doesn't go on with it runs nothing: both are dropped, and the status bar says where they'd work, as \`] f\` works in the diff, or that they're no shortcut. In a code view with Vim keys on, both go to Vim instead, so \`y w\` still yanks a word. What Vim yanks there is also copied, and in visual mode \`y\` is Vim's, at once. A chord Lo runs drops the waiting key, as do \`Esc\`, focus leaving, a click, by the pointer or as VoiceOver and Voice Control click, and a tab switch. A key typed with focus nowhere in particular, rather than on a button or another control, as while a pull request's tab is still loading, isn't dropped when Lo gives a view focus: it goes on there, if one of the view's sequences starts with it, as if it were typed there. The status bar shows the keys waiting, after any count, as Vim shows a command it's waiting on the rest of.`,
     '',
     "`Tab` doesn't move focus out of a scope; only dialogs and forms keep the browser's `Tab`.",
     '',
