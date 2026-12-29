@@ -1016,13 +1016,14 @@
 /* A row on one line that gives up what it draws as it narrows (`useGiveUp` measures it, and names
    each step it has given up, in its own order, in `data-gave-up`). Once a step is given up, what's
    marked `data-gives` with it goes, what's marked `data-takes` with it comes, as an icon comes for
-   words, and a control marked `data-squares` with it is the small control's square. The key chips
-   go at `keys`. A row whose items go one at a time, in an order it works out as it draws, as the
-   queue's hints go, marks each with its turn, `drop1` first. What says something nothing else in
-   the row says, as a status's detail or a note's fact does, is marked `data-heard` too: given up,
-   it goes out of sight and out of the way as a title does, still heard. What's marked `data-cuts`,
-   as the PR header's title is, is drawn whole until the row gives up `cut`, so the steps before it
-   go first, and is cut at its end after, or at its start (`cut-start`), down to its least width
+   words, a control marked `data-squares` with it is the small control's square, and a title marked
+   `data-shrinks` with it keeps room for its first letters alone, --lo-sp-20. The key chips go at
+   `keys`. A row whose items go one at a time, in an order it works out as it draws, as the queue's
+   hints go, marks each with its turn, `drop1` first. What says something nothing else in the row
+   says, as a status's detail or a note's fact does, is marked `data-heard` too: given up, it goes
+   out of sight and out of the way as a title does, still heard. What's marked `data-cuts`, as the
+   PR header's title is, is drawn whole until the row gives up `cut`, so the steps before it go
+   first, and is cut at its end after, or at its start (`cut-start`), down to its least width
    (`min-w-cut`). */
 @utility give-up {
   &:not([data-gave-up~='cut']) [data-cuts] {
@@ -1095,6 +1096,9 @@
   &[data-gave-up~='account'] [data-squares='account'] {
     width: var(--lo-control-h);
     padding-inline: 0;
+  }
+  &[data-gave-up~='repo'] [data-shrinks='repo'] {
+    min-width: var(--lo-sp-20);
   }
 }
 

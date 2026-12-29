@@ -886,6 +886,12 @@ export const job = z.strictObject({
    * what follows an approval. Main alone knows when each part leaves.
    */
   stoppable: z.literal(true).optional(),
+  /**
+   * That waits in line for another write of the account's: until it has left, a queue entry, or
+   * auto-merge, isn't said to be so. Known as it gets in line, and never said later: what's been said
+   * to be so is only taken back by a refusal.
+   */
+  delayed: z.literal(true).optional(),
 });
 export type JobView = z.output<typeof job>;
 
@@ -924,13 +930,22 @@ const byKey = z.strictObject({ key: planKey });
 export type LetGo = 'all' | 'rest' | 'left' | 'over';
 
 /**
- * A press the reader took back, `went` as {@link LetGo} says, and `moved`, the pull request whose base
- * branch it had moved onto `to` before then, which stays: Lo can't tell whether it did where that
- * isn't `sure`.
+ * The pull request whose base branch a press moved onto `to` before the reader took it back, which
+ * stays: Lo can't tell whether it did where that isn't `sure`.
+ */
+export interface Moved {
+  pr: number;
+  to: string;
+  sure: boolean;
+}
+
+/**
+ * A press the reader took back, `went` as {@link LetGo} says, and what of it stays: `moving` while
+ * GitHub hasn't answered that.
  */
 export interface TakenBack {
   went: LetGo;
-  moved: { pr: number; to: string; sure: boolean } | null;
+  moved: Moved | 'moving' | null;
 }
 
 export const contract = defineContract('merge', {
@@ -1000,10 +1015,12 @@ export const contract = defineContract('merge', {
       reply: reply<Extract<Confirmed, { kind: 'held' | 'refused' }>>(),
     },
     /**
-     * Takes back the press named `key`: none of it that hasn't left goes. Replies how much that was, and
-     * what of it stays, once GitHub has answered a base branch move on its way.
+     * Takes back the press named `key`: none of it that hasn't left goes. Replies at once how much that
+     * was, and what of it stays.
      */
     letGo: { input: byKey, reply: reply<TakenBack>() },
+    /** What stays of the press named `key`, taken back, once GitHub has answered a move on its way. */
+    moved: { input: byKey, reply: reply<Moved | null>() },
     /**
      * The squash commit's title and message typed for view `id`'s pull request and not merged with yet,
      * as they were last kept, or nothing.
