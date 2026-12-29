@@ -418,22 +418,28 @@ test('draws every changed file in the left panel’s order, each as it starts ou
   expect(count).toBeGreaterThan(0);
   expect(count).toBeLessThan(elements / 2);
 
-  // What opens over the window comes last in it, and goes. One rule that asks about what's in a last
-  // child, and it works out every element's, both times.
-  const header = view.locator('.cm-editor:visible .lo-diffhead--end').last();
-  for (const [what, open] of [
-    ['.lo-tip', () => header.getByRole('checkbox').hover()],
-    ['[role="menu"]', () => header.click({ button: 'right' })],
-    ['[role="dialog"]', () => press(page, 'ControlOrMeta+Shift+p')],
+  // What opens over the window comes last in it. One rule that asks about what's in a last child, and
+  // it works out every element's. The pointer goes by where the ball is, since a locator has styles
+  // of its own worked out as it finds it.
+  const ball = view.locator('.cm-editor:visible .lo-diffhead--end [role="checkbox"]').last();
+  const box = (await ball.boundingBox())!;
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  for (const [what, open, close] of [
+    ['.lo-tip', () => page.mouse.move(x, y), () => page.mouse.move(0, 0)],
+    [
+      '[role="menu"]',
+      () => page.mouse.click(x, y, { button: 'right' }),
+      () => press(page, 'Escape'),
+    ],
+    ['[role="dialog"]', () => press(page, 'ControlOrMeta+Shift+p'), () => press(page, 'Escape')],
   ] as const) {
-    const over = page.locator(what);
-    const both = await styled(page, async () => {
+    const opened = await styled(page, async () => {
       await open();
-      await expect(over).toBeVisible();
-      await press(page, 'Escape');
-      await expect(over).toHaveCount(0);
+      await page.waitForSelector(what);
     });
-    expect(both, what).toBeLessThan(elements / 2);
+    expect(opened, what).toBeLessThan(elements / 2);
+    await close();
+    await expect(page.locator(what)).toHaveCount(0);
   }
 
   // Everything in the left panel's style worked out again, as when a view is shown: each element's
