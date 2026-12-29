@@ -1069,6 +1069,18 @@ describe('a review that waits for a comment in it', () => {
     expect(toasts()).toEqual([]);
   });
 
+  test('can’t be taken back once its answer is lost, before that comes here too', async () => {
+    waits();
+    openDialog(TAB, 'APPROVE');
+    heard(standing('checking'));
+    leave();
+    expect(takesBack()).toEqual([]);
+    answer.resolve({ kind: 'lost' });
+    await answered();
+    expect(sents.get('v0')).toMatchObject({ stage: 'lost' });
+    expect(toasts()).toEqual([]);
+  });
+
   test('that had left as it’s taken back goes on in the header, and a toast says so', async () => {
     waits();
     answers['review.takeBack'] = () => false;

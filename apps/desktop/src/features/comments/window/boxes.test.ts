@@ -4020,6 +4020,8 @@ describe('sending', () => {
       expect(takeBack(VIEW, id)).toBe(true);
       await sent;
       expect(outbox.get(VIEW)).toEqual([]);
+      // As the reader asked, so a review doesn't say it's left out.
+      expect(missed.get(VIEW)).toEqual([]);
       const again = drawn.at(-1)!;
       expect(again.composer).toMatchObject({ text: draft, focused: 1 });
       expect(boxIn(again)).toBe(box);
@@ -5789,6 +5791,11 @@ describe('beside lines', () => {
       await send(box, 'now');
       expect(box.state.refusal).toEqual(refused.refusal);
       expect(missed.get(VIEW)).toEqual([]);
+      // Nor once there's a review it wasn't sent to go in.
+      const review = { kind: 'pending', id: 'PRR_1', commit: HEAD, comments: 1 } as const;
+      threads.takeReview({ id: VIEW, review });
+      joinReview(VIEW);
+      expect(missed.get(VIEW)).toEqual([]);
     });
 
     test.each(['GitHub refused it', 'Lo found it never came'])(
@@ -5818,6 +5825,18 @@ describe('beside lines', () => {
         answer(TAKEN);
         await done;
         expect(missed.get(VIEW)).toEqual([]);
+      },
+    );
+
+    test.each(['notPosted', 'changed'] as const)(
+      'the text goes without an edit main says wasn’t saved (%s), before this window was there too',
+      (sending) => {
+        const edit = { kind: 'edit', thread: 'T2', comment: 'C_mine' } as const;
+        takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [row(edit, 'Ship it now?')] });
+        expect(missed.get(VIEW)).toEqual([]);
+        const drafts = [row(edit, 'Ship it now?', { sending })];
+        takeDrafts({ id: VIEW, login: 'rozed-bot', drafts });
+        expect(missed.get(VIEW)).toEqual([{ edit: 'C_mine', unsure: false }]);
       },
     );
 

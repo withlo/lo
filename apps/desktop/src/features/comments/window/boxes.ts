@@ -745,12 +745,9 @@ export class Box {
 
   /** Notes whether its comment is {@link notSent}, as the box stands, since it stood as `was`. */
   #noteNotSent(was: BoxState): void {
-    const { sending, refusal } = this.#state;
+    const { sending } = this.#state;
     if (sendingNow(this.#state)) this.notSent = undefined;
-    else if (sending === 'unknown') this.notSent = { unsure: true };
-    else if (sending === 'notPosted' || refusal !== undefined || sendingNow(was)) {
-      this.notSent = { unsure: false };
-    }
+    else if (sending !== null || sendingNow(was)) this.notSent = { unsure: sending === 'unknown' };
   }
 
   /** The word an input method was halfway through is in. */

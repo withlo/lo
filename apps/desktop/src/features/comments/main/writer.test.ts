@@ -2679,6 +2679,11 @@ describe('a lost answer', () => {
       made.named('rozed-bot', PULL, threadRowsOf(there));
       await vi.advanceTimersByTimeAsync(0);
       expect(last()).toMatchObject(UNTOLD);
+      // Nor do those read since that don't hold it, though it was named.
+      fake.threadsRead({ nodes: [], missing: 0 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(last()).toMatchObject(UNTOLD);
+      fake.threadsKept(there, sentAt);
       // Read again just as they were, they're GitHub's now.
       fake.threadsRead(there);
       await vi.advanceTimersByTimeAsync(0);

@@ -8,6 +8,7 @@ import {
   GithubError,
   type GraphQLError,
   type PendingReviewRead,
+  type PollEvent,
   PullRef,
   type ReviewThread,
   type ReviewThreadList,
@@ -179,8 +180,17 @@ function poller(answers: Answer[]) {
     const repository = { pullRequest: { id: 'PR_94' } };
     return Promise.resolve({ data: { repository, nodes }, errors });
   };
+  /** How far GitHub's clock is ahead of this computer's, once Lo has heard it. */
+  const clock: { ahead: number | undefined } = { ahead: undefined };
+  const listeners = new Set<(event: PollEvent) => void>();
+  /** The poller reads the threads again, of its own: they're `held` now, or as they were. */
+  const reads = (held = threads.held) => {
+    threads.held = held;
+    const event: PollEvent = { kind: 'read', pull: PULL, name: 'ReviewThreads' };
+    for (const listener of listeners) listener(event);
+  };
   const client = {
-    githubAhead: () => undefined,
+    githubAhead: () => clock.ahead,
     get: () =>
       pull.seen
         ? Promise.resolve({ id: 'PR_94', headRefOid: HEAD, baseRefOid: HEAD })
@@ -268,7 +278,10 @@ function poller(answers: Answer[]) {
       }
     },
     readOnce: <T>(request: (made: typeof client) => Promise<T>): Promise<T> => request(client),
-    onEvent: () => () => {},
+    onEvent(listener: (event: PollEvent) => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
   };
   return {
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only these are read.
@@ -280,6 +293,8 @@ function poller(answers: Answer[]) {
     reviews,
     comments,
     pull,
+    clock,
+    reads,
   };
 }
 
@@ -638,6 +653,34 @@ describe('editing', () => {
       expect(last()).toMatchObject(drafts);
       expect(fake.sent).toHaveLength(1);
     }
+  });
+
+  test('an edit nobody could tell of is settled by the first threads read since that show it, after a restart too', async () => {
+    vi.useFakeTimers();
+    const fake = poller([lost()]);
+    fake.clock.ahead = 0;
+    const { made: first, database } = writer(fake);
+    await first.editing('t1', EDIT, 'Start higher?');
+    fake.comments.set(MINE, { body: 'Start higher?' });
+    await first.edit('t1', EDIT, 'Mine.');
+    first.stop();
+    const down = { kind: 'network', failure: 'offline', message: 'down' } as const;
+    fake.comments.set(MINE, new GithubError(down));
+    const { made, last } = writer(fake, info(), database);
+    made.follow('t1');
+    await vi.advanceTimersByTimeAsync(80_000);
+    expect(last()).toMatchObject([{ sending: 'unknown', sent: 'Mine.' }]);
+    const saying = (body: string): ReviewThreadList => ({
+      nodes: [thread([{ id: MINE, author: 'rozed-bot', body }])],
+      missing: 0,
+    });
+    fake.reads(saying('Start higher?'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(last()).toMatchObject([{ sending: 'unknown' }]);
+    fake.reads(saying('Mine.'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(last()).toEqual([]);
+    expect(fake.sent).toHaveLength(1);
   });
 
   test('an edit with nothing it started from is refused, for the window to offer to discard it', async () => {
