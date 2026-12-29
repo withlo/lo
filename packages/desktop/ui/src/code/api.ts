@@ -19,6 +19,7 @@ import type {
 import type { ViewFinder } from '../find.ts';
 import type { SideRoom } from '../fit.ts';
 import type { IconName } from '../icons.ts';
+import type { Selected } from './selected.ts';
 
 export type {
   Away,
@@ -1029,6 +1030,13 @@ export interface DiffView extends KeySource {
    * what's at the top. Nothing while focus is in none that's on screen.
    */
   writing(): Viewport | undefined;
+  /** What's selected in the code, if anything is, for `select` in another view (`selectedIn`). */
+  selected(): Selected | undefined;
+  /**
+   * Selects what `selected` has, as it was in another view, and scrolls nothing. Says whether it
+   * could: only where it covers the very lines it says, and the view has the column it's in.
+   */
+  select(selected: Selected): boolean;
   /**
    * Scrolls so `viewport`'s line or header is at the top of the screen as it was, its own top
    * `offset` pixels above the screen's, and holds it there while the editors measure: as a jump the

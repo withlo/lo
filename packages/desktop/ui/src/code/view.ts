@@ -169,7 +169,9 @@ import {
   ownChange,
   passToVim,
   readsAround,
+  selectAgain,
   selectedLines,
+  selectionOf,
   setVimKeys,
   vimCount,
   vimMode,
@@ -230,6 +232,7 @@ import {
 } from './rows.ts';
 import { heldByScreenKey } from './screen.ts';
 import { searchesWait, type Waiting } from './search.ts';
+import { sameSpans, type Selected, type SelectedEnd } from './selected.ts';
 import { cursorBox, lineInSight, lineOn, movesLine } from './sight.ts';
 import { commentIn, named, newNames, rangeNamed, type ThreadHost, Threads } from './threads.ts';
 import {
@@ -3895,6 +3898,55 @@ class View implements DiffView {
   writing(): Viewport | undefined {
     const writing = this.#writing();
     return writing && this.#lineKept(writing);
+  }
+
+  selected(): Selected | undefined {
+    for (const pane of this.#panes()) {
+      const view = this.#viewOf(pane);
+      const selection = selectionOf(view);
+      if (!selection) continue;
+      const lines = this.#wholeFolds(pane, selectedLines(view));
+      const end = (which: 'anchor' | 'head'): SelectedEnd => {
+        const own = selection[which];
+        const line = lines[which];
+        const { file, side, line: at } = this.#placeAt(pane, line);
+        // Collapsed lines at an end are taken whole, and so is the last line, where the selection
+        // goes on to the start of the next: its line break too.
+        const top = which === (lines.head < lines.anchor ? 'head' : 'anchor');
+        const edge = top ? 0 : view.state.doc.line(line).length + (own.line > line ? 1 : 0);
+        return {
+          file: this.#ids[file]!,
+          side,
+          line: at,
+          column: line === own.line ? own.column : edge,
+        };
+      };
+      return {
+        pane,
+        anchor: end('anchor'),
+        head: end('head'),
+        vim: selection.vim,
+        across: this.#spansIn(pane, lines.anchor, lines.head),
+      };
+    }
+    return undefined;
+  }
+
+  select({ pane, anchor, head, vim, across }: Selected): boolean {
+    if (!this.#panes().includes(pane)) return false;
+    const lineOf = ({ file, side, line }: SelectedEnd): number | undefined => {
+      const at = this.#index.get(file);
+      return at === undefined ? undefined : this.#docLine(pane, { file: at, side, line });
+    };
+    const [from, to] = [lineOf(anchor), lineOf(head)];
+    if (from === undefined || to === undefined) return false;
+    if (!sameSpans(this.#spansIn(pane, from, to), across)) return false;
+    selectAgain(this.#viewOf(pane), {
+      anchor: { line: from, column: anchor.column },
+      head: { line: to, column: head.column },
+      vim,
+    });
+    return true;
   }
 
   /**

@@ -262,6 +262,8 @@ const isStop = (to: unknown): to is JumpTo => typeof to === 'string' && Object.h
  */
 const nextMatch = '<LoNextMatch>';
 const previousMatch = '<LoPreviousMatch>';
+/** Another, by which Vim selects what it had selected in a view this one took the place of. */
+const selectsAgain = '<LoSelectsAgain>';
 
 let installed = false;
 
@@ -277,6 +279,7 @@ export function installVim(): void {
   ] as const) {
     Vim.mapCommand(key, 'motion', 'findNext', { forward, toJumplist: true }, {});
   }
+  Vim.mapCommand(selectsAgain, 'action', 'reselectLastSelection', {}, {});
   Vim.defineMotion('loJump', (cm, head, motionArgs) => {
     const view = viewOf(cm);
     const editor = view && editors.get(view);
@@ -560,6 +563,65 @@ export function passToVim(view: EditorView, keys: readonly string[]): void {
  */
 export function idle(view: EditorView): boolean {
   return vimMode(view) === 'normal' && !vimPending(view);
+}
+
+/** What's selected in an editor: its anchor and its head, by document line, from 1, and column. */
+export interface Selection {
+  readonly anchor: { readonly line: number; readonly column: number };
+  readonly head: { readonly line: number; readonly column: number };
+  /** How Vim has it, where it's Vim's. */
+  readonly vim?: 'characters' | 'lines' | 'block' | undefined;
+}
+
+/** What's selected in `view`, if anything is. */
+export function selectionOf(view: EditorView): Selection | undefined {
+  const state = vimOf(view);
+  if (state?.visualMode) {
+    const end = ({ line, ch }: { line: number; ch: number }) => ({ line: line + 1, column: ch });
+    const { anchor, head } = state.sel;
+    const vim = state.visualLine ? 'lines' : state.visualBlock ? 'block' : 'characters';
+    return { anchor: end(anchor), head: end(head), vim };
+  }
+  const { doc, selection } = view.state;
+  const { anchor, head, empty } = selection.main;
+  if (empty) return undefined;
+  const end = (at: number) => {
+    const line = doc.lineAt(at);
+    return { line: line.number, column: at - line.from };
+  };
+  return { anchor: end(anchor), head: end(head) };
+}
+
+/** Selects `selection` in `view`, as it was in another, and scrolls nothing. */
+export function selectAgain(view: EditorView, { anchor, head, vim }: Selection): void {
+  const cm = getCM(view);
+  const state = vimOf(view);
+  if (vim && cm && state) {
+    // Vim's own way back to what was selected last, once it has that.
+    const marked = ({ line, column }: Selection['head']) => {
+      const at = { line: line - 1, ch: column };
+      return { at, mark: cm.setBookmark(at) };
+    };
+    const [from, to] = [marked(anchor), marked(head)];
+    state.lastSelection = {
+      anchor: from.at,
+      head: to.at,
+      anchorMark: from.mark,
+      headMark: to.mark,
+      visualMode: true,
+      visualLine: vim === 'lines',
+      visualBlock: vim === 'block',
+    };
+    Vim.handleKey(cm, selectsAgain, 'mapping');
+    return;
+  }
+  const { doc } = view.state;
+  // A column past a line's end is its line break's, which goes with it.
+  const at = ({ line, column }: Selection['head']) => {
+    const { from, to } = doc.line(line);
+    return Math.min(from + column, to + 1, doc.length);
+  };
+  view.dispatch({ selection: { anchor: at(anchor), head: at(head) } });
 }
 
 /**
