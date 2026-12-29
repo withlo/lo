@@ -107,6 +107,7 @@ import {
   joinReview,
   keepBoxesOf,
   keepsDiff,
+  keepOpenAcross,
   keptAway,
   knowPull,
   landEdits,
@@ -120,7 +121,6 @@ import {
   noteFocusIn,
   noteSoon,
   offering,
-  openDraftsBetween,
   reopenAll,
   restore,
   restoreSoon,
@@ -520,9 +520,9 @@ export default {
     void askNonce();
     followSizes();
     followVim();
-    // Between lines no mark shows a draft: each one's box opens in the flow, as Lo starts.
-    followThreadsMode((next) => {
-      if (next === 'between') queueMicrotask(openDraftsBetween);
+    followThreadsMode(() => {
+      const open = keepOpenAcross();
+      return () => queueMicrotask(open);
     });
     // An overview's code blocks are gone while overviews are off, and the comments on them.
     followOverviews((on) => registry().setOff(['comments.commentOnBlock'], !on));
