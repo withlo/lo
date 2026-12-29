@@ -460,8 +460,8 @@ const moves = z.number().int().nonnegative().optional();
  * just moved, `from` a place `to` another: to a newer push, where their lines are now that the diff
  * starts elsewhere, or after the draft another name of the repository has at `from`. Its box goes
  * with it, open or not, with all it holds.
- * `moves` counts the drafts that had gone to another place by then, since Lo started, for a send or a
- * save to say what the window had heard of.
+ * `moves` counts the drafts that had gone to another place by then, since Lo started, for a send, a
+ * save or a discard to say what the window had heard of.
  */
 export const draftsView = z.strictObject({
   id: tabId,
@@ -878,10 +878,11 @@ export const contract = defineContract('comments', {
     },
     /**
      * Removes the draft at `place` on view `id`'s pull request, as "Discard" does: the one of the
-     * account that wrote it, `as`.
+     * account that wrote it, `as`. `moves` is what the view's drafts last said, as the window heard
+     * them: one that has gone to another place since goes from there.
      */
     discard: {
-      input: z.strictObject({ id: tabId, as: account, place: draftPlace }),
+      input: z.strictObject({ id: tabId, as: account, place: draftPlace, moves }),
       reply: reply<void>(),
     },
     /**

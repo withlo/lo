@@ -249,7 +249,7 @@ export interface MergingOptions {
   /** Approving, through the review feature, for approve and ship's first step. */
   readonly approvals: Pick<
     Submissions,
-    'summary' | 'uploading' | 'given' | 'took' | 'unsure' | 'approve' | 'settled' | 'look'
+    'summary' | 'uploading' | 'given' | 'unsure' | 'approve' | 'settled' | 'look'
   >;
   /**
    * Keeps auto-merge about to be turned on for a head you approved for the watch, and returns what
@@ -917,17 +917,12 @@ export class Merging {
 
   /**
    * Takes up the merges confirmed before Lo last quit whose end wasn't said, as the account that
-   * sent each: {@link Merging.list} and `publish` say it once Lo knows. An approval GitHub took before
-   * then counts from here on, before anything is offered.
+   * sent each: {@link Merging.list} and `publish` say it once Lo knows.
    */
   resume(): void {
-    const { approvals, log, poller: pollerOf, pressed } = this.#options;
+    const { log, poller: pollerOf, pressed } = this.#options;
     for (const kept of pressed.list()) {
-      const { approved, plan } = kept;
-      const { login, owner, repo, number, head } = plan;
-      if (approved !== undefined) {
-        approvals.took(login, new PullRef(owner, repo, number), head, approved);
-      }
+      const { login, number } = kept.plan;
       pollerOf(login)
         .then((poller) => this.#resume(kept, poller))
         // The account is gone, or not yet back: it stays for a Lo that has it.
@@ -948,9 +943,8 @@ export class Merging {
     if (this.#stopped || this.#sent.has(pull.key)) return;
     const { together } = plan;
     const approval = this.#approvalOf(kept, pull);
-    if (plan.approval?.alone && (approval === undefined || approval === 'done')) {
-      // It asked for nothing but that approval. GitHub took it, which counts by now, or its answer was
-      // lost: the review feature says how it went then.
+    if (plan.approval?.alone && !approval) {
+      // It asked for nothing but that approval, whose answer was lost: the review feature says how it went.
       this.#record(() => this.#options.pressed.drop(plan.key));
       return;
     }
@@ -1837,15 +1831,14 @@ export class Merging {
   }
 
   /**
-   * Keeps that GitHub took the approval that goes first, for a Lo started again before the rest has, or
-   * once `sent`, taken back, has no rest.
+   * Keeps that GitHub took the approval that goes first, for a Lo started again before the rest has:
+   * nothing where nothing follows, as once `sent` was taken back.
    */
   #keepApproved({ plan, at }: Kept, { takenBack }: Sent): void {
     const { pressed } = this.#options;
     this.#record(() => {
-      // Nothing follows from here.
-      if (plan.approval?.alone) pressed.drop(plan.key);
-      else pressed.goesOn(takenBack.signal.aborted ? onlyApproval(plan) : plan, at);
+      if (plan.approval?.alone || takenBack.signal.aborted) pressed.drop(plan.key);
+      else pressed.goesOn(plan, at);
     });
   }
 

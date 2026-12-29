@@ -2443,9 +2443,12 @@ export function takeDrafts(given: DraftsView): void {
   heard.set(view, given.moves ?? 0);
   takeUnsaved(view);
   const rows = new Map(given.drafts.map((row) => [placeKey(row.place), row]));
+  // One dropped here as main moved it goes from there too, once main hears.
+  const gone = (given.moved ?? []).filter(({ from }) => dropped.get(view)?.has(placeKey(from)));
   const left = (given.moved ?? []).filter(({ from, to }) =>
     takeMoved(view, from, to, rows.get(placeKey(to)), rows.has(placeKey(from))),
   );
+  for (const { to } of gone) holdDroppedAt(view, placeKey(to));
   // A draft dropped here is gone, whatever main sent before it heard; once it says so, it's done.
   const dropping = dropped.get(view);
   for (const key of dropping ?? []) {
@@ -2473,7 +2476,12 @@ export function takeDrafts(given: DraftsView): void {
       }
       continue;
     }
-    if (box.composer || box.saving || box.state.busy) continue;
+    if (box.saving || box.state.busy) continue;
+    if (box.composer) {
+      // Discarded in another tab, which no review is missing: what's in the box is a new comment.
+      if (box.untold === undefined) box.pressed = false;
+      continue;
+    }
     own.delete(key);
     // Discarded elsewhere before it went.
     if (box.laid) lift(box);
@@ -5459,7 +5467,7 @@ function discard(box: Box): void {
 function discardAt(view: string, login: string | undefined, place: DraftPlaceRow): void {
   if (login === undefined) return;
   main()
-    .discard({ id: view, as: login, place })
+    .discard({ id: view, as: login, place, moves: heard.get(view) })
     .catch((error: unknown) => console.error("Lo couldn't discard a draft:", error));
 }
 
