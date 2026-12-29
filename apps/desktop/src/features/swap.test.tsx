@@ -2180,6 +2180,7 @@ test('a push the pull request goes back from as a file shown whole is read at it
   const { host } = await openedWhole();
   const was = wholeOnScreen(host);
   const [code, drawn] = [document.activeElement, whole()];
+  const setFile = vi.spyOn(drawn, 'setFile');
   const { promise, resolve } = Promise.withResolvers<void>();
   work.whole = promise;
   act(() => mainAt(R5, FILES));
@@ -2189,6 +2190,7 @@ test('a push the pull request goes back from as a file shown whole is read at it
   await settled();
   expect(wholeOnScreen(host)).toEqual(was);
   expect(whole()).toBe(drawn);
+  expect(setFile).not.toHaveBeenCalled();
   expect(document.activeElement).toBe(code);
 });
 
