@@ -10,7 +10,7 @@
 // layer.
 
 import { bringBack, STACK_OVERVIEW_KEY } from '@lo/ui';
-import type { Target } from '@lo/ui/commands';
+import type { BringBack, Target } from '@lo/ui/commands';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import { refuse } from '../../../window/commands/notices.tsx';
@@ -189,7 +189,7 @@ export function onOverviewRow(tab: PullTab): boolean {
 }
 
 /** What brings row `key` of the stack's tree back, where it's scrolled out of sight, as a target has it. */
-function awayAt(key: string): { away?: { line: () => void } } {
+function awayAt(key: string): { away?: { line: BringBack } } {
   const row = treeOnScreen()?.querySelector(`[data-key="${CSS.escape(key)}"]`);
   const line = row ? bringBack(row) : undefined;
   return line ? { away: { line } } : {};

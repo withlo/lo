@@ -120,6 +120,7 @@ import {
   type Kept,
   placeJson,
   rowPlace,
+  type SavedWith,
 } from './drafts.ts';
 import { type Destination, type Landing, sameOldSide } from './landing.ts';
 import type { PressedStore } from './pressed.ts';
@@ -787,8 +788,8 @@ export class Writer {
    * or none. `on` is what the window says numbers its lines, on the diff's old side: where the view
    * starts elsewhere by now, it goes to its lines there. `waits` says what the comment goes in, for
    * one pressed to go that waits for a file in it to upload, and `pressed`, for one that didn't go,
-   * or that nobody can tell of. Refused where another view has written it since this one closed:
-   * what's there is newer.
+   * or that nobody can tell of. `base` is the text its box started from, if anything. Refused where
+   * another view has written it since this one closed: what's there is newer.
    */
   save(
     id: string,
@@ -797,7 +798,7 @@ export class Writer {
     text: string,
     home?: DraftHomeRow | null,
     on?: Numbered,
-    { waits, pressed }: { waits?: GoesIn | undefined; pressed?: GoesIn | undefined } = {},
+    saved: SavedWith = {},
   ): void {
     const { login, pull } = this.wrote(id, as);
     const { drafts } = this.#options;
@@ -813,9 +814,8 @@ export class Writer {
     const block =
       home && kept && at !== place && at.kind === 'thread' ? homeOn(home, at, kept) : home;
     const begun = text.trim() !== '' && drafts.get(login, pull, at) === undefined;
-    if (drafts.save(login, pull, at, text, block, kept, waits, pressed)) {
-      this.#changed({ login, pull });
-    }
+    const changed = drafts.save(login, pull, at, text, block, kept, saved);
+    if (changed) this.#changed({ login, pull });
     this.#toItsLines(id, at, kept);
     if (begun) this.#toLatest(id, at);
   }
@@ -980,7 +980,9 @@ export class Writer {
     // window holds what comes after the answer. The refusals above come first (`refusedAtOnce`).
     this.#options.drafts.writes(target.login, target.pull, place, id);
     const old = place === pressed ? this.#asWritten(id, place, on) : (kept?.old ?? null);
-    this.#options.drafts.save(target.login, target.pull, place, text, undefined, old, null, goes);
+    this.#options.drafts.save(target.login, target.pull, place, text, undefined, old, {
+      pressed: goes,
+    });
     const pull = target.pull.key;
     this.#sends.set(key, send);
     this.#sending.set(key, this.#lastWrite.has(pull) ? 'waiting' : 'sending');
@@ -1133,7 +1135,7 @@ export class Writer {
     }
     // As for a comment, the refusals above come before the drafts say anything.
     this.#options.drafts.writes(login, pull, place, id);
-    this.#options.drafts.save(login, pull, place, text, undefined, null, null, 'alone');
+    this.#options.drafts.save(login, pull, place, text, undefined, null, { pressed: 'alone' });
     this.#sending.set(key, this.#lastWrite.has(pull.key) ? 'waiting' : 'sending');
     this.#changed(target);
     this.#askedSince(place.comment, 'changed');

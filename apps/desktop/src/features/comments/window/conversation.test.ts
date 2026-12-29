@@ -23,6 +23,7 @@ import {
   takeDrafts,
   timelineBox,
   timelineBoxes,
+  draftsIn,
   timelineEvents,
 } from './boxes.ts';
 import { editOnPull, type PullComment, pullChangeRefusal, removeOnPull } from './conversation.ts';
@@ -497,6 +498,25 @@ describe('changing your comment on the pull request', () => {
     const box = timelineBoxes.get(VIEW).edits.get('IC_1');
     expect(box?.state.text).toBe('Looks right.');
     expect(box?.focusOnOpen).toBe(true);
+  });
+
+  test('an edit closed as it started is no draft, and one with words is', async () => {
+    answers['comments.editing'] = () => ({ kind: 'done' });
+    const discards = () => bridge.calls.filter(([channel]) => channel === 'comments.discard');
+    await editOnPull(tab(), comment());
+    timelineEvents(timelineBoxes.get(VIEW).edits.get('IC_1')!, () => {}).close(true);
+    expect(draftsIn(VIEW)).toBe(0);
+    expect(discards()).toHaveLength(1);
+    await editOnPull(tab(), comment());
+    const events = timelineEvents(timelineBoxes.get(VIEW).edits.get('IC_1')!, () => {});
+    events.change('Looks right to me.');
+    events.close(true);
+    expect(draftsIn(VIEW)).toBe(1);
+    expect(discards()).toHaveLength(1);
+    expect(bridge.calls.at(-1)).toEqual([
+      'comments.draft',
+      expect.objectContaining({ text: 'Looks right to me.', base: 'Looks right.' }),
+    ]);
   });
 
   test('an edit asked before the repo was switched to another account opens no box, and its draft goes', async () => {

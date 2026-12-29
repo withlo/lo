@@ -11,8 +11,8 @@ import { useLayoutEffect } from 'react';
 
 import { registry, useKeys } from '../../../window/commands/registry.ts';
 import { ViewPart, type View } from '../../../window/slots.tsx';
-import { focusView, wentAtOnce } from './panels.ts';
-import { focusNowhere, showMiddle, type MiddleSwitch, type PullTab } from './shared.ts';
+import { wentAtOnce } from './panels.ts';
+import { goToMiddle, type MiddleSwitch, type PullTab } from './shared.ts';
 
 /** A middle view, as the tab lists them. */
 type Middle = View<{ tab: PullTab; shown: boolean }> & MiddleSwitch;
@@ -84,17 +84,7 @@ export function ViewSwitch({
       })}
       value={chosen}
       current={listed}
-      onChange={(id) => {
-        // Stayed on, it takes focus as any view on screen does.
-        if (id === choosing) {
-          showMiddle(tab.id, id);
-          focusView(id);
-        } else if (!onScreen.includes(id) || !focusView(id)) {
-          // Coming alone, it takes the keys as it's drawn, from wherever focus is, as from the tree.
-          if (onScreen.length === 1) focusNowhere();
-          showMiddle(tab.id, id);
-        }
-      }}
+      onChange={(id) => goToMiddle(tab.id, id)}
       keys={keyOf('tab.nextView')}
       jump={jump}
     />

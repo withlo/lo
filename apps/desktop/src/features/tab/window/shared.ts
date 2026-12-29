@@ -52,6 +52,7 @@ import { main } from './main.ts';
 import {
   bringView,
   choosingOf,
+  focusView,
   INSTEAD,
   keptRight,
   middleIds,
@@ -251,6 +252,20 @@ export function showMiddle(tab: string, id: string): boolean {
   if (!viewsShown(tab).includes(id)) bringView(tab, id, besideDrawn());
   else if (isChoosing(tab, id)) choosingOf(id)?.stay(tab);
   return true;
+}
+
+/**
+ * Goes to middle view `id` in pull request's tab `tab`, the one on screen, as its key and its segment
+ * of the header's switch do: on screen already, it has the tab stay on it and takes focus, wherever
+ * that is; otherwise it comes into sight as {@link showMiddle} says, and alone there, it takes focus
+ * as it's drawn, from a panel too.
+ */
+export function goToMiddle(tab: string, id: string): void {
+  const shown = viewsShown(tab);
+  const there = shown.includes(id);
+  if (!there && shown.length === 1) focusNowhere();
+  showMiddle(tab, id);
+  if (there && !focusView(id) && shown.length === 1) focusNowhere();
 }
 
 /**
@@ -462,14 +477,15 @@ function pullOnScreen(): PullTab | string {
 }
 
 /**
- * The handler of a command that shows the middle view `id` in the pull request's tab on screen, as
- * its segment of the header's switch does: an option of a choice, checked while it's on screen.
+ * The handler of a command that goes to the middle view `id` in the pull request's tab on screen, as
+ * its segment of the header's switch does ({@link goToMiddle}): an option of a choice, checked while
+ * it's on screen.
  */
 export function showingMiddle(id: string): Handler<NoTarget> {
   return {
     run() {
       const tab = pullOnScreen();
-      if (typeof tab !== 'string') showMiddle(tab.id, id);
+      if (typeof tab !== 'string') goToMiddle(tab.id, id);
     },
     enabled() {
       const tab = pullOnScreen();

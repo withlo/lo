@@ -7,6 +7,7 @@ import {
   commandsOf,
   listOf,
   Registry,
+  type BringBack,
   type Command,
   type Declarations,
   type LineTarget,
@@ -35,13 +36,17 @@ function outOfSight(command: Command): string {
     },
   };
   const registry = new Registry({ system: 'mac', commands: [{ ...command, handler }] });
+  const brings = (what: string): boolean => {
+    did = `brings ${what}`;
+    return true;
+  };
   const cursor: LineTarget = line(4);
   if (command.targets?.includes('draft')) cursor.draft = true;
   else cursor.thread = 't';
   cursor.away = {
     file: line(90),
-    line: () => (did = 'brings the line'),
-    thread: () => (did = 'brings the thread'),
+    line: () => brings('the line'),
+    thread: () => brings('the thread'),
   };
   registry.run(command.id, cursor, undefined, true);
   return did;
@@ -101,7 +106,7 @@ test('each key in code acts on what’s in sight, or brings it there', () => {
 });
 
 /** What a key on a row of each list acts on, by the list's scope, in sight and out of it. */
-const LISTS: Readonly<Record<string, (back?: () => void) => Target>> = {
+const LISTS: Readonly<Record<string, (back?: BringBack) => Target>> = {
   timeline: (back) => ({ kind: 'row', row: 'r', ...(back && { away: { line: back } }) }),
   queue: (back) => ({ kind: 'row', row: 'r', ...(back && { away: { line: back } }) }),
   recent: (back) => ({ kind: 'row', row: 'r', ...(back && { away: { line: back } }) }),
@@ -118,11 +123,11 @@ const LISTS: Readonly<Record<string, (back?: () => void) => Target>> = {
 };
 
 /** What `command`'s key does on a row that `on` gives, out of sight, then in it. */
-function onRow(command: Command, on: (back?: () => void) => Target): string {
+function onRow(command: Command, on: (back?: BringBack) => Target): string {
   const did: string[] = [];
   const handler = { run: () => void did.push('acts') };
   const registry = new Registry({ system: 'mac', commands: [{ ...command, handler }] });
-  const back = () => void did.push('brings the row');
+  const back = () => did.push('brings the row') > 0;
   registry.run(command.id, on(back), undefined, true);
   registry.run(command.id, on(), undefined, true);
   return did.join(', then ');

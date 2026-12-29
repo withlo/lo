@@ -431,9 +431,10 @@ export type GoesIn = z.output<typeof goesIn>;
  * Lo started, and how sending it stands, with the text sent while it may be on GitHub, and when, by
  * GitHub's clock, once Lo knows how far it is from this computer's. A comment's on its way, or
  * looked for, has `send`, which names that send. An edit's has `base`, the comment's text on GitHub
- * when the edit started. One written on an overview's code block has `home`, the block. One on the
- * diff's old side has `old`, what its lines are numbered in. One pressed to go has `pressed`, what it
- * was to go in, until GitHub has it: if it isn't on its way, it didn't go, or Lo can't tell.
+ * when the edit started, and a suggestion's never pressed to go, the block it started from. One
+ * written on an overview's code block has `home`, the block. One on the diff's old side has `old`,
+ * what its lines are numbered in. One pressed to go has `pressed`, what it was to go in, until GitHub
+ * has it: if it isn't on its way, it didn't go, or Lo can't tell.
  */
 export const draftRow = z.strictObject({
   place: draftPlace,
@@ -849,10 +850,12 @@ export const contract = defineContract('comments', {
      * the one it has. A comment on the diff's old side says `on`, what numbers its lines: the view
      * may start elsewhere by now, and its draft goes to its lines there. `waits` says the comment was
      * pressed to go, and waits for a file in it to upload (`unsaid`): the review it goes in waits for
-     * it too. `pressed` says it was pressed and didn't go, or that nobody can tell. A view whose tab
-     * has closed keeps it too: what was typed last can come as the tab goes, unless another view has
-     * written it since. Fails as `missing` for no such view, and as `refused` for that, or for an
-     * account it never acted as.
+     * it too. `pressed` says it was pressed and didn't go, or that nobody can tell. `base` is the text
+     * the box started from, a suggestion's block or the comment an edit is of: a draft that's still
+     * that as Lo starts goes, since nobody wrote it, unless it was pressed. A view whose tab has closed
+     * keeps it too: what was typed last can come as the tab goes, unless another view has written it
+     * since. Fails as `missing` for no such view, and as `refused` for that, or for an account it
+     * never acted as.
      */
     draft: {
       input: z.strictObject({
@@ -864,6 +867,7 @@ export const contract = defineContract('comments', {
         on: numbered.optional(),
         waits: goesIn.optional(),
         pressed: goesIn.optional(),
+        base: z.string().max(BODY_LIMIT).optional(),
       }),
       reply: reply<void>(),
     },

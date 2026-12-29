@@ -820,12 +820,14 @@ export class Beside {
     return this.pinned().includes(id) ? this.#pop?.shows(id) : undefined;
   }
 
-  /** Brings thread `id` back in sight in the popover pinned with it. Says whether one is. */
-  bringThread(id: string): boolean {
-    if (!this.pinned().includes(id)) return false;
+  /**
+   * Brings thread `id` back in sight in the popover pinned with it, and says whether that moved it;
+   * nothing while none is.
+   */
+  bringThread(id: string): boolean | undefined {
+    if (!this.pinned().includes(id)) return undefined;
     this.#settleScroll();
-    this.#pop?.bring(id);
-    return true;
+    return this.#pop?.bring(id);
   }
 
   closePopover(): boolean {

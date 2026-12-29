@@ -12,7 +12,7 @@ import { listed } from './threads.ts';
 
 export function StopStatus({ tab }: { tab: PullTab }) {
   const stopped = useTabState(stoppedRows, tab.id);
-  const filter = useFilter();
+  const filter = useFilter(tab.id);
   // What the panel's list reads, so the count is drawn again when any of it changes.
   useTabState(listed, tab.id);
   useFileOrder(tab.id);

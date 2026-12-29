@@ -35,10 +35,17 @@ export interface Away {
    */
   readonly file?: LineTarget | HeaderTarget | undefined;
   /** Brings the line, the header or a list's row back in sight, while it's out of it. */
-  readonly line?: (() => void) | undefined;
+  readonly line?: BringBack | undefined;
   /** Brings the thread back in sight, while none of it is. */
-  readonly thread?: (() => void) | undefined;
+  readonly thread?: BringBack | undefined;
 }
+
+/**
+ * Brings something back in sight, and says whether that changed what's on screen, as a scroll of a
+ * pixel or more does. Where nothing did, it's as much in sight as it can be, and the key that asked
+ * acts at once: bringing it back again would do nothing either, at any press.
+ */
+export type BringBack = () => boolean;
 
 /**
  * A line, or the lines `v` selected, with the thread on it when there's one to act on, and the
@@ -355,7 +362,7 @@ const AT_LINE: readonly TargetKind[] = ['line', 'header', 'thread', 'draft', 'no
  * thread there, or else the line, header or row itself. Nothing while it's in sight, or for what has
  * no one place on screen, as the file a line is in.
  */
-export function hiddenOf(target: Target, kind: TargetKind): (() => void) | undefined {
+export function hiddenOf(target: Target, kind: TargetKind): BringBack | undefined {
   const away = awayOf(target);
   if (kind === 'thread' && fit(['thread'], target)) return away?.thread;
   return kind === target.kind || AT_LINE.includes(kind) ? away?.line : undefined;

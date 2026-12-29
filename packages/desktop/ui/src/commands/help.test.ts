@@ -8,11 +8,13 @@ import {
   helpAll,
   helpAreas,
   helpHere,
+  noSequence,
   paletteItems,
   plainLabel,
   type HelpGroup,
   type HelpOptions,
 } from './help.ts';
+import { parseKeys, systemStrokes } from './notation.ts';
 import { Registry } from './registry.ts';
 import { NO_TARGET, type Target } from './targets.ts';
 
@@ -588,6 +590,60 @@ describe('the palette', () => {
     expect(marked('ar')[0]).toEqual(['Mark all read', '5,9']);
     // Letters picked one by one, the A of "all" first, would miss the run that's there.
     expect(marked('ad')).toContainEqual(['Reload all', '4,5']);
+  });
+});
+
+describe('two keys that are no shortcut where they were pressed', () => {
+  const sequences = new Registry({
+    system: 'mac',
+    commands: handlers(
+      defineCommands('diff', {
+        nextFile: { label: 'Next file', group: 'Go', keys: ['] f'], when: { scope: 'diff' } },
+        path: {
+          label: 'Copy path',
+          group: 'Tabs',
+          keys: ['y p'],
+          when: { scope: ['diff', 'file', 'tree'] },
+        },
+        inline: {
+          label: 'Inline',
+          group: 'View',
+          keys: ['g i'],
+          when: { scope: 'diff', mode: 'normal' },
+        },
+        overview: {
+          label: 'Overview',
+          group: 'View',
+          keys: ['g 1'],
+          when: { except: ['dialog'] },
+        },
+      }),
+      { nextFile: run, path: run, inline: run, overview: run },
+    ),
+  });
+  const said = (keys: string, scope: string, within?: readonly string[]) =>
+    noSequence(sequences, systemStrokes(parseKeys(keys), 'mac'), scope, within);
+
+  it('say where they’d work, by the place’s name', () => {
+    expect(said('] f', 'timeline')).toBe('`]f` works in the diff');
+    // A whole file and an overview's code count with the diff's as code.
+    expect(said('y p', 'timeline')).toBe('`yp` works in code and the files');
+  });
+
+  it('say what keeps them from working in a code view, and what no place is named for', () => {
+    expect(said('g i', 'diff')).toBe('`gi` works with nothing selected');
+    expect(said('g 1', 'dialog')).toBe('`g1` doesn’t work here');
+    expect(said('g 1', 'tree', ['dialog'])).toBe('`g1` doesn’t work here');
+  });
+
+  it('say so where they’re none anywhere', () => {
+    expect(said('] x', 'diff')).toBe('`]x` isn’t a shortcut');
+  });
+
+  it('follow the keymap', () => {
+    sequences.setKeymap('bind ] x diff.nextFile');
+    expect(said('] x', 'tree')).toBe('`]x` works in the diff');
+    sequences.setKeymap('');
   });
 });
 
