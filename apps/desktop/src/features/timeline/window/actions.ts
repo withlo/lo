@@ -4,7 +4,7 @@
 // on. A review and each thread under it show in the diff, and with code beside, the diff follows the
 // one the keyboard is on.
 
-import { bringBack, reveal, type RevealOptions } from '@lo/ui';
+import { bringBack, pageList, type Paging, reveal, type RevealOptions } from '@lo/ui';
 import type { RowTarget, Target } from '@lo/ui/commands';
 
 import { notify, refuse } from '../../../window/commands/notices.tsx';
@@ -18,7 +18,15 @@ import {
 } from '../../comments/window/shared.ts';
 import { goToThread as followThread, showDiff, type ShowHow } from '../../diff/window/shared.ts';
 import { activeTab, besideNow, type PullTab } from '../../tab/window/shared.ts';
-import { keysIn, reviewOf, rowFor, rowNamed, type Row, type RevisionMark } from './rows.ts';
+import {
+  type ForcePush,
+  keysIn,
+  reviewOf,
+  type RevisionMark,
+  type Row,
+  rowFor,
+  rowNamed,
+} from './rows.ts';
 import {
   expandedRows,
   focusedRows,
@@ -210,9 +218,34 @@ export function move(by: 1 | -1): void {
   const held = first !== undefined && (!there || there === timeline.rows[at]);
   if (by === 1 && held && at === timeline.rows.length - 1) nextNew();
   else if (next) focusRow(timeline, next.key);
+  moved(timeline);
+}
+
+/** A key moved the keyboard in `timeline`: its row takes the ring, and the list focus. */
+function moved(timeline: DrawnTimeline): void {
   ringedRows.set(timeline.tab.id, true);
   const list = timeline.list();
   if (list && document.activeElement !== list) list.focus({ preventScroll: true });
+}
+
+/**
+ * `gg`, `G`, `PgDn` and `PgUp`: scrolls the timeline to an end, or by a page, and puts the keyboard on
+ * a row that's on screen then.
+ */
+export function movePage(to: Paging): void {
+  const timeline = onScreen();
+  if (typeof timeline === 'string') return;
+  const list = timeline.list();
+  const rows = [...(list?.children ?? [])].filter((row) => row instanceof HTMLElement);
+  const key = pageList(
+    rows.filter((row) => row.dataset['key'] !== undefined),
+    to,
+  )?.dataset['key'];
+  if (key === undefined) return;
+  // One a key before had on its way stays where that leaves it.
+  coming = undefined;
+  focusedRows.set(timeline.tab.id, key);
+  moved(timeline);
 }
 
 /** The box at the timeline's end, which comments on the pull request itself. */
@@ -282,12 +315,13 @@ export function isUnread(row: Row): boolean {
 
 /**
  * What {@link enterRow} does to the row `target` names, where that's not to show it in the diff:
- * "Expand review", or "Try again".
+ * "Expand review", "Compare", or "Try again".
  */
 export function enterName(target: RowTarget): string | undefined {
   const at = rowAt(target);
   if (typeof at === 'string') return undefined;
   if (isUnread(at.row)) return 'Try again';
+  if (comparedBy(at.row)) return 'Compare';
   return at.row.kind === 'moreThreads' ? toggleName(target) : undefined;
 }
 
@@ -295,17 +329,24 @@ export function enterName(target: RowTarget): string | undefined {
 export function whyNotEnter(row: Row, { tab }: DrawnTimeline): string | undefined {
   if (isReading(row) || (isUnread(row) && readingAgain.get(tab.id))) return READING_COMMENTS;
   if (isUnread(row) || row.kind === 'moreThreads' || hasCode(row)) return undefined;
-  return 'No comments from this event';
+  return comparedBy(row) ? undefined : 'No comments from this event';
+}
+
+/** The revisions before and after `row`, a force-push's, where both can be compared. */
+export function comparedBy(row: Row): ForcePush['compare'] {
+  return row.kind === 'forcePush' ? row.compare : undefined;
 }
 
 /**
- * What `⏎` does on `row` of `timeline`: shows it in the diff, a review at its first thread; opens the
- * line that stands for the rest of a review's threads, or closes it; or reads again the comments that
- * couldn't be read.
+ * What `⏎` does on `row` of `timeline`: shows it in the diff, a review at its first thread; compares
+ * the revisions before and after a force-push; opens the line that stands for the rest of a review's
+ * threads, or closes it; or reads again the comments that couldn't be read.
  */
 export function enterRow(row: Row, timeline: DrawnTimeline): void {
+  const pair = comparedBy(row);
   if (isUnread(row)) readThreadsAgain(timeline);
   else if (row.kind === 'moreThreads') toggleRow(timeline, row);
+  else if (pair) compare(timeline.tab.id, pair.from, pair.to);
   else showRowInDiff(timeline.tab, row, 'go');
 }
 

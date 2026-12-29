@@ -1016,13 +1016,14 @@
 /* A row on one line that gives up what it draws as it narrows (`useGiveUp` measures it, and names
    each step it has given up, in its own order, in `data-gave-up`). Once a step is given up, what's
    marked `data-gives` with it goes, what's marked `data-takes` with it comes, as an icon comes for
-   words, and a control marked `data-squares` with it is the small control's square. The key chips
-   go at `keys`. A row whose items go one at a time, in an order it works out as it draws, as the
-   queue's hints go, marks each with its turn, `drop1` first. What says something nothing else in
-   the row says, as a status's detail or a note's fact does, is marked `data-heard` too: given up,
-   it goes out of sight and out of the way as a title does, still heard. What's marked `data-cuts`,
-   as the PR header's title is, is drawn whole until the row gives up `cut`, so the steps before it
-   go first, and is cut at its end after, or at its start (`cut-start`), down to its least width
+   words, a control marked `data-squares` with it is the small control's square, and a title marked
+   `data-shrinks` with it keeps room for its first letters alone, --lo-sp-20. The key chips go at
+   `keys`. A row whose items go one at a time, in an order it works out as it draws, as the queue's
+   hints go, marks each with its turn, `drop1` first. What says something nothing else in the row
+   says, as a status's detail or a note's fact does, is marked `data-heard` too: given up, it goes
+   out of sight and out of the way as a title does, still heard. What's marked `data-cuts`, as the
+   PR header's title is, is drawn whole until the row gives up `cut`, so the steps before it go
+   first, and is cut at its end after, or at its start (`cut-start`), down to its least width
    (`min-w-cut`). */
 @utility give-up {
   &:not([data-gave-up~='cut']) [data-cuts] {
@@ -1076,6 +1077,7 @@
   &[data-gave-up~='replies'] [data-gives='replies'][data-heard],
   &[data-gave-up~='tags'] [data-gives='tags'][data-heard],
   &[data-gave-up~='where'] [data-gives='where'][data-heard],
+  &[data-gave-up~='words'] [data-gives='words'][data-heard],
   &[data-gave-up~='closed'] [data-gives='closed'][data-heard] {
     position: absolute;
     width: 1px;
@@ -1095,6 +1097,9 @@
   &[data-gave-up~='account'] [data-squares='account'] {
     width: var(--lo-control-h);
     padding-inline: 0;
+  }
+  &[data-gave-up~='repo'] [data-shrinks='repo'] {
+    min-width: var(--lo-sp-20);
   }
 }
 
@@ -1438,35 +1443,22 @@
   min-width: calc-size(max-content, min(size, var(--lo-sp-48)));
 }
 
-/* A name cut at its start, "…view.test.ts", where its end is what tells it from the others. Its
-   letters are in a `<bdi dir="ltr">`, so they read as they do anywhere. */
+/* A name in code cut at its start, "…view.test.ts", where its end is what tells it from the others.
+   Its letters are in a `<bdi dir="ltr">`, so they read as they do anywhere. It's as wide as a whole
+   number of them, give or take the browser's own rounding, so its "…" starts where the names over
+   and under it do. */
 @utility cut-start {
   min-width: 0;
+  max-width: calc(round(down, 100% + 0.1px, 1ch) + 0.1px);
   overflow: hidden;
   direction: rtl;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* Words that take the room a row has to spare, cut at their end, and none of it where that's less
-   than what's cut short keeps (`min-w-cut`), rather than a letter: they wrap under a first line of
-   nothing, out of sight. */
-@utility cut-or-none {
-  display: flex;
-  flex-wrap: wrap;
-  height: 1lh;
-  overflow: clip;
-  &::before {
-    content: '';
-    height: 1lh;
-  }
-  & > * {
-    flex: 1 1 0;
-    min-width: calc-size(max-content, min(size, var(--lo-sp-48)));
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
+/* As wide as the least of it (`min-w-cut`), for words that grow into the room a row has to spare. */
+@utility w-cut {
+  width: calc-size(max-content, min(size, var(--lo-sp-48)));
 }
 
 /* A tab dragged along the strip, over the tabs it passes. */

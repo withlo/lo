@@ -777,7 +777,7 @@ async function clearHovered(page: Page, tab: Locator): Promise<void> {
   await clear(tab);
 }
 
-test('the narrowest tabs keep their mark and the start of their title, or their number until they have one', async () => {
+test('the narrowest tabs keep their mark, their number and the first letters of their title', async () => {
   const long = 'a-repository-with-a-long-name';
   const openings = Array.from({ length: 40 }, (_, index) => pull('withlo', long, 123_456 + index));
   // Each still opening, with a spinner in its state's place, as GitHub stays out of reach for less
@@ -823,16 +823,17 @@ test('the narrowest tabs keep their mark and the start of their title, or their 
       .first();
     await expect(stated.locator('[aria-label="Open"]')).toHaveCount(1);
     await expect(stated.locator('[aria-label="Open"]')).toBeVisible();
-    // Its title says in a few words what it's about; its repository and number are out of sight.
-    for (const gone of [stated.getByText(long, { exact: true }), numberOf(stated)]) {
-      await expect.poll(async () => (await fits(gone)).width).toBe(1);
-    }
+    // Its number tells it from the others, which are all of one repository, which is out of sight.
+    const repository = stated.getByText(long, { exact: true });
+    await expect.poll(async () => (await fits(repository)).width).toBe(1);
+    const number = await fits(numberOf(stated));
+    expect(number).toEqual({ width: expect.any(Number), cut: false });
+    expect(number.width).toBeGreaterThan(1);
     const words = await fits(stated.getByText('Make the tab strip narrower', { exact: true }));
     expect(words).toEqual({ width: expect.any(Number), cut: true });
-    expect(words.width).toBeGreaterThanOrEqual(64);
-    await holdHover(second.page, stated);
-    await expect(stated.getByRole('button', { name: 'Close tab' })).toBeVisible();
-    // They're still in its name.
+    expect(words.width).toBeGreaterThanOrEqual(20);
+    await clearHovered(second.page, stated);
+    // It's all still in its name.
     await expect(stated).toHaveAccessibleName(/^Open\b.*#\d+ Make the tab strip narrower\b/);
     await expectFits(second.page);
   } finally {
