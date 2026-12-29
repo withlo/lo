@@ -238,9 +238,9 @@ const FOLLOWED = {
 
 /**
  * Takes how submitting from view `view` stands, and the review that's of, where this window pressed
- * none on it, or the last it did is over as main sends another, as approve and ship does: one it
- * follows ({@link Sent}), which is over once main says nothing more of it. One pressed here that no
- * longer waits is on its way, or over, as its answer, right behind, says.
+ * none on it, or the last it did is over as main has another, pressed in another tab or by approve and
+ * ship: one it follows ({@link Sent}), which is over once main says nothing more of it. One pressed here
+ * that no longer waits is on its way, or over, as its answer, right behind, says.
  */
 export function takeStanding(
   view: string,
@@ -252,7 +252,7 @@ export function takeStanding(
     return;
   setSubmitting(view, state);
   const over = sent?.stage === 'done' || sent?.stage === 'failed';
-  if (here && !(over && state === 'sending')) return;
+  if (here && !(over && (state === 'sending' || state === 'waiting'))) return;
   if (state === null) {
     // One that didn't go is said until something else is, as one pressed here.
     if (sent?.stage === 'going' || sent?.stage === 'lost') setSent(view, undefined);

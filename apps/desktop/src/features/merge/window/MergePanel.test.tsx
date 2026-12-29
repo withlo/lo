@@ -89,6 +89,8 @@ vi.mock('../../revisions/window/shared.ts', async (original) => ({
 /** Whether a comment that goes in your pending review waits for a file to upload, and who hears it. */
 const written = vi.hoisted(() => ({
   uploading: false,
+  /** How many threads aren't resolved, known once they're read. */
+  unresolved: undefined as number | undefined,
   /** What goes with a review now, of which `checked` are looked for. */
   review: {
     threads: [],
@@ -108,6 +110,10 @@ function isUploading(): boolean {
   return written.uploading;
 }
 
+function unresolvedNow(): number | undefined {
+  return written.unresolved;
+}
+
 function goesNow(): typeof written.review {
   return written.review;
 }
@@ -116,6 +122,7 @@ vi.mock('../../comments/window/shared.ts', async (original) => ({
   ...(await original<typeof CommentsShared>()),
   pendingIn: (view: string, login: string) => [`PRRC_1 of ${login} in ${view}`],
   reviewUploading: isUploading,
+  unresolvedIn: unresolvedNow,
   useReviewUploading: () => useSyncExternalStore(hearUploads, isUploading),
   reviewNow: goesNow,
   useReviewNow: () => useSyncExternalStore(hearUploads, goesNow),
@@ -1114,11 +1121,34 @@ it('holds a press to approve first made while Lo still reads where it sits, once
   expect(problems()).toEqual(['#137 would merge too']);
 });
 
+it('takes a held approve and merge back with `Esc`, and says that it was your approval', async () => {
+  await opened(owedOf({ place: null }));
+  act(() => ship());
+  await later();
+  send();
+  goes({ ...heldJob({ kind: 'checking' }), approval: 'waits' });
+  await later();
+  escape();
+  await until(() => notices().length > 0);
+  expect(asked('merge.letGo')).toEqual([{ key: HELD }]);
+  expect(saying()).toEqual([['Cancelled your approval', '']]);
+});
+
+/** One in the merge queue, where your approval is all there is to give. */
+function queuedOf(): MergeState {
+  const { offers, ...owed } = owedOf();
+  if (offers.ship.kind !== 'goes') throw new Error('It has nothing to approve.');
+  const approval = { ...APPROVAL, alone: true };
+  const offer = { ...offers.ship.offer, kind: 'enqueue' as const, approval };
+  return stateOf({ ...owed, offers: { ...offers, ship: { kind: 'goes', offer } } });
+}
+
 describe('left with `Esc` before main has answered, it’s cancelled', () => {
   const MERGE = 'Cancelled the merge of #138';
   const MOVED = '#138’s base branch is now main.';
   const HAD = 'Your approval had already gone.';
-  it.each<[what: 'merge' | 'ship' | 'autoMerge', TakenBack['went'], moved: boolean, string[]]>([
+  const STATES = { merge: stateOf, ship: owedOf, autoMerge: waitingOf, approval: queuedOf };
+  it.each<[what: keyof typeof STATES, TakenBack['went'], moved: boolean, string[]]>([
     ['merge', 'all', false, [MERGE, '']],
     ['ship', 'all', false, ['Cancelled your approval', '']],
     ['autoMerge', 'all', false, ['Didn’t turn on auto-merge for #138', '']],
@@ -1126,15 +1156,16 @@ describe('left with `Esc` before main has answered, it’s cancelled', () => {
     ['merge', 'all', true, [MERGE, MOVED]],
     ['ship', 'rest', true, [MERGE, `${HAD} ${MOVED}`]],
     ['merge', 'left', false, ['Couldn’t cancel the merge of #138', 'It had already gone.']],
+    ['approval', 'left', false, ['Couldn’t cancel the approval of #138', 'It had already gone.']],
   ])(
     '%s, where main says %s and that its base branch moved is %s',
     async (what, went, moved, said) => {
       letsGo = { went, moved: moved ? { pr: 138, to: 'main', sure: true } : null };
       const answer = Promise.withResolvers<Confirmed>();
       confirming = () => answer.promise;
-      const states = { merge: stateOf(), ship: owedOf(), autoMerge: waitingOf() };
-      await opened(states[what]);
-      if (what === 'ship') act(() => ship());
+      await opened(STATES[what]());
+      const approves = what === 'ship' || what === 'approval';
+      if (approves) act(() => ship());
       await later();
       expect(button('Cancel')).toBeDefined();
       send();
@@ -1144,7 +1175,7 @@ describe('left with `Esc` before main has answered, it’s cancelled', () => {
       await act(async () => answer.resolve({ kind: 'sent' }));
       await until(() => notices().length > 0);
       expect(asked('merge.confirm')).toHaveLength(1);
-      expect(asked('merge.letGo')).toEqual([{ key: KEYS[what] }]);
+      expect(asked('merge.letGo')).toEqual([{ key: approves ? KEYS.ship : KEYS[what] }]);
       expect(saying()).toEqual([said]);
     },
   );
@@ -1387,6 +1418,25 @@ it('draws GitHub’s text without the characters that turn it around', async () 
   await opened(stateOf({ base: 'main‮evil' }));
   expect(panel()?.textContent).toContain('mainevil');
   expect(panel()?.textContent).not.toMatch(/[‪-‮⁦-⁩]/);
+});
+
+const nextThread = () => registry().enabled('merge.nextThread', NO_TARGET);
+
+it('goes to an unresolved thread with `]t` though none blocks the merge, and says why with none', async () => {
+  onTestFinished(() => void (written.unresolved = undefined));
+  await opened(stateOf());
+  expect(nextThread()).toBe('Threads aren’t loaded yet');
+  written.unresolved = 0;
+  expect(nextThread()).toBe('No unresolved threads');
+  written.unresolved = 2;
+  expect(nextThread()).toBe(true);
+});
+
+it('goes to one that blocks the merge with `]t` before the threads are read', async () => {
+  await opened(
+    waitingOf({ blockers: [{ kind: 'conversations', unresolved: 1, cutShort: false }] }),
+  );
+  expect(nextThread()).toBe(true);
 });
 
 it('opens the page of the reason the keyboard is on with `gx`, or the pull request’s where it has none', async () => {

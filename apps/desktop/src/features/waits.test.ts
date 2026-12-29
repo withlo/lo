@@ -2,7 +2,9 @@
 // A review whose comments GitHub hadn't all answered for as it was pressed, as main has the comments
 // and the review feature joined: what GitHub is sent, and in what order, is never a review with fewer
 // comments than its dialog counted, nor one with more, nor one with a comment the reader then deletes,
-// nor, with the window joined to main, one the reader took back while main still had it.
+// nor, with the window joined to main, one the reader took back while main still had it. And what the
+// dialog says a review leaves out is what GitHub hasn't got of what was pressed to go in it, whatever's
+// typed around the time either is heard of.
 
 import {
   GithubError,
@@ -18,8 +20,10 @@ import {
   type Sent,
   type Took,
 } from '@lo/github';
+import type { Composer } from '@lo/ui/code';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
+import type { InputOf } from '../ipc/contract.ts';
 import { openDatabase } from '../main/database.ts';
 import { migrate } from '../main/migrations.ts';
 import { TestWindow } from '../main/test/window.ts';
@@ -27,15 +31,28 @@ import { notices } from '../window/commands/notices.tsx';
 import { installBridge } from '../window/test/bridge.ts';
 import {
   type ActsView,
+  type contract,
   type DraftsView,
   sentId,
   type ThreadPlaceRow,
+  type UploadOutcome,
 } from './comments/contract.ts';
 import { DraftStore } from './comments/main/drafts.ts';
 import { PressedStore as ActsPressed } from './comments/main/pressed.ts';
 import { summaries } from './comments/main/summary.ts';
 import { threadRows } from './comments/main/threads.ts';
 import { Writer, type WriterPoller } from './comments/main/writer.ts';
+import {
+  act,
+  aheadEvents,
+  drawnAhead,
+  keepWords,
+  knowPull,
+  missed,
+  send as sendIn,
+  takeDrafts,
+  undiscard,
+} from './comments/window/boxes.ts';
 import type * as CommentsMain from './comments/window/main.ts';
 import { onPendingReview } from './comments/window/shared.ts';
 import { layComment, takeReview, takeThreads } from './comments/window/threads.ts';
@@ -64,8 +81,9 @@ const migrations = import.meta.glob<string>('./{comments,review}/migrations/*.sq
 });
 
 const HEAD = 'a'.repeat(40);
+/** What a push has it at. */
+const NEWER = 'b'.repeat(40);
 const LOGIN = 'rozed-bot';
-const PULL = new PullRef('rozed-dev', 'e2e', 94);
 
 /** The one tab open in the window, on screen. */
 const open = vi.hoisted(() => ({
@@ -86,7 +104,18 @@ vi.mock('./tab/window/shared.ts', async (original) => ({
 }));
 vi.mock('./comments/window/main.ts', async (original) => ({
   ...(await original<typeof CommentsMain>()),
-  commentsJobs: () => ({ excerpts: ({ bodies }: { bodies: string[] }) => Promise.resolve(bodies) }),
+  commentsJobs: () => ({
+    excerpts: ({ bodies }: { bodies: string[] }) => Promise.resolve(bodies),
+    written: () => Promise.resolve({ tree: { blocks: [], notes: [], diagnostics: [] } }),
+    prepare: ({ name }: { name: string }) =>
+      Promise.resolve({
+        kind: 'prepared',
+        name,
+        bytes: new Uint8Array(),
+        metadata: { kind: 'image', removed: { location: false, other: false, embedded: false } },
+        paidPlan: false,
+      }),
+  }),
 }));
 
 /** The comment your pending review holds as each test starts. */
@@ -125,8 +154,9 @@ function textsOf(held: ReadonlyMap<string, Held>): string[] {
   return [...held.values()].map(({ body }) => body);
 }
 
-/** GitHub's #94, by rozed-bot's pending review, and the poller of it. */
+/** GitHub's `pull`, by rozed-bot's pending review, and the poller of it. */
 class Github {
+  readonly #pull: PullRef;
   /** The comments of the pending review, by ID. */
   readonly pending = new Map<string, Held>([
     [FIRST, { body: 'First.', line: 2, createdAt: '2026-11-13T11:00:00Z' }],
@@ -143,6 +173,7 @@ class Github {
   readonly summaries: string[] = [];
   /** Whether it can be read. */
   up = true;
+  head = HEAD;
   /** What each read, and each write before it leaves and once it has, takes: nothing, unless it's set. */
   takes: (() => Promise<void>) | undefined;
   /** The threads as the poller has them: a write whose answer is lost leaves them as they were. */
@@ -150,10 +181,14 @@ class Github {
   readonly #hears = new Set<(event: PollEvent) => void>();
   #made = 1;
 
+  constructor(pull: PullRef) {
+    this.#pull = pull;
+  }
+
   get poller(): WriterPoller & SubmitPoller {
     const made: Partial<Record<keyof (WriterPoller & SubmitPoller), unknown>> = {
       pullRequest: () => ({
-        details: { id: 'PR_94', headRefOid: HEAD, author: { login: 'mira-chen' } },
+        details: { id: 'PR_94', headRefOid: this.head, author: { login: 'mira-chen' } },
       }),
       cachedRead: (_pull: PullRef, { name }: { name: string }) => {
         const value =
@@ -200,11 +235,11 @@ class Github {
     return made as unknown as WriterPoller & SubmitPoller;
   }
 
-  /** The poller reads #94's threads, as it does for a tab on screen. */
+  /** The poller reads the pull request's threads, as it does for a tab on screen. */
   reads(): void {
     this.#threads = this.threads();
     const { name } = REVIEW_THREADS;
-    for (const hears of this.#hears) hears({ kind: 'read', pull: PULL, name });
+    for (const hears of this.#hears) hears({ kind: 'read', pull: this.#pull, name });
   }
 
   /** The reader's comments, as the dialog lists them. */
@@ -260,7 +295,7 @@ class Github {
       const id = `C_${(this.#made += 1)}`;
       const createdAt = new Date().toISOString();
       this.pending.set(id, { body, line: line ?? 0, createdAt });
-      return { review: 'PRR_1', thread: `T_${id}`, comment: id, commit: HEAD };
+      return { review: 'PRR_1', thread: `T_${id}`, comment: id, commit: this.head };
     };
     return [`add ${body}`, adds];
   }
@@ -389,9 +424,13 @@ function threadOf(id: string, { body, line, createdAt }: Held): ReviewThread {
 
 /**
  * Main, with #94 open in one tab, or the pull request `on` is of, its pending review holding `First.`,
- * and GitHub as it goes. `hears` hears how the reviews stand.
+ * and GitHub as it goes. `hears` hears how the reviews stand, and `drafted` the drafts.
  */
-function main(on: PullTabInfo = VIEW, hears: (now: Submission) => void = () => undefined) {
+function main(
+  on: PullTabInfo = VIEW,
+  hears: (now: Submission) => void = () => undefined,
+  drafted: (now: DraftsView) => void = () => undefined,
+) {
   const database = openDatabase(':memory:');
   migrate(
     database,
@@ -402,7 +441,7 @@ function main(on: PullTabInfo = VIEW, hears: (now: Submission) => void = () => u
       ]),
     ),
   );
-  const github = new Github();
+  const github = new Github(new PullRef('rozed-dev', 'e2e', on.number));
   const { poller } = github;
   const drafts: DraftsView[] = [];
   const acts: ActsView[] = [];
@@ -419,10 +458,20 @@ function main(on: PullTabInfo = VIEW, hears: (now: Submission) => void = () => u
     written,
     drafts: store,
     pressed: new ActsPressed(database),
-    publish: (each) => drafts.push(each),
+    publish: (each) => {
+      drafts.push(each);
+      drafted(each);
+    },
     publishActs: (each) => acts.push(each),
     log: () => undefined,
     settleAfter: 10_000,
+    // Its lines are the same on each push.
+    landing: {
+      oldSide: () => undefined,
+      asWritten: () => ({ at: null, base: null }),
+      same: () => Promise.resolve(true),
+      renumbered: (_id, place) => Promise.resolve(place),
+    },
   });
   const submitter = new Submitter({
     view,
@@ -455,6 +504,7 @@ function main(on: PullTabInfo = VIEW, hears: (now: Submission) => void = () => u
     github,
     writer,
     submitter,
+    store,
     /** Adds the comment `text` to your pending review, on line `line`: the ID it's drawn under. */
     add: (text: string, line = 9): string => {
       const send = `00000000-0000-4000-8000-${String((sends += 1)).padStart(12, '0')}`;
@@ -902,4 +952,284 @@ test('taken back in its dialog around when the comment is found, a review never 
     expect(toasts.toSorted()).toEqual(says);
   }
   expect(met).toEqual(new Set(['waiting', 'sending', 'gone']));
+});
+
+/** What of a comment pressed to go in the review it's left without: it wasn't sent, or nobody can say. */
+const NOT_SENT = { edit: undefined, unsure: false };
+const UNSURE = { edit: undefined, unsure: true };
+
+/** How long each message between the window and main takes in {@link writing}, in milliseconds. */
+const TRIP = 3;
+
+/** What an editor here does nothing of. */
+function none(): void {}
+
+/** A way between the window and main, whose messages come in order, each {@link TRIP} after. */
+function inOrder(): () => Promise<unknown> {
+  let last: Promise<unknown> = Promise.resolve();
+  return () => {
+    const trip = new Promise((resolve) => setTimeout(resolve, TRIP));
+    return (last = Promise.all([last, trip]));
+  };
+}
+
+/** The editor of a box, `begun` in it, as far as what's typed, sent and attached here asks of it. */
+function editor(begun: string, changed: (text: string) => void): Composer {
+  let text = begun;
+  const made: Partial<Record<keyof Composer, unknown>> = {
+    get text() {
+      return text;
+    },
+    mode: 'insert',
+    onScreen: true,
+    replace: (from: number, to: number, by: string) => {
+      text = text.slice(0, from) + by + text.slice(to);
+      changed(text);
+    },
+    insert: (by: string) => {
+      text += by;
+      changed(text);
+    },
+    freeze: none,
+    focus: none,
+    close: none,
+    dismiss: none,
+  };
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only these are asked for.
+  return made as unknown as Composer;
+}
+
+/**
+ * A comment written in the window on pull request `number`, "Ship it?", joined to its main: what the
+ * window asks comes in order, and so do main's answers, and what it says by itself, each {@link TRIP}
+ * after.
+ */
+function writing(number: number) {
+  const id = `b${number}`;
+  const [there, back, says] = [inOrder(), inOrder(), inOrder()];
+  const view = { ...VIEW, id, number };
+  const made = main(view, undefined, (now) => {
+    void says().then(() => takeDrafts(now));
+  });
+  const { github, writer, store } = made;
+  type Requests = typeof contract.requests;
+  /** Has main do `does` as the window asks it for what `name` is. */
+  const answers = <Name extends keyof Requests>(
+    name: Name,
+    does: (input: InputOf<Requests[Name]>) => unknown,
+  ) => {
+    asks[`comments.${name}`] = async (input) => {
+      await there();
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as the contract has it.
+      const answer = await does(input as InputOf<Requests[Name]>);
+      await back();
+      return answer;
+    };
+  };
+  /** Whether main refuses a send before it takes it, as where the view shows a layer by then. */
+  let refuses = false;
+  answers('draft', ({ place, text, home, on, moves: told, ...saved }) =>
+    writer.save(id, LOGIN, place, text, home, on, { ...saved, heard: told }),
+  );
+  answers('discard', ({ place }) => writer.discard(id, LOGIN, place));
+  answers('send', ({ place, text, how, moves: told, goes, send }) =>
+    refuses
+      ? { kind: 'refused', refusal: { kind: 'run' } }
+      : writer.send(id, place, text, how, { heard: told, goes, send }),
+  );
+  asks['comments.attachable'] = () => ({ kind: 'open', login: LOGIN });
+  let uploaded: ((now: UploadOutcome) => void) | undefined;
+  asks['comments.upload'] = () => new Promise((resolve) => (uploaded = resolve));
+  open.tab = { kind: 'pull', id, owner: 'rozed-dev', repo: 'e2e', number };
+  knowPull(open.tab);
+  const box = keepWords(id, onLine(9), 'Ship it?');
+  const ahead = { box, goes: '', close: () => undefined, left: () => undefined };
+  const on = aheadEvents(ahead);
+  const composer = editor('Ship it?', (text) => on.change(text));
+  drawnAhead(ahead, composer);
+  const pull = new PullRef('rozed-dev', 'e2e', number);
+  return {
+    github,
+    box,
+    press: (how: 'review' | 'now') => sendIn(box, how),
+    /** Types `more` after what it says, and has it saved now. */
+    adds: (more: string) => {
+      composer.insert(more);
+      box.saveNow();
+    },
+    /** Something else of the drafts changes, so main says how they all stand. */
+    says: () => writer.save(id, LOGIN, onLine(20), `Another, ${Math.random()}`),
+    refusing: (now: boolean) => {
+      refuses = now;
+    },
+    /** Its box, open again, takes a file. */
+    attach: () => {
+      drawnAhead(ahead, composer);
+      on.files?.([new File([new Uint8Array(4)], 'shot.png', { type: 'image/png' })]);
+    },
+    attached: () =>
+      uploaded?.({
+        kind: 'uploaded',
+        markdown: '![shot](https://example.com/a.png)',
+        viaGh: false,
+      }),
+    /** A push comes, and the view shows it. */
+    pushed: () => {
+      github.head = NEWER;
+      Object.assign(view, { shown: NEWER, latest: NEWER });
+      return writer.headShown(id);
+    },
+    /** What main has of the drafts on it: the push each is on, and what it was pressed to go in. */
+    kept: () =>
+      store
+        .of(LOGIN, pull)
+        .map(({ place, pressed }) => [place.kind === 'thread' && place.commit, pressed]),
+    /** What the dialog says a review leaves out now, and what main has the comment as pressed to go in. */
+    left: () => [missed.get(id), store.get(LOGIN, pull, onLine(9))?.pressed],
+    /** Whether main has it as one that waits for a file. */
+    waits: () => store.get(LOGIN, pull, onLine(9))?.waits !== null,
+  };
+}
+
+/** Does each of `todo` so many milliseconds from now, and lets all it asks for be over. */
+async function inTime(
+  ...todo: readonly (readonly [ms: number, does: () => unknown])[]
+): Promise<void> {
+  for (const [ms, does] of todo) setTimeout(() => void does(), ms);
+  await vi.advanceTimersByTimeAsync(1_000);
+}
+
+describe('what a review leaves out of the comments pressed to go in it', () => {
+  beforeEach(() => {
+    installBridge(asks);
+  });
+
+  test('is none that a read finds on GitHub, whatever’s typed in it as it does', async () => {
+    for (let ms = -TRIP; ms <= 3 * TRIP; ms += 1) {
+      const { github, press, adds, left } = writing(1_000 + ms);
+      github.comes.push('lost, taken');
+      void press('review');
+      await vi.advanceTimersByTimeAsync(1_000);
+      github.up = false;
+      await vi.advanceTimersByTimeAsync(80_000);
+      expect(left()).toEqual([[UNSURE], 'review']);
+      const found = () => {
+        github.up = true;
+        github.reads();
+      };
+      await inTime([10, found], [10 + ms, () => adds(' Now.')]);
+      expect([ms, ...left()]).toEqual([ms, [], null]);
+    }
+  });
+
+  test.each([
+    ['has', 'lost, taken'],
+    ['never got', 'lost, never got'],
+  ] as const)(
+    'is one nobody can tell of though it’s discarded and brought back, whenever, until Lo finds that GitHub %s it',
+    async (_what, comes) => {
+      const taken = comes === 'lost, taken';
+      for (let ms = 0; ms <= 4 * TRIP; ms += 1) {
+        const { github, box, press, left, kept } = writing((taken ? 7_000 : 8_000) + ms);
+        github.comes.push(comes);
+        void press('review');
+        await vi.advanceTimersByTimeAsync(1_000);
+        github.up = false;
+        await vi.advanceTimersByTimeAsync(80_000);
+        await inTime([0, () => act(box, 'discard')], [ms, undiscard]);
+        expect([ms, ...left()]).toEqual([ms, [UNSURE], 'review']);
+        github.up = true;
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect([ms, left()[0], kept()]).toEqual(
+          taken ? [ms, [], []] : [ms, [NOT_SENT], [[HEAD, 'review']]],
+        );
+      }
+    },
+  );
+
+  test('is none that GitHub has, though it’s discarded as a read finds it, and brought back', async () => {
+    for (let ms = -TRIP; ms <= 3 * TRIP; ms += 1) {
+      const { github, box, press, left } = writing(9_000 + ms);
+      github.comes.push('lost, taken');
+      void press('review');
+      await vi.advanceTimersByTimeAsync(1_000);
+      github.up = false;
+      await vi.advanceTimersByTimeAsync(80_000);
+      const found = () => {
+        github.up = true;
+        github.reads();
+      };
+      const drops = () => {
+        act(box, 'discard');
+        undiscard();
+      };
+      await inTime([10, found], [10 + ms, drops]);
+      // Discarded first, it's looked for again.
+      await inTime();
+      expect([ms, left()[0]]).toEqual([ms, []]);
+    }
+  });
+
+  test.each([
+    ['takes', 'taken'],
+    ['refuses', 'refused'],
+  ] as const)(
+    'counts one pressed as a push moves it once, whenever, that GitHub %s',
+    async (_what, comes) => {
+      for (let ms = -2 * TRIP; ms <= 3 * TRIP; ms += 1) {
+        const number = (comes === 'taken' ? 10_000 : 11_000) + ms;
+        const { github, box, press, pushed, left, kept } = writing(number);
+        box.saveNow();
+        await inTime();
+        github.comes.push(comes);
+        await inTime([10, pushed], [10 + ms, () => press('review')]);
+        expect([ms, left()[0], kept()]).toEqual(
+          comes === 'taken' ? [ms, [], []] : [ms, [NOT_SENT], [[NEWER, 'review']]],
+        );
+      }
+    },
+  );
+
+  test('is one main refused before it took it, whatever’s typed in it, and main says, as it hears', async () => {
+    for (let later = 0; later <= 4 * TRIP; later += 1) {
+      for (let said = 0; said <= 4 * TRIP; said += 2) {
+        const { press, adds, says, refusing, left } = writing(2_000 + 100 * later + said);
+        await inTime();
+        refusing(true);
+        const refused = 2 * TRIP;
+        await inTime(
+          [0, () => press('review')],
+          [refused + later, () => adds(' Now.')],
+          [said, says],
+        );
+        expect([later, said, ...left()]).toEqual([later, said, [NOT_SENT], 'review']);
+      }
+    }
+  });
+
+  test.each([
+    ['GitHub refuses', false],
+    ['main refuses before it takes it', true],
+  ])(
+    'is one refused as it was sent on its own, then pressed to go in the review with a file on its way in, that %s',
+    async (_who, atOnce) => {
+      for (let said = 0; said <= 4 * TRIP; said += 1) {
+        const number = (atOnce ? 6_000 : 5_000) + said;
+        const { github, box, press, says, refusing, attach, attached, left, waits } =
+          writing(number);
+        github.comes.push('refused', 'refused');
+        await inTime([0, () => press('now')]);
+        expect(left()).toEqual([[], 'alone']);
+        attach();
+        await inTime([2 * TRIP, () => press('review')], [said, says]);
+        expect(box.state.uploading).toBe(true);
+        expect(left()[0]).toEqual([]);
+        expect(waits()).toBe(true);
+        refusing(atOnce);
+        attached();
+        await inTime();
+        expect([said, ...left(), waits()]).toEqual([said, [NOT_SENT], 'review', false]);
+      }
+    },
+  );
 });

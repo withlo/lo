@@ -106,7 +106,6 @@ import {
   focusAgainIn,
   frameWith,
   goOnInBox,
-  joinReview,
   keepBoxesOf,
   keepsDiff,
   keepOpenAcross,
@@ -160,9 +159,10 @@ import {
   stopsAt,
   strayed,
   threadsSpent,
+  unresolvedOf,
 } from './panel.ts';
 import { Said, tell } from './Said.tsx';
-import { ThreadsPanel, UnresolvedCount, unresolvedOf } from './ThreadsPanel.tsx';
+import { ThreadsPanel, UnresolvedCount } from './ThreadsPanel.tsx';
 import { followThreadsMode, threadsMode } from './mode.ts';
 import { askNonce } from './page.ts';
 import {
@@ -190,7 +190,6 @@ import {
   shownAt,
   takeReview,
   threadOn,
-  whenReviewComes,
   whenThreadsCome,
 } from './threads.ts';
 import { followVim, switchVim } from './vim.ts';
@@ -610,7 +609,6 @@ export default {
     // A comment sent from here, and a change asked, are drawn with them from the press, until they
     // have GitHub's.
     drawThreadsWith(changed);
-    whenReviewComes(joinReview);
     main().subscribe('review', takeReview);
     main().subscribe('acts', takeActs);
     // What was asked of a thread and didn't go, or may not have, with no window there to hear it.

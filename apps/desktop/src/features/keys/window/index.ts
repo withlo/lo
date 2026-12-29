@@ -49,15 +49,14 @@ function syncMenu(menu: Client<typeof contract>): () => void {
     queued = true;
     queueMicrotask(send);
   };
-  registry().subscribe(soon);
   registry().onRun(soon);
+  // As the keys change, too, and the tab's history.
   onCommandsChanged(soon);
-  // Back and Forward dim where the tab's history has nowhere to go, and where the cursor is counts:
-  // it moves with a key or a click, so the menu looks again after each.
-  registry().history.subscribe(soon);
   onSettingsChange(soon);
   window.addEventListener('focusin', soon);
   window.addEventListener('focusout', soon);
+  // Back and Forward dim where the history has nowhere to go from where the cursor is, which moves
+  // with a key or a click.
   window.addEventListener('keyup', soon, true);
   window.addEventListener('pointerup', soon, true);
   // A click's handlers run after `pointerup`: as it bubbles out of the page, they have.
