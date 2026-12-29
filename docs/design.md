@@ -696,12 +696,14 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   code found after it's drawn is labelled once it's off screen, or as you move.
 - **While the next one loads.** Another push or comparison takes a moment to work out. Until it's
   ready, the diff on screen and the file tree go on as they were, marked as at work: you can move,
-  comment and approve, and everything goes by the revision you see. Then the next takes their place
-  all at once, where you are by then. A comment box open goes on in it, with every letter you type,
-  and stays where it is on the screen while you write in it. A definition or a reference found in
-  the code on screen opens there, and the next goes on waiting; one found in another revision opens
-  at the same code. Code beside a reading view follows to the same code where the diff on screen has
-  it, stays where it is otherwise, and brings the next one in no sooner.
+  comment and approve, and everything goes by the revision you see. Its files still on their way
+  come in after the next one's first, and a large one as you ask for it: one Lo can no longer read,
+  as after a force-push, says why, with "Show r5" beside "Try again". Then the next takes their
+  place all at once, where you are by then. A comment box open goes on in it, with every letter you
+  type, and stays where it is on the screen while you write in it. A definition or a reference found
+  in the code on screen opens there, and the next goes on waiting; one found in another revision
+  opens at the same code. Code beside a reading view follows to the same code where the diff on
+  screen has it, stays where it is otherwise, and brings the next one in no sooner.
 - **What the next one waits for.** Nothing you're at is taken from under you. A comment you're
   writing on lines the next one doesn't have holds it until you close the comment, or GitHub has it:
   one GitHub doesn't take is in its box again, on its lines. Code you select while it loads holds it

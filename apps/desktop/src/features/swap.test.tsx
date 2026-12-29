@@ -5,7 +5,7 @@
 // holds it back. And what the keys of all of them do in a file that closed around the cursor.
 
 import { diffText } from '@lo/diff';
-import { KEY_EVENT } from '@lo/ui/commands';
+import { KEY_EVENT, runControl } from '@lo/ui/commands';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeAll, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
@@ -455,12 +455,12 @@ function boxes(host: HTMLElement) {
 /**
  * The reader asks for r5, whose files come at once and their lines once what's returned is called.
  */
-function loads(): () => void {
+function loads(files = FILES): () => void {
   const { promise, resolve } = Promise.withResolvers<void>();
   work.texts = () => promise;
   act(() => asksForDiff(TAB.id));
   act(() => mainAt(R5, null));
-  act(() => mainAt(R5, FILES));
+  act(() => mainAt(R5, files));
   return resolve;
 }
 
@@ -1043,6 +1043,75 @@ test('a thread opened in its popover holds the push back until it closes, unless
   await settled();
   expect(onScreen(host)).toMatchObject({ held: false, head: R6 });
 });
+
+/** `src/a.ts` and `src/b.ts`, and a file too large to load until it's asked for. */
+const WITH_LARGE = [...FILES, { ...versions('src/c.ts'), start: 'large', large: 'large' } as const];
+
+/** Lines 19 to 21 of the large file's newer side, as the diff on screen has them. */
+const largeLines = () =>
+  drawnFor(TAB.id)!.view.lines({ file: fileAt(2), side: 'new', from: 19, to: 21 });
+
+test.each<[what: string, holds: () => Promise<void> | void]>([
+  ['your comment', () => commentOn(0, 20).then(() => type('Why?'))],
+  ['your selection', () => selects(18, 20)],
+  ['the open thread', () => act(() => void drawnFor(TAB.id)!.view.pinThread('T1', true))],
+])(
+  'a large file loads in the diff on screen, though the push waits for %s, and in the push',
+  async (what, holds) => {
+    settingsAre({ 'comments.threads': 'beside' });
+    onTestFinished(() => settingsAre({}));
+    const { host } = await opened(WITH_LARGE, [thread('T1', 20, R4)]);
+    const come = loads(WITH_LARGE);
+    await holds();
+    come();
+    await noteSays(host, `r5 waits for ${what}`);
+    expect(largeLines()).toEqual([]);
+    // What its button runs.
+    await act(() =>
+      runControl('diff.toggleFile', { kind: 'header', file: fileAt(2), side: 'new' }),
+    );
+    await settled();
+    expect(largeLines()).toEqual(AT_R4.slice(18, 21));
+    expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
+    await act(() => refresh());
+    await settled();
+    expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+    expect(largeLines()).toEqual(AT_R4.slice(18, 21));
+  },
+);
+
+test.each<[how: string, begins: () => void, ends: () => Promise<void> | void]>([
+  [
+    'by `za`, half typed',
+    () => pressIn(document.activeElement, { key: 'z' }),
+    () => pressIn(document.activeElement, { key: 'a' }),
+  ],
+  [
+    'in a menu that’s open',
+    () =>
+      act(() => openMenu({ kind: 'header', file: fileAt(2), side: 'new' }, { x: 1, y: 1 }, true)),
+    () => lively(() => choices['a click in the menu']('Show large file')),
+  ],
+])(
+  'a large file asked for %s as the push gets ready shows in the push',
+  async (_, begins, ends) => {
+    const { host } = await opened(WITH_LARGE);
+    over(<Menus />);
+    act(() => {
+      const { view } = drawnFor(TAB.id)!;
+      view.reveal({ kind: 'header', file: fileAt(2), side: 'new' });
+      view.focus();
+    });
+    begins();
+    await settled();
+    loads(WITH_LARGE)();
+    await noteSays(host, 'r5 is ready');
+    await ends();
+    await settled();
+    expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+    expect(largeLines()).toEqual(AT_R4.slice(18, 21));
+  },
+);
 
 test('a command of Vim’s half typed holds the push back until its last key, or the window is left', async () => {
   settingsAre({ 'editor.vim': true });

@@ -114,6 +114,8 @@ export interface Ready {
   readonly comparison: string | null;
   /** The commit a stack's layer is compared with, when it's that. */
   readonly compareFrom: string | null;
+  /** The files that show from where the reader left off, as {@link Listed} names them. */
+  readonly since: string | null;
   /**
    * Where its files' changes start, whose lines their older side's are, once the local copy has
    * said, as with those of its files that take the place of GitHub's: none for GitHub's.
@@ -240,7 +242,7 @@ function followsOn(run: Run, next: Listed): boolean {
 /** What was ready before the loader started on what's next. */
 interface Before {
   readonly ready: Ready;
-  /** A loader of its own, which has what was worked out of it and loads nothing. */
+  /** A loader of its own, which has what was worked out of it and loads the rest ({@link Loader.held}). */
   readonly copy: Loader;
 }
 
@@ -257,6 +259,8 @@ export class Loader {
   #run: Run | undefined;
   #ready: Ready | undefined;
   #before: Before | undefined;
+  /** On a loader of what was, whether some of its files are still to load ({@link Loader.#goOn}). */
+  #unfinished = false;
   /** What's been worked out of each file at the head on screen, by id. */
   readonly #shown = new Map<string, Shown>();
   /** Files whose lines couldn't be read, and why. */
@@ -285,26 +289,58 @@ export class Loader {
   }
 
   /**
-   * What was ready before the loader started on what's next, as a loader of its own that loads
-   * nothing and has what was worked out of it: for its view, which stays on screen, held, until the
-   * next takes its place, and is drawn again of it as its tab comes back on screen meanwhile.
-   * Nothing once the next is drawn, or is ready with no view drawn of what was.
+   * What was ready before the loader started on what's next, as a loader of its own that has what was
+   * worked out of it: for its view, which stays on screen, held, until the next takes its place, and
+   * is drawn again of it as its tab comes back on screen meanwhile. That can take as long as a
+   * comment written there does, so it loads what the reader asks for, and what was still on its way,
+   * once the next has its first files. Nothing once the next is drawn, or is ready with no view
+   * drawn of what was.
    */
   held(): Loader | undefined {
     return this.#before?.copy;
   }
 
-  /** A loader of `ready`, what's drawn now, that loads nothing and has all this one worked out. */
+  /** A loader of `ready`, what's drawn now, that has all this one worked out. */
   #copyOf(ready: Ready): Loader {
     const copy = new Loader(this.#work, this.ids);
+    const run = this.#run;
     copy.#state = this.#state;
     copy.#ready = ready;
+    copy.#run = runOf(ready, ready.entries, ready, new Set(run?.shown));
+    // GitHub's files, with others of the local copy's about to take their place, are all in.
+    copy.#unfinished = run !== undefined && this.#drawing(run);
     copy.#whitespace = this.#whitespace;
     for (const [id, shown] of this.#shown) copy.#shown.set(id, shown);
     for (const [id, failure] of this.#failed) copy.#failed.set(id, failure);
     copy.#moves = this.#moves;
     copy.#changed();
     return copy;
+  }
+
+  /** Has a loader of what was load what was still on its way, unless it's at it already. */
+  #goOn(): void {
+    const run = this.#run;
+    if (!run || !this.#unfinished) return;
+    this.#unfinished = false;
+    if (!run.entries.some((entry) => this.#left(run, entry))) return;
+    this.#load(run).catch((error: unknown) => {
+      if (!run.stopped) this.#work.log('Lo couldn’t load the diff on screen:', error);
+    });
+  }
+
+  /** Has it stop, until it goes on again, for as long as the next's first files are on their way. */
+  #pause(): void {
+    const run = this.#run;
+    if (!run) return;
+    run.controller.abort();
+    this.#run = runOf(run, run.entries, run, run.shown);
+    this.#unfinished ||= run.entries.some((entry) => this.#left(run, entry));
+  }
+
+  /** Lets go of what was, once its view has given way to the next, or there's none. */
+  #letGo(): void {
+    this.#before?.copy.stop();
+    this.#before = undefined;
   }
 
   /** What there is to draw now. The same object until something changes. */
@@ -371,7 +407,7 @@ export class Loader {
   attach(sink: Sink): () => void {
     this.#sink = sink;
     if (this.#before && this.#ready) {
-      this.#before = undefined;
+      this.#letGo();
       this.#changed();
     }
     return () => {
@@ -387,6 +423,8 @@ export class Loader {
     if (!listed || !this.#run || !followsOn(this.#run, listed)) this.#reset();
     this.#state = state;
     this.#startIfDue();
+    // With none of the next's files listed yet, nothing of it waits for these.
+    if (this.#before && !this.#run) this.#before.copy.#goOn();
     this.#changed();
   }
 
@@ -482,18 +520,19 @@ export class Loader {
   stop(): void {
     this.#run?.controller.abort();
     this.#run = undefined;
+    this.#letGo();
     this.#sink = undefined;
     this.#listeners.clear();
   }
 
   #reset(): void {
     this.#run?.controller.abort();
-    this.#run = undefined;
     // What was ready is kept until what's next is drawn, for its view to stay; what was kept of an
     // earlier one that never gave way stays.
     if (this.#ready && !this.#before) {
       this.#before = { ready: this.#ready, copy: this.#copyOf(this.#ready) };
     }
+    this.#run = undefined;
     this.#ready = undefined;
     this.#shown.clear();
     this.#failed.clear();
@@ -509,6 +548,7 @@ export class Loader {
     const { at, comparison, compareFrom, from } = listed;
     const previous = this.#run;
     previous?.controller.abort();
+    if (this.#before) this.#before.copy.#pause();
     const all = files.map((versions, place) => {
       const key = keyOf(versions);
       return { place, versions, key, id: this.ids.of(key) };
@@ -548,7 +588,14 @@ export class Loader {
     this.#run = run;
     this.#failed.clear();
     if (inPlace) {
-      this.#ready = { ...ready, start: listed.start, from, entries, ...listing };
+      this.#ready = {
+        ...ready,
+        start: listed.start,
+        since: listed.since,
+        from,
+        entries,
+        ...listing,
+      };
     }
     void this.#load(run).catch((error: unknown) => {
       if (!run.stopped) this.#work.log('Lo couldn’t load the diff:', error);
@@ -566,7 +613,7 @@ export class Loader {
     this.#findsMoves = true;
     const order = this.#ordered(run.entries);
     const places = new Map(order.map(({ id }, place) => [id, place]));
-    const left = order.filter((entry) => wants(run, entry) && !this.#settled(run, entry));
+    const left = order.filter((entry) => this.#left(run, entry));
     let colors: Promise<void> | undefined;
     const drawn = this.#drawing(run);
     if (!drawn) {
@@ -580,6 +627,7 @@ export class Loader {
         at: run.at,
         comparison: run.comparison,
         compareFrom: run.compareFrom,
+        since: run.since,
         start: run.start,
         first: run.start,
         from: run.from,
@@ -590,8 +638,10 @@ export class Loader {
       // The view on screen, drawn of what was, may stay a while yet, as for a comment written in it,
       // and so may one off screen by now.
       const before = this.#before;
-      if (before && !this.#sink && !before.copy.#sink && !this.#work.writing()) {
-        this.#before = undefined;
+      if (before) {
+        const seen = this.#sink ?? before.copy.#sink;
+        if (seen || this.#work.writing()) before.copy.#goOn();
+        else this.#letGo();
       }
       this.#findsMoves = left.length > 0;
       this.#changed();
@@ -958,6 +1008,11 @@ export class Loader {
   #settled(run: Run, entry: Entry): boolean {
     if (!this.#has(run, entry)) return false;
     return run.from === 'github' || this.#shown.get(entry.id)?.whitespace === this.#whitespace;
+  }
+
+  /** Whether `run` has `entry` still to load, for a view that shows its lines. */
+  #left(run: Run, entry: Entry): boolean {
+    return wants(run, entry) && !this.#settled(run, entry) && !this.#failed.has(entry.id);
   }
 
   #changed(): void {

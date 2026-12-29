@@ -386,6 +386,40 @@ test('the diff takes every key until the comparison is there, and a comment open
   ).toBeLessThanOrEqual(1);
 });
 
+test('a large file opens in a diff that stays on screen for a comment being written there', async ({
+  page,
+}) => {
+  const id = await shown(page);
+  await expect.poll(() => diffFiles(page)).toHaveLength(7);
+  const compare = (to: string) =>
+    page.evaluate((input) => window.lo.invoke('revisions.compare', input), { id, from: null, to });
+  expect(await compare(APP_PULL.firstHead)).toMatchObject({ ok: true });
+  await expect(note(page)).toHaveText(/^base → r1/);
+  await expect(held(page)).toHaveCount(0);
+  // On the line of src/parser.ts the first push changed first, which the second changed again.
+  await keysToDiff(page);
+  await expect(async () => {
+    await page.keyboard.press(']');
+    await page.keyboard.press('f');
+    expect(await page.evaluate(cursorNow)).toBe('src/parser.ts header');
+  }).toPass({ timeout: 20_000 });
+  await page.keyboard.press(']');
+  await page.keyboard.press('c');
+  await expect.poll(() => page.evaluate(cursorNow)).toBe('src/parser.ts new 7');
+  await page.keyboard.press('c');
+  const box = page.locator('[data-lo-diff] .lo-diffcomposer .cm-content');
+  await expect(box).toBeFocused();
+  await page.keyboard.type('Does this say enough?');
+
+  expect(await compare(APP_PULL.head)).toMatchObject({ ok: true });
+  await expect(page.getByText('r2 waits for your comment')).toBeVisible({ timeout: 20_000 });
+  await page.locator('[data-lo-diff]').getByText('Show 5,001 lines').click();
+  const lines = page.locator('[data-lo-diff] .cm-line');
+  await expect(lines.filter({ hasText: /^00001 7919$/ })).toBeVisible({ timeout: 10_000 });
+  await expect(held(page)).toHaveCount(1);
+  await expect(box).toHaveText('Does this say enough?');
+});
+
 declare global {
   interface Window {
     /** Where each comment box drawn was in each frame, and whether it was ringed, by `watchBox`. */
