@@ -234,10 +234,14 @@ async function send(tab: PullTab, press: Press, closes: boolean): Promise<void> 
   const changed = (note: string) => {
     if (press.asked === 'ship') startShip(id, number);
     else if (!panels.get(id).open) openPanel(id, number);
+    // On your approval, the panel says why it can't go itself, for as long as that's so.
+    const view = press.asked === 'ship' ? statuses.getState().views.get(id) : undefined;
+    const lit = view?.kind === 'known' ? goesNow(nowIn(tab, view.state), 'ship') : undefined;
+    const said = lit?.kind === 'off' && withoutBidi(lit.why) === note;
     // Asked again, a merge past the rules has its number typed again.
     panels.update(id, (now) => ({
       ...now,
-      note,
+      note: said ? undefined : note,
       bypass: now.bypass && { ...now.bypass, typed: '' },
     }));
   };
@@ -626,14 +630,19 @@ const said = new Map<string, string>();
 export function heardJob(job: JobView, quiet = false): void {
   const jobs = new Map(merging.getState().jobs);
   const pull = pullKey(job.owner, job.repo, job.number);
-  noteEnd(job, jobs.get(pull));
+  const was = jobs.get(pull);
+  noteEnd(job, was);
   jobs.set(pull, job);
   merging.setState({ jobs });
   const tab = activeTab();
   // The panel it was pressed in closes as it's sent, as any press's does.
   if (tab && panels.get(tab.id).held === job.key && went(job)) closePanel(tab.id);
-  // The reader knows: the header says so for as long as a toast would.
-  if (takenBack(job)) setTimeout(() => seen(job.key), NOTICE_TIME);
+  if (takenBack(job)) {
+    // It had said why it didn't go, and that's over. Else the reader knows: the header says it was
+    // taken back for as long as a toast would.
+    if (was?.key === job.key && was.state.kind === 'notSent') seen(job.key);
+    else setTimeout(() => seen(job.key), NOTICE_TIME);
+  }
   const line = doneLine(job) ?? outcomeTitle(job) ?? silentTitle(job);
   // Under way again, as once it's checked again, how it ends then is said too.
   if (line === undefined) said.delete(job.key);

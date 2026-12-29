@@ -48,6 +48,7 @@ export default defineFeature(contract, {
         return () => changeHeard.delete(heard);
       },
       given: (login, pull, read) => submitter?.given(login, pull, read) ?? false,
+      onItsWay: (login, pull) => submitter?.onItsWay(login, pull),
       unsure: (login, pull) => submitter?.unsure(login, pull) ?? false,
       approve: (...asking) => started().approve(...asking),
       settled: (login, pull) => started().settled(login, pull),

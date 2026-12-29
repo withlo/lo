@@ -41,7 +41,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '../../../main/database.ts';
 import { TestWindow } from '../../../main/test/window.ts';
 import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
-import type { Approved, Approving, SummaryKept } from '../../review/service.ts';
+import type { Approved, Approving, Submissions, SummaryKept } from '../../review/service.ts';
 import type { Forest } from '../../stacks/service.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
 import {
@@ -249,6 +249,8 @@ function setup(options: Setup = {}) {
     unsure = now.kind === 'unknown';
     return now;
   };
+  /** The review of yours that's on its way, if one is. */
+  let onItsWay: ReturnType<Submissions['onItsWay']>;
   let looks = 0;
   /** Whether GitHub counted the approval, as each merge asked right before it went. */
   const counted: (boolean | undefined)[] = [];
@@ -581,6 +583,7 @@ function setup(options: Setup = {}) {
         const now = yoursIn(value);
         return now === undefined || now === given.was || now === 'APPROVED';
       },
+      onItsWay: () => onItsWay,
       unsure: () => unsure,
       settled: () => new Promise((resolve) => settling.push(resolve)),
       look() {
@@ -702,6 +705,11 @@ function setup(options: Setup = {}) {
       }
     },
     set: {
+      /** Your last review is on its way, as `now`, or Lo can't tell of it, or it's settled. */
+      review: (now: typeof onItsWay | 'unsure') => {
+        unsure = now === 'unsure';
+        onItsWay = now === 'unsure' ? undefined : now;
+      },
       /** A poll lands, and the poller keeps what it read. */
       facts: (facts: MergeFacts) => {
         cached = { value: facts, fetchedAt: NOW };
@@ -2656,6 +2664,60 @@ describe('approve and ship', () => {
       refusal: { kind: 'unread', text: 'The merge status isn’t read yet.' },
     });
     expect(unnamed.approved).toEqual([]);
+  });
+
+  describe.each([
+    ['your approval is on its way', 'APPROVE', 'Your approval is still being submitted'],
+    ['another review of yours is', 'COMMENT', 'Your last review is still being submitted'],
+    ['Lo can’t tell of your last one', 'unsure', 'Your last review isn’t confirmed'],
+  ] as const)('while %s', (_, review, why) => {
+    it('says so, sends and keeps nothing, and is offered again once that’s over', async () => {
+      const run = setup({ facts: reviewing() });
+      const offer = await run.offer('ship');
+      run.set.review(review);
+      expect((await run.offers()).ship).toEqual({ kind: 'no', why });
+      // Pressed before the panel had heard.
+      expect(run.confirm(offer)).toEqual({ kind: 'again', why });
+      await moment();
+      expect([run.approved, run.published, run.pressed.list()]).toEqual([[], [], []]);
+      run.set.review(undefined);
+      run.confirm(await run.offer('ship'));
+      await run.ended('merged');
+    });
+
+    it('held, doesn’t merge, and says why only until that’s over', async () => {
+      const run = setup({ facts: reviewing() });
+      run.merging.list({ listening: () => true });
+      run.hold.place();
+      await press(run, aloneIn(run));
+      run.set.review(review);
+      run.release();
+      const { state, approval } = await run.ended('notSent');
+      expect([state, approval]).toEqual([{ kind: 'notSent', why }, undefined]);
+      await run.offers();
+      expect(run.published.at(-1)?.state).toEqual(state);
+      run.set.review(undefined);
+      await run.offers();
+      expect(run.published.at(-1)?.state).toEqual(TAKEN_BACK);
+      expect([run.approved, run.sent, run.pressed.list()]).toEqual([[], [], []]);
+      const said = run.published.length;
+      await run.offers();
+      expect(run.published).toHaveLength(said);
+    });
+  });
+
+  it('goes on saying why it didn’t go for anything else, whatever becomes of your review', async () => {
+    const above = { ...reviewing({ base: 'merge/8/stack-1' }), stack: IN_STACK };
+    const run = stacked({ facts: above });
+    run.hold.place();
+    await press(run, aloneIn(run));
+    run.release();
+    const said = await run.ended('notSent');
+    for (const review of ['APPROVE', undefined] as const) {
+      run.set.review(review);
+      await run.offers();
+    }
+    expect(run.published.at(-1)).toEqual(said);
   });
 
   it('merges nothing once 30 seconds have passed since the press, held or not, and offers the merge', async () => {
