@@ -50,6 +50,8 @@ const merge = (
 );
 
 const popup = () => document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+/** The button that leaves it. */
+const leaves = () => popup().querySelector<HTMLElement>('[data-lo-leave]')!;
 /** The main button: the last in its foot. */
 const main = () => [...popup().querySelectorAll('button')].at(-1)!;
 /** What it says, and whether it's at work. */
@@ -301,7 +303,6 @@ it('takes a press made while the dialog was closed for nothing it showed before'
 it('says `Close` beside an action that only looks, and which way it was left', async () => {
   const host = render(merge());
   await settle();
-  const leaves = () => popup().querySelector<HTMLElement>('[data-lo-leave]')!;
   expect(leaves().textContent).toBe('CancelEsc');
   rerender(host, merge({ label: 'Check again', looks: true }));
   expect(leaves().textContent).toBe('CloseEsc');
@@ -456,19 +457,18 @@ function spoken(button: HTMLElement): string {
 }
 
 it('hung from the header, leaves by the word it’s given, with room for the longer one', async () => {
-  const hung = (leaves: 'Cancel' | 'Close' | undefined, busy = true) => (
+  const hung = (word: 'Cancel' | 'Close' | undefined, busy = true) => (
     <Dialog
       open
       onOpenChange={leave}
       over={document.body}
       title="Submit review"
-      leaves={leaves}
+      leaves={word}
       action={{ label: 'Approve', onRun: run, busy }}
     />
   );
   const host = render(hung(undefined));
   await settle();
-  const leaves = () => popup().querySelector<HTMLElement>('[data-lo-leave]')!;
   expect(spoken(leaves())).toBe('Cancel');
   rerender(host, hung('Close'));
   expect(spoken(leaves())).toBe('Close');
