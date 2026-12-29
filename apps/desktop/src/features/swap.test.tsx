@@ -41,6 +41,7 @@ import {
   type WholeText,
 } from './diff/contract.ts';
 import type { FileJob, FileResult } from './diff/jobs.ts';
+import { nearby } from './diff/window/carried.ts';
 import { hintsShown } from './diff/window/code.ts';
 import { Diff } from './diff/window/Diff.tsx';
 import diff from './diff/window/index.ts';
@@ -2485,6 +2486,116 @@ async function noteSaysIn(host: HTMLElement, text: string): Promise<void> {
   for (let time = 0; time < 20 && wholeOnScreen(host).note !== text; time++) await settled();
   expect(wholeOnScreen(host).note).toBe(text);
 }
+
+/** Asks for line `line` of the file shown whole as `of` has it, marked, by a `go` or a `follow`. */
+function asksLine(line: number, of: string, how: 'go' | 'follow' = 'go'): void {
+  const { id, key, path } = wholeOpened.get(TAB.id)!;
+  const ask = {
+    key,
+    path,
+    version: 'new',
+    at: { kind: 'line', at: { file: id, side: 'new', line } },
+    near: nearby(of === R4 ? AT_R4 : AT_R7, line),
+    of,
+    marked: { from: line, to: line },
+    focus: how === 'go',
+  } as const;
+  act(() => openWhole(TAB.id, ask, how));
+}
+
+test('a file shown whole from the diff is asked for at a line of the revision the diff shows, whatever’s next', async () => {
+  await opened();
+  loads();
+  await settled();
+  goTo(30);
+  act(() => void runControl('diff.wholeFile', drawnFor(TAB.id)!.view.keyState().target));
+  const { ask } = wholeOpened.get(TAB.id)!;
+  expect(ask).toMatchObject({ of: R4, at: { at: { side: 'new', line: 30 } }, focus: true });
+});
+
+test.each([
+  ['gone to', 'go'],
+  ['followed', 'follow'],
+] as const)(
+  'a line only the push has, %s while a file shown whole is read at it, is there once that’s in, and not looked for by its number before',
+  async (_, how) => {
+    const { host } = await openedWhole();
+    const code = document.activeElement;
+    const { promise, resolve } = Promise.withResolvers<void>();
+    work.whole = promise;
+    act(() => mainAt(R7, FILES));
+    // Line 22 as the push rewrote it, which is line 25 there.
+    asksLine(25, R7, how);
+    await settled();
+    const before = { commit: R4.slice(0, 7), line: 20, marked: [], note: undefined };
+    expect(wholeOnScreen(host)).toMatchObject(before);
+    resolve();
+    await settled();
+    const there = { commit: R7.slice(0, 7), line: 25, marked: ['line 22, rewritten'] };
+    expect(wholeOnScreen(host)).toMatchObject({ ...there, note: undefined });
+    expect(document.activeElement).toBe(code);
+  },
+);
+
+test('a line only the push has, asked for while a selection holds it back, has it come: but not by a follow, which leaves the reader where they are', async () => {
+  const { host } = await openedWhole();
+  const code = document.activeElement;
+  wholeAt(22);
+  pressIn(code, { key: 'ArrowDown', shiftKey: true });
+  act(() => mainAt(R7, FILES));
+  const held = 'r7 waits for your selection';
+  await noteSaysIn(host, held);
+  const before = wholeOnScreen(host);
+  asksLine(25, R7, 'follow');
+  await settled();
+  expect(wholeOnScreen(host)).toEqual({ ...before, marked: [] });
+  asksLine(25, R7);
+  await settled();
+  const there = { commit: R7.slice(0, 7), line: 25, marked: ['line 22, rewritten'] };
+  expect(wholeOnScreen(host)).toMatchObject({ ...there, note: undefined });
+});
+
+test.each([
+  ['as it’s on screen', R4, 12],
+  ['as the push has it, which left it alone', R7, 15],
+])(
+  'a line of a file shown whole, %s, is gone to at once, and goes on with the push',
+  async (_, of, line) => {
+    const { host } = await openedWhole();
+    const { promise, resolve } = Promise.withResolvers<void>();
+    work.whole = promise;
+    act(() => mainAt(R7, FILES));
+    asksLine(line, of);
+    const there = { marked: ['line 12'], note: undefined };
+    expect(wholeOnScreen(host)).toMatchObject({ ...there, commit: R4.slice(0, 7), line: 12 });
+    resolve();
+    await settled();
+    expect(wholeOnScreen(host)).toMatchObject({ ...there, commit: R7.slice(0, 7), line: 15 });
+  },
+);
+
+test.each([
+  ['it can’t be read', 'failed', () => {}],
+  [
+    'there’s no local copy to read it from',
+    'waiting',
+    () => showLocal({ id: TAB.id, state: { kind: 'failed', failure: 'network' } }),
+  ],
+] as const)(
+  'a line only the push has, asked for in a file shown whole where %s, says so in place of the file',
+  async (_, gone, main) => {
+    const { host } = await openedWhole();
+    work.gone = gone;
+    act(() => {
+      main();
+      mainAt(R7, FILES);
+    });
+    asksLine(25, R7);
+    await settled();
+    expect(host.textContent).toContain('Can’t show this file');
+    expect(host.textContent).not.toContain('line 20, changed');
+  },
+);
 
 test('a push that leaves a file shown whole alone is at once what it’s at, whatever the reader has selected', async () => {
   const { host } = await openedWhole();

@@ -21,7 +21,7 @@ import {
   type Version,
   type WholeText,
 } from '../contract.ts';
-import { lineNow, nearby, type Nearby, nearbyLines } from './carried.ts';
+import { lineNow, lineStill, nearby, type Nearby, nearbyLines } from './carried.ts';
 import { diffJobs, main } from './main.ts';
 import { loaderOf } from './tabs.ts';
 
@@ -36,6 +36,8 @@ export interface Ask {
   readonly at: Target | undefined;
   /** What's around `at`'s line in the revision it's of, to find it by in the one the file is read at. */
   readonly near?: Nearby | undefined;
+  /** The commit whose tree has `at`'s line where it says, if that's known. */
+  readonly of?: string | undefined;
   readonly focus: boolean;
   /** Counts the asks, so the view answers each once. */
   readonly count: number;
@@ -134,8 +136,22 @@ export function openedAt(open: Opened, lines: readonly string[]): Opened {
   return {
     ...open,
     marked: marked && { from: marked.from + by, to: marked.to + by },
-    ask: { ...open.ask, at: { ...at, at: moved }, near: undefined },
+    ask: { ...open.ask, at: { ...at, at: moved }, near: undefined, of: undefined },
   };
+}
+
+/**
+ * Whether what `open` asks for is in what's `read` of the file, which another is still to take the
+ * place of: a line of the one read, or one that surely has the same code there. It isn't looked for by
+ * another's number.
+ */
+export function hasAsked({ ask: { at, near, of }, version }: Opened, read: Read): boolean {
+  if (at?.kind !== 'line' || of === undefined) return true;
+  if (of === (version === 'old' ? read.from : read.at)) return true;
+  const { content } = read;
+  return (
+    near !== undefined && content.kind === 'text' && lineStill(near, content.lines) !== undefined
+  );
 }
 
 /** Where the reader was in each tab's whole file, to come back to. */

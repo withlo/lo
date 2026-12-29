@@ -55,6 +55,7 @@ import { useSaysWait, WaitNote } from './WaitNote.tsx';
 import {
   changedIn,
   type Content,
+  hasAsked,
   isIn,
   nextReads,
   opened,
@@ -97,6 +98,11 @@ const STILL_AFTER = 150;
 /** The last ask each tab's view answered, so it answers each once. */
 const answered = tabState<number>(() => 0);
 
+/** Whether what `open` asks of tab `tab`'s view has yet to be answered. */
+function asks(tab: string, open: Opened | undefined): open is Opened {
+  return open !== undefined && answered.get(tab) !== open.ask.count;
+}
+
 /**
  * The marks for lines `marked` picks out in file `id`'s `version`, if any, with code features'
  * inline hints.
@@ -122,10 +128,13 @@ function movedSpan(
   return first.same && last.same ? { from: first.line, to: last.line } : undefined;
 }
 
-/** Has what's drawn on the lines of tab `tab`'s file go with them, as `changes` are made to it. */
-function moveMarks(tab: string, changes: readonly LineChange[]): void {
+/**
+ * Has what's drawn on the lines of tab `tab`'s file go with them, as `changes` are made to it: but for
+ * the lines picked out, where those were asked for in what it `becomes`.
+ */
+function moveMarks(tab: string, changes: readonly LineChange[], becomes: boolean): void {
   opened.update(tab, (open) => {
-    if (!open?.marked) return open;
+    if (!open?.marked || becomes) return open;
     return { ...open, marked: movedSpan(changes, open.marked) };
   });
   hintsShown.update(tab, (shown) => ({
@@ -177,9 +186,19 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
   const change = open && changedIn(loader.files(), open.key);
   const path = open && pathIn(change, open.version, () => open.path);
   const hints = useTabState(hintsShown, tab.id, (each) => each.file);
+  /** The code view, for the find bar over it to follow, and for what draws in its place. */
+  const [drawn, setDrawn] = useState<FileView>();
   // What's read of the file stays, whatever the head, until it's read at this one.
   const mine = open && read?.key === open.key && read.version === open.version ? read : undefined;
-  const content = mine?.content;
+  const stale = mine !== undefined && (mine.at !== head || mine.from !== from);
+  // A place asked for that only the next one has isn't looked for in this. Where the reader goes
+  // there, the next one comes whatever they had in hand here.
+  const seeks = stale && asks(tab.id, open) && !hasAsked(open, mine);
+  const goes = seeks && open.ask.focus;
+  // Without the local copy nothing's on its way.
+  const stuck = local?.kind === 'failed' || local?.kind === 'noGit';
+  const shows = seeks && (!drawn || (goes && stuck)) ? next : mine;
+  const content = shows?.content;
   const lines = content?.kind === 'text' ? content.lines : undefined;
   const tokens = content?.kind === 'text' ? content.tokens : undefined;
 
@@ -188,8 +207,6 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
   const view = useRef<FileView>(undefined);
   /** The lines it shows. */
   const linesDrawn = useRef<readonly string[]>([]);
-  /** The code view once more, for the find bar over it to follow. */
-  const [drawn, setDrawn] = useState<FileView>();
   // What a new code view is made with, read as it's made.
   const latest = useRef({ path, lines, tokens, shown });
   latest.current = { path, lines, tokens, shown };
@@ -227,15 +244,15 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
   // Read at a newer push, it takes the place of what's on screen, unless that waits. What's marked
   // in it goes with its lines.
   const ready = next && isIn(next.content) ? next : undefined;
-  const { waits, show } = useWholeWait(tab.id, view, ready, shown);
+  const { waits, show } = useWholeWait(tab.id, view, ready, shown, goes);
   useLayoutEffect(() => {
     if (!ready || waits !== undefined) return;
     const now = ready.content;
     if (now.kind === 'text' && now !== reads.get(tab.id)?.content) {
-      moveMarks(tab.id, now.changes ?? []);
+      moveMarks(tab.id, now.changes ?? [], seeks);
     }
     takeNext(tab.id);
-  }, [tab.id, ready, waits]);
+  }, [tab.id, ready, waits, seeks]);
   const refreshes = shown && waits !== undefined && LASTING.has(waits);
   useEffect(() => {
     if (!refreshes) return undefined;
@@ -289,7 +306,8 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
   // screen.
   const id = open?.id;
   const version = open?.version;
-  const marked = open?.marked;
+  // Those of a place in the next one aren't of the lines on screen.
+  const marked = seeks ? undefined : open?.marked;
   const showsLines = lines !== undefined;
   useLayoutEffect(() => {
     const parent = box.current;
@@ -400,15 +418,28 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
 
   // Each ask answered once, while the view is on screen: its place, and focus when it asks for it
   // or focus is free. Without code to show, the view's note takes focus in its place. While the
-  // file's still read there's neither: focus waits in the middle of the window, nowhere in
-  // particular, so keys typed meanwhile go on in the code once it's drawn and takes focus. Shown
-  // again with nothing new asked, as after `` ` ``, it takes focus that's free.
+  // file's still read there's neither, nor while the place is in the next one: focus waits in the
+  // middle of the window, nowhere in particular, so keys typed meanwhile go on in the code once it's
+  // drawn and takes focus. Shown again with nothing new asked, as after `` ` ``, it takes focus
+  // that's free.
   const settled = content !== undefined && isIn(content);
   useEffect(() => {
     if (!shown) return;
-    const fresh = open !== undefined && answered.get(tab.id) !== open.ask.count;
+    const fresh = asks(tab.id, open);
     const made = view.current;
     if (made) {
+      if (goes) {
+        focusNowhere();
+        return;
+      }
+      if (seeks) {
+        // Followed there, it stays here for good where the next one waits for what's in hand.
+        if (stuck || (waits !== undefined && LASTING.has(waits))) {
+          answered.set(tab.id, open.ask.count);
+          opened.set(tab.id, { ...open, marked: undefined });
+        }
+        return;
+      }
       if (!open || !fresh) {
         if (focusIsFree(scope.current)) made.focus();
         return;
@@ -431,7 +462,7 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
       else focusNowhere();
     }
     if (open && fresh && settled) answered.set(tab.id, open.ask.count);
-  }, [tab.id, open, lines, settled, shown]);
+  }, [tab.id, open, lines, settled, shown, seeks, goes, stuck, waits]);
 
   // Readings for the smoke test, in a build run from source, while it's on screen.
   useEffect(() => {
@@ -452,11 +483,9 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
   }, [tab.id, page, shown]);
 
   // The commit it's at: what's on screen's, until it's read anew.
-  const held = mine !== undefined && (mine.at !== head || mine.from !== from);
+  const held = shows !== undefined && (shows.at !== head || shows.from !== from);
   const base = local?.kind === 'ready' ? local.mergeBase : null;
-  const commit = open?.version === 'old' ? (held ? mine.from : base) : (mine?.at ?? head);
-  // Without the local copy, which the header says why there's none of, nothing's on its way.
-  const stuck = local?.kind === 'failed' || local?.kind === 'noGit';
+  const commit = open?.version === 'old' ? (held ? shows.from : base) : (shows?.at ?? head);
   const loads = useSlow(next !== undefined && !(next.content.kind === 'waiting' && stuck));
 
   return (
@@ -506,7 +535,7 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
           tab={tab}
           open={open}
           content={content}
-          waiting={head === undefined ? 'opening' : 'copy'}
+          waiting={head === undefined ? 'opening' : stuck ? 'nothing' : 'copy'}
           path={path}
         />
       )}
@@ -608,7 +637,8 @@ function Note({
   tab: PullTab;
   open: Opened | undefined;
   content: Content | undefined;
-  waiting: 'opening' | 'copy';
+  /** What it's read from once that's there: the tab, or the local copy, or `nothing` without one. */
+  waiting: 'opening' | 'copy' | 'nothing';
   path: TreePath | undefined;
 }) {
   if (!open || !path) {
@@ -637,6 +667,9 @@ function Note({
         </div>
       );
     case 'waiting':
+      if (waiting === 'nothing') {
+        return <CantShow reason="The local copy can’t be used." action={github} />;
+      }
       return (
         <div className="min-h-0 flex-1">
           <Loading status="Fetching local copy…" />

@@ -275,12 +275,14 @@ export function useWait(
 /**
  * What tab `tab`'s file, read whole anew and in as `next`, waits for before it takes the place of what
  * `view` shows of it, and what shows it at once, but from under the reader's hands or something open.
+ * One that has what the reader `seeks` waits for nothing they had.
  */
 export function useWholeWait(
   tab: string,
   view: { readonly current: FileView | undefined },
   next: Read | undefined,
   shown: boolean,
+  seeks: boolean,
 ): Waiting {
   const key = next && `${next.at}|${next.from ?? ''}`;
   const hand = useCallback(() => view.current?.inHand(), [view]);
@@ -290,7 +292,7 @@ export function useWholeWait(
       return undefined;
     }
     const now = showsNow(tab, next.at);
-    if (!named && !now) {
+    if (!named && !now && !seeks) {
       const { content } = next;
       const changes = content.kind === 'text' ? content.changes : undefined;
       const { current } = view;

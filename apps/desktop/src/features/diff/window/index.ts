@@ -30,6 +30,7 @@ import keys from '../keys.ts';
 import { layout, whitespace } from '../settings.ts';
 import { Diff } from './Diff.tsx';
 import { nearbyShown } from './carried.ts';
+import { commitOf } from './code.ts';
 import { copy, copyLoaded, copyYank, LINES, PATH, type Said } from './copied.ts';
 import { spotOf } from './drawing.ts';
 import { drawnElsewhere, linesElsewhere } from './elsewhere.ts';
@@ -425,7 +426,8 @@ export default {
           spot?.kind === 'line'
             ? nearbyShown(drawn.shownAs?.(file), side, spot.at.line)
             : undefined;
-        openWhole(tab.id, { key, path, version: side, at, near, focus: true });
+        const of = commitOf(tab.id, side, drawn.loader);
+        openWhole(tab.id, { key, path, version: side, at, near, of, focus: true });
       }),
       enabled: drawnNow,
     },

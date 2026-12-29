@@ -254,8 +254,18 @@ describe('showPlace', () => {
     expect(opened.get('t1')).toMatchObject({
       path: { text: 'src/format.ts' },
       version: 'new',
-      ask: { at: { kind: 'line', at: { side: 'new', line: 2 } } },
+      ask: { at: { kind: 'line', at: { side: 'new', line: 2 } }, of: undefined },
     });
+  });
+
+  it('says whose line one of a file shown whole is: the newest push’s, or the commit’s it was asked of', () => {
+    const diff = loader();
+    diff.take(state([changed('src/parser.ts')]));
+    const older = 'b'.repeat(40);
+    showPlace('t1', 'src/format.ts', 2);
+    expect(opened.get('t1')?.ask.of).toBe(HEAD);
+    showPlace('t1', 'src/format.ts', 2, undefined, 'new', 'go', { commit: older });
+    expect(opened.get('t1')?.ask.of).toBe(older);
   });
 
   it('shows the place at once when the files are known', () => {
