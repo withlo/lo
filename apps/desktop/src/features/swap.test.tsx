@@ -1343,7 +1343,13 @@ const largeLines = () =>
 
 test.each<[what: string, holds: () => Promise<void> | void]>([
   ['your comment', () => commentOn(0, 20).then(() => type('Why?'))],
-  ['your selection', () => selects(18, 20)],
+  [
+    'your selection',
+    () => {
+      work.says = { [R5]: AT_R7 };
+      selects(21, 23);
+    },
+  ],
   ['the open thread', () => act(() => void drawnFor(TAB.id)!.view.pinThread('T1', true))],
 ])(
   'a large file loads in the diff on screen, though the push waits for %s, and in the push',
