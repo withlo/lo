@@ -1,6 +1,7 @@
 // What narrows in Chromium itself, where it's laid out: jsdom lays nothing out. An out-of-date
 // overview's callout and a code block's flag are one column only where the button doesn't fit beside
-// the text, a path wraps only after a slash, a new thread's comment on its way has the one-line head
+// the text, the head of a walkthrough and of tabs shows all its words, a path wraps only after a
+// slash, a new thread's comment on its way has the one-line head
 // row its card will, lines or none, and a card's head never draws its words under its buttons. And
 // the card under the pointer shows its head's `⋯`, and a comment's only with the pointer on it.
 
@@ -139,6 +140,98 @@ test('a code block’s flag keeps its button beside its text while the text show
 
   // Wide again, the button is beside its text again.
   expect((await flag(page, 680)).gaveUp).toBe('');
+});
+
+/**
+ * The heads of a walkthrough and of tabs in an overview `widths` wide in turn: how tall each is, in
+ * lines how tall a walkthrough's title, its count and its buttons are, whether anything in them is
+ * drawn past their edges or over what's beside it, and at its steps, each height the walkthrough's
+ * has and how much its count's width changes, in pixels.
+ */
+function overviewHeads(page: Page, widths: readonly number[]) {
+  return page.evaluate(async (each) => {
+    const frame = document.querySelector<HTMLElement>('#heads')!;
+    const walk = frame.querySelector('.lo-walk__head')!;
+    const count = walk.querySelector('.lo-walk__count')!;
+    const tabs = frame.querySelector('.lo-tabs__list')!;
+    /** Where the words of each part at `selector` are drawn, and on how many lines. */
+    const words = (selector: string) =>
+      [...frame.querySelectorAll(selector)].map((part) => {
+        const range = document.createRange();
+        range.selectNodeContents(part);
+        const lines = [...range.getClientRects()].filter((line) => line.width > 0);
+        return {
+          left: Math.min(...lines.map((line) => line.left)),
+          top: Math.min(...lines.map((line) => line.top)),
+          right: Math.max(...lines.map((line) => line.right)),
+          bottom: Math.max(...lines.map((line) => line.bottom)),
+          lines: new Set(lines.map((line) => Math.round(line.top))).size,
+        };
+      });
+    /** What of `all`, each its words, is past an edge of `box`, or over another's. */
+    const wrong = (box: Element, all: ReturnType<typeof words>) => {
+      const edge = box.getBoundingClientRect();
+      return all.filter(
+        (one, at) =>
+          one.left < edge.left ||
+          one.right > edge.right ||
+          one.top < edge.top ||
+          one.bottom > edge.bottom ||
+          all.some(
+            (other, place) =>
+              place !== at &&
+              one.left < other.right &&
+              other.left < one.right &&
+              one.top < other.bottom &&
+              other.top < one.bottom,
+          ),
+      ).length;
+    };
+    const found = [];
+    for (const width of each) {
+      frame.style.width = `${width}px`;
+      const steps = [...frame.querySelectorAll<HTMLElement>('.lo-walk__step')];
+      const heights = new Set<number>();
+      const counts: number[] = [];
+      for (const step of steps) {
+        step.click();
+        await window.waits.frames('the step clicked, drawn');
+        heights.add(walk.getBoundingClientRect().height);
+        counts.push(count.getBoundingClientRect().width);
+      }
+      const said = words('.lo-walk__title, .lo-walk__count, .lo-walk__head button');
+      found.push({
+        width,
+        lines: said.map(({ lines }) => lines),
+        wrong: wrong(walk, said) + wrong(tabs, words('.lo-tabs__tab')),
+        walk: [...heights],
+        // To the nearest pixel: words drawn in two pieces come out a hundredth wider than in one.
+        counts: Math.round(Math.max(...counts) - Math.min(...counts)),
+        tabs: tabs.getBoundingClientRect().height,
+      });
+    }
+    return found;
+  }, widths);
+}
+
+test('the heads of a walkthrough and of tabs show every word at any width, growing as they wrap, a walkthrough’s as tall at every step', async () => {
+  const page = await open();
+  const widths = [900, 640, 480, 396, 340, 280];
+  const drawn = await overviewHeads(page, widths);
+  for (const head of drawn) {
+    // The count and each button are one line, whatever the title takes, and the count is as wide at
+    // every step, as the head is as tall.
+    expect(head, String(head.width)).toMatchObject({
+      lines: [expect.any(Number), 1, 1, 1],
+      wrong: 0,
+      counts: 0,
+    });
+    expect(head.walk, String(head.width)).toHaveLength(1);
+  }
+  // As they are where all of it fits on a line, and taller where it doesn't.
+  expect(drawn[0]).toMatchObject({ lines: [1, 1, 1, 1], walk: [38], tabs: 37 });
+  expect(drawn.at(-1)!.walk[0]).toBeGreaterThan(38);
+  expect(drawn.at(-1)!.tabs).toBeGreaterThan(37);
 });
 
 test('a path wraps only after a slash, and inside a name only where the name is longer than the line', async () => {
