@@ -20,6 +20,7 @@
  * request based on it sits on, read through REST ({@link openPullsFromHead}).
  */
 
+import { runsIn } from './check-runs.ts';
 import type { GithubClient } from './client.ts';
 import { GithubError } from './errors.ts';
 import { nextLink } from './files.ts';
@@ -37,6 +38,7 @@ import type { GraphQLError } from './graphql.ts';
 import { Fields } from './json.ts';
 import { notFound, PAGE_SIZE, Pager } from './pager.ts';
 import type { ViewerPendingReview } from './pending.ts';
+import type { PullRequestCheck } from './queries.ts';
 import type { PullRef, RepoRef } from './refs.ts';
 import {
   branchRules,
@@ -242,6 +244,11 @@ export interface PullRequestFacts {
    * that hasn't reported.
    */
   queuedApps: number[];
+  /**
+   * How many check runs and commit statuses on the head, required or not, are in each state, as the
+   * cheap check has them (`checkCounts`): what the checks here are as of. Nothing without any.
+   */
+  checkCounts: PullRequestCheck['checkCounts'] | undefined;
 }
 
 /** `autoMergeRequest`. */
@@ -511,6 +518,7 @@ function pullRequestFacts(
     checks: [],
     checksPending: false,
     queuedApps: [],
+    checkCounts: undefined,
   };
 
   const reviews = pull.latestOpinionatedReviews;
@@ -591,15 +599,12 @@ function pullRequestFacts(
   const rollup = pull.statusCheckRollup;
   if (!rollup) return { pullRequest: facts, next: undefined };
   const { contexts } = rollup;
-  const running = (contexts.checkRunCountsByState ?? []).some(
-    (count) =>
-      count.count > 0 &&
-      ['QUEUED', 'IN_PROGRESS', 'PENDING', 'WAITING', 'REQUESTED'].includes(count.state),
-  );
-  const pendingStatus = (contexts.statusContextCountsByState ?? []).some(
+  const { checkRunCountsByState, statusContextCountsByState } = contexts;
+  facts.checkCounts = { contexts: { checkRunCountsByState, statusContextCountsByState } };
+  const pendingStatus = (statusContextCountsByState ?? []).some(
     (count) => count.count > 0 && count.state === 'PENDING',
   );
-  if (running || pendingStatus) facts.checksPending = true;
+  if (runsIn(checkRunCountsByState).going > 0 || pendingStatus) facts.checksPending = true;
   const nodes = given(contexts.nodes);
   if (nodes.missing > 0) lists.leftOutAltogether('checks');
   const { checks, unknown } = requiredChecks(nodes.read);

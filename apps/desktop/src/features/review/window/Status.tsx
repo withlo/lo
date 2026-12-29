@@ -1,10 +1,10 @@
 // Where the mouse submits a review, beside the merge status: the header's "Approve…", on a pull
 // request that takes your approval, whose place your verdict takes from the press, "You approved r5",
-// with a ring while GitHub takes a while to answer, or what went wrong, and "You approved r5. r6 is
-// new" once a newer revision is on screen; and "Submit review…", always there, and dimmed with why
-// while the view can't submit. And the status bar's item for your pending review, "3 pending
-// comments", while it holds comments, whose tooltip names the command and its key. Each runs its
-// command, as its key does.
+// with a ring while GitHub takes a while to answer, or what went wrong, with why in its tooltip, and
+// "You approved r5. r6 is new" once a newer revision is on screen, and which holds only its room until
+// Lo knows whether you gave one; and "Submit review…", always there, and dimmed with why while the view
+// can't submit. And the status bar's item for your pending review, "3 pending comments", while it holds
+// comments, whose tooltip names the command and its key. Each runs its command, as its key does.
 
 import {
   Button,
@@ -19,10 +19,11 @@ import {
 import { controlOf, heldRegistry, runControl } from '@lo/ui/commands';
 import { useEffect, useId, useState, useSyncExternalStore } from 'react';
 
-import { useYourVerdict } from '../../merge/window/shared.ts';
+import { useReadsVerdict, useYourVerdict } from '../../merge/window/shared.ts';
+import { useHeadDrawn } from '../../revisions/window/shared.ts';
 import { usePull, useRun, useTabState, type PullTab } from '../../tab/window/shared.ts';
 import type { ReviewEventRow } from '../contract.ts';
-import { approvable, openDialog, OPENER, pullOnScreen, readKept } from './actions.ts';
+import { approvable, openAgain, openDialog, OPENER, pullOnScreen, readKept } from './actions.ts';
 import {
   cameAfter,
   counted,
@@ -35,7 +36,7 @@ import {
   stillSaid,
   type Standing,
 } from './model.ts';
-import { catchUp, pendingNow, pendings, revisions, sents, submitting } from './store.ts';
+import { catchUp, pendings, revisions, sents, submitting } from './store.ts';
 
 /** The command that opens the dialog, and the one that opens it on Approve. */
 const SUBMIT = 'review.submit';
@@ -66,14 +67,16 @@ function opens(event: ReviewEventRow): Record<string, string> {
 
 /** Whether `since` is `ms` ago or more, drawing again as it comes to be. */
 function usePast(since: number | undefined, ms: number): boolean {
+  // As it was last drawn for this, which may be long before `since`.
   const [now, setNow] = useState(() => Date.now());
-  const left = since === undefined ? undefined : since + ms - now;
+  const ends = since === undefined ? undefined : since + ms;
+  const isPast = ends !== undefined && now >= ends;
   useEffect(() => {
-    if (left === undefined || left <= 0) return undefined;
-    const timer = setTimeout(() => setNow(Date.now()), left);
+    if (ends === undefined || isPast) return undefined;
+    const timer = setTimeout(() => setNow(ends), ends - Date.now());
     return () => clearTimeout(timer);
-  }, [left]);
-  return left !== undefined && left <= 0;
+  }, [ends, isPast]);
+  return isPast;
 }
 
 /** How your review of what's on screen in view `view` stands, if you gave one, or it's on its way. */
@@ -87,7 +90,8 @@ function useStanding(view: string): Standing | undefined {
     sent?.event === 'COMMENT' && sent.stage === 'done' ? sent.at : undefined,
     SAYS_COMMENTED,
   );
-  const on = (headOnScreen(comparison) ?? pull?.shown ?? undefined)?.toLowerCase();
+  const drawn = useHeadDrawn(view);
+  const on = (drawn ?? headOnScreen(comparison) ?? pull?.shown ?? undefined)?.toLowerCase();
   return standingOf(
     {
       ...stillSaid(said ? undefined : sent, state, read),
@@ -103,6 +107,7 @@ function useStanding(view: string): Standing | undefined {
 function markOf({ kind, event }: Standing): { icon: IconName; tone: string } {
   if (kind === 'failed') return { icon: 'triangle-exclamation-point', tone: 'text-danger' };
   if (kind === 'unknown') return { icon: 'triangle-exclamation-point', tone: 'text-warning' };
+  if (kind === 'waiting') return { icon: 'clock', tone: '' };
   switch (event) {
     case 'APPROVE':
       return { icon: 'circle-check', tone: 'text-success' };
@@ -149,10 +154,14 @@ export function ReviewButtons({ tab }: { tab: PullTab }) {
   const login = pull?.acting?.kind === 'account' ? pull.acting.login : undefined;
   useKeymap();
   const standing = useStanding(tab.id);
-  // What the dialog opens with is there before it's asked for.
+  const reads = useReadsVerdict(tab.id);
+  // What the dialog opens with is there before it's asked for, and one open as the window crashed is
+  // open again.
   useEffect(() => {
-    if (login !== undefined && !run) readKept(tab.id);
-  }, [tab.id, login, run]);
+    if (login === undefined || run) return;
+    readKept(tab.id);
+    openAgain(tab);
+  }, [tab, login, run]);
   const header = pull?.header;
   const open = header?.state === 'open' || header?.state === 'draft';
   const takes = open && login !== undefined && !run && !ownPull(header.author, login);
@@ -164,9 +173,10 @@ export function ReviewButtons({ tab }: { tab: PullTab }) {
           command={APPROVE}
           event="APPROVE"
           standing={standing}
+          unknown={reads && standing === undefined}
           onOpen={() => {
             const at = pullOnScreen();
-            // One that didn't go, or may not have, opens as it was sent.
+            // One that didn't go, may not have, or waits to, opens as it was sent.
             if (standing && standing.kind !== 'yours' && typeof at !== 'string') {
               openDialog(at, standing.event ?? 'COMMENT');
             } else if (typeof approvable() !== 'string') {
@@ -180,30 +190,36 @@ export function ReviewButtons({ tab }: { tab: PullTab }) {
   );
 }
 
-/** One of the header's buttons: its command's words and key, or what it says in their place. */
+/**
+ * One of the header's buttons: its command's words and key, or what it says in their place, or, while
+ * that's `unknown`, only the room of its words.
+ */
 function Opener({
   command,
   event,
   standing,
+  unknown = false,
   onOpen,
 }: {
   command: string;
   event: ReviewEventRow;
   standing?: Standing | undefined;
+  unknown?: boolean;
   onOpen: () => void;
 }) {
   const why = useId();
   const control = controlOf(command);
   if (!control) return null;
   const off = standing === undefined && control.off !== undefined;
+  const reason = off ? control.off : standing?.why;
   return (
-    <>
+    <span className={unknown ? 'invisible contents' : 'contents'}>
       <Button
         variant={standing ? 'ghost' : 'secondary'}
         aria-disabled={off || undefined}
-        aria-describedby={off ? why : undefined}
-        hint={off ? control.off : standing ? control.label : null}
-        hintKeys={standing ? control.keys : undefined}
+        aria-describedby={reason === undefined ? undefined : why}
+        hint={reason ?? (standing ? control.label : null)}
+        hintKeys={standing && reason === undefined ? control.keys : undefined}
         hintShortcut={standing ? control.shortcut : undefined}
         {...(standing ? {} : keyAria(control.keys, control.shortcut))}
         {...opens(event)}
@@ -220,33 +236,30 @@ function Opener({
           </>
         )}
       </Button>
-      {off && (
+      {reason !== undefined && (
         <span id={why} className="sr-only">
-          {control.off}
+          {reason}
         </span>
       )}
       {event === 'APPROVE' && (
         <span role="status" className="sr-only">
-          {standing?.text}
+          {standing?.why === undefined ? standing?.text : `${standing.text}. ${standing.why}.`}
         </span>
       )}
-    </>
+    </span>
   );
 }
 
 /** The status bar's item: how many comments your pending review holds, which opens the dialog. */
 export function PendingItem({ tab }: { tab: PullTab }) {
-  useTabState(sents, tab.id);
-  useTabState(submitting, tab.id);
-  const read = useTabState(pendings, tab.id);
-  const pending = pendingNow(tab.id);
+  const pending = useTabState(pendings, tab.id);
   const pull = usePull(tab.id);
   const run = useRun(tab.id);
   useKeymap();
   // A view drawn before main said anything of its pending review asks once.
   useEffect(() => {
-    if (read === undefined) catchUp(tab.id);
-  }, [read, tab.id]);
+    if (pending === undefined) catchUp(tab.id);
+  }, [pending, tab.id]);
   if (pull?.acting?.kind !== 'account' || run || !pending) return null;
   const count = pendingCount(pending);
   if (count === 0) return null;

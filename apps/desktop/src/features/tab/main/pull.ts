@@ -143,6 +143,12 @@ export interface PullTabOptions {
 export const OFFLINE_AFTER = 25_000;
 
 /**
+ * How long GitHub must have answered every check of the pull request with an error before its tab says
+ * so, in milliseconds: past several, on screen, so one or two that fail say nothing.
+ */
+const FAILING_AFTER = 60_000;
+
+/**
  * How long a local copy by a name the repository no longer has stays open once another takes its
  * place, in milliseconds: well past what's being read from it.
  */
@@ -245,6 +251,13 @@ export class PullTab {
   /** Says the connection again once being offline has lasted. */
   #offlineTimer: ReturnType<typeof setTimeout> | undefined;
   /**
+   * Since when GitHub has answered each check with an error, while it does, and what the tab says of
+   * it, once it has for long enough.
+   */
+  #failing: { readonly since: number; readonly said: Connection | undefined } | undefined;
+  /** When a refresh the reader asked for last found GitHub out of reach, which it says at once. */
+  #foundOut = -Infinity;
+  /**
    * The head and base the poller's cache had, from before Lo started: what the tab shows until
    * GitHub answers, since a push since would make it an old head.
    */
@@ -273,6 +286,8 @@ export class PullTab {
    * GitHub gives replaces it, without saying there's a newer push.
    */
   #provisional = false;
+  /** Whether nothing Lo had stood in for GitHub's answer as the tab came on screen. */
+  #fresh = false;
   /** GitHub's newest head, as it has said since the tab was shown, or until it has, as Lo had it. */
   #latest: string | undefined;
   /** Told once GitHub's newest head is another than the one on screen. */
@@ -381,6 +396,11 @@ export class PullTab {
   /** Tries again now: working out the account, reading the pull request, and its local copy. */
   retry(): void {
     if (this.#closed) return;
+    // It's open, and only its checks fail: they go again.
+    if (this.#problem === undefined && this.#connection().kind === 'failing') {
+      this.refresh().catch((error: unknown) => this.#options.log(describe(error)));
+      return;
+    }
     this.#readFailures = 0;
     clearTimeout(this.#readTimer);
     this.#readTimer = undefined;
@@ -413,10 +433,18 @@ export class PullTab {
    * pull requests its stack's tree is drawn from. The head on screen stays, and so does where its
    * diff starts: a newer push shows as one, and a changed base branch too, for the window to load.
    * What failed is tried again, as Try again does, and a tab still opening goes on opening. Settles
-   * once that's all in, or can't be read now.
+   * once that's all in, or can't be read now: with GitHub out of reach, the tab says so at once.
    */
-  async refresh({ front = [], list = false }: PullRefresh = {}): Promise<void> {
+  async refresh(options: PullRefresh = {}): Promise<void> {
     if (this.#closed) return;
+    await this.#readAgain(options);
+    const out = this.#anonymousOfflineSince ?? this.#poller?.status().offline?.since;
+    if (out === undefined) return;
+    this.#foundOut = Date.now();
+    this.#publish();
+  }
+
+  async #readAgain({ front = [], list = false }: PullRefresh): Promise<void> {
     if (this.#problem !== undefined || this.#acting === undefined) {
       this.retry();
       await this.#opening;
@@ -844,6 +872,7 @@ export class PullTab {
       mergedAt: this.#mergedAt,
       stackSize: this.#stackSize,
       shown: this.#started ? this.#shown : undefined,
+      ...(this.#fresh && this.#shown === undefined ? { fresh: true } : {}),
       latest: this.#latest,
       // GitHub's, once it has said: one Lo saved may be another by now.
       base: this.#base?.said ? this.#base.sha : undefined,
@@ -1145,6 +1174,7 @@ export class PullTab {
     this.#reads = new AbortController();
     const poller = this.#poller;
     this.#poller = undefined;
+    this.#failing = undefined;
     if (poller) {
       const others = this.#options.sharing?.(this.pull, poller);
       if (poller.open?.equals(this.pull) && others?.shown !== true) {
@@ -1170,6 +1200,7 @@ export class PullTab {
     if (this.#shown === undefined) {
       this.#useSaved();
       this.#startLocal({ fetch: false });
+      this.#fresh = this.#shown === undefined;
     }
     this.#publish();
   }
@@ -1394,10 +1425,15 @@ export class PullTab {
           undefined,
         );
         // Only what lasts: a pull request that's gone, or an organization that blocks the account.
-        // Anything else the poller tries again at its next interval, and what's shown stays.
+        // Anything else the poller tries again at its next interval, and what's shown stays, with a
+        // word that it may be out of date once that has gone on for a while.
         if (problem.kind === 'failed') {
           this.#options.log(`polling ${this.pull.toString()}: ${problem.details ?? ''}`);
-          return;
+          const { cause, details: error = '' } = problem;
+          const since = this.#failing?.since ?? Date.now();
+          const lasted = Date.now() - since >= FAILING_AFTER;
+          this.#failing = { since, said: lasted ? { kind: 'failing', cause, error } : undefined };
+          break;
         }
         this.#problem = this.#ofIssue(problem);
         break;
@@ -1405,6 +1441,7 @@ export class PullTab {
       case 'recovered':
         if (!(event.target instanceof PullRef) || !event.target.equals(this.pull)) return;
         this.#problem = undefined;
+        this.#failing = undefined;
         this.#issue = false;
         this.#reading = false;
         this.#signedInAgain();
@@ -1637,10 +1674,14 @@ export class PullTab {
     if (acting?.kind === 'account' && poller) {
       const status = poller.status();
       const since = status.offline?.since;
-      if (since !== undefined && !this.#lasted(since)) {
-        return connectionOf(acting.login, { ...status, offline: undefined });
-      }
-      return connectionOf(acting.login, status);
+      const blip = since !== undefined && !this.#lasted(since);
+      const connection = connectionOf(
+        acting.login,
+        blip ? { ...status, offline: undefined } : status,
+      );
+      const failing = this.#failing?.said;
+      const worse = connection.kind !== 'live' && connection.kind !== 'limitLow';
+      return failing && !worse ? failing : connection;
     }
     const since = this.#anonymousOfflineSince;
     if (this.#anonymousConnection.kind === 'offline' && since !== undefined) {
@@ -1666,10 +1707,11 @@ export class PullTab {
   }
 
   /**
-   * Whether GitHub has been out of reach long enough, since `since`, to say so. Until it has, the
-   * tab says it again once it has.
+   * Whether GitHub has been out of reach long enough, since `since`, to say so, or a refresh the
+   * reader asked for has found it so since. Until it has, the tab says it again once it has.
    */
   #lasted(since: number): boolean {
+    if (since <= this.#foundOut) return true;
     const after = this.#options.offlineAfter ?? OFFLINE_AFTER;
     const left = since + after - Date.now();
     if (left <= 0) return true;

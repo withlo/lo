@@ -24,6 +24,11 @@ const MODIFIERS: ReadonlySet<string> = new Set([
   'Shift',
 ]);
 
+/** Whether `key`, as an event names it, only changes others, and is no press of its own. */
+export function isModifier(key: string): boolean {
+  return MODIFIERS.has(key);
+}
+
 /** The last key pressed, and when. */
 let last: { readonly key: string; readonly at: number } | undefined;
 
@@ -36,7 +41,7 @@ const said = new WeakMap<KeyboardEvent, number>();
  * pressed. The same for an event however often it's asked of, so whoever hears a key may ask.
  */
 export function sinceSame(event: KeyboardEvent): number {
-  if (MODIFIERS.has(event.key)) return Number.POSITIVE_INFINITY;
+  if (isModifier(event.key)) return Number.POSITIVE_INFINITY;
   const known = said.get(event);
   if (known !== undefined) return known;
   const { metaKey, ctrlKey, altKey, shiftKey, timeStamp: at } = event;
@@ -57,6 +62,11 @@ export function pressedElsewhere(): void {
   last = undefined;
 }
 
+/** Now, on the clock events are stamped by. */
+export function now(): number {
+  return new Event('lo-now').timeStamp;
+}
+
 /**
  * When the press or click being answered now was made, on the clock events are stamped by, or
  * nothing while none is. React draws what a press changes before its event is over, so what's drawn
@@ -68,6 +78,15 @@ export function answering(): number | undefined {
   return event instanceof KeyboardEvent || event instanceof MouseEvent
     ? event.timeStamp
     : undefined;
+}
+
+/**
+ * For what came up now by itself: says whether the press being answered, or one now, came before it
+ * had been there for {@link SEEN}, and so was for what was there before.
+ */
+export function cameUp(): () => boolean {
+  const came = now();
+  return () => (answering() ?? now()) - came < SEEN;
 }
 
 /**

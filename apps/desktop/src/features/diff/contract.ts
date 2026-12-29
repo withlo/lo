@@ -188,7 +188,8 @@ export const contract = defineContract('diff', {
      * The texts of files of the diff, by their places in one list of its files, in the order asked:
      * both sides from the local copy, downloading those it lacks first, or GitHub's patches. Fails
      * as `moved` once the diff has another list: of another head, comparison, start, set of files
-     * from where they left off, or source.
+     * from where they left off, or source. The list the window drew last still has its texts, until
+     * the next is `drawn`.
      */
     texts: {
       input: listed.extend({

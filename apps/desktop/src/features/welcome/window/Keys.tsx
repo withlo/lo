@@ -233,11 +233,7 @@ function PracticeBox({
             focused={focused}
             foot={{
               mode: MODES[mode],
-              discard: {
-                disabled: text === '',
-                why: text === '' ? 'Nothing to discard' : undefined,
-                onClick: discard,
-              },
+              discard: { empty: text === '', onClick: discard },
             }}
           />,
           parts.foot,

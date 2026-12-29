@@ -25,10 +25,38 @@ export function onClosing(leaving: Leaving): () => void {
 /** Each tab that closes once what's on its way from it has reached main, by its id. */
 const closing = new Map<string, Promise<void>>();
 
-/** Has main close tab `id`, or without one the tab on screen, once it has where the reader is in it. */
-function close(id?: string): Promise<void> {
+/**
+ * Has main close tabs `ids`, in turn and in one go, or with none the tab on screen, once it has where
+ * the reader is in each.
+ */
+function close(...ids: string[]): Promise<void> {
   savePlaces();
-  return main().close(id === undefined ? {} : { id });
+  return main().close(ids.length === 0 ? {} : { ids });
+}
+
+/**
+ * Closes `tabs`, none of them closing yet, in one go, once what they have on its way has reached
+ * main. With nothing on its way, main is asked at once, to close `now`.
+ */
+async function closeAll(
+  tabs: readonly Tab[],
+  now: readonly string[] = tabs.map(({ id }) => id),
+): Promise<void> {
+  const waits = viewIds(tabs).flatMap((view) =>
+    [...listeners].flatMap((leaving) => leaving(view) ?? []),
+  );
+  if (waits.length === 0) {
+    await close(...now);
+    return;
+  }
+  const ids = tabs.map(({ id }) => id);
+  const goes = Promise.allSettled(waits)
+    .then(() => close(...ids))
+    .finally(() => {
+      for (const id of ids) closing.delete(id);
+    });
+  for (const id of ids) closing.set(id, goes);
+  await goes;
 }
 
 /**
@@ -45,30 +73,22 @@ export async function closeTab(id?: string): Promise<void> {
     if (id === undefined) await close();
     return;
   }
-  const waits = (tab ? viewIds([tab]) : []).flatMap((view) =>
-    [...listeners].flatMap((leaving) => leaving(view) ?? []),
-  );
-  if (!tab || waits.length === 0) {
-    await close(id);
-    return;
-  }
-  const goes = Promise.allSettled(waits)
-    // Another tab may be on screen by now.
-    .then(() => close(tab.id))
-    .finally(() => closing.delete(tab.id));
-  closing.set(tab.id, goes);
-  await goes;
+  await closeAll(tab ? [tab] : [], id === undefined ? [] : [id]);
 }
 
 /**
- * Closes `tabs`, from the last to the first, so opening them again one by one puts each where it
- * was; the one on screen goes last, so nothing comes on screen only to go.
+ * Closes `tabs` in one go, from the last to the first, so opening them again one by one puts each
+ * where it was. The one on screen goes last, so it's the first to come back.
  */
 async function closeEach(tabs: readonly Tab[]): Promise<void> {
   const { active } = tabsStore.getState();
-  const ids = tabs.map((tab) => tab.id).toReversed();
-  const inTurn = [...ids.filter((id) => id !== active), ...ids.filter((id) => id === active)];
-  await Promise.all(inTurn.map((id) => closeTab(id)));
+  const onScreen = (tab: Tab): number => Number(tab.id === active);
+  const left = tabs
+    .filter(({ id }) => !closing.has(id))
+    .toReversed()
+    .toSorted((one, other) => onScreen(one) - onScreen(other));
+  const going = tabs.flatMap(({ id }) => closing.get(id) ?? []);
+  await Promise.all(left.length === 0 ? going : [...going, closeAll(left)]);
 }
 
 /** Every tab but `id`, or without one the tab on screen. */
@@ -77,11 +97,9 @@ export function tabsBeside(id?: string): readonly Tab[] {
   return tabs.filter((tab) => tab.id !== (id ?? active));
 }
 
-/** Closes every tab but `id`, or without one the tab on screen, with `id` on screen. */
+/** Closes every tab but `id`, or without one the tab on screen, which leaves `id` on screen. */
 export async function closeOthers(id?: string): Promise<void> {
-  const others = tabsBeside(id);
-  if (id !== undefined && id !== tabsStore.getState().active) await main().select({ id });
-  await closeEach(others);
+  await closeEach(tabsBeside(id));
 }
 
 /**

@@ -199,26 +199,27 @@ command that writes a suggested change is “Suggest change”, and a suggested 
 The merge status is a verdict, then one detail: “Queued, 2nd · merges in about 12 min”. Each verdict
 has one wording.
 
-| Write                 | When                                                                                          |
-| --------------------- | --------------------------------------------------------------------------------------------- |
-| Checking…             | GitHub hasn’t answered yet. A merge pressed before it has: “Checking… then merges into main”. |
-| Ready to merge        | It can merge now.                                                                             |
-| Ready for merge queue | It can be added to the merge queue.                                                           |
-| Can’t merge yet       | Something is still to come: a review, running checks.                                         |
-| Can’t merge           | Something has to change first: conflicts, a failed check.                                     |
-| Auto-merge is on      | GitHub merges it once nothing blocks it.                                                      |
-| Queued                | It’s in the merge queue. With its place: “Queued, 2nd”.                                       |
-| Leaving merge queue   | It’s in the merge queue, and about to leave without merging.                                  |
-| Left merge queue      | It was in the merge queue, and is neither there nor merged.                                   |
-| Merging…              | A merge was sent, and GitHub hasn’t answered yet.                                             |
-| Not merged            | It was pressed and never sent, for the reason after it.                                       |
-| Couldn’t merge        | It was sent, and didn’t go, until the reader has seen why.                                    |
-| Merge not confirmed   | It was sent, and how it went isn’t known.                                                     |
-| Merged, Closed        | GitHub’s own words for its state.                                                             |
+| Write                 | When                                                                                                                                  |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Checking…             | GitHub hasn’t answered yet. A merge pressed before it has: “Checking… then merges into main”. A review: “Checking… then approves r5”. |
+| Ready to merge        | It can merge now.                                                                                                                     |
+| Ready for merge queue | It can be added to the merge queue.                                                                                                   |
+| Can’t merge yet       | Something is still to come: a review, running checks.                                                                                 |
+| Can’t merge           | Something has to change first: conflicts, a failed check.                                                                             |
+| Auto-merge is on      | GitHub merges it once nothing blocks it.                                                                                              |
+| Queued                | It’s in the merge queue. With its place: “Queued, 2nd”.                                                                               |
+| Leaving merge queue   | It’s in the merge queue, and about to leave without merging.                                                                          |
+| Left merge queue      | It was in the merge queue, and is neither there nor merged.                                                                           |
+| Merging…              | A merge was sent, and GitHub hasn’t answered yet.                                                                                     |
+| Not merged            | It was pressed and never sent, for the reason after it.                                                                               |
+| Couldn’t merge        | It was sent, and didn’t go, until the reader has seen why.                                                                            |
+| Merge not confirmed   | It was sent, and how it went isn’t known.                                                                                             |
+| Merged, Closed        | GitHub’s own words for its state.                                                                                                     |
 
-What the reader asks for is said as it will be, from the press: “Queued”, “Auto-merge is on”. What
-didn’t go has the verb of its own error: “Couldn’t add to merge queue”, “Couldn’t turn on
-auto-merge”.
+What the reader asks for is said as it will be, from the press: “Queued”, “Auto-merge is on”. Only
+while it waits in line for another write is it said as what it does: “Adding to merge queue…”,
+“Turning on auto-merge…”. Once it’s said as it will be, only a refusal takes that back. What didn’t
+go has the verb of its own error: “Couldn’t add to merge queue”, “Couldn’t turn on auto-merge”.
 
 Never “mergeable”, “pending”, “dequeued” or “clean”.
 
@@ -401,7 +402,8 @@ the commands ([README](README.md#empty-states)).
 - **No line that the row above says.** A list in a Settings row is described by the row: its empty
   state is the title alone.
 - **A filter with nothing left:** “No matches”, with “Clear filter”. A search names what was typed:
-  No commands match “queue”
+  No commands match “queue”. A filter that's on by itself says what's true instead, with what shows
+  the rest: “All 3 threads resolved”, with “Show all threads”.
 - **Never:** “Nothing to show yet”, a paragraph on what the feature is.
 
 `open/window/Recent.tsx`:
@@ -469,9 +471,13 @@ carries a risk.
 A command that can’t run now.
 
 - **Its control is dimmed,** and the reason is its tooltip or its menu row.
-- **A key pressed with no control in view** gets a toast with the reason alone.
-- **Where the dimmed control says it all, say nothing:** Back with no history.
-- **Several reasons** are a list, one line each.
+- **A key pressed with no control in view** has the reason alone in the status bar, until the next
+  press.
+- **Where the dimmed control says it all, it says nothing more,** as Back in a menu with no history.
+  Its key still says why: “Nowhere to go back to”. Only a key held down past its limit says nothing,
+  and `Esc` with nothing to close.
+- **A command on something else** than what has focus says what to go to: “Go to a line first”.
+- **Several reasons** are a list, one line each, in a toast.
 
 | Reason             | Limit                          | Example                         |
 | ------------------ | ------------------------------ | ------------------------------- |
@@ -770,7 +776,7 @@ The short ones:
 | `app/settings.ts`               | Zoom · The size of everything in the window.                                           | Cut. The label and its percentage say it.                      |
 | `settings/window/Cache.tsx`     | Local copies of repos and data saved from GitHub, so pull requests open fast.          | Local copies of repos and data saved from GitHub.              |
 | `code/window/Running.tsx`       | No language servers running · Language servers for open pull requests are listed here. | No language servers running. The row above says what’s listed. |
-| `keys/window/index.ts`          | A toast titled “Back”: There's nowhere to go back to.                                  | No message. Back is dimmed.                                    |
+| `keys/window/index.ts`          | A toast titled “Back”: There's nowhere to go back to.                                  | Dimmed, no message. Its key: “Nowhere to go back to”.          |
 | `comments/window/writing.ts`    | Offline. Lo keeps this as a draft until you send it.                                   | Offline                                                        |
 | `comments/window/writing.ts`    | Suggestions work on the new side only, since GitHub applies them there                 | New side only                                                  |
 | `updates/window/Offer.tsx`      | Lo 0.2.0 is out                                                                        | Lo 0.2.0 is available                                          |

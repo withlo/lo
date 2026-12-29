@@ -6,7 +6,8 @@
 import type { Cached, MergeFacts, PullRef } from '@lo/github';
 
 import { defineService } from '../../main/services.ts';
-import type { ShownComments } from './contract.ts';
+import type { YourVerdict } from '../merge/contract.ts';
+import type { ReviewEventRow, ShownComments } from './contract.ts';
 
 /** How an approval was pressed, for {@link Submissions.approve}. */
 export interface Approving {
@@ -16,6 +17,8 @@ export interface Approving {
   readonly shown: ShownComments;
   /** Called right before it goes: where it throws, nothing's sent, with its message as why. */
   readonly going: () => void;
+  /** Taken back through it before it goes, it never does. */
+  readonly signal: AbortSignal;
 }
 
 /** What came of approving. */
@@ -51,20 +54,21 @@ export interface Submissions {
    */
   uploading(id: string): string | undefined;
   /**
-   * Calls `heard` as that, what's {@link Submissions.given} or whether one is {@link Submissions.unsure}
-   * changes for `login` on `pull`, until the returned function is called.
+   * Calls `heard` as that, the {@link Submissions.verdict}, what's {@link Submissions.onItsWay} or
+   * whether it's {@link Submissions.unsure} changes for `login` on `pull`, until the returned function is
+   * called.
    */
   onChange(heard: (pull: PullRef, login: string) => void): () => void;
   /**
-   * Whether GitHub took an approval of `pull`'s head from `login` that `read`, what its merge needs as
-   * Lo last read it, may be from before of: it doesn't show it, nor any review of yours since.
+   * The verdict of `login`'s on `pull`'s head that GitHub took and that `read`, what its merge needs as
+   * Lo last read it, may be from before of, if there's one: it doesn't show it, nor any verdict of yours
+   * since. A comment since takes none back. One it took before Lo last quit counts from its start.
    */
+  verdict(login: string, pull: PullRef, read: Cached<MergeFacts>): YourVerdict['event'] | undefined;
+  /** Whether that {@link Submissions.verdict} is an approval. */
   given(login: string, pull: PullRef, read: Cached<MergeFacts>): boolean;
-  /**
-   * GitHub took `login`'s approval of `head`, a revision of `pull`, pressed at `at`, before Lo last
-   * quit, as who asked for it kept: {@link Submissions.given} says so from here on.
-   */
-  took(login: string, pull: PullRef, head: string, at: number): void;
+  /** The verdict of the review `login` pressed for `pull` that isn't in yet: none goes beside it. */
+  onItsWay(login: string, pull: PullRef): ReviewEventRow | undefined;
   /** Whether Lo can't tell yet whether GitHub took the last review `login` sent to `pull`. */
   unsure(login: string, pull: PullRef): boolean;
   /**
@@ -75,7 +79,8 @@ export interface Submissions {
    * your pending review holds only comments the reader was `shown`, or wrote here since. Resolves once
    * Lo knows how it went: when GitHub's answer is lost, once a read of your reviews says, or that Lo
    * can't tell. Whoever asks says what comes of it, as nothing else does, and keeps that it never went
-   * for a Lo started again. A head the account just approved isn't approved again.
+   * for a Lo started again. One of that head GitHub took before is that approval, and one with nothing
+   * new isn't sent.
    */
   approve(id: string, head: string, press: Approving): Promise<Approved>;
   /** How the review `login` sent to `pull`, whose answer was lost, settles as an approval, once it does. */

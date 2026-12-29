@@ -18,6 +18,7 @@ import { CommandButton } from './CommandButton.tsx';
 import { CommentTime, type CommentGoing } from './CommentTime.tsx';
 import type { CopySaid } from './CopyButton.tsx';
 import { unsearched } from './find.ts';
+import { useGiveUpInList } from './giveUp.ts';
 import { HintButton } from './HintButton.tsx';
 import { Glyphs, Icon } from './Icon.tsx';
 import type { IconName } from './icons.ts';
@@ -95,7 +96,7 @@ const GLYPHS: Readonly<Record<Exclude<TimelineGlyph, 'ring'>, IconName>> = {
 /** A ring, for something still running: a ball, not an icon. */
 const RING = <span className="size-6 flex-none rounded-pill hollow" />;
 
-const disc = cva('relative grid tl-marker flex-none place-items-center rounded-pill inset-ring-2', {
+const disc = cva('relative tl-marker grid flex-none place-items-center rounded-pill inset-ring-2', {
   variants: {
     tone: {
       neutral: 'bg-bg text-icon-muted inset-ring-border',
@@ -137,6 +138,7 @@ export interface TimelineLinks {
 interface Rows {
   readonly prefix: string;
   readonly focused: string | undefined;
+  readonly ringed: boolean;
   readonly links: TimelineLinks;
 }
 
@@ -173,8 +175,7 @@ export interface TimelineRowProps extends TimelineRowAttributes {
   marker: TimelineMarker;
   /**
    * The keyboard is on it: by default, when its `item` is the one the timeline's `focused` names.
-   * It's ringed only while the timeline itself has keyboard focus, since the timeline is one
-   * focusable element with its rows as active descendants.
+   * A ball before its marker says so, and the timeline's `ringed` rings it.
    */
   focused?: boolean | undefined;
   /** The last event, with only lines of its own card after it: the rail ends at its marker. */
@@ -184,14 +185,14 @@ export interface TimelineRowProps extends TimelineRowAttributes {
 
 /**
  * What says a row is one of its timeline's options, for its `item`, and whether the keyboard is on
- * it: `focused` where it's given, or else as the timeline says.
+ * it: `focused` where it's given, or else as the timeline says, which says whether it's ringed too.
  */
 function useOption(item: string | undefined, focused: boolean | undefined) {
   const rows = use(RowsContext);
   const on = focused ?? (item !== undefined && rows?.focused === item);
   const id = item !== undefined && rows !== undefined ? rowId(rows.prefix, item) : undefined;
   const option = { id, role: 'option', 'aria-selected': on, 'data-focused': on ? '' : undefined };
-  return { on, option };
+  return { on, ringed: on && rows?.ringed === true, option };
 }
 
 /**
@@ -207,13 +208,13 @@ export function TimelineRow({
   className = '',
   ...rest
 }: TimelineRowProps) {
-  const { on, option } = useOption(item, focused);
+  const { on, ringed, option } = useOption(item, focused);
   return (
     <li
       {...option}
       {...rest}
       data-rail={railEnds ? 'ends' : undefined}
-      className={`tl-row flex tl-marked rounded-md py-8 ${on ? 'group-focus-visible/timeline:shadow-ring-inset' : ''} ${className}`}
+      className={`tl-row flex tl-marked rounded-md py-8 ${on ? 'tl-current' : ''} ${ringed ? 'group-focus-visible/timeline:shadow-ring-inset' : ''} ${className}`}
     >
       <Marker marker={marker} />
       <div className="min-w-0 flex-1">{children}</div>
@@ -229,9 +230,15 @@ export interface TimelineProps extends Omit<
   children: ReactNode;
   /**
    * The row the keyboard is on, by its `item`: the timeline names it as its active descendant,
-   * and rings it while the timeline has keyboard focus. It must be one of the rows.
+   * and marks it. It must be one of the rows.
    */
   focused?: string | undefined;
+  /**
+   * A key moved the keyboard to that row, rather than the timeline opening on it: it's ringed too
+   * while the timeline has keyboard focus. A row can be taller than the pane, so a ring that comes
+   * unasked would be the loudest thing on it.
+   */
+  ringed?: boolean | undefined;
   /** What the links in its rows open. */
   links: TimelineLinks;
   /** The list itself, which can take focus, with the row the keyboard is on as its active descendant. */
@@ -254,6 +261,7 @@ export interface TimelineProps extends Omit<
 export function Timeline({
   children,
   focused,
+  ringed = false,
   links,
   listRef,
   lead,
@@ -263,7 +271,10 @@ export function Timeline({
   ...rest
 }: TimelineProps) {
   const prefix = useId();
-  const rows = useMemo<Rows>(() => ({ prefix, focused, links }), [prefix, focused, links]);
+  const rows = useMemo<Rows>(
+    () => ({ prefix, focused, ringed, links }),
+    [prefix, focused, ringed, links],
+  );
   return (
     <div className="@container py-24">
       <div className="timeline-inset">
@@ -370,6 +381,18 @@ export function TimelineEnd({ marker, news, children, className = '', ...rest }:
   );
 }
 
+/** A tag in a line of words, after what it's of. */
+function LineTag({ children }: { children: ReactNode }) {
+  return (
+    <>
+      {' '}
+      <span className="inline-flex align-middle">
+        <Tag>{children}</Tag>
+      </span>
+    </>
+  );
+}
+
 /** Who did something, and that it's a bot, where it is. */
 export function TimelineName({
   children,
@@ -381,14 +404,7 @@ export function TimelineName({
   return (
     <>
       <span className="font-semibold text-fg">{children}</span>
-      {bot && (
-        <>
-          {' '}
-          <span className="inline-flex align-middle">
-            <Tag>Bot</Tag>
-          </span>
-        </>
-      )}
+      {bot && <LineTag>Bot</LineTag>}
     </>
   );
 }
@@ -478,6 +494,30 @@ function shyScope(shown: boolean): { 'data-shy-scope'?: '' } {
 }
 
 /**
+ * The end of a row's head: when, and the row's `⋯` where it has a menu. It's on the head's first
+ * line, however many the words beside it run to, or under them where they have too little room.
+ */
+function HeadEnd({
+  children,
+  menu,
+  className = '',
+}: {
+  /** When: nothing for what says no time, or says it in its words. */
+  children?: ReactNode;
+  menu: boolean;
+  className?: string | undefined;
+}) {
+  return (
+    <span
+      className={`row-head-end gap-x-8 text-small ${children === undefined ? 'row-head-alone' : ''} ${className}`}
+    >
+      {children !== undefined && <span className="me-auto">{children}</span>}
+      {menu && <MoreButton shy />}
+    </span>
+  );
+}
+
+/**
  * An event's line: what happened, then when, and the row's `⋯` where it has a menu, set in from the
  * row's end by a card head's own inset, so its time and `⋯` are in the cards' columns.
  */
@@ -491,19 +531,21 @@ function Line({
   menu?: boolean | undefined;
 }) {
   return (
-    <div className="flex min-h-32 flex-wrap items-center gap-x-6 gap-y-4 text-fg-muted text-ui">
+    <div className="row-head min-h-32 gap-x-6 py-4 text-fg-muted text-ui">
       {children}
       {(time || menu) && (
-        <span className="ms-auto flex flex-none items-center gap-x-8 pe-12">
-          {time && (
-            <span className="text-small">
-              <When {...time} />
-            </span>
-          )}
-          {menu && <MoreButton shy />}
-        </span>
+        <HeadEnd menu={menu} className="pe-12">
+          {time ? <When {...time} /> : undefined}
+        </HeadEnd>
       )}
     </div>
+  );
+}
+
+/** What an event's line says in parts, a gap apart, each whole while there's room for it. */
+function Parts({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex row-head-words flex-wrap items-center gap-x-6 gap-y-4">{children}</div>
   );
 }
 
@@ -533,8 +575,7 @@ export function TimelineEvent({
   return (
     <TimelineRow marker={{ glyph, tone }} {...row} {...shyScope(menu)}>
       <Line time={{ when, at }} menu={menu}>
-        {/* Beside its time however long it is, as one that names many labels. */}
-        <span className="min-w-0 flex-1">{children}</span>
+        <span className="row-head-text row-head-words">{children}</span>
       </Line>
     </TimelineRow>
   );
@@ -561,7 +602,7 @@ export function TimelineChecks({ state, revision, menu = false, ...row }: Timeli
   return (
     <TimelineRow marker={{ glyph, tone }} {...row} {...shyScope(menu)}>
       <Line menu={menu}>
-        <span>
+        <span className="row-head-text row-head-words">
           {words}
           {revision !== undefined && ` · ${revision}`}
         </span>
@@ -616,11 +657,13 @@ export function TimelinePush({
   return (
     <TimelineRow marker={{ glyph: 'commits' }} focused={focused} {...row} {...shyScope(menu)}>
       <Line time={{ when, at }} menu={menu}>
-        <TimelineName bot={bot}>{actor}</TimelineName>{' '}
-        <span>
-          pushed {commits.length} {commits.length === 1 ? 'commit' : 'commits'}
-        </span>{' '}
-        {revision !== undefined && <Revision>{revision}</Revision>}
+        <Parts>
+          <TimelineName bot={bot}>{actor}</TimelineName>{' '}
+          <span>
+            pushed {commits.length} {commits.length === 1 ? 'commit' : 'commits'}
+          </span>{' '}
+          {revision !== undefined && <Revision>{revision}</Revision>}
+        </Parts>
       </Line>
       <Commits commits={commits} />
     </TimelineRow>
@@ -713,19 +756,21 @@ export function TimelineForcePush({
       {...shyScope(menu)}
     >
       <Line time={{ when, at }} menu={menu}>
-        <TimelineName bot={bot}>{actor}</TimelineName>{' '}
-        <span {...(each?.open === false ? unsearched('row') : {})}>
-          force-pushed{branch === 'base' && ' the base branch'}
-          {each && ` ${each.pushes.length} times`}
-        </span>{' '}
-        {each && (
-          <Chevron
-            command={each.command}
-            open={each.open}
-            controls={each.open ? list : undefined}
-          />
-        )}
-        <Forced before={before} after={after} revision={revision} compare={compare} />
+        <Parts>
+          <TimelineName bot={bot}>{actor}</TimelineName>{' '}
+          <span {...(each?.open === false ? unsearched('row') : {})}>
+            force-pushed{branch === 'base' && ' the base branch'}
+            {each && ` ${each.pushes.length} times`}
+          </span>{' '}
+          {each && (
+            <Chevron
+              command={each.command}
+              open={each.open}
+              controls={each.open ? list : undefined}
+            />
+          )}
+          <Forced before={before} after={after} revision={revision} compare={compare} />
+        </Parts>
       </Line>
       {each && (
         <Collapse open={each.open}>
@@ -748,19 +793,16 @@ export function TimelineForcePush({
 }
 
 const card = 'overflow-hidden rounded-md bg-bg-raised ring-1 ring-border';
-const cardHead = cva(
-  'flex min-h-40 flex-wrap items-center gap-x-8 gap-y-2 px-12 py-4 text-fg-muted text-small',
-  {
-    variants: {
-      edge: {
-        none: '',
-        below: 'border-b border-border-subtle',
-        above: 'border-t border-border-subtle',
-      },
+const cardHead = cva('row-head min-h-40 gap-x-8 px-12 py-8 text-fg-muted text-small', {
+  variants: {
+    edge: {
+      none: '',
+      below: 'border-b border-border-subtle',
+      above: 'border-t border-border-subtle',
     },
-    defaultVariants: { edge: 'below' },
   },
-);
+  defaultVariants: { edge: 'below' },
+});
 
 /** What a card shows in place of a hidden comment's text. Its images load only once it's shown. */
 export interface TimelineHidden {
@@ -856,19 +898,18 @@ export function TimelineComment({
     >
       <div className={card}>
         <div className={cardHead({ edge: 'below' })}>
-          <span>
+          <span className="row-head-text row-head-words">
             <TimelineName bot={bot}>{author}</TimelineName>
             {mine === true && <span> (you)</span>} commented
+            {byAuthor && <LineTag>Author</LineTag>}
           </span>
-          {byAuthor && <Tag>Author</Tag>}
-          <span className="ms-auto flex flex-wrap items-center justify-end gap-x-8">
+          <HeadEnd menu={more}>
             {going === undefined ? (
               <When when={when} at={at} edited={edited} />
             ) : (
               <CommentTime when={when} at={at} going={going} />
             )}
-            {more && <MoreButton shy />}
-          </span>
+          </HeadEnd>
         </div>
         {hidden !== undefined ? (
           <HiddenBody hidden={hidden} />
@@ -921,6 +962,11 @@ export interface TimelineReviewProps extends TimelineRowAttributes, RowMenu, Pos
   unread?: { count: number; trying?: boolean | undefined; onRetry: () => void } | undefined;
   focused?: boolean | undefined;
   railEnds?: boolean | undefined;
+  /**
+   * For one of yours on its way to GitHub, how it stands, in its time's place until GitHub has it.
+   * Nothing else of it is drawn otherwise.
+   */
+  going?: CommentGoing | undefined;
 }
 
 /**
@@ -944,6 +990,7 @@ export function TimelineReview({
   unread,
   focused,
   menu = false,
+  going,
   ...row
 }: TimelineReviewProps) {
   const { words, glyph, tone } = VERDICTS[verdict];
@@ -961,16 +1008,24 @@ export function TimelineReview({
             edge: hidden === undefined && body === undefined ? 'none' : 'below',
           })}
         >
-          <Avatar login={author} image={image} size="sm" />
-          <span>
+          <span className="row-head-lead">
+            <Avatar login={author} image={image} size="sm" />
+          </span>
+          <span className="row-head-text row-head-words">
             <TimelineName bot={bot}>{author}</TimelineName> {words}
-            {revision !== undefined && ` · ${revision}`}
+            {/* Never on a line of its own. */}
+            {revision !== undefined && (
+              <span className="whitespace-nowrap">{` · ${revision}`}</span>
+            )}
+            {dismissed && <LineTag>Dismissed</LineTag>}
           </span>
-          {dismissed && <Tag>Dismissed</Tag>}
-          <span className="ms-auto flex items-center gap-x-8">
-            <When when={when} at={at} edited={edited} />
-            {menu && <MoreButton shy />}
-          </span>
+          <HeadEnd menu={menu}>
+            {going === undefined ? (
+              <When when={when} at={at} edited={edited} />
+            ) : (
+              <CommentTime when={when} at={at} going={going} />
+            )}
+          </HeadEnd>
         </div>
         {hidden !== undefined ? (
           <HiddenBody hidden={hidden} />
@@ -998,9 +1053,11 @@ export function TimelineReview({
 function CommentsFoot({ children, action }: { children: ReactNode; action: ReactNode }) {
   return (
     <div className={cardHead({ edge: 'above' })}>
-      <Icon name="message-square" size={12} />
-      <span>{children}</span>
-      <span className="ms-auto">{action}</span>
+      <span className="row-head-lead">
+        <Icon name="message-square" size={12} />
+      </span>
+      <span className="row-head-text row-head-words">{children}</span>
+      <HeadEnd menu={false}>{action}</HeadEnd>
     </div>
   );
 }
@@ -1028,7 +1085,7 @@ export interface TimelineUnderProps extends TimelineRowAttributes, RowMenu {
 
 /**
  * A line under a review's card, and part of it: an option of the timeline's list of its own, with no
- * marker on the rail. Each is as tall as any other, whatever it says.
+ * marker on the rail. Each is as tall as any other, whatever a thread's says.
  */
 function Under({
   item,
@@ -1040,22 +1097,24 @@ function Under({
   className = '',
   ...rest
 }: TimelineUnderProps) {
-  const { on, option } = useOption(item, focused);
+  const { on, ringed, option } = useOption(item, focused);
   return (
     <li
       {...option}
       {...rest}
       {...shyScope(menu)}
       data-rail={rail ? undefined : 'none'}
-      className={`tl-row flex tl-marked ${last ? 'pb-8' : ''} ${className}`}
+      className={`tl-row flex tl-marked tl-under ${on ? 'tl-current' : ''} ${last ? 'pb-8' : ''} ${className}`}
     >
       <span className="tl-marker flex-none" aria-hidden="true" />
-      {/* Over the card's own edge, which is a ring outside its box. */}
+      {/* Over the card's own edge, which is a ring outside its box. A line far off screen is wider
+          than it until it's fitted (`useGiveUpInList`), which mustn't let the timeline scroll
+          sideways. */}
       <div
-        className={`-mx-px min-w-0 flex-1 border-x border-border bg-bg-raised ${last ? 'overflow-hidden rounded-b-md border-b' : ''}`}
+        className={`-mx-px min-w-0 flex-1 border-x border-border bg-bg-raised ${last ? 'overflow-hidden rounded-b-md border-b' : 'overflow-x-clip'}`}
       >
         <div
-          className={`flex h-32 items-center gap-8 border-t border-border-subtle px-12 text-fg-muted text-small hover:bg-hover ${on ? 'group-focus-visible/timeline:shadow-ring-inset' : ''}`}
+          className={`flex min-h-32 items-center gap-8 border-t border-border-subtle px-12 text-fg-muted text-small hover:bg-hover ${ringed ? 'group-focus-visible/timeline:shadow-ring-inset' : ''}`}
         >
           {children}
           {menu && <MoreButton shy />}
@@ -1086,17 +1145,25 @@ export interface TimelineThreadWords {
 export interface TimelineThreadProps extends Omit<TimelineUnderProps, 'children'> {
   /** What it says: until the threads are read, nothing, and the line holds its room. */
   thread: TimelineThreadWords | undefined;
+  /** The review it's under, by a key of its own: the lines of one review leave out the same. */
+  review?: string | undefined;
 }
 
 /**
  * A thread a review left a comment in, as a line under the review's card: where it is, the opening
- * of what the review said there, its replies and its state. The words give way first.
+ * of what the review said there, its replies and its state. The words are cut short first.
  */
-export function TimelineThread({ thread, ...line }: TimelineThreadProps) {
+export function TimelineThread({ thread, review, ...line }: TimelineThreadProps) {
   return (
     <Under {...line} aria-busy={thread === undefined || undefined}>
-      <Icon name="message-square" size={12} className="flex-none" />
-      {thread === undefined ? <ThreadWaits /> : <ThreadLine {...thread} />}
+      {thread === undefined ? (
+        <>
+          <Icon name="message-square" size={12} className="flex-none" />
+          <ThreadWaits />
+        </>
+      ) : (
+        <ThreadLine {...thread} review={review} />
+      )}
     </Under>
   );
 }
@@ -1112,6 +1179,15 @@ function ThreadWaits() {
   );
 }
 
+/**
+ * What a thread's line gives up as it narrows, once its words are cut to a few letters: who wrote
+ * the last reply, "replies" for a mark, its tags for theirs, then its lines. Then its file's name is
+ * cut, at its start, since a name's end is what tells it from the others. Its words, which a reader
+ * knows a comment by, go last. The lines of one review give up as much as one another, so they read
+ * as one list.
+ */
+const LINE_STEPS = ['last', 'replies', 'tags', 'where', 'cut', 'words'];
+
 function ThreadLine({
   path,
   where,
@@ -1121,32 +1197,89 @@ function ThreadLine({
   pending = 0,
   resolved,
   outdated = false,
-}: TimelineThreadWords) {
+  review,
+}: TimelineThreadWords & Pick<TimelineThreadProps, 'review'>) {
+  const row = useRef<HTMLDivElement>(null);
+  const given = useGiveUpInList(row, LINE_STEPS, review);
+  /** What says `says` once the line has given up `step`, which says it at more length. */
+  const short = (step: string, says: string) =>
+    LINE_STEPS.indexOf(step) < given ? says : undefined;
   const name = path.slice(path.lastIndexOf('/') + 1);
-  const tip = useTip(path === name ? undefined : path);
+  const answered = replies === 1 ? ' reply' : ' replies';
+  const from = last === undefined ? '' : ` · ${last}`;
+  const tip = useTip(short('where', `${path} · ${where}`) ?? (path === name ? undefined : path));
+  const repliesTip = useTip(short('last', `${replies}${answered}${from}`));
+  const stateTip = useTip(short('tags', 'Resolved'));
+  const outdatedTip = useTip(short('tags', 'Out of date'));
+  const pendingTip = useTip(short('tags', `${pending} pending`));
   return (
-    <>
-      <span {...tip} className="min-w-0 truncate code-small">
-        <span className={resolved ? undefined : 'text-fg'}>{name}</span> · {where}
+    <div ref={row} className="give-up flex min-w-0 flex-1 items-center gap-8 whitespace-nowrap">
+      <span data-gives={resolved ? 'tags' : undefined} className="flex flex-none">
+        <Icon name="message-square" size={12} />
       </span>
-      {outdated && <Tag>Out of date</Tag>}
-      {/* It has the room the rest leaves, and none once they need it all. */}
-      <span className={`min-w-0 flex-1 basis-0 truncate ${resolved ? '' : 'text-fg'}`}>
-        {words}
+      {resolved && (
+        <span {...stateTip} data-takes="tags" className="flex flex-none text-success">
+          <Icon name="circle-check" size={12} />
+        </span>
+      )}
+      <span {...tip} data-cuts className="flex min-w-cut code-small">
+        <span className={`cut-start ${resolved ? '' : 'text-fg'}`}>
+          <bdi dir="ltr">{name}</bdi>
+        </span>
+        <span data-gives="where" data-heard className="flex-none whitespace-pre">
+          {` · ${where}`}
+        </span>
+      </span>
+      {outdated && (
+        <>
+          <span data-gives="tags" data-heard className="flex flex-none">
+            <Tag>Out of date</Tag>
+          </span>
+          <span {...outdatedTip} data-takes="tags" className="flex flex-none">
+            <Icon name="history" size={12} />
+          </span>
+        </>
+      )}
+      {/* They have the room the rest leaves. Once they're given up, so is the gap before them. */}
+      <span className="-ms-8 flex flex-1 basis-0">
+        <span
+          data-gives="words"
+          data-heard
+          className={`ms-8 w-cut grow truncate ${resolved ? '' : 'text-fg'}`}
+        >
+          {words}
+        </span>
       </span>
       {replies > 0 && (
-        <span className="flex-none">
-          <span className="lo-num">{replies}</span> {replies === 1 ? 'reply' : 'replies'}
-          {last !== undefined && ` · ${last}`}
+        <span {...repliesTip} className="flex flex-none items-center">
+          <span data-takes="replies" className="flex pe-4">
+            <Icon name="reply" size={12} />
+          </span>
+          <span className="lo-num">{replies}</span>
+          <span data-gives="replies" data-heard className="whitespace-pre">
+            {answered}
+          </span>
+          <span data-gives="last" data-heard className="whitespace-pre">
+            {from}
+          </span>
         </span>
       )}
       {pending > 0 && (
-        <Tag tone="warning">
-          <span className="lo-num">{pending}</span> pending
-        </Tag>
+        <span {...pendingTip} className="flex flex-none">
+          <Tag tone="warning">
+            <span className="lo-num">{pending}</span>{' '}
+            <span data-gives="tags" data-heard>
+              pending
+            </span>
+          </Tag>
+        </span>
       )}
-      {resolved && <Tag tone="ok">Resolved</Tag>}
-    </>
+      {resolved && (
+        <span data-gives="tags" data-heard className="flex flex-none">
+          <Tag tone="ok">Resolved</Tag>
+        </span>
+      )}
+    </div>
   );
 }
 
@@ -1205,7 +1338,7 @@ export function TimelineUnread({ count, trying, onRetry, ...line }: TimelineUnre
   return (
     <Under {...line}>
       <Icon name="message-square" size={12} className="flex-none" />
-      <span className="flex-1">
+      <span className="min-w-0 flex-1 py-6">
         Can’t show <span className="lo-num">{count}</span> more{' '}
         {count === 1 ? 'comment' : 'comments'}
       </span>
@@ -1292,17 +1425,13 @@ export function TimelineDescription({
     <TimelineRow marker={{ login: author, image }} focused={focused} {...row} {...shyScope(menu)}>
       <div className={card}>
         <div className={cardHead({ edge: 'below' })}>
-          <span>
+          <span className="row-head-text row-head-words">
             <TimelineName bot={bot}>{author}</TimelineName> opened this{' '}
             <When when={when} at={at} edited={edited} />
+            <LineTag>Author</LineTag>
+            {draft && <LineTag>Draft</LineTag>}
           </span>
-          <Tag>Author</Tag>
-          {draft && <Tag>Draft</Tag>}
-          {menu && (
-            <span className="ms-auto flex">
-              <MoreButton shy />
-            </span>
-          )}
+          {menu && <HeadEnd menu />}
         </div>
         <Text>{body ?? <p className="text-fg-muted">No description</p>}</Text>
         {(labels.length > 0 || reviewers.length > 0) && (

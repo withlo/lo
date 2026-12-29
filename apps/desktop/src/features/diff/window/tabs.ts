@@ -11,7 +11,7 @@ import { orderIn, orderModeOf } from '../../tree/window/shared.ts';
 import type { DiffState } from '../contract.ts';
 import { Loader, type Shown, type Snapshot } from './loader.ts';
 import { diffJobs, main } from './main.ts';
-import type { DrawnDiff } from './threads.ts';
+import { type DrawnDiff, threader } from './threads.ts';
 
 const loaders = new Map<string, Loader>();
 
@@ -28,6 +28,7 @@ export function loaderOf(id: string): Loader {
     moves: (input, signal) => diffJobs().moves(input, { signal }),
     highlight: (input, signal) => diffJobs().highlight(input, { signal }),
     order: (changes) => orderIn(changes, orderModeOf()),
+    writing: () => (threader()?.written?.(id) ?? []).length > 0,
     log: (message, error) => console.error(message, error),
   });
   loader = made;
@@ -66,7 +67,13 @@ export function keepOnly(open: ReadonlySet<string>): void {
 /** A diff view drawn for a tab, while the tab is on screen. */
 export interface Drawn {
   readonly view: DiffView;
+  /** What its files are of: the tab's own loader, or once that loads what's next, what it kept. */
   readonly loader: Loader;
+  /**
+   * Whether it's held: what it shows gives way to what the tab's loader has, once that's ready to
+   * take its place.
+   */
+  readonly held: boolean;
   /** The tab it's drawn for. */
   readonly tab: string;
   /** The pull request it shows. */
@@ -80,6 +87,11 @@ export interface Drawn {
    * lines from the local copy have come and wait until the reader isn't looking at it.
    */
   readonly shownAs?: ((id: string) => Shown | undefined) | undefined;
+  /**
+   * The lines of file `id`, while it shows them, to find those it shows in another diff by: all of
+   * them once they've come, though they wait and it shows GitHub's patch still, which leaves some out.
+   */
+  readonly linesOf?: ((id: string) => Shown | undefined) | undefined;
   /** Whether file `id`'s lines are on their way: its first, or a large one's asked for. */
   awaits(id: string): boolean;
   /** The reader opened or closed a file: how it starts out is theirs to say now. */
@@ -111,6 +123,8 @@ export interface Drawn {
   viewedHere(id: string, viewed: boolean, next: string | undefined): void;
   /** Whether focus is in it. */
   hasFocus(): boolean;
+  /** Whether it's seen: not while it's drawn unseen, until it's laid out, over what it replaces. */
+  seen(): boolean;
 }
 
 const drawn = new Map<string, Drawn>();
@@ -118,6 +132,37 @@ const drawn = new Map<string, Drawn>();
 /** The view drawn for tab `id`, if it's drawn. */
 export function drawnFor(id: string): Drawn | undefined {
   return drawn.get(id);
+}
+
+/**
+ * The files on screen in tab `id`'s diff, while it's drawn, with all that was worked out of them:
+ * what the reader's keys act on, though the tab's loader is on what's next. While it isn't drawn,
+ * the tab's own.
+ */
+export function filesOn(id: string): Loader {
+  return drawnFor(id)?.loader ?? loaderOf(id);
+}
+
+/**
+ * The files tab `id`'s diff draws: those on screen, or, behind another middle view, those it goes on
+ * with though the tab's loader is on what's next, which it shows as it comes back. None for one
+ * that's neither.
+ */
+export function filesDrawn(id: string): Loader | undefined {
+  return drawnFor(id)?.loader ?? loaderOf(id).held();
+}
+
+/**
+ * Whether tab `id`'s diff, on screen or behind another middle view, gives way to one of other lines:
+ * of another head, or of another comparison. One held that only starts elsewhere has the same lines
+ * on its newer side.
+ */
+export function givesWay(id: string): boolean {
+  const files = filesDrawn(id);
+  if (!files || files === loaderOf(id)) return false;
+  const { ready } = files.snapshot();
+  const { state } = loaderOf(id).snapshot();
+  return ready?.at !== state?.at || ready?.comparison !== state?.comparison;
 }
 
 const drawnListeners = new Set<(id: string) => void>();

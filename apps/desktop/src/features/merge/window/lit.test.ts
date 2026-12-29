@@ -35,7 +35,7 @@ function panelOf(state: MergeState, change: Partial<PanelNow>): PanelNow {
     sent: undefined,
     checking: false,
     off: undefined,
-    uploading: false,
+    held: undefined,
     old: undefined,
     ...change,
   };
@@ -176,7 +176,7 @@ describe('the merge panel’s main button', () => {
   });
 
   it('approves nothing while a comment that goes with your approval waits for a file, and merges as ever', () => {
-    const uploading = { uploading: true };
+    const uploading = { held: 'A file is still uploading' };
     expect(nowOf(owedOf(), { ...held({ ship: true }), ...uploading })).toEqual({
       kind: 'off',
       why: 'A file is still uploading',
@@ -360,6 +360,13 @@ describe('the merge panel’s main button', () => {
       working: 'Checking…',
     });
     expect(lit(stateOf(), { sent: sent('open') })?.does).toBe('merge');
+  });
+
+  it('has nothing to check of a merge whose account was removed, and offers the next', () => {
+    const state = { kind: 'unknown', why: 'removed', text: '', askAgain: false } as const;
+    const job = jobOf({ ...state, shows: null });
+    const sent = { job, held: false, going: false, needs: true, back: false };
+    expect(lit(stateOf(), { sent })?.does).toBe('merge');
   });
 
   it('reads again what the merge takes where Lo couldn’t, once a press, and sends nothing', () => {

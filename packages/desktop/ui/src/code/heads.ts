@@ -1,6 +1,6 @@
 // What a file's header does across the diff view, besides being drawn in its column: its band
 // reaching through CodeMirror's gutters, so it reads as one band from the sheet's left edge to its
-// right, and the copy of it pinned under the diff bar while the file is scrolled into.
+// right, and the copy of it pinned at the top of the diff while the file is scrolled into.
 
 import { type Extension } from '@codemirror/state';
 import { type EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view';
@@ -45,11 +45,6 @@ export function gutterReach(): Extension {
   );
 }
 
-/** How wide `view`'s gutters are as last measured, in pixels. */
-export function gutterWidth(view: EditorView): number {
-  return Number.parseFloat(view.dom.style.getPropertyValue('--lo-gutters')) || 0;
-}
-
 /** What the pinned row shows: a file's header, by its place in the view. */
 export interface Pinned {
   readonly file: number;
@@ -62,7 +57,7 @@ export interface Pinned {
 }
 
 /**
- * The header of the file at the top of the diff's scroll, pinned under the diff bar while that
+ * The header of the file at the top of the diff's scroll, pinned at the top of its box while that
  * file's own header is above the top edge: the same parts in the same places, which act on that
  * file. It's the view's own row, over the top of the scroll, taking no room. As files pass, the
  * next header pushes it up, in step with the scroll, and once that header reaches the top edge
@@ -73,8 +68,8 @@ export interface Pinned {
 export class Pin {
   readonly dom: HTMLElement;
   #shown: Pinned | undefined;
-  /** Where its path starts and the right column's gutters, as last shown: its room. */
-  #room = '';
+  /** Where its path starts, as last shown. */
+  #start = 0;
 
   constructor() {
     this.dom = document.createElement('div');
@@ -96,26 +91,20 @@ export class Pin {
   }
 
   /**
-   * Shows `pinned`, its path `start` pixels in from the sheet's edge, as its column's header has
-   * it, or nothing. Side by side, with `end`, how wide the right column's gutters are, it's two
-   * columns as wide as the sides (`view.css`), its start in the old side's and its end in the new
-   * side's, short of where that side's code starts, as the header's two halves are drawn. A new
-   * file comes in one Swap; the same file's header drawn again, as when it's marked viewed, changes
-   * in place.
+   * Shows `pinned`, its path `start` pixels in from the sheet's edge, where the file's own header
+   * has it, or nothing. A new file comes in one Swap; the same file's header drawn again, as when
+   * it's marked viewed, changes in place.
    */
-  show(pinned: Pinned | undefined, start: number, end?: number): void {
-    const room = `${start} ${end}`;
-    const moved = room !== this.#room;
-    this.#room = room;
+  show(pinned: Pinned | undefined, start: number): void {
+    const moved = start !== this.#start;
+    this.#start = start;
     this.dom.style.setProperty('--lo-pin-start', `${start}px`);
-    this.dom.classList.toggle('is-split', end !== undefined);
-    if (end !== undefined) this.dom.style.setProperty('--lo-pin-end', `${end}px`);
     const was = this.#shown;
     this.#shown = pinned;
     this.dom.style.transform = pinned && pinned.shift < 0 ? `translateY(${pinned.shift}px)` : '';
     const drawn = this.#head();
     if (was?.file === pinned?.file && was?.info === pinned?.info) {
-      // Laid out anew, as two halves or one band, or with other room: it fits itself again.
+      // With other room, it fits itself again.
       if (moved && drawn) fitHeader(drawn);
       return;
     }

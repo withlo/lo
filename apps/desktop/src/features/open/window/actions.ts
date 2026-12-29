@@ -7,10 +7,10 @@ import { goingTo } from '@lo/ui/markdown';
 
 import { announce, fail, notify, refuse } from '../../../window/commands/notices.tsx';
 import { client } from '../../../window/ipc.ts';
-import { isGithubPage, contract as tabs } from '../../tab/contract.ts';
+import { contract as tabs, headingIn, isGithubPage } from '../../tab/contract.ts';
 import type { Opened, RecentPull } from '../contract.ts';
 import { main } from './main.ts';
-import { headingOf, rowKey, rowLink } from './pulls.ts';
+import { rowKey, rowLink } from './pulls.ts';
 import { chosenRow, filterRecent, recentStore, stepRow } from './rows.ts';
 import { isNotPull, notPullLine, refusalReason } from './words.ts';
 
@@ -141,7 +141,7 @@ export async function openRow(target: RowTarget | NoTarget): Promise<void> {
   const title = `Couldn’t open #${opening.number}`;
   try {
     const chose = opening.login === null ? {} : { chose: { login: opening.login } };
-    const heading = headingOf(opening);
+    const heading = headingIn(opening);
     const shows = heading === undefined ? {} : { heading };
     said(title, await main().open({ text: rowLink(opening), ...chose, ...shows }));
   } catch (error) {
@@ -250,9 +250,9 @@ export function canClearFilter(): true | string {
   return recentStore.getState().query === '' ? 'The filter is empty' : true;
 }
 
-/** Whether the list shows a filter to go to, or why not: there's nothing to filter yet. */
+/** Whether there's anything to filter, and so a filter to go to, or why not. */
 export function filterable(): true | string {
-  return filterField ? true : 'No pull requests to filter';
+  return (recentStore.getState().rows ?? []).length > 0 || 'No pull requests to filter';
 }
 
 /** Goes to the filter, with what it holds selected. */

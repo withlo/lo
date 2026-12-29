@@ -64,6 +64,9 @@ export function withThreads(
 /** The key of the line of thread `thread` under the review whose row's key is `review`. */
 export const lineKey = (review: string, thread: string) => `${review}/${thread}`;
 
+/** The key of the review whose line has key `line`. */
+export const reviewOf = (line: string) => line.slice(0, line.lastIndexOf('/'));
+
 /** The key of the `at`th line under review `review` until its thread is known, which it stands for. */
 const placeKey = (review: string, at: number) => `${review}/${at}`;
 

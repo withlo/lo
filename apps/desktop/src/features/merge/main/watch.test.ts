@@ -451,7 +451,7 @@ async function realWatch() {
       summary: () => 'none',
       uploading: () => undefined,
       given: () => false,
-      took: () => undefined,
+      onItsWay: () => undefined,
       unsure: () => false,
       approve: () => Promise.reject(new Error('not here')),
       settled: () => Promise.reject(new Error('not here')),

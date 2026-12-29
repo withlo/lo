@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // The threads panel's keys with nothing listed: why Next and Previous can't move, there being no
-// threads or a filter that matches none, and Clear filter, which lists every thread again and
-// keeps focus in the list as its button goes. The thread the reader put the keyboard on, which stays
-// listed as it's resolved, until they leave it. And `]t`, which stops at the threads the panel lists,
+// threads or every one resolved, and Show all threads, which lists them and keeps focus in the list
+// as its button goes. The thread the reader put the keyboard on, which stays listed as it's
+// resolved, until they leave it. And `]t`, which stops at the threads the panel lists,
 // says which of them it's at, and that there are no more.
 
 import { afterEach, expect, test, vi } from 'vitest';
@@ -11,9 +11,8 @@ import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
 import type { ThreadRow, ThreadsView } from '../contract.ts';
 import {
-  canClearFilter,
-  clearFilter,
-  filterStore,
+  canShowAll,
+  filters,
   focusedRows,
   leaveKeyboard,
   leftRows,
@@ -29,6 +28,7 @@ import {
   stopSays,
   rowsListed,
   setFilter,
+  showAll,
   shownRows,
   stopsAt,
 } from './panel.ts';
@@ -120,7 +120,7 @@ afterEach(() => {
   held.set(TAB.id, {});
   listed.set(TAB.id, undefined);
   stoppedRows.set(TAB.id, undefined);
-  setFilter('unresolved');
+  setFilter(TAB.id, 'unresolved');
   document.body.replaceChildren();
 });
 
@@ -131,15 +131,15 @@ test('Next and Previous say there are no threads yet, or that the filter matches
   list();
   expect(rowsListed()).toBe('No threads yet');
   list(row(true));
-  expect(rowsListed()).toBe('No matches');
-  setFilter('all');
+  expect(rowsListed()).toBe('1 thread resolved');
+  setFilter(TAB.id, 'all');
   expect(rowsListed()).toBe(true);
 });
 
-test('Clear filter lists every thread, and keeps focus in the list as its button goes', () => {
+test('Show all threads lists every one, and keeps focus in the list as its button goes', () => {
   screen.tab = TAB;
   list(row(true));
-  expect(canClearFilter()).toBe(true);
+  expect(canShowAll()).toBe(true);
   const panel = document.createElement('div');
   panel.dataset['loScope'] = 'threads';
   panel.tabIndex = -1;
@@ -147,12 +147,12 @@ test('Clear filter lists every thread, and keeps focus in the list as its button
   panel.append(button);
   document.body.append(panel);
   button.focus();
-  clearFilter();
-  expect(filterStore.getState().filter).toBe('all');
+  showAll();
+  expect(filters.get(TAB.id).filter).toBe('all');
   // The empty state goes with its button, once the panel draws what it lists now.
   button.remove();
   expect(document.activeElement).toBe(panel);
-  expect(canClearFilter()).toBe('No filter to clear');
+  expect(canShowAll()).toBe('Every thread is listed already');
 });
 
 test('a thread resolved with the keyboard put on it stays listed until the reader goes to another', () => {
@@ -163,9 +163,9 @@ test('a thread resolved with the keyboard put on it stays listed until the reade
   putKeyboard(TAB.id, 'T1');
   list(row(true, 'T1', 1), row(false, 'T2', 2), row(false, 'T3', 3));
   // The next key acts on it too, before the panel is drawn again and after.
-  expect(panelTarget(TAB.id)).toEqual({ kind: 'thread', thread: 'T1' });
+  expect(panelTarget(TAB.id)).toEqual({ kind: 'thread', thread: 'T1', row: true });
   expect(draw()).toBe('[T1] T2 T3');
-  expect(panelTarget(TAB.id)).toEqual({ kind: 'thread', thread: 'T1' });
+  expect(panelTarget(TAB.id)).toEqual({ kind: 'thread', thread: 'T1', row: true });
   moveRow(1);
   expect(draw()).toBe('[T2] T3');
   list(row(true, 'T1', 1), row(true, 'T2', 2), row(false, 'T3', 3));
@@ -198,7 +198,7 @@ test('the last thread resolved goes with the next key, though that has nowhere t
   expect(rowsListed()).toBe(true);
   moveRow(-1);
   expect(draw()).toBe('');
-  expect(rowsListed()).toBe('No matches');
+  expect(rowsListed()).toBe('All 2 threads resolved');
 });
 
 test('a thread the reader left stays no longer, resolved before or since', () => {
@@ -225,13 +225,13 @@ test('the filter set again, or the panel closed, lists only what the filter does
   expect(draw()).toBe('T1 [T2] T3');
   const resolved = [row(false, 'T1', 1), row(true, 'T2', 2), row(false, 'T3', 3)];
   list(...resolved);
-  setFilter('unresolved');
+  setFilter(TAB.id, 'unresolved');
   // The nearest after it.
   expect(draw()).toBe('T1 [T3]');
-  setFilter('all');
+  setFilter(TAB.id, 'all');
   expect(draw()).toBe('T1 [T2] T3');
   panelLeft(TAB.id);
-  setFilter('unresolved');
+  setFilter(TAB.id, 'unresolved');
   expect(draw()).toBe('[T1] T3');
 });
 
@@ -264,10 +264,10 @@ test('a thread that goes altogether hands the keyboard to the next, or the one b
 test('`]t` stops at the threads the panel lists, and at one main hasn’t sent yet', () => {
   list(row(false, 'T1', 4), row(true, 'T2', 9));
   expect(['T1', 'T2', 'T3'].filter((id) => stopsAt(TAB.id, id))).toEqual(['T1', 'T3']);
-  setFilter('all');
+  setFilter(TAB.id, 'all');
   expect(stopsAt(TAB.id, 'T2')).toBe(true);
   // The reader wrote in neither.
-  setFilter('yours');
+  setFilter(TAB.id, 'yours');
   expect(stopsAt(TAB.id, 'T1')).toBe(false);
 });
 

@@ -2,15 +2,47 @@
 // GitHub's list of the pull request's files until the copy is ready, each with how it changed, a
 // rename's old path, and why it counts as generated. Nothing here calls Electron.
 
-import { changedPath, type ChangedFile } from '@lo/git';
-import { fileHead, type PullFile } from '@lo/github';
+import { type ChangedEntry, changedPath, type ChangedFile } from '@lo/git';
+import type { PullFile } from '@lo/github';
 import { githubChange, whyGenerated } from '@lo/review';
 
 import type { Change, Changed } from '../contract.ts';
 import { textPathOf, treePathOf } from './paths.ts';
 
+/**
+ * A file the local copy lists as changed: from its diff, or as the two commits' trees alone say, which
+ * know no renames.
+ */
+export type LocalFile = ChangedFile | ChangedEntry;
+
+/** Its path at the head, or a deleted file's. */
+export function localPath(file: LocalFile): Buffer {
+  return 'path' in file ? file.path : changedPath(file);
+}
+
+/**
+ * Whether one of `entries` may be a file renamed: one went and another came, and only what's in them
+ * tells.
+ */
+export function mayRename(entries: readonly ChangedEntry[]): boolean {
+  const has = (status: string) => entries.some((entry) => entry.status === status);
+  return has('A') && has('D');
+}
+
 /** How git's change shows in the tree. */
-function changeOf(file: ChangedFile): Change {
+function changeOf(file: LocalFile): Change {
+  if ('path' in file) {
+    switch (file.status) {
+      case 'A':
+        return 'added';
+      case 'D':
+        return 'deleted';
+      case 'T':
+        return 'typeChanged';
+      default:
+        return 'modified';
+    }
+  }
   const { change } = file;
   switch (change.kind) {
     case 'added':
@@ -29,13 +61,13 @@ function changeOf(file: ChangedFile): Change {
 const counts = { additions: 0, deletions: 0, binary: false } as const;
 
 /**
- * The tree's mark for a file the local copy's diff lists. `linguistGenerated` is its
- * `linguist-generated` attribute in the head, if `.gitattributes` says.
+ * The tree's mark for a file the local copy lists. `linguistGenerated` is its `linguist-generated`
+ * attribute in the head, if `.gitattributes` says.
  */
-export function localChange(file: ChangedFile, linguistGenerated?: boolean): Changed {
-  const path = treePathOf(changedPath(file));
+export function localChange(file: LocalFile, linguistGenerated?: boolean): Changed {
+  const path = treePathOf(localPath(file));
   const change = changeOf(file);
-  const old = file.old;
+  const old = 'path' in file ? undefined : file.old;
   return {
     path,
     change,
@@ -57,18 +89,6 @@ export function githubChanged(file: PullFile): Changed {
     previous: previous === undefined ? null : textPathOf(previous),
     generated: whyGenerated({ ...counts, path: file.filename }) ?? null,
   };
-}
-
-/**
- * Whether GitHub listed `files` at `head`: their links name the head they were listed at, and the
- * list is of GitHub's newest head, which can be past the one on screen. A list whose links don't
- * say, as when every file was removed, is taken as `head`'s.
- */
-export function listedAt(files: readonly PullFile[], head: string): boolean {
-  return files.every((file) => {
-    const at = fileHead(file);
-    return at === undefined || at === head;
-  });
 }
 
 /**

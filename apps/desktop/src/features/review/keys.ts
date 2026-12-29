@@ -13,6 +13,7 @@ export default defineCommands('review', {
     group: 'Review',
     // Vim's own `A` types at the line's end, which code never does here.
     keys: ['A'],
+    opensField: true,
     when: {
       except: ['menu', 'dialog', 'palette', 'box', 'merge', 'commit'],
       mode: 'normal',
@@ -26,6 +27,7 @@ export default defineCommands('review', {
     label: 'Submit review…',
     group: 'Review',
     keys: ['cmd+enter'],
+    opensField: true,
     when: { except: ['box', 'merge', 'commit', 'dialog', 'palette', 'menu'] },
     bar: { menu: 'Review', section: 'review', order: 10 },
     control: 'Submit review… in the header, beside the merge status',

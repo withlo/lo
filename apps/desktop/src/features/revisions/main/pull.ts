@@ -226,7 +226,6 @@ export class RevisionsTab {
   #ready: Ready | undefined;
   /** The comparison being made ready. */
   #preparing: Compared | undefined;
-  #nothingNewSince: string | undefined;
   #replay: Replay | undefined;
   #conflicted = 0;
   #uncertain = false;
@@ -305,12 +304,20 @@ export class RevisionsTab {
           local?.kind === 'noGit' ||
           local?.kind === 'failed' ||
           local?.kind === 'retrying'),
-      nothingNewSince: this.#nothingNewSince ?? null,
       replay: this.#ready ? (this.#replay ?? null) : null,
       conflicted: this.#ready ? this.#conflicted : 0,
       uncertain: this.#ready ? this.#uncertain : false,
+      start: this.#older(),
       problem: this.#problem ?? null,
     };
+  }
+
+  /** The commit whose lines the comparison made ready has on its older side, if they're one's. */
+  #older(): Oid | undefined {
+    if (!this.#ready) return undefined;
+    const { old, new: now } = this.#ready.comparing;
+    // The heads themselves are compared where the replay conflicted.
+    return old.base === now.base || this.#replay === 'conflicted' ? old.head : undefined;
   }
 
   /** Follows the tab as it is now. */
@@ -410,7 +417,6 @@ export class RevisionsTab {
     this.#release();
     this.#offered = undefined;
     this.#chosen = from === null && to === this.#info?.shown ? undefined : { from, to };
-    this.#nothingNewSince = undefined;
     this.#problem = undefined;
     this.#advance();
     this.#publish();
@@ -573,7 +579,6 @@ export class RevisionsTab {
     this.#history = this.#history && { ...this.#history, viewerLastReview: undefined };
     this.#defaulted = true;
     this.#offered = undefined;
-    this.#nothingNewSince = undefined;
     this.#records = undefined;
     this.#sinceFor = undefined;
     this.#sinceFiles.clear();
@@ -634,7 +639,6 @@ export class RevisionsTab {
     clearTimeout(this.#holdTimer);
     this.#ready = undefined;
     this.#preparing = undefined;
-    this.#nothingNewSince = undefined;
     this.#problem = undefined;
     this.#repo = undefined;
     this.#records = undefined;
@@ -742,7 +746,6 @@ export class RevisionsTab {
     this.#staysKept = false;
     this.#chosen = undefined;
     this.#preparing = undefined;
-    this.#nothingNewSince = undefined;
     const compared = this.#ready !== undefined;
     this.#ready = undefined;
     this.#replay = undefined;
@@ -1140,8 +1143,8 @@ export class RevisionsTab {
 
   /**
    * What the tab opens on, decided once: what it compared as Lo quit; else the more recent marker's
-   * revision against the head on screen, or the whole pull request, with "Nothing new since" when a
-   * marker is on the head.
+   * revision against the head on screen, or the whole pull request, as when that marker is on the
+   * head.
    */
   #decideDefault(revisions: Revisions, history: PushHistory): void {
     this.#defaulted = true;
@@ -1153,7 +1156,6 @@ export class RevisionsTab {
     const has = (head: string | null) => head === null || upTo.get(head)?.available === true;
     const kept = was && has(was.from) && has(was.to) ? was : undefined;
     const chosen = defaultComparison(upTo, lastReview(history), this.#lastSeen);
-    if (!kept && chosen.kind === 'full') this.#nothingNewSince = chosen.nothingNewSince;
     const between =
       kept ?? (chosen.kind === 'full' ? undefined : { from: chosen.from, to: chosen.to });
     if (!between || this.#picked) {
@@ -1172,7 +1174,6 @@ export class RevisionsTab {
 
   /** The head on screen moved, to a newer push the reader loaded: a comparison up to it follows. */
   #shownMoved(before: string, after: string): void {
-    this.#nothingNewSince = undefined;
     const offered = this.#offered;
     // One that couldn't be compared was up to the head before.
     if (!offered) this.#staysKept = false;

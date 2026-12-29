@@ -125,11 +125,13 @@ function switching() {
   const told: string[] = [];
   const said: TabAccounts[] = [];
   let now = 1_000_000;
+  const tabs = new TabSends({ sends, subject });
   const switcher = new Switcher({
     github,
     tabs: {
       subject,
       names: (id, also) => list.names(id, also),
+      waiting: (repos) => tabs.waiting(repos),
       actAs(poller, names) {
         list.actAs(poller.login, names);
         for (const { id } of list.list().tabs) {
@@ -144,7 +146,6 @@ function switching() {
     log: () => {},
     now: () => now,
   });
-  const tabs = new TabSends({ sends, subject });
   return {
     list,
     sends,
@@ -248,6 +249,26 @@ describe('switching a repository’s account', () => {
     });
     expect(t.asked).toEqual([]);
     over();
+    // A review that waits says which it is, for as long as it does.
+    const review = Promise.withResolvers<undefined>();
+    let waits: number | undefined = 94;
+    const sent = t.tabs.sending(
+      't2',
+      'rozed-bot',
+      () => review.promise,
+      () => waits,
+    );
+    const waiting = { kind: 'sending', login: 'rozed-bot', review: 94 };
+    expect(await t.switcher.switch('t1', 'elle-kzn')).toEqual(waiting);
+    waits = undefined;
+    expect(await t.switcher.switch('t1', 'elle-kzn')).toEqual({
+      kind: 'sending',
+      login: 'rozed-bot',
+    });
+    waits = 94;
+    review.resolve(undefined);
+    await sent;
+    expect(t.tabs.waiting([E2E])).toBeUndefined();
 
     // As GitHub answers.
     const answer = Promise.withResolvers<RepoRef>();

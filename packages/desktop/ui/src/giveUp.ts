@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
 /**
  * Has a row on one line give up what it draws, a step at a time in `steps`' order, until it fits:
@@ -69,6 +69,273 @@ export function giveUp(row: HTMLElement, steps: readonly string[]): number {
     row.setAttribute('data-gave-up', steps.slice(0, count).join(' '));
   }
   return count;
+}
+
+/** Rows of a list that give up as much as one another: those of one name, or a row by itself. */
+interface Group {
+  readonly name: string | undefined;
+  readonly steps: readonly string[];
+  readonly rows: Map<Element, Listed>;
+  /** How many steps they've all given up: as many as the one that needs to give up the most. */
+  given: number;
+}
+
+/** A row that a list has many of, as it's fitted. */
+interface Listed {
+  readonly group: Group;
+  /** Hears how many steps it has given up. */
+  readonly say: (given: number) => void;
+  /** How many it has given up, as it's drawn. */
+  given: number;
+  /**
+   * How wide what it draws is with each number of steps given up that it didn't fit with, or at
+   * least how wide, where it was only measured with more.
+   */
+  needs: number[];
+  /** The room it was last seen to fit in, and with how many steps given up. */
+  fits: { readonly room: number; readonly given: number } | undefined;
+}
+
+/** A row as it's fitted, and how wide it is. */
+interface Fitted {
+  readonly row: Element;
+  readonly listed: Listed;
+  readonly room: number;
+}
+
+/** How many of the rows still to fit are fitted at once, as there's time, or as many as a group has. */
+const FITTED_LATER = 8;
+
+/**
+ * The rows of `useGiveUpInList` on the page. They're fitted together, a step of all that don't fit
+ * yet at a time, so the page is laid out once a step, not once a step for each row. How wide each
+ * was before it gave a step up is kept, so as a list is dragged wider or narrower, only a row whose
+ * steps change is drawn again. A group is fitted whole: one with a row within a window's height of
+ * the window before it's painted, and the rest as there's time.
+ */
+class ListedRows {
+  readonly #rows = new Map<Element, Listed>();
+  readonly #named = new Map<string, Group>();
+  /** Those with a row that says something else since they were fitted, or that lost one. */
+  readonly #changed = new Set<Group>();
+  /** Those further off the window, still to fit. */
+  readonly #later = new Set<Group>();
+  #idle = 0;
+  #sized: ResizeObserver | undefined;
+
+  /**
+   * Fits `row` as it's first laid out, before it's painted, and as its width changes, with the rows
+   * of the group `name`, if it's in one.
+   */
+  add(
+    row: HTMLElement,
+    steps: readonly string[],
+    name: string | undefined,
+    say: Listed['say'],
+  ): () => void {
+    if (this.#rows.size === 0) this.#start();
+    const group = (name === undefined ? undefined : this.#named.get(name)) ?? {
+      name,
+      steps,
+      rows: new Map(),
+      given: 0,
+    };
+    if (name !== undefined) this.#named.set(name, group);
+    const listed: Listed = { group, say, given: 0, needs: [], fits: undefined };
+    row.removeAttribute('data-gave-up');
+    this.#rows.set(row, listed);
+    group.rows.set(row, listed);
+    this.#sized?.observe(row);
+    return () => {
+      this.#rows.delete(row);
+      group.rows.delete(row);
+      this.#sized?.unobserve(row);
+      if (group.rows.size > 0) {
+        // It may have been the one with the least room.
+        this.#again(group);
+      } else {
+        this.#later.delete(group);
+        if (name !== undefined) this.#named.delete(name);
+      }
+      if (this.#rows.size === 0) this.#stop();
+    };
+  }
+
+  /** Fits `row` again, before it's painted, as it says something else. */
+  changed(row: HTMLElement): void {
+    const listed = this.#rows.get(row);
+    if (!listed) return;
+    forget(listed);
+    this.#again(listed.group);
+  }
+
+  /** Fits `group` again, before it's painted. */
+  #again(group: Group): void {
+    if (this.#changed.size === 0) {
+      queueMicrotask(() => {
+        const groups = [...this.#changed];
+        this.#changed.clear();
+        this.#fit(groups);
+      });
+    }
+    this.#changed.add(group);
+  }
+
+  /** Fits `groups`, those far off the window later, unless `all` are to be now. */
+  #fit(groups: Iterable<Group>, all = false): void {
+    const fitted = [...groups].flatMap((group) => {
+      this.#later.delete(group);
+      const rows = [...group.rows].map(([row, listed]): Fitted => ({
+        row,
+        listed,
+        room: row.clientWidth,
+      }));
+      // Those out of sight are fitted as they show, when their width comes back.
+      return rows.some(({ room }) => room > 0) ? { group, rows } : [];
+    });
+    // As few steps as any of them may fit with, by what's known of them.
+    for (const { group, rows } of fitted) this.#give(group, Math.max(0, ...rows.map(fewest)));
+    let left = fitted;
+    while (left.length > 0) {
+      left = left.filter(({ group, rows }) => {
+        if (group.given === group.steps.length) return false;
+        // Each is measured, not only up to the first that doesn't fit, so what's known of them is
+        // enough once the room changes.
+        const tight = rows.filter((each) => !fitsIn(each, group.given));
+        if (tight.length === 0) return false;
+        if (all || rows.some(({ row }) => nearWindow(row))) return true;
+        this.#fitLater(group);
+        return false;
+      });
+      for (const { group } of left) this.#give(group, group.given + 1);
+    }
+    for (const { rows } of fitted) for (const { listed } of rows) listed.say(listed.given);
+  }
+
+  #fitLater(group: Group): void {
+    this.#later.add(group);
+    if (this.#idle !== 0) return;
+    this.#idle = requestIdleCallback((deadline) => {
+      this.#idle = 0;
+      do this.#fit(this.#nextLater(), true);
+      while (this.#later.size > 0 && deadline.timeRemaining() > 0);
+      const [next] = this.#later;
+      if (next) this.#fitLater(next);
+    });
+  }
+
+  /** The next of the groups still to fit, as many as have {@link FITTED_LATER} rows. */
+  #nextLater(): Group[] {
+    const next: Group[] = [];
+    let rows = 0;
+    for (const group of this.#later) {
+      if (rows >= FITTED_LATER) break;
+      next.push(group);
+      rows += group.rows.size;
+    }
+    return next;
+  }
+
+  /** Has each row of `group` draw itself with its first `given` steps given up. */
+  #give(group: Group, given: number): void {
+    group.given = given;
+    const gaveUp = group.steps.slice(0, given).join(' ');
+    for (const [row, listed] of group.rows) {
+      if (listed.given === given) continue;
+      listed.given = given;
+      if (given === 0) row.removeAttribute('data-gave-up');
+      else row.setAttribute('data-gave-up', gaveUp);
+    }
+  }
+
+  readonly #facesLoaded = (): void => {
+    const groups = new Set<Group>();
+    for (const listed of this.#rows.values()) {
+      forget(listed);
+      groups.add(listed.group);
+    }
+    this.#fit(groups);
+  };
+
+  #start(): void {
+    if (typeof ResizeObserver !== 'undefined') {
+      this.#sized = new ResizeObserver((entries) => {
+        this.#fit(new Set(entries.flatMap(({ target }) => this.#rows.get(target)?.group ?? [])));
+      });
+    }
+    // A test's page has no `document.fonts`.
+    document.fonts?.addEventListener('loadingdone', this.#facesLoaded);
+  }
+
+  #stop(): void {
+    this.#sized?.disconnect();
+    this.#sized = undefined;
+    document.fonts?.removeEventListener('loadingdone', this.#facesLoaded);
+  }
+}
+
+/** Forgets how wide `listed` was: what it draws has changed. */
+function forget(listed: Listed): void {
+  listed.needs = [];
+  listed.fits = undefined;
+}
+
+/** The fewest steps a row may fit with, by what's known of how wide it is. */
+function fewest({ listed: { needs }, room }: Fitted): number {
+  const enough = needs.findIndex((need) => need <= room);
+  return enough === -1 ? needs.length : enough;
+}
+
+/** Whether a row fits as it's drawn, with `given` steps given up, measured unless that's known. */
+function fitsIn({ row, listed, room }: Fitted, given: number): boolean {
+  const { needs } = listed;
+  // What fit fits with more given up.
+  if (listed.fits?.room === room && listed.fits.given <= given) return true;
+  const known = needs[given];
+  if (known !== undefined && known > room) return false;
+  const need = row.scrollWidth;
+  if (need <= room) {
+    listed.fits = { room, given };
+    return true;
+  }
+  // It's as wide at least with fewer given up.
+  while (needs.length < given) needs.push(need);
+  needs[given] = need;
+  return false;
+}
+
+/** Whether `row` is on screen, or within a window's height of it. */
+function nearWindow(row: Element): boolean {
+  const { top, bottom } = row.getBoundingClientRect();
+  return bottom > -window.innerHeight && top < 2 * window.innerHeight;
+}
+
+const listedRows = new ListedRows();
+
+/**
+ * `useGiveUp` for a row that a list can have hundreds of: they're all fitted in one go. It's for a
+ * row whose width is its list's to set, whatever it draws, which holds nothing marked `data-fit`,
+ * and whose text says all it draws. The rows given one `group`, a name of their own on the page,
+ * give up as much as one another: as much as the one with the least room for what it says.
+ */
+export function useGiveUpInList(
+  row: RefObject<HTMLElement | null>,
+  steps: readonly string[],
+  group?: string,
+): number {
+  const [given, setGiven] = useState(0);
+  useLayoutEffect(
+    () => (row.current ? listedRows.add(row.current, steps, group, setGiven) : undefined),
+    [row, steps, group],
+  );
+  const said = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!row.current) return;
+    const says = row.current.textContent;
+    if (said.current !== undefined && said.current !== says) listedRows.changed(row.current);
+    said.current = says;
+  });
+  return given;
 }
 
 /** How far out {@link roomOf} looks for a box as wide as its container lets it be. */

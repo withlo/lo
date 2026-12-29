@@ -116,6 +116,7 @@ function boxWith(text = 'Repro: ', view = 'v1'): Attachable & { text(): string }
       current = current.slice(0, from) + put + current.slice(to);
     },
     focus() {},
+    reveal() {},
     preview() {},
     hold() {},
     close() {},
@@ -575,19 +576,20 @@ describe('a view whose account can’t write to the repository', () => {
     expect(box.text()).toBe('Repro: ');
     expect(whyNoAttach('v1')).toBe(CANT);
     expect(attachingOf(box).state.rows).toEqual([]);
+    expect(attachingOf(box).state.notes.map(({ text }) => text)).toEqual([CANT]);
   });
 
-  test('once main has said, a file dropped puts nothing in, and nothing is read or sent', async () => {
+  test('once main has said, a file dropped puts nothing in, nothing is read or sent, and only then the box says why', async () => {
     keepUploadsOf(new Set());
     asked.attachable['v1'] = { kind: 'cantWrite', login: 'rozed-bot', repo: 'e2e' };
     await checkUploads('v1');
     const box = boxWith();
+    expect(attachingOf(box).state.notes).toEqual([]);
     attachFiles(box, [png()]);
     expect(box.text()).toBe('Repro: ');
     await settle();
     expect([asked.prepare, asked.upload]).toEqual([[], []]);
-    // Its note is the view's, which the frame shows.
-    expect(attachingOf(box).state.notes).toEqual([]);
+    expect(attachingOf(box).state.notes.map(({ text }) => text)).toEqual([CANT]);
     expect(whyNoAttach('v1')).toBe(CANT);
     expect(whyNoAttach('v2')).toBeUndefined();
   });

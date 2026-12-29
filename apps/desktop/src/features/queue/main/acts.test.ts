@@ -1193,13 +1193,12 @@ describe('a change pressed right before Lo quits', () => {
     await vi.advanceTimersByTimeAsync(4_500);
     expect(over).toBe(true);
     // Still under way, there's nothing to say of it yet.
-    expect(acts.unsaid()).toEqual([]);
+    expect(acts.unsaid()).toBeUndefined();
     acts.stop();
     const next = setup(pressed).acts;
-    expect(next.unsaid()).toEqual([
-      { ...REMOVAL, unknown: true, why: 'GitHub hadn’t responded when Lo quit.' },
-    ]);
-    expect(next.unsaid()).toEqual([]);
+    const why = 'GitHub hadn’t responded when Lo quit.';
+    expect(next.unsaid()).toEqual({ ...REMOVAL, unknown: true, why });
+    expect(next.unsaid()).toBeUndefined();
   });
 
   it('never goes once Lo stopped checking it, and the next Lo says so', async () => {
@@ -1208,9 +1207,8 @@ describe('a change pressed right before Lo quits', () => {
     watch.onFresh = () => acts.stop();
     await acts.confirm(key);
     expect(poller.sent).toEqual([]);
-    expect(setup(pressed).acts.unsaid()).toEqual([
-      { ...REMOVAL, unknown: false, why: 'It wasn’t sent before Lo quit.' },
-    ]);
+    const why = 'It wasn’t sent before Lo quit.';
+    expect(setup(pressed).acts.unsaid()).toEqual({ ...REMOVAL, unknown: false, why });
   });
 
   it('refused is said by its answer, or, once its page has gone, by the next that loads', async () => {
@@ -1219,14 +1217,13 @@ describe('a change pressed right before Lo quits', () => {
     const page = window.page();
     poller.dequeued = { refusal: 'stackBusy' };
     await acts.confirm((await planned(acts, 260)).key, page);
-    expect(acts.unsaid()).toEqual([]);
+    expect(acts.unsaid()).toBeUndefined();
     // Its page crashes, and loads again in the same window.
     window.crash();
     window.load();
     await acts.confirm((await planned(acts, 260)).key, page);
-    expect(acts.unsaid()).toMatchObject([
-      { ...REMOVAL, unknown: false, why: 'GitHub is still changing this stack.' },
-    ]);
+    const why = 'GitHub is still changing this stack.';
+    expect(acts.unsaid()).toMatchObject({ ...REMOVAL, unknown: false, why });
   });
 
   it('is kept for auto-merge turned off too, until its account is removed', async () => {

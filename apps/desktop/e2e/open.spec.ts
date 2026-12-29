@@ -279,7 +279,7 @@ test('lists the pull requests opened lately, filters them and opens one by its k
 
   const list = page.getByRole('listbox', { name: 'Recent pull requests' });
   await expect(list.getByRole('option')).toHaveCount(1);
-  await expect(list.getByRole('option')).toContainText('rozed-dev/e2e #80');
+  await expect(list.getByRole('option')).toContainText('#80rozed-dev/e2e');
   await expect(list.getByRole('option')).toContainText(TITLE);
   await expect(list.getByRole('option').getByRole('img', { name: 'Open' })).toBeVisible();
   await expect(list).toBeFocused();
@@ -337,14 +337,22 @@ test('lists the pull requests opened lately, filters them and opens one by its k
   await expect(heading(page)).toHaveText(TITLE);
 });
 
+/**
+ * Has main find `text` on the clipboard from now on. The clipboard is the system's, which the tests
+ * running beside this one use too, and on a Mac someone works on it's theirs.
+ */
+async function copied(app: ElectronApplication, text: string): Promise<void> {
+  await app.evaluate(({ clipboard }, found) => {
+    clipboard.readText = async () => found;
+  }, text);
+}
+
 test('the box lists the pull request the clipboard links to, and never takes anything else on it', async ({
   app,
   page,
 }) => {
-  // Writing the clipboard only where it's the test's own: not on a Mac someone works on.
-  test.skip(mac, "The Mac's clipboard is its user's.");
   await accountIn(page);
-  await app.evaluate(({ clipboard }) => clipboard.writeText('a secret, not a link'));
+  await copied(app, 'a secret, not a link');
   await page.keyboard.press(cmd('L'));
   await expect(box(page)).toBeVisible();
   // The box asks main for a pull request's link, and main says there's none.
@@ -358,10 +366,7 @@ test('the box lists the pull request the clipboard links to, and never takes any
   // Once the box has closed: keys under it are its own until then.
   await expect(box(page)).toBeHidden();
 
-  await app.evaluate(
-    ({ clipboard }, link) => clipboard.writeText(`${link}/files?token=abc#x`),
-    E2E,
-  );
+  await copied(app, `${E2E}/files?token=abc#x`);
   await page.keyboard.press(cmd('L'));
   const row = box(page).getByRole('option');
   // Its name alone: GitHub isn't asked about it before it opens.
@@ -373,5 +378,4 @@ test('the box lists the pull request the clipboard links to, and never takes any
   await expect(page.getByRole('listbox', { name: 'Recent pull requests' })).toBeFocused();
   await page.keyboard.press(cmd('V'));
   await expect(heading(page)).toHaveText(TITLE);
-  await app.evaluate(({ clipboard }) => clipboard.writeText(''));
 });

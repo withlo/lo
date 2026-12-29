@@ -69,7 +69,7 @@ export default defineCommands(
     },
     nextRecent: {
       label: 'Next pull request',
-      control: 'The rows of Recent, each opened by a click',
+      control: 'Next in Recent’s status bar',
       group: 'Tabs',
       keys: ['j', 'down'],
       when: { scope: 'recent' },
@@ -77,7 +77,7 @@ export default defineCommands(
     },
     previousRecent: {
       label: 'Previous pull request',
-      control: 'The rows of Recent, each opened by a click',
+      control: 'Previous in Recent’s status bar',
       group: 'Tabs',
       keys: ['k', 'up'],
       when: { scope: 'recent' },

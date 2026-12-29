@@ -2,7 +2,7 @@
 // A review thread's card in the diff: its comments with their authors' avatars, when each was
 // written and its text, as the caller draws it, and its one line while it's collapsed.
 
-import { act } from 'react';
+import { act, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeAll, expect, onTestFinished, test, vi } from 'vitest';
 
@@ -13,6 +13,8 @@ import type { ThreadCommentRow, ThreadRow, ThreadsView } from '../contract.ts';
 import { editing, replying } from './boxes.ts';
 import { Card, ThreadCard } from './Card.tsx';
 import { type Going, outbox, sentId, threadsWith } from './outbox.ts';
+import { placeThreads } from './placing.ts';
+import { renderPopover, renderThreads } from './render.ts';
 import { held } from './threads.ts';
 
 vi.mock('../../../window/commands/registry.ts', () => ({
@@ -83,6 +85,7 @@ function drawn(
   onToggle: () => void = () => undefined,
   excerpt?: string,
   going?: readonly Going[],
+  more: Partial<ComponentProps<typeof ThreadCard>> = {},
 ) {
   const element = document.createElement('div');
   document.body.append(element);
@@ -98,6 +101,7 @@ function drawn(
         excerpt={excerpt}
         going={going}
         now={NOW}
+        {...more}
       />,
     ),
   );
@@ -171,6 +175,11 @@ test('a thread GitHub put on a later revision says which', () => {
   act(() => root.unmount());
   element.remove();
   expect(drawn(row(), true).textContent).not.toContain('On r5');
+});
+
+test('a thread whose base branch changed as it was sent says it may be on another line', () => {
+  expect(drawn(row({ baseMoved: true }), true).textContent).toContain('May be on another line');
+  expect(drawn(row(), true).textContent).not.toContain('May be on another line');
 });
 
 test('a card drawn as its row goes, and comes back, draws nothing meanwhile', () => {
@@ -267,7 +276,7 @@ test('in a popover, only the box it holds takes a reply’s row or a comment’s
   expect(shows()).toBe(false);
 });
 
-test('a card says the lines it’s on in its head where it’s on more than one, as a popover always does', () => {
+test('a card says the lines it’s on as the diff it’s in numbers them, a popover always, and one between lines where it’s on more than one', () => {
   installBridge();
   const tab: PullTab = {
     id: 'view-lines',
@@ -276,37 +285,60 @@ test('a card says the lines it’s on in its head where it’s on more than one,
     repo: 'e2e',
     number: 94,
   };
-  const shown = (thread: ThreadRow) =>
+  const [older, newest] = ['a'.repeat(40), 'b'.repeat(40)];
+  const files = [
+    { id: 'd0', key: 'b', path: 'src/backoff.ts', old: 'src/backoff.ts', since: false },
+  ];
+  /** The head of the card of `thread`, which the newest push moved, in the diff at `at`. */
+  const heads = (thread: Partial<ThreadRow>, at: string) => {
+    const threads = [row({ writtenOn: older, currentOn: newest, ...thread })];
     held.set(tab.id, {
       threads: {
         id: tab.id,
         status: 'ready',
-        threads: [thread],
+        threads,
         missing: 0,
         compared: null,
         problem: null,
       },
     });
-  const element = document.createElement('div');
-  document.body.append(element);
-  const root = createRoot(element);
-  onTestFinished(() => {
-    act(() => root.unmount());
-    element.remove();
-    held.set(tab.id, {});
-  });
-  const head = (popover: boolean) => {
-    act(() =>
-      root.render(<Card tab={tab} id="T1" open popover={popover} onToggle={() => undefined} />),
+    const drawnAt = { at, comparison: null, compareFrom: null, start: null, files };
+    const { threads: placed } = placeThreads(threads, drawnAt, null);
+    const [between, popover] = [document.createElement('div'), document.createElement('div')];
+    document.body.append(between, popover);
+    let cards: { destroy(): void }[] = [];
+    act(() => {
+      cards = [
+        renderThreads(tab, () => undefined)(between, placed[0]!),
+        renderPopover(tab)(popover, { threads: placed, pinned: true, label: '' }, () => undefined),
+      ];
+    });
+    onTestFinished(async () => {
+      await act(async () => {
+        for (const card of cards) card.destroy();
+        await Promise.resolve();
+      });
+      between.remove();
+      popover.remove();
+    });
+    return [between, popover].map((host) =>
+      [...host.querySelectorAll('span')]
+        .map(({ textContent }) => textContent)
+        .find((text) => /^(Lines? [^a-z]*(removed)?|File)$/.test(text)),
     );
-    return element.querySelector('[role="group"]')?.firstElementChild?.textContent ?? '';
   };
-  shown(row());
-  expect(head(false)).not.toContain('Line');
-  expect(head(true)).toContain('Line 5');
-  shown(row({ startLine: 3, startSide: 'RIGHT', originalStartLine: 3 }));
-  expect(head(false)).toContain('Lines 3–5');
-  expect(head(true)).toContain('Lines 3–5');
+  onTestFinished(() => held.set(tab.id, {}));
+  const one = { line: 4, originalLine: 2 };
+  expect(heads(one, older)).toEqual([undefined, 'Line 2']);
+  expect(heads(one, newest)).toEqual([undefined, 'Line 4']);
+  const many = { line: 9, startLine: 7, originalLine: 5, originalStartLine: 3 };
+  expect(heads(many, older)).toEqual(['Lines 3–5', 'Lines 3–5']);
+  expect(heads(many, newest)).toEqual(['Lines 7–9', 'Lines 7–9']);
+  expect(heads({ ...one, side: 'LEFT' }, older)).toEqual([undefined, 'Line 2, removed']);
+  expect(heads({ subject: 'FILE', line: null, originalLine: null }, older)).toEqual([
+    undefined,
+    'File',
+  ]);
 });
 
 test('a comment on its way is the card it will be, which is that card still once GitHub has it', () => {
@@ -375,6 +407,34 @@ test('a comment on its way is the card it will be, which is that card still once
   expect(drew?.dataset['comment']).toBe('C9');
   draw('T9');
   expect(comments()).toEqual([drew]);
+});
+
+test('a comment, or its edit, sent as a review waits says it goes after that, and one sent before doesn’t', () => {
+  const at = Date.now();
+  const place = { kind: 'edit', thread: 'T1', comment: 'C1' } as const;
+  const sent = { send: 'box', place, text: 'Edited', author: 'rozed-bot', on: null, at };
+  const says = (since: number | undefined, state: Going['state'] = 'sending') => {
+    const going = [{ ...sent, pending: false, state }];
+    return drawn(row(), true, undefined, undefined, going, { since }).querySelector(
+      '[data-gives="time"]',
+    )?.textContent;
+  };
+  expect(says(at - 1)).toBe('After your review');
+  expect(says(at)).toContain('Saving…');
+  expect(says(undefined)).toContain('Saving…');
+  // What it waits for first, or that it may be there, says more.
+  expect(says(at - 1, 'uploading')).toContain('Uploading…');
+  expect(says(at - 1, 'checking')).toBe('Checking…');
+});
+
+test('a comment that’s back on its card while Lo looks for its delete says so, and no other does', () => {
+  const since = Date.now();
+  const deleting = { thread: 'T1', comment: 'C2', change: 'delete', stands: 'checking' } as const;
+  const card = drawn(row(), true, undefined, undefined, undefined, {
+    deleting: { ...deleting, back: true, since },
+  });
+  const times = [...card.querySelectorAll('[data-gives="time"]')].map((time) => time.textContent);
+  expect(times).toEqual(['5 min ago', 'Checking…']);
 });
 
 test('a comment whose edit is on its way says so in its time’s place, and no other does', () => {

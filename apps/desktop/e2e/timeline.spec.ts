@@ -1,9 +1,10 @@
-// A pull request's timeline: shown from its diff with `, read from GitHub as it's first shown, its
-// description, its push and its reviews drawn as rows, and moved through with j and k. Without git,
-// so the tab has only what GitHub says.
+// A pull request's timeline: read from GitHub while its diff is on screen, shown from there with `,
+// its description, its push and its reviews drawn as rows, and moved through with j and k. Without
+// git, so the tab has only what GitHub says.
 
 import { writeFileSync } from 'node:fs';
 
+import { utf8 } from '@lo/testing';
 import { serveReplay, type ReplayServer } from '@lo/testing/server';
 import type { Page } from '@playwright/test';
 
@@ -59,7 +60,9 @@ async function open(page: Page): Promise<string> {
 /** What main kept of the HTML of tab `id`'s description, as its reply. */
 function keptDescription(page: Page, id: string): Promise<string> {
   return page.evaluate(async (tab) => {
-    const shown = JSON.stringify(await window.lo.invoke('timeline.show', { id: tab }));
+    const shown = JSON.stringify(
+      await window.lo.invoke('timeline.show', { id: tab, waited: true, shown: true }),
+    );
     const description: unknown = JSON.parse(shown).value.timeline.timeline.description.body;
     const asked = { id: tab, posts: [], description };
     return JSON.stringify(await window.lo.invoke('comments.kept', asked));
@@ -85,11 +88,17 @@ async function focusedOn(page: Page, id: string): Promise<void> {
     .toBe(id);
 }
 
-test('` steps from the diff to the timeline, read as it’s first shown; j, k and Tab move through it, and a row’s menu acts on the row', async ({
+test('` steps from the diff to the timeline, read by then; j, k and Tab move through it, and a row’s menu acts on the row', async ({
   page,
+  github,
 }) => {
   const tab = await open(page);
   await focusedOn(page, 'diff.view');
+  await expect
+    .poll(() => github.replay.seen.some(({ body }) => /\bquery Timeline\b/.test(utf8(body))), {
+      timeout: 20_000,
+    })
+    .toBe(true);
   await page.keyboard.press('`');
 
   const timeline = page.getByRole('listbox', { name: 'Timeline' });

@@ -158,7 +158,7 @@ function unexpected(message: string): GithubError {
 }
 
 /** One page of a pull request's files, and where the others are. */
-interface FilesPage {
+export interface FilesPage {
   readonly files: PullFile[];
   /** The next page's URL, from the `Link` header, or nothing on the last page. */
   readonly next: string | undefined;
@@ -166,15 +166,19 @@ interface FilesPage {
   readonly last: string | undefined;
 }
 
-/** The REST path of the first page of the pull request's files, 100 a page. */
-function filesPath(pull: PullRef): string {
-  return `${pull.restPath()}/files?per_page=${FILES_PER_PAGE}`;
+/** The REST path of page `page` of the pull request's files, 100 a page. */
+function filesPath(pull: PullRef, page: number): string {
+  const first = `${pull.restPath()}/files?per_page=${FILES_PER_PAGE}`;
+  return page === 1 ? first : `${first}&page=${page}`;
 }
 
 /** A pull request's files, as far as they were read. */
 export interface PullFiles {
   files: PullFile[];
-  /** The head commit GitHub listed them at, when their links say ({@link filesHead}). */
+  /**
+   * The head commit GitHub listed them at, when their links say ({@link filesHead}): not where every
+   * one was deleted, or there's none.
+   */
   head: string | undefined;
   /**
    * Why reading stopped with pages left, if it did. GitHub's own limit of {@link MAX_FILES} can
@@ -216,38 +220,65 @@ async function filesPage(client: GithubClient, path: string): Promise<FilesPage>
   };
 }
 
+/**
+ * The first page of the pull request's files, read before Lo knows the head it's at, for
+ * {@link readPullFiles} to begin with: nothing where `limits` leave no request for it.
+ */
+export async function firstFilesPage(
+  client: GithubClient,
+  pull: PullRef,
+  limits: ReadFiles,
+): Promise<FilesPage | undefined> {
+  if (requestsLeft(client.rateLimits(), limits.keepRequests, new Date()) <= 0) return undefined;
+  return filesPage(client, filesPath(pull, 1));
+}
+
 /** Every file of the pull request GitHub lists, up to its 3,000. */
 export async function pullFiles(client: GithubClient, pull: PullRef): Promise<PullFile[]> {
   return (await readPullFiles(client, pull, ALL_PAGES)).files;
 }
 
 /**
- * The pull request's files, as far as `limits` allow: the first page, then all the others it says
- * there are at once. To read each page in its turn in a request queue, pass a client gated by the
- * queue ({@link GithubClient.gated}).
+ * The pull request's files, as far as `limits` allow. With `count`, how many it changes as GitHub
+ * last said, every page those take is asked for at once; without, the first page is, and then all the
+ * others it says there are. Where the last of them says there are more, as after a push, those are
+ * read too. `first` is the first page, read already, or on its way: it's asked for here only where
+ * that comes to nothing, and the others don't wait for it. To read each page in its turn in a
+ * request queue, pass a client gated by the queue ({@link GithubClient.gated}).
  */
 export async function readPullFiles(
   client: GithubClient,
   pull: PullRef,
   limits: ReadFiles,
+  count = 0,
+  first?: Promise<FilesPage | undefined>,
 ): Promise<PullFiles> {
   // GitHub lists no more than its 30 pages, whatever a link says.
   const most = Math.min(limits.maxPages, MAX_PAGES);
   const mayRead = () => requestsLeft(client.rateLimits(), limits.keepRequests, new Date());
-  if (mayRead() <= 0) return { files: [], head: undefined, cutShort: 'rateLimit' };
-  const pages = [await filesPage(client, filesPath(pull))];
+  // The first page takes no request of what's left where it's been asked for.
+  const left = Math.max(mayRead(), 0) + (first ? 1 : 0);
+  const said = Math.min(Math.max(Math.ceil(count / FILES_PER_PAGE), 1), most, left);
+  if (said <= 0) return { files: [], head: undefined, cutShort: 'rateLimit' };
+  const known = Array.from({ length: said }, (_, at) => filesPath(pull, at + 1));
+  const pages = await Promise.all(
+    known.map(async (path, at) => {
+      const begun = at === 0 && first ? await first : undefined;
+      return begun ?? filesPage(client, path);
+    }),
+  );
   let cutShort: CutShort | undefined;
   for (let page = pages.at(-1); page?.next !== undefined; page = pages.at(-1)) {
     const next = client.url(page.next);
     const wanted = Math.min(Math.max(pageIn(page.last) ?? 0, pages.length + 1), most);
-    const count = Math.min(wanted - pages.length, mayRead());
-    if (count <= 0) {
+    const more = Math.min(wanted - pages.length, mayRead());
+    if (more <= 0) {
       if (wanted > pages.length) cutShort = 'rateLimit';
       else if (most < MAX_PAGES) cutShort = 'pages';
       break;
     }
     const from = pages.length + 1;
-    const rest = Array.from({ length: count }, (_, at) => pageAt(next, from + at));
+    const rest = Array.from({ length: more }, (_, at) => pageAt(next, from + at));
     pages.push(...(await Promise.all(rest.map((path) => filesPage(client, path)))));
   }
   const files = pages.flatMap((page) => page.files);
@@ -272,7 +303,7 @@ function pageAt(url: string, page: number): string {
  * How many of the REST API's requests may go before no more than `keep` are left, as `limits` last
  * heard: any number once the window has reset since.
  */
-function requestsLeft(limits: RateLimits, keep: number, now: Date): number {
+export function requestsLeft(limits: RateLimits, keep: number, now: Date): number {
   const core = limits.core();
   if (core === undefined || resetTime(core).getTime() <= now.getTime()) return Infinity;
   return core.remaining - keep;

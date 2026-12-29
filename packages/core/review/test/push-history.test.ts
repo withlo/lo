@@ -178,7 +178,6 @@ test('e1 open at r3 opens from your review on r2', async () => {
   // Seen here at r3 too: nothing's new.
   expect(defaultComparison(revisions, lastReview(history), history.head)).toEqual({
     kind: 'full',
-    nothingNewSince: history.head,
   });
 });
 
@@ -197,10 +196,7 @@ test('a pull request from a fork reads the forks branch', async () => {
   expect(history.checkSuites.every((suite) => suite.next === undefined)).toBe(true);
   // rozed-bot never reviewed it.
   expect(lastReview(history)).toBeUndefined();
-  expect(defaultComparison(revisions, undefined, undefined)).toEqual({
-    kind: 'full',
-    nothingNewSince: undefined,
-  });
+  expect(defaultComparison(revisions, undefined, undefined)).toEqual({ kind: 'full' });
 
   // master's activity, newest first, stopped at the push before the pull request's first
   // revision.

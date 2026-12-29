@@ -10,11 +10,30 @@ import type * as RevisionsShared from '../../revisions/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
 import type { Changed, TreeState } from '../contract.ts';
-import { closeRow, markViewed, move, openRow, setAll, show, showable } from './actions.ts';
+import {
+  closeRow,
+  markable,
+  markViewed,
+  move,
+  openRow,
+  setAll,
+  show,
+  showable,
+} from './actions.ts';
 import { Files } from './Files.tsx';
 import feature from './index.ts';
 import { fileOrder, followFile, holdTree, onShowFile } from './shared.ts';
-import { choices, focus, onScreen, showState, shown, states } from './store.ts';
+import {
+  choices,
+  focus,
+  onScreen,
+  place,
+  reveal,
+  setOpen,
+  showState,
+  shown,
+  states,
+} from './store.ts';
 
 // The tab on screen, for the keys that act on it; the tab feature isn't loaded.
 const screen = vi.hoisted(() => ({ tab: undefined as unknown }));
@@ -137,7 +156,7 @@ const LOCAL: TreeState = {
 };
 
 afterEach(() => {
-  for (const store of [states, focus, onScreen]) store.set(TAB.id, undefined);
+  for (const store of [states, focus, onScreen, place, reveal]) store.set(TAB.id, undefined);
   choices.set(TAB.id, { changedOnly: false, opened: new Set(), closed: new Set() });
   setting.mode = 'tree';
 });
@@ -189,22 +208,52 @@ describe('the files panel', () => {
     expect(row('src')?.textContent).toContain('4');
   });
 
-  it('holds the rows it drew, taking no input, while the diff holds its view, and changes with it', () => {
-    const { container, row } = render();
+  it('goes on with the files it listed while the diff holds its view, its keys and marks too, and changes with it', () => {
+    const { container, row, onRow } = render();
     const tree = () => container.querySelector('[role="tree"]');
     act(() => holdTree(TAB.id, true));
-    onTestFinished(() => holdTree(TAB.id, false));
+    onTestFinished(() => act(() => holdTree(TAB.id, false)));
     // The next comparison is still being worked out: main lists no changes yet.
     act(() => showState({ ...LOCAL, changes: null, compared: null }));
-    expect(tree()?.hasAttribute('inert')).toBe(true);
+    expect(tree()?.hasAttribute('inert')).toBe(false);
     expect(tree()?.getAttribute('aria-busy')).toBe('true');
     expect(row('src/parser.ts')?.textContent).toContain('R');
-    expect(row('src')?.getAttribute('aria-expanded')).toBe('true');
+    expect(fileOrder(TAB.id)).toContain('src/parser.ts');
+    // A folder closes, a row is clicked and `e` marks it, as with nothing on its way.
+    act(() => setOpen(TAB.id, 'src', false));
+    expect(row('src/parser.ts')).toBeNull();
+    act(() => setOpen(TAB.id, 'src', true));
+    act(() => {
+      row('src/parser.ts')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(onRow).toHaveBeenLastCalledWith(TAB.id, 'src/parser.ts', false);
+    expect(markable(TAB.id, 'src/parser.ts')).toBe(true);
     act(() => showState({ ...LOCAL, compared: [change('src/parser.ts', 'modified')] }));
+    expect(row('src/parser.ts')?.hasAttribute('data-hit')).toBe(false);
     act(() => holdTree(TAB.id, false));
-    expect(tree()?.hasAttribute('inert')).toBe(false);
     expect(tree()?.hasAttribute('aria-busy')).toBe(false);
     expect(row('src/parser.ts')?.getAttribute('data-hit')).not.toBeNull();
+  });
+
+  it('keeps the file it marks in view as the next files come in, in the frame they do', () => {
+    onScreen.set(TAB.id, 'src/parser.ts');
+    // Ten rows show.
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(10 * ROW_HEIGHT);
+    onTestFinished(() => void vi.restoreAllMocks());
+    const { container, row } = render();
+    const at = () => container.querySelector('[role="tree"]')!.scrollTop;
+    const was = at();
+    act(() => holdTree(TAB.id, true));
+    onTestFinished(() => act(() => holdTree(TAB.id, false)));
+    // The push deletes a file listed above it.
+    act(() =>
+      showState({ ...LOCAL, changes: [change('data/a.txt', 'deleted'), ...LOCAL.changes!] }),
+    );
+    expect(at()).toBe(was);
+    act(() => holdTree(TAB.id, false));
+    expect(row('data/a.txt')).not.toBeNull();
+    expect(row('src/parser.ts')?.getAttribute('aria-current')).toBe('true');
+    expect(at()).toBeGreaterThan(was);
   });
 
   it('says why only the changed files show', () => {
@@ -273,6 +322,14 @@ describe('following the diff', () => {
     expect(row('data/numbers.txt')?.getAttribute('aria-current')).toBe('true');
   });
 
+  it('marks the file the tab was left on and scrolls to it, on a view that shows none', () => {
+    // As the tab brings it back after a restart.
+    onScreen.set(TAB.id, 'src/parser.ts');
+    const { container, row } = render();
+    expect(row('src/parser.ts')?.getAttribute('aria-current')).toBe('true');
+    expect(container.querySelector('[role="tree"]')?.scrollTop).toBeGreaterThan(0);
+  });
+
   it('asks the diff to show a changed file, and refuses while no diff can', () => {
     render();
     expect(showable(TAB.id, 'src/format.ts')).toBe('The diff isn’t open');
@@ -282,7 +339,8 @@ describe('following the diff', () => {
     onTestFinished(stop);
     expect(showable(TAB.id, 'src/format.ts')).toBe(true);
     act(() => show(TAB.id, 'src/format.ts'));
-    expect(diff).toHaveBeenCalledWith(TAB.id, 'src/format.ts', { text: 'src/format.ts' });
+    const path = { text: 'src/format.ts' };
+    expect(diff).toHaveBeenCalledWith(TAB.id, 'src/format.ts', path, false);
     expect(focus.get(TAB.id)).toBe('src/format.ts');
   });
 
@@ -344,6 +402,25 @@ describe('the tree’s keys', () => {
     tree.scrollTop = ROW_HEIGHT * 5;
     press('tree.down');
     expect(focus.get(TAB.id)).not.toBe('assets');
+  });
+
+  it('go to the code of the file the keyboard is on, as `→` there does, and say why they can’t', () => {
+    const { container } = render();
+    screen.tab = TAB;
+    const whole = vi.fn<(tab: string, file: string, path: unknown, enters: boolean) => void>();
+    const stop = onShowFile('whole', whole);
+    onTestFinished(() => {
+      screen.tab = undefined;
+      stop();
+    });
+    const tree = container.querySelector<HTMLElement>('[role="tree"]')!;
+    const right = (file: string) => {
+      act(() => focus.set(TAB.id, file));
+      return registry().run('tree.enter', scopeTarget(findScope(tree)), undefined, true);
+    };
+    act(() => expect(right('README.md')).toBe(true));
+    expect(whole.mock.calls).toEqual([[TAB.id, 'README.md', { text: 'README.md' }, true]]);
+    expect(right('src/format.ts')).toBe('The diff isn’t open');
   });
 
   it('move down and up past the ends’ edges, open and close folders, and go to a row’s folder', () => {

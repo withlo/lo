@@ -158,13 +158,13 @@ describe('CommentBox', () => {
     expect(onClose).toHaveBeenCalledOnce();
     click(labelled(host, 'Discard draft')!);
     expect(onDiscard).toHaveBeenCalledOnce();
-    // With nothing to discard it's dimmed, says why, and does nothing.
+    // While it can't be discarded it's dimmed, says why, and does nothing.
     const off = render(
       <CommentBox
         {...WRITING}
         foot={{
           ...WRITING.foot,
-          discard: { disabled: true, why: 'Nothing to discard', onClick: onDiscard },
+          discard: { disabled: true, why: 'Sending…', onClick: onDiscard },
         }}
       />,
     );
@@ -172,9 +172,21 @@ describe('CommentBox', () => {
     expect(dimmed?.getAttribute('aria-disabled')).toBe('true');
     expect(
       off.ownerDocument.getElementById(dimmed?.getAttribute('aria-describedby') ?? '')?.textContent,
-    ).toBe('Nothing to discard');
+    ).toBe('Sending…');
     click(labelled(off, 'Discard draft')!);
     expect(onDiscard).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the room of Discard draft, out of sight, while there’s nothing to discard', () => {
+    const host = render(
+      <CommentBox {...WRITING} foot={{ ...WRITING.foot, discard: { empty: true } }} />,
+    );
+    const room = labelled(host, 'Discard draft')?.parentElement;
+    expect(room?.className).toBe('invisible flex');
+    // It's there at the first letter, where its room was.
+    rerender(host, <CommentBox {...WRITING} foot={{ ...WRITING.foot, discard: {} }} />);
+    expect(labelled(host, 'Discard draft')?.parentElement).toBe(room);
+    expect(room?.className).toBe('flex');
   });
 
   it('gives up, as it narrows, its key chips, its labels, its hint, then its buttons’ words', () => {

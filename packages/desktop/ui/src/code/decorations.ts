@@ -13,7 +13,7 @@ import { Decoration } from '@codemirror/view';
 import type { FileDiff, MovedBlock } from '@lo/diff';
 
 import type { ThreadView } from './api.ts';
-import { bubbleOf, type Tones } from './bubbles.ts';
+import { bubbleOf, type DraftSaid, type Tones } from './bubbles.ts';
 import type { InlineLines } from './inline.ts';
 import type { Side } from './layout.ts';
 import {
@@ -33,10 +33,11 @@ import {
   CollapsedWidget,
   type FileRow,
   FileNoteWidget,
+  type FoldSign,
   type HeaderInfo,
   type HeaderPart,
   type HeaderProblem,
-  type HeaderRing,
+  type HeadersShared,
   HeaderWidget,
   MovedLabelWidget,
   type PeekHost,
@@ -83,10 +84,10 @@ export interface HeaderThreads {
   /** Whether threads show beside lines, where the bubble opens their popover. */
   readonly beside: boolean;
   /**
-   * Beside lines, a draft on the file, or in one of its threads: the dot on their bubble, or the
-   * draft's own where it has none.
+   * A draft on the file, or in one of its threads, or, while none of its lines show, on them: the
+   * dot on their bubble, or the draft's own where it has none.
    */
-  readonly draft?: { readonly words: string } | undefined;
+  readonly draft?: DraftSaid | undefined;
 }
 
 /**
@@ -114,14 +115,21 @@ export interface Common {
    * input, as it came while they were on screen.
    */
   arrived: ReadonlySet<string>;
+  /**
+   * The threads that came inside the file's folds on screen, which stay closed over them: their rows
+   * say so, as a line does where one `waits`, and otherwise with how many there are.
+   */
+  covered: { readonly threads: readonly CoveredThreads[]; readonly waits: boolean };
   keep: Keep;
   open: Open;
   /** Lines the file holds only as placeholders, until the whole file comes. */
   gaps: readonly Gap[];
+  /** Whether what they stand for has come ({@link DiffView.setWaiting}), so their folds open. */
+  filled: boolean;
   /** Why the file's lines aren't drawn as a diff, when they aren't. */
   note?: FileNote | undefined;
-  /** The file whose header the keyboard is on, which every header reads. */
-  ring: HeaderRing;
+  /** What every header reads as it's drawn. */
+  headers: HeadersShared;
   /** The file's `Problem`, as the caller drew it, first under its header. */
   problem?: HeaderProblem | undefined;
   /** The colour each bubble was drawn in last: the file's threads' bubble tints as it changes. */
@@ -162,6 +170,32 @@ export function fileRow(file: ViewFile, note: FileNote): FileRow | undefined {
   }
 }
 
+/** The threads inside a fold, on one of its lines. */
+export interface CoveredThreads {
+  readonly side: Side;
+  readonly line: number;
+  readonly threads: readonly ThreadView[];
+}
+
+/** Those of `threads` on lines of `run`. */
+export function coveredBy(
+  run: { old: LineRange; new: LineRange },
+  threads: readonly CoveredThreads[],
+): CoveredThreads[] {
+  return threads.filter(({ side, line }) => run[side].first <= line && line <= run[side].last);
+}
+
+/** What the row of fold `run` says of the threads that came inside it, if any did. */
+function signOf(
+  { covered }: Common,
+  run: { old: LineRange; new: LineRange },
+): FoldSign | undefined {
+  const inside = coveredBy(run, covered.threads).flatMap(({ threads }) => threads);
+  if (inside.length === 0) return undefined;
+  const unresolved = inside.filter(({ mark }) => mark?.resolved !== true).length;
+  return { total: inside.length, unresolved, waits: covered.waits };
+}
+
 /** The file's blocks in one side's document, in no particular order. */
 export function fileBlocks(
   input: Common & {
@@ -174,8 +208,8 @@ export function fileBlocks(
   const line = (number: number): { from: number; to: number } => doc.line(lines.header + number);
   const headerLine = doc.line(lines.header);
   const row = input.note && fileRow(file, input.note);
-  // The header reads once across both sides: the left column draws its start and the row's words,
-  // the right its end and the row's ground.
+  // The header reads once across both sides: the right column draws what it says, over the left
+  // one's ground. The row under it is the left's, over the right's.
   const part: HeaderPart = side === 'old' ? 'start' : 'end';
   const quiet = side === 'new';
   const onFile = threads.find((thread) => thread.line === 0 && thread.side === side);
@@ -197,7 +231,8 @@ export function fileBlocks(
 
   for (const run of shownRuns(diff, keep, open, gaps)) {
     const { first, last } = run[side];
-    const widget = collapsed(index, run, diff, inGap(run, gaps), quiet);
+    const missing = !input.filled && inGap(run, gaps);
+    const widget = collapsed(index, run, diff, missing, signOf(input, run), quiet);
     out.push(
       Decoration.replace({ widget, block: true, ...tag }).range(line(first).from, line(last).to),
     );
@@ -248,7 +283,8 @@ export function inlineBlocks(
 
   for (const run of shownRuns(diff, keep, open, gaps)) {
     // An unchanged run's lines are both sides' lines at once.
-    const widget = collapsed(index, run, diff, inGap(run, gaps));
+    const missing = !input.filled && inGap(run, gaps);
+    const widget = collapsed(index, run, diff, missing, signOf(input, run));
     out.push(
       Decoration.replace({ widget, block: true, ...tag }).range(
         at('new', run.new.first).from,
@@ -289,8 +325,8 @@ function header(
     drawing: onFile.drawing ?? 0,
     draw: input.draw,
   };
-  // The left column draws the problem with the path, and the bubble of the file's threads in its
-  // lane, whichever column they're under; the right lines up beside it.
+  // The left column draws the problem, and the bubble of the file's threads in its lane, whichever
+  // column they're under; the right lines up beside it.
   const problem = part === 'end' ? undefined : input.problem;
   const marked = part === 'end' ? undefined : input.fileThreads;
   const drawn =
@@ -307,7 +343,7 @@ function header(
     input.index,
     input.file,
     part,
-    input.ring,
+    input.headers,
     row,
     under,
     problem,
@@ -325,6 +361,7 @@ function collapsed(
   run: { old: LineRange; new: LineRange },
   diff: FileDiff,
   missing: boolean,
+  sign: FoldSign | undefined,
   quiet = false,
 ): CollapsedWidget {
   const key = run.old.first;
@@ -335,7 +372,9 @@ function collapsed(
     `c:${file}:${key}`,
     quiet,
     missing,
-    missing || count <= FOLD_STEP ? undefined : openEnds(run, diff),
+    // With threads inside it, it opens at them.
+    missing || sign || count <= FOLD_STEP ? undefined : openEnds(run, diff),
+    sign,
   );
 }
 

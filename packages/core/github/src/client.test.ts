@@ -65,6 +65,17 @@ test('sends githubs headers', async () => {
   expect(named.seen[0]?.headers.get('user-agent')).toBe('lo/1.2.3');
 });
 
+test('a write says that what it sends is json, and a read sends nothing', async () => {
+  const types: (string | null)[] = [];
+  const github = client((input, init) => {
+    types.push(new Request(input, init).headers.get('content-type'));
+    return Promise.resolve(new Response('{}'));
+  });
+  await github.write('POST', '/user/emails', '{}', json);
+  await github.get('/user', json);
+  expect(types).toEqual(['application/json', null]);
+});
+
 test('GitHub’s clock is read from its answers’ dates, for every client sharing the state', async () => {
   const fetch = replay(
     ['GET', 'https://api.github.com/user', 200, {}, '{}'],
@@ -509,6 +520,118 @@ test('a write is sent at most once, and a read, a GraphQL query too, may go agai
   ]);
 });
 
+/** A client GitHub answers with `body`. */
+const answered = (body: string) =>
+  client(() => Promise.resolve(new Response(body, { status: 200 })));
+
+test('an answer with nothing in it fails a query, and a write may have been done', async () => {
+  const nothing = '{"data":null}';
+  // Nor is anything left to go on with, where what's missing could be spared.
+  const spared = '{"data":null,"errors":[{"path":["viewer","name"],"message":"Hidden"}]}';
+  const said = { subjectId: 'PR_1', body: 'Hm' };
+
+  expect(await failing(answered(nothing).graphql(AddCommentDocument, said))).toEqual([
+    'decode',
+    true,
+  ]);
+  const read = (body: string) => answered(body).graphqlWithErrors(ViewerDocument, {}, 1);
+  expect(await failing(read(nothing))).toEqual(['decode', true]);
+  expect(await failing(read(spared))).toEqual(['graphql', true]);
+  // It isn't said that GitHub made the change, which it may not have.
+  const hidden = '{"data":null,"errors":[{"path":["addComment","node"],"message":"Hidden"}]}';
+  expect(await failing(answered(hidden).graphql(AddCommentDocument, said))).toEqual([
+    'graphql',
+    true,
+  ]);
+});
+
+/** What `asked` failed with: its kind, and whether a write that failed so may have been done. */
+async function failing(asked: Promise<unknown>): Promise<unknown> {
+  const error: unknown = await asked.catch((failed: unknown) => failed);
+  return error instanceof GithubError ? [error.detail.kind, error.mayHavePosted()] : error;
+}
+
+/** A client GitHub answers with `field`'s errors under it, and no more of it. */
+function partly(field: string): GithubClient {
+  const errors = [{ type: 'NOT_FOUND', path: [field, 'node'], message: 'Could not resolve' }];
+  return answered(JSON.stringify({ data: { [field]: null }, errors }));
+}
+
+test('a mutation answered in part was done, and a query answered in part has its error', async () => {
+  const write = partly('addComment').graphql(AddCommentDocument, { subjectId: 'PR_1', body: 'Hm' });
+  const read = partly('viewer').graphql(ViewerDocument, {});
+
+  expect(await failing(write)).toEqual(['decode', true]);
+  expect(await failing(read)).toEqual(['notFound', false]);
+});
+
+test('a mutation one error refuses and another doesn’t may have been done', async () => {
+  const errors = [
+    { type: 'NOT_FOUND', path: ['addComment'], message: 'Could not resolve' },
+    { path: ['addComment'], message: 'Something went wrong while executing your query.' },
+  ];
+  const body = JSON.stringify({ data: { addComment: null }, errors });
+  const github = client(() => Promise.resolve(new Response(body, { status: 200 })));
+
+  expect(
+    await failing(github.graphql(AddCommentDocument, { subjectId: 'PR_1', body: 'Hm' })),
+  ).toEqual(['graphql', true]);
+});
+
+test('a write that never started wasn’t done, whatever the system says of it', async () => {
+  const unsent = Object.assign(new Error('read ECONNRESET'), {
+    name: 'NeverSent',
+    code: 'ECONNRESET',
+  });
+  const github = client(() => Promise.reject(unsent));
+
+  const error: unknown = await github
+    .write('POST', '/repos/o/r/pulls/1/comments', '{}', json)
+    .catch((failed: unknown) => failed);
+
+  expect(error instanceof GithubError && error.detail).toMatchObject({ failure: 'lost' });
+  expect(error instanceof GithubError && error.mayHavePosted()).toBe(false);
+});
+
+test('a write whose answer can’t be read may have been done', async () => {
+  const github = client(() => Promise.resolve(new Response('{}', { status: 201 })));
+  const made = github.write('POST', '/repos/o/r/pulls/1/comments', '{}', () => {
+    throw new TypeError('no ID in it');
+  });
+
+  expect(await failing(made)).toEqual(['decode', true]);
+});
+
+test('graphql’s refusal for the rate limit is noted, as rest’s is', async () => {
+  const errors = [{ type: 'RATE_LIMITED', path: [], message: 'API rate limit exceeded' }];
+  const github = client(() => Promise.resolve(Response.json({ errors })));
+  expect(await failing(github.graphql(ViewerDocument, {}))).toEqual(['rateLimited', false]);
+  expect(github.rateLimited()).toMatchObject([{ detail: { kind: 'rateLimited' } }]);
+});
+
+test('an answer to another token says nothing of the account, and one with no word on single sign-on takes none back', async () => {
+  const sso = { 'x-github-sso': 'partial-results; organizations=1' };
+  const limits = {
+    'x-ratelimit-limit': '60',
+    'x-ratelimit-remaining': '7',
+    'x-ratelimit-used': '53',
+    'x-ratelimit-reset': '1762419600',
+    'x-ratelimit-resource': 'core',
+  };
+  const fetch = replay(
+    ['GET', 'https://api.github.com/user', 200, sso, '{}'],
+    ['GET', 'https://api.github.com/user', 200, limits, '{}'],
+    ['GET', 'https://api.github.com/user', 200, {}, '{}'],
+  );
+  const github = client(fetch);
+  await github.get('/user', json);
+  await github.send('GET', '/user', { token: new Token('gho_OTHER') });
+  expect(fetch.seen[1]?.headers.get('authorization')).toBe('token gho_OTHER');
+  expect(github.rateLimits().core()).toBeUndefined();
+  await github.get('/user', json);
+  expect(github.state().sso?.organizations).toEqual([1]);
+});
+
 test('a request given up fails with the reason, and one given up first is never sent', async () => {
   const sent: string[] = [];
   const hanging: typeof globalThis.fetch = (input, init) => {
@@ -700,6 +823,29 @@ test('a client given another wait for an answer to begin gives up after it, as d
     expect(hung.error).toMatchObject({
       detail: { kind: 'network', failure: 'lost', message: "the answer didn't begin within 2 s" },
     });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('an answer that has begun waits for its body, though its fetch says nothing of that', async () => {
+  vi.useFakeTimers();
+  try {
+    let body!: ReadableStreamDefaultController<Uint8Array>;
+    const github = client((_input, init) => {
+      const stream = new ReadableStream<Uint8Array>({ start: (given) => void (body = given) });
+      init?.signal?.addEventListener('abort', () => body.error(new Error('given up')));
+      return Promise.resolve(new Response(stream));
+    });
+    const read = settled(github.get('/user', json));
+    await vi.advanceTimersByTimeAsync(ANSWER_START_MS + 1_000);
+    expect(read.done).toBe(false);
+    body.enqueue(new TextEncoder().encode('{"login":"a"}'));
+    body.close();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(read.value).toEqual({ login: 'a' });
+    // Nothing waits to give up on it any more.
+    expect(vi.getTimerCount()).toBe(0);
   } finally {
     vi.useRealTimers();
   }

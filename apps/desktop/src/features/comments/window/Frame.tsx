@@ -12,6 +12,7 @@ import {
   CommentBoxFootBar,
   CommentBoxHeadBar,
   CommentBoxNotes,
+  Glyphs,
   type CommentBoxAction,
   type CommentBoxFoot,
   type CommentBoxHead,
@@ -34,7 +35,7 @@ import {
   linesChange,
   pullIn,
   replacedOf,
-  send,
+  pressedSend,
   sendingNow,
   takenDown,
 } from './boxes.ts';
@@ -47,7 +48,9 @@ import {
   BLANK,
   CHECK_FIRST,
   IN_A_LAYER,
+  NOT_THERE_YET,
   notesOf,
+  NOTHING_TO_DISCARD,
   offerLabels,
   SIGN_IN,
   whereText,
@@ -65,14 +68,15 @@ function useBox(box: Box): BoxState {
 }
 
 /**
- * Why the box can't send now, if it can't: acting as nobody, a run of layers, offline, or not read
- * yet as its account.
+ * Why the box can't send now, if it can't: acting as nobody, a run of layers, its thread not on
+ * screen yet, offline, or not read yet as its account.
  */
-function useWhyNot(box: Box): string | undefined {
+function useWhyNot(box: Box, { ahead }: BoxState): string | undefined {
   const pull = usePull(box.view);
   const run = useRun(box.view);
   if (pull?.acting?.kind !== 'account') return SIGN_IN;
   if (run) return IN_A_LAYER;
+  if (ahead !== undefined) return NOT_THERE_YET;
   return sendsOff(pull);
 }
 
@@ -118,7 +122,7 @@ function footOf(
     why: reason,
     busy: waiting,
     working,
-    onClick: () => void send(box, how),
+    onClick: () => pressedSend(box, how),
   });
   const button = (how: 'review' | 'now'): CommentBoxAction => ({
     label: how === 'review' ? 'Add to review' : 'Send now',
@@ -129,7 +133,7 @@ function footOf(
     why: reason,
     busy: waiting && box.lastHow === how,
     working: 'Sending…',
-    onClick: () => void send(box, how),
+    onClick: () => pressedSend(box, how),
   });
   const actions =
     kind === 'conversation'
@@ -142,11 +146,14 @@ function footOf(
   return {
     mode: modes[state.mode],
     // With no text there's nothing to discard: the head's control closes the box.
-    discard: {
-      disabled: canDiscard !== true,
-      why: canDiscard === true ? undefined : canDiscard,
-      onClick: () => act(box, 'discard'),
-    },
+    discard:
+      canDiscard === NOTHING_TO_DISCARD
+        ? { empty: true }
+        : {
+            disabled: canDiscard !== true,
+            why: canDiscard === true ? undefined : canDiscard,
+            onClick: () => act(box, 'discard'),
+          },
     lines:
       state.restored === undefined
         ? undefined
@@ -201,7 +208,7 @@ function Head({ box, composer }: { box: Box; composer: Composer }): ReactNode {
         },
         previewKeys: boxKeys('preview'),
         where: state.where?.head ?? whereText(place),
-        why: state.where?.why,
+        why: state.ahead === undefined ? state.where?.why : <Glyphs text={state.ahead} />,
         account,
         close: closes ? { keys: boxKeys('close'), onClick: () => composer.leave() } : undefined,
         // On a new comment's lines, the words are a button whose menu changes them.
@@ -232,7 +239,7 @@ function Foot({ box }: { box: Box }): ReactNode {
   const state = useBox(box);
   const uploads = useUploads(box, boxKeys('attach'), state.text);
   const pending = usePending(box.view);
-  const why = useWhyNot(box);
+  const why = useWhyNot(box, state);
   const foot = { ...footOf(box, state, why, pending), attach: uploads.attach };
   return <CommentBoxFootBar id={box.id} foot={foot} focused={state.focused} />;
 }
@@ -305,7 +312,9 @@ export function frameOf(box: Box): BoxFrame {
         // Before focus is let go: a box the diff takes down as it's drawn again takes focus there
         // again if it had it.
         takenDown(box, composer);
-        box.set({ focused: false, previewing: false });
+        // Unless it's drawn elsewhere already, as one put in the diff is before it goes from here, or
+        // one open in the next diff, drawn as this one went.
+        if (!box.composer) box.set({ focused: false, previewing: false });
         for (const root of made) root.remove();
       },
     };

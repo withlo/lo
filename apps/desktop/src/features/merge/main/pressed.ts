@@ -74,11 +74,14 @@ export class PressedStore {
       .run(owner, repo, number, login, key, asKept(confirmed, approved));
   }
 
-  /** GitHub took the approval that goes first, before what `confirmed`, pressed at `at`, asks for. */
-  approved(confirmed: SentPlan, at: number): void {
+  /**
+   * What's left of a press is what `confirmed` asks for, where GitHub took the approval that goes first,
+   * from when it was pressed (`approved`).
+   */
+  goesOn(confirmed: SentPlan, approved?: number): void {
     this.#database
       .prepare('UPDATE merge_pressed SET plan = ? WHERE key = ?')
-      .run(asKept(confirmed, at), confirmed.key);
+      .run(asKept(confirmed, approved), confirmed.key);
   }
 
   /** The merge named `key` never went, and won't. */

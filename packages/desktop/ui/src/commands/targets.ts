@@ -35,10 +35,17 @@ export interface Away {
    */
   readonly file?: LineTarget | HeaderTarget | undefined;
   /** Brings the line, the header or a list's row back in sight, while it's out of it. */
-  readonly line?: (() => void) | undefined;
+  readonly line?: BringBack | undefined;
   /** Brings the thread back in sight, while none of it is. */
-  readonly thread?: (() => void) | undefined;
+  readonly thread?: BringBack | undefined;
 }
+
+/**
+ * Brings something back in sight, and says whether that changed what's on screen, as a scroll of a
+ * pixel or more does. Where nothing did, it's as much in sight as it can be, and the key that asked
+ * acts at once: bringing it back again would do nothing either, at any press.
+ */
+export type BringBack = () => boolean;
 
 /**
  * A line, or the lines `v` selected, with the thread on it when there's one to act on, and the
@@ -54,13 +61,15 @@ export interface LineTarget {
    * when they start and end on one side of one file, for what acts on those.
    */
   across?: readonly Span[];
+  /** How many files with none of their lines loaded are among those lines, where any are. */
+  unloaded?: number;
   /** The thread `]t` landed on, or the only one on the cursor's line. */
   thread?: string;
   /** The thread is a card of its own under the line, which collapses to one line, not a mark. */
   card?: true;
   /**
-   * A draft's mark is on the line, beside lines: its own, or the dot on the threads' mark there. A
-   * line gives it as a draft only where it gives no thread.
+   * A draft's mark is on the line, which `⏎` opens: its own, or between lines the dot on the threads'
+   * mark there. Beside lines, a thread there opens instead, the draft with it.
    */
   draft?: true;
   /**
@@ -79,7 +88,10 @@ export interface LineTarget {
   away?: Away;
 }
 
-/** A draft's mark beside lines, by the line it's on: what `⏎` there opens. */
+/**
+ * A draft's mark, by the line it's on, which `⏎` there opens, or by line 0, its file's header, where a
+ * click on it does.
+ */
 export interface DraftTarget {
   kind: 'draft';
   at: Place;
@@ -94,6 +106,11 @@ export interface NoteTarget {
   kind: 'note';
   at: Place;
   note?: string;
+  /**
+   * From a key in its popover, it's out of sight, and the line it's open at with it: what brings the
+   * popover back is its `line`.
+   */
+  away?: Away;
 }
 
 export interface FileTarget {
@@ -113,6 +130,8 @@ export interface HeaderTarget {
   side: Side;
   /** The thread on the file `]t` landed on, or the only one under the header. */
   thread?: string;
+  /** A draft's mark is in it: one on the file, or on lines of it that don't show. */
+  draft?: true;
   /** The comment box the key is in, by its caller's name for it. */
   box?: string;
   /** From a key, what of it is out of sight: the header isn't while it's pinned for its file. */
@@ -129,7 +148,20 @@ export interface ThreadTarget {
   collapsed?: boolean;
   /** The comment of it the keyboard's ring is on, as in a thread's popover: what `i` edits. */
   comment?: string;
-  /** From a key in its popover, or on its row in the threads panel, it's out of sight. */
+  /**
+   * From a key in its popover over the diff, the line it's open at, or the header, for one on the
+   * file: what a key for a line or its file acts on, as from there.
+   */
+  on?: LineTarget | HeaderTarget;
+  /**
+   * It's the thread's row in a list, as the threads panel's, not its card: what's written in it, as a
+   * reply, is written in the diff, which shows the thread first.
+   */
+  row?: true;
+  /**
+   * From a key in its popover, or on its row in the threads panel, it's out of sight: with `on`, what
+   * brings the popover back brings back its line.
+   */
   away?: Away;
 }
 
@@ -296,9 +328,10 @@ export const NO_TARGET: NoTarget = { kind: 'none' };
 
 /**
  * `target` as one of `kinds`, which a command takes, or undefined if it's none of them. A target of
- * one of the kinds is taken as it is. Otherwise, in `kinds`' order: a line or a header gives its file, a line its
- * thread, a line or a header in a comment box the box, a term in an overview's block the block, text
- * selected whatever what it's over gives, and a command that takes `none` takes anything.
+ * one of the kinds is taken as it is. Otherwise, in `kinds`' order: a line or a header gives its file,
+ * a line its thread, a thread or a note in a popover over the diff the line it's open at, a line or a
+ * header in a comment box the box, a term in an overview's block the block, text selected whatever
+ * what it's over gives, and a command that takes `none` takes anything.
  */
 export function fit<K extends TargetKind>(
   kinds: readonly K[],
@@ -345,13 +378,16 @@ const AT_LINE: readonly TargetKind[] = ['line', 'header', 'thread', 'draft', 'no
 
 /**
  * What brings back what a key acts on at `target`, by its `kind`, while that's out of sight: the
- * thread there, or else the line, header or row itself. Nothing while it's in sight, or for what has
- * no one place on screen, as the file a line is in.
+ * thread there, or else the line, header or row itself, or the popover it was pressed in, for the
+ * file it's open in too. Nothing while it's in sight, or for what has no one place on screen, as the
+ * file a line is in.
  */
-export function hiddenOf(target: Target, kind: TargetKind): (() => void) | undefined {
+export function hiddenOf(target: Target, kind: TargetKind): BringBack | undefined {
   const away = awayOf(target);
   if (kind === 'thread' && fit(['thread'], target)) return away?.thread;
-  return kind === target.kind || AT_LINE.includes(kind) ? away?.line : undefined;
+  const popover = target.kind === 'thread' || target.kind === 'note';
+  const placed = kind === target.kind || AT_LINE.includes(kind) || (kind === 'file' && popover);
+  return placed ? away?.line : undefined;
 }
 
 function isOneOf<K extends TargetKind>(target: Target, kinds: readonly K[]): target is TargetOf<K> {
@@ -364,7 +400,10 @@ function derive(kind: TargetKind, target: Target): Target | undefined {
     case 'none':
       return NO_TARGET;
     case 'file':
-      if (target.kind === 'line') return { kind: 'file', file: target.at.file };
+      if (target.kind === 'thread') return target.on && derive('file', target.on);
+      if (target.kind === 'line' || target.kind === 'note') {
+        return { kind: 'file', file: target.at.file };
+      }
       return target.kind === 'header' ? { kind: 'file', file: target.file } : undefined;
     case 'thread':
       return (target.kind === 'line' || target.kind === 'header') && target.thread !== undefined
@@ -380,15 +419,15 @@ function derive(kind: TargetKind, target: Target): Target | undefined {
       return target.kind === 'line' && target.box !== undefined
         ? { kind: 'lines', box: target.box }
         : undefined;
-    // Never with a thread: the thread's commands take the line, and the draft is in the thread.
     case 'draft':
-      return target.kind === 'line' &&
-        target.draft === true &&
-        target.thread === undefined &&
-        'line' in target.at
+      if (target.kind === 'header') {
+        const { file, side } = target;
+        return target.draft === true ? { kind: 'draft', at: { file, side, line: 0 } } : undefined;
+      }
+      return target.kind === 'line' && target.draft === true && 'line' in target.at
         ? { kind: 'draft', at: target.at }
         : undefined;
-    // Nor with either: theirs take the line, and the note's lines are beside them.
+    // Never with either: theirs take the line, and the note's lines are beside them.
     case 'note':
       return target.kind === 'line' &&
         target.note === true &&
@@ -402,8 +441,11 @@ function derive(kind: TargetKind, target: Target): Target | undefined {
       return target.kind === 'term' && target.block !== undefined
         ? { kind: 'block', block: target.block }
         : undefined;
+    // A popover's, of a thread or of the notes that end there.
     case 'line':
     case 'header':
+      if (kind === 'line' && target.kind === 'note') return { kind: 'line', at: target.at };
+      return target.kind === 'thread' && target.on?.kind === kind ? target.on : undefined;
     case 'layer':
     case 'term':
     case 'selection':
@@ -435,15 +477,19 @@ export function plainTarget(target: Target): Target {
     case 'header': {
       const header: HeaderTarget = { kind: 'header', file: target.file, side: target.side };
       if (target.thread !== undefined) header.thread = target.thread;
+      if (target.draft === true) header.draft = true;
       if (target.box !== undefined) header.box = target.box;
       return header;
     }
     case 'file':
       return { kind: 'file', file: target.file };
-    case 'thread':
-      return target.comment === undefined
-        ? { kind: 'thread', thread: target.thread }
-        : { kind: 'thread', thread: target.thread, comment: target.comment };
+    case 'thread': {
+      const thread: ThreadTarget = { kind: 'thread', thread: target.thread };
+      if (target.comment !== undefined) thread.comment = target.comment;
+      const on = target.on && plainTarget(target.on);
+      if (on?.kind === 'line' || on?.kind === 'header') thread.on = on;
+      return thread;
+    }
     case 'draft':
       return { kind: 'draft', at: plainPlace(target.at) };
     case 'note': {
@@ -514,15 +560,16 @@ function plainPlace(at: Place): Place {
   return place;
 }
 
-/** What a line gives one of at most: a thread, else a draft, else a note. */
-const ONE_OF: readonly TargetKind[] = ['thread', 'draft', 'note'];
+/** What a line gives one of at most: a thread, else a draft, else a note. A header is none of them. */
+const ONE_OF: readonly TargetKind[] = ['thread', 'draft', 'note', 'header'];
 
 /**
  * Whether one target can give both `a` and `b`, so that keys for what each acts on meet. A line
- * gives a draft only where it gives no thread, and a note only where it gives neither. A card is a
- * thread's.
+ * gives a draft only where it gives no thread, or where that's a card, and a note only where it gives
+ * neither; a key on a header is on that alone, whatever is under it. A card is a thread's.
  */
 export function together(a: TargetKind | 'card', b: TargetKind | 'card'): boolean {
+  if ((a === 'card' && b === 'draft') || (a === 'draft' && b === 'card')) return true;
   const one = a === 'card' ? 'thread' : a;
   const other = b === 'card' ? 'thread' : b;
   return one === other || !(ONE_OF.includes(one) && ONE_OF.includes(other));

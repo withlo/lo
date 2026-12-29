@@ -15,7 +15,7 @@ import {
 import { expect, test } from 'vitest';
 
 import type { PullTabInfo } from '../../tab/service.ts';
-import type { MergeStatusView, Offers } from '../contract.ts';
+import type { MergeStatusView, Offers, YourVerdict } from '../contract.ts';
 import { backoff } from './merging.ts';
 import type { Place, Placing } from './placing.ts';
 import { MergeReads, NO_STATUS, type MergePoller, type MergeReadsOptions } from './reads.ts';
@@ -145,8 +145,8 @@ function reads(
     view?: PullTabInfo | undefined;
     onScreen?: string | undefined;
     holds?: (tip: string, head: string) => boolean | undefined;
-    /** Whether GitHub took an approval of the head that a read may be from before of: no. */
-    given?: MergeReadsOptions<MergePoller>['given'];
+    /** The verdict on the head that GitHub took and a read may be from before of: none. */
+    verdict?: MergeReadsOptions<MergePoller>['verdict'];
     /** Where each pull request sits: not known yet by default. */
     known?: Placing['known'];
     /** Works out where one sits again. */
@@ -170,7 +170,7 @@ function reads(
       asked.push(`${tip}:${head}`);
       return Promise.resolve(options.holds?.(tip, head));
     },
-    given: options.given ?? (() => false),
+    verdict: options.verdict ?? (() => undefined),
     placing: {
       ...UNPLACED,
       ...(options.known && { known: options.known }),
@@ -226,6 +226,20 @@ test('a view reads once it’s on screen, and follows the poller’s reads after
   expect(on.fake.asked).toEqual([PULL.key]);
 });
 
+test('what’s read before GitHub says which head it’s at shows once it does', async () => {
+  const opening = reads({ view: info({ shown: undefined, latest: undefined }) });
+  opening.followed.follow('t1');
+  await settled();
+  expect(opening.fake.asked).toEqual([PULL.key]);
+  // It says nothing of a head before there's one on screen.
+  expect(opening.followed.current('t1')).toEqual({ kind: 'loading' });
+  opening.setView(info());
+  opening.followed.follow('t1');
+  const view = opening.followed.current('t1');
+  expect(view.kind === 'known' && view.state.verdict).toBe('ready');
+  expect(opening.fake.asked).toEqual([PULL.key]);
+});
+
 test('a first read that fails says why, and a later failure keeps what was read', async () => {
   const failing = reads({ poller: fakePoller(new Error('GitHub answered 502')) });
   failing.followed.follow('t1');
@@ -264,11 +278,12 @@ test('an approval GitHub took counts as soon as Lo is told, without a read', asy
     },
     { rules: { ...noBranchRules('main'), rules: [{ kind: 'pullRequest', rule }] } },
   );
-  const taken: string[] = [];
+  const taken = new Map<string, YourVerdict['event']>();
   const poller = fakePoller(owed);
   const { followed, fake } = reads({
     poller,
-    given: (login, pull, { value }) => value === owed && taken.includes(`${login} ${pull.key}`),
+    verdict: (login, pull, { value }) =>
+      value === owed ? taken.get(`${login} ${pull.key}`) : undefined,
   });
   followed.follow('t1');
   await settled();
@@ -277,12 +292,20 @@ test('an approval GitHub took counts as soon as Lo is told, without a read', asy
     return view.kind === 'known' ? view.state : undefined;
   };
   expect(now()).toMatchObject({ verdict: 'waiting', yours: null });
-  taken.push(`rozed-bot ${PULL.key}`);
+  taken.set(`rozed-bot ${PULL.key}`, 'APPROVE');
   followed.placed(PULL, 'rozed-bot');
   expect(now()).toMatchObject({
     verdict: 'ready',
     yours: { event: 'APPROVE', on: HEAD },
     approvedBy: ['rozed-bot'],
+  });
+  // So does a request for changes, which merges nothing.
+  taken.set(`rozed-bot ${PULL.key}`, 'REQUEST_CHANGES');
+  followed.placed(PULL, 'rozed-bot');
+  expect(now()).toMatchObject({
+    verdict: 'waiting',
+    yours: { event: 'REQUEST_CHANGES', on: HEAD },
+    approvedBy: [],
   });
   expect(fake.asked).toHaveLength(1);
 });

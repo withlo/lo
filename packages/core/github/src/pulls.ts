@@ -38,6 +38,8 @@ export interface PullSummary {
   fromFork: boolean;
   /** The repository's default branch. */
   defaultBranch: string;
+  /** How many files it changes, where GitHub said. */
+  changed_files?: number | undefined;
 }
 
 /** Whether the pull request merged. */
@@ -80,7 +82,7 @@ export interface PullAsked {
 }
 
 /** How long a glance waits for its answer, in milliseconds: the poll due soon after asks the same. */
-const GLANCE_WAIT = 10_000;
+export const GLANCE_WAIT = 10_000;
 
 /**
  * Asks GitHub whether `pull` changed since the answer `last`, at the address that came from, or
@@ -147,6 +149,7 @@ export function readPullSummary(json: unknown): PullSummary {
     // A fork that's gone leaves none.
     fromFork: head.maybeFields('repo')?.integer('id') !== repo.integer('id'),
     defaultBranch: repo.text('default_branch'),
+    changed_files: pull.maybeInteger('changed_files'),
   };
 }
 

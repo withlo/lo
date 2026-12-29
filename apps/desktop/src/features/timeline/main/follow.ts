@@ -1,10 +1,11 @@
-// A view's timeline in main: read through the account's poller the first time the window shows it,
-// with what goes beside its description, and kept current from then on, as the poller reads them
-// again after the pull request changes. While its tab is on screen, the first reads go ahead of
-// polls, and a long timeline's newest page is drawn while its older pages are read: the push
-// history its rows split pushes by goes right after that page, ahead of the older ones. Switched to
-// another account, a tab keeps the timeline it has until that account's is read. A tab that
-// acts as nobody, or a run of a stack's layers, reads neither. Nothing here calls Electron.
+// A view's timeline in main: read through the account's poller the first time the window asks for
+// it, as its tab comes on screen, with what goes beside its description, and kept current from then
+// on, as the poller reads them again after the pull request changes. Until the reader waits on it,
+// as they do once it's on screen, the first reads go behind what is, and from then on ahead of
+// polls. A long timeline's newest page is drawn while its older pages are read: the push history its
+// rows split pushes by goes right after that page, ahead of the older ones. Switched to another
+// account, a tab keeps the timeline it has until that account's is read. A tab that acts as nobody,
+// or a run of a stack's layers, reads neither. Nothing here calls Electron.
 
 import {
   causeOf,
@@ -32,10 +33,10 @@ import type { SidebarView, TimelineView } from '../contract.ts';
  */
 export interface TimelinePoller extends Pick<
   Poller,
-  'timeline' | 'pullRequestSidebar' | 'pushHistory' | 'onEvent' | 'onChange' | 'status'
+  'timeline' | 'pullRequestSidebar' | 'pushHistory' | 'look' | 'onEvent' | 'onChange' | 'status'
 > {
-  readAfresh(pull: PullRef, kind: typeof TIMELINE): unknown;
-  readRetryAt(pull: PullRef, kind: typeof TIMELINE): number | undefined;
+  readAfresh(pull: PullRef, kind: { readonly name: string }): unknown;
+  readRetryAt(pull: PullRef, kind: { readonly name: string }): number | undefined;
   cachedRead(pull: PullRef, kind: typeof TIMELINE): Cached<PullRequestTimeline> | undefined;
   cachedRead(
     pull: PullRef,
@@ -49,6 +50,8 @@ export interface TimelineTabOptions {
   readonly github: { poller(login: string): Promise<TimelinePoller> };
   /** The view on screen, as the tab feature has it: the reader waits on its first read. */
   readonly onScreen: () => string | undefined;
+  /** Reads the description's HTML, for the timeline to draw it from as it comes. */
+  readonly describe: () => Promise<void>;
   /** Sends the timeline and what goes beside it to the window, each time they change. */
   readonly publish: {
     timeline(view: TimelineView): void;
@@ -119,11 +122,19 @@ export class TimelineTab {
   #info: PullTabInfo | undefined;
   #pull: PullRef | undefined;
   #login: string | undefined;
-  /** Whether the window has shown the timeline, which reads it. */
+  /** Whether the window has asked for the timeline, which reads it. */
+  #asked = false;
+  /** Whether the reader waits on it while the tab is on screen: not while another view is. */
+  #waited = false;
+  /** Whether it has been on screen: until then the reader may never come to it. */
   #shown = false;
+  /** Whether the description's HTML has been asked for ahead of the timeline. */
+  #described = false;
   #poller: TimelinePoller | undefined;
   #unsubscribe: (() => void) | undefined;
   #timeline: PullRequestTimeline | undefined;
+  /** Whether it puts right the first one read, so nothing it adds to that is news. */
+  #amends = false;
   /**
    * What has come of a first read of more than a page, while its older pages are read: its newest
    * page, which the window draws until the whole timeline replaces it.
@@ -162,6 +173,7 @@ export class TimelineTab {
       details: failure?.details ?? null,
       retryAt: failure?.retryAt ?? null,
       stalled: failure?.stalled ?? false,
+      ...(this.#amends && { amends: true }),
     };
   }
 
@@ -223,25 +235,75 @@ export class TimelineTab {
       this.#carried = carried;
       this.#pull = pull;
       this.#login = login;
-      if (this.#shown && login !== undefined) void this.#watch(pull, login);
+      if (this.#asked && login !== undefined) void this.#watch(pull, login);
     }
     if (moved || before?.acting?.kind !== info.acting?.kind || before?.run !== info.run) {
       this.#publish();
     }
+    this.#describe();
   }
 
   /**
-   * The window shows the timeline: it's read, the first time, and what main has now is the
-   * answer.
+   * The window asks for the timeline: it's read, the first time, and what main has now is the
+   * answer. Once the reader waits on it (`waited`), what's still to be read goes sooner, and what
+   * failed is read again at once.
    */
-  show(): { timeline: TimelineView; sidebar: SidebarView } {
-    if (!this.#closed && !this.#shown) {
-      this.#shown = true;
-      const pull = this.#pull;
-      const login = this.#login;
-      if (pull && login !== undefined) void this.#watch(pull, login);
+  show(waited: boolean): { timeline: TimelineView; sidebar: SidebarView } {
+    const pull = this.#pull;
+    const login = this.#login;
+    const sooner = waited && !this.#waited;
+    this.#waited ||= waited;
+    if (!this.#closed && pull && login !== undefined) {
+      if (!this.#asked) void this.#watch(pull, login);
+      else if (waited) {
+        this.#readFailed(pull, login);
+        if (sooner && this.#poller) this.#hasten(this.#poller, pull, login);
+      }
     }
+    this.#asked = true;
     return { timeline: this.timeline(), sidebar: this.sidebar() };
+  }
+
+  /** The timeline is on screen, asked for before: its description's HTML is read beside it. */
+  shown(): void {
+    this.#shown = true;
+    this.#describe();
+  }
+
+  /**
+   * Has the description's HTML read beside a first timeline, while nothing of that is in, once it's
+   * on screen and GitHub has said that the pull request is there.
+   */
+  #describe(): void {
+    if (this.#described || !this.#shown || !this.#poller) return;
+    if (this.#timeline ?? this.#newest ?? this.#carried.timeline) return;
+    if (this.#info?.state === undefined) return;
+    this.#described = true;
+    this.#options.describe().catch((error: unknown) => {
+      this.#options.log(`reading the description's HTML: ${describe(error)}`);
+    });
+  }
+
+  /**
+   * Reads again at once what failed before the reader came to it, whatever wait its failures set, so
+   * it loads as they come rather than say why it failed. While the poller is stalled nothing would
+   * come of it, and what's said of that stays.
+   */
+  #readFailed(pull: PullRef, login: string): void {
+    const poller = this.#poller;
+    if (poller) {
+      if (stalled(poller.status())) return;
+      if (poller.readRetryAt(pull, PULL_REQUEST_SIDEBAR) !== undefined) {
+        poller.readAfresh(pull, PULL_REQUEST_SIDEBAR);
+      }
+      if (!this.#problem || poller.readAfresh(pull, TIMELINE) === undefined) return;
+    } else {
+      // The account's poller couldn't be had: it's asked for again. One on its way reads it all.
+      if (!this.#problem) return;
+      void this.#watch(pull, login);
+    }
+    this.#problem = undefined;
+    this.#publishTimeline();
   }
 
   close(): void {
@@ -258,7 +320,7 @@ export class TimelineTab {
   async retry(): Promise<void> {
     const pull = this.#pull;
     const login = this.#login;
-    if (this.#closed || !this.#shown || !pull || login === undefined) return;
+    if (this.#closed || !this.#asked || !pull || login === undefined) return;
     const poller = this.#poller;
     // The account's poller couldn't be had: it's asked for again.
     if (!poller) {
@@ -321,7 +383,9 @@ export class TimelineTab {
     this.#unsubscribe?.();
     this.#unsubscribe = undefined;
     this.#poller = undefined;
+    this.#described = false;
     this.#timeline = undefined;
+    this.#amends = false;
     this.#newest = undefined;
     this.#sidebar = undefined;
     this.#carried = {};
@@ -359,23 +423,17 @@ export class TimelineTab {
       changes();
     };
     this.#restate();
-    // The reader waits on the first reads while the tab is on screen, so they go ahead of the rest in
-    // the account's queue. The rows split pushes where a revision ends, so the push history the
-    // revisions feature reads does too once the rows can draw: as soon as the timeline's newest page
-    // is in, ahead of its older pages.
-    const shown = (): boolean => this.#current(pull, login) && this.#options.onScreen() === this.id;
-    const waiting = (): ReadPriority => (shown() ? 'foreground' : 'background');
-    const after = (): ReadPriority => {
-      if (!shown()) return 'background';
-      return (this.#timeline ?? this.#newest) ? 'foreground' : 'next';
-    };
-    poller.pushHistory(pull, after).catch((error: unknown) => {
-      this.#options.log(`reading the push history: ${describe(error)}`);
-    });
-    const reads = await Promise.allSettled([
+    // While the reader waits on the first reads, with the tab on screen, they go ahead of the rest in
+    // the account's queue.
+    const waiting = (): ReadPriority =>
+      this.#waited && this.#onScreen(pull, login) ? 'foreground' : 'background';
+    if (this.#waited) this.#hasten(poller, pull, login);
+    const reading = Promise.allSettled([
       poller.timeline(pull, waiting, (newest) => this.#took(poller, pull, login, newest)),
       poller.pullRequestSidebar(pull, waiting),
     ]);
+    this.#describe();
+    const reads = await reading;
     if (this.#poller !== poller || !this.#current(pull, login)) return;
     this.#landed = true;
     const [timeline, sidebar] = reads;
@@ -398,6 +456,23 @@ export class TimelineTab {
   }
 
   /**
+   * The reader waits on the timeline: the first reads go now if they may. The rows split pushes
+   * where a revision ends, so the push history the revisions feature reads goes sooner too once the
+   * rows can draw: as soon as the timeline's newest page is in, ahead of its older pages. Before the
+   * reader waits, it goes as that feature reads it, for what's on screen.
+   */
+  #hasten(poller: TimelinePoller, pull: PullRef, login: string): void {
+    const after = (): ReadPriority => {
+      if (!this.#onScreen(pull, login)) return 'background';
+      return (this.#timeline ?? this.#newest) ? 'foreground' : 'next';
+    };
+    poller.pushHistory(pull, after).catch((error: unknown) => {
+      this.#options.log(`reading the push history: ${describe(error)}`);
+    });
+    poller.look();
+  }
+
+  /**
    * The newest page of a first read of more than a page came, ahead of the older ones: it's drawn
    * while they're read, unless the timeline is already in.
    */
@@ -412,6 +487,11 @@ export class TimelineTab {
     return !this.#closed && this.#pull?.key === pull.key && this.#login === login;
   }
 
+  /** Whether the tab is on screen, still showing `pull` as `login`. */
+  #onScreen(pull: PullRef, login: string): boolean {
+    return this.#current(pull, login) && this.#options.onScreen() === this.id;
+  }
+
   #heard(poller: TimelinePoller, pull: PullRef, event: PollEvent): void {
     if (this.#poller !== poller || this.#closed) return;
     switch (event.kind) {
@@ -423,6 +503,7 @@ export class TimelineTab {
           // GitHub giving the same timeline again changes nothing, unless a failure showed.
           if (cached && (cached.value !== this.#timeline || this.#problem !== undefined)) {
             this.#timeline = cached.value;
+            this.#amends = event.kind === 'read' && event.amends === true;
             this.#newest = undefined;
             this.#problem = undefined;
             this.#publishTimeline();

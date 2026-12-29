@@ -8,34 +8,38 @@
 // reader moves the cursor, opens or closes it. `e` closes a file the reader marks viewed at once,
 // and puts the next file's header where the reader expects it. Review threads go under their lines
 // as the threader places them, now and each time they change, and each file's header counts what
-// its hold.
+// its hold. While the loader is on what's next, the view goes on as it is, on what the loader kept
+// of its files (`hold`): it takes every key, click and scroll until the next takes its place.
 
 import {
   createDiffView,
   type DiffFile,
   type DiffView,
+  type Left,
   type Mark,
+  type Opened,
   type Place as Line,
   type Probe,
   type ReadFailure,
   type RenderPopover,
   type RenderThread,
+  type Selected,
   type Spot,
   type Strayed,
   type Target,
   type ThreadView,
   type Viewport,
 } from '@lo/ui/code';
-import { plainTarget, type Entry as HistoryEntry } from '@lo/ui/commands';
+import { commandsChanged, plainTarget, type Entry as HistoryEntry } from '@lo/ui/commands';
 
-import { menuStale } from '../../../window/commands/bar.ts';
 import { openMenu } from '../../../window/commands/menus.tsx';
-import { refuse } from '../../../window/commands/notices.tsx';
+import { announce, refuse } from '../../../window/commands/notices.tsx';
 import { focusAgain, inCodeOf, registry, setMiddle } from '../../../window/commands/registry.ts';
 import { findKey } from '../../find/window/shared.ts';
 import {
   comparisonHere,
   type ShownMarks,
+  showsRevision,
   viewedFailureOf,
   viewedMarkOf,
 } from '../../revisions/window/shared.ts';
@@ -49,18 +53,19 @@ import {
 } from '../../tab/window/shared.ts';
 import { followFile } from '../../tree/window/shared.ts';
 import type { Start } from '../contract.ts';
-import { type Nearby, nearby } from './carried.ts';
+import { type Nearby, nearbyShown } from './carried.ts';
 import { hintsShown, restedIn } from './code.ts';
+import { copiedWithout, NOT_LOADED } from './copied.ts';
 import { explainer, marksOf, onExplained, sameMarks } from './explained.ts';
-import { diffFileOf, drawnFrom, headerOf, skipOf, startWith } from './files.ts';
-import type { Entry, Loader, Moved, Ready, Shown } from './loader.ts';
+import { diffFileOf, drawnFrom, headerOf, sameSides, skipOf, startWith } from './files.ts';
+import type { Entry, Loader, Moved, Ready, Shown, Sink } from './loader.ts';
 import { main } from './main.ts';
 import { followLabel } from './moved.ts';
 import { renderNotes } from './notes.ts';
-import { renderProblem } from './problems.tsx';
+import { problemsOf } from './problems.tsx';
 import { noMore, STOPS } from './spent.ts';
 import { linesCame, setDrawn, takeReveal } from './tabs.ts';
-import { drawnName, shown as shownWanted, wantedIn } from './wanted.ts';
+import { drawnName, shown as shownWanted, type Wanted, wantedIn } from './wanted.ts';
 import {
   type DiffThreads,
   type DrawnDiff,
@@ -105,17 +110,22 @@ declare global {
 /**
  * Where a tab's view was when it went: its cursor, what was at the top of the screen, and where
  * the cursor's line was, if it was on screen, which a view of the files in a new order puts back.
- * `near` has what's around the lines the cursor and the screen's top were on, for a view of a newer
- * revision to find them by (`carried.ts`).
+ * While a comment box was being written in, `written` is where the line it's under was, which is put
+ * back instead, wherever the cursor is. `near` has what's around each of those lines, for a view of a
+ * newer revision to find them by (`carried.ts`).
  */
 export interface Place {
   readonly cursor: Target;
   readonly viewport: Viewport;
   readonly cursorAt?: Viewport | undefined;
+  readonly written?: Viewport | undefined;
+  /** How much of the screen was empty under the last file, in pixels, which it has no more of after. */
+  readonly empty?: number | undefined;
   readonly near?:
     | {
         readonly cursor: { readonly spot: Spot; readonly lines: Nearby | undefined } | undefined;
         readonly top: Nearby | undefined;
+        readonly written?: Nearby | undefined;
       }
     | undefined;
 }
@@ -131,15 +141,36 @@ export function spotOf(target: Target): Spot | undefined {
   return target.kind === 'header' ? target : undefined;
 }
 
+/** What the reader has open in the view, with each file they opened or closed themselves. */
+export interface LeftOpen extends Pick<Left, 'threads' | 'pinned'> {
+  /** What's open of each file, and whether it's closed, where that's their doing. */
+  readonly files: ReadonlyMap<string, { readonly closed?: boolean; readonly opened: Opened }>;
+}
+
 /** A view drawn, and what's done with it while it's drawn. */
 export interface Drawing {
   readonly view: DiffView;
+  /** Its files' ids, in the order it shows them. */
+  readonly order: readonly string[];
+  /** What file `id` is drawn from, while it shows its lines. */
+  shownAs(id: string): Shown | undefined;
+  /** Its lines, to find them in another diff by ({@link Drawn.linesOf}). */
+  linesOf(id: string): Shown | undefined;
+  /** File `id` as it has it now. */
+  entryOf(id: string): Entry | undefined;
+  /** What the reader has open in it, for the view that takes its place. */
+  left(): LeftOpen;
   /** Takes the files as they are now: their headers, and how each starts out. */
   update(entries: readonly Entry[]): void;
   /** Takes the viewed marks as they show now: the headers' balls, and the files viewed closed. */
   setMarks(marks: ShownMarks): void;
   /** Where the view is, to come back to in another. */
   place(): Place;
+  /**
+   * The loader is on what's next: the view goes on as it is, of `copy`, what the loader kept of its
+   * files, until it's stopped.
+   */
+  hold(copy: Loader): void;
   /**
    * Says whether the diff is the middle view on screen: while it's hidden, its keys and its place
    * in the window's history are another view's, and once it's shown again it takes them back,
@@ -191,6 +222,18 @@ export class Pacer {
   #frame: number | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #stopped = false;
+  #waiting = false;
+
+  /** Holds what's to run until {@link goOn}. */
+  wait(): void {
+    this.#waiting = true;
+    this.#cancel();
+  }
+
+  goOn(): void {
+    this.#waiting = false;
+    if (this.#tasks.length > 0) this.#next();
+  }
 
   /** Runs `task` soon, after those before it. */
   run(task: () => void): void {
@@ -215,13 +258,19 @@ export class Pacer {
   stop(): void {
     this.#stopped = true;
     this.#tasks.length = 0;
+    this.#cancel();
+  }
+
+  #cancel(): void {
     if (this.#frame !== undefined) cancelAnimationFrame(this.#frame);
     clearTimeout(this.#timer);
+    this.#frame = undefined;
+    this.#timer = undefined;
   }
 
   /** Runs the next share once the next frame is painted. */
   #next(): void {
-    if (this.#frame !== undefined || this.#timer !== undefined) return;
+    if (this.#waiting || this.#frame !== undefined || this.#timer !== undefined) return;
     this.#frame = requestAnimationFrame(() => {
       this.#frame = undefined;
       this.#timer = setTimeout(this.#pump, 0);
@@ -266,6 +315,8 @@ export interface DrawOptions {
   /** The commit a stack's layer is compared with, when it's that. */
   compareFrom: string | null;
   layout: 'split' | 'inline';
+  /** How it's laid out where two sides are tight. */
+  tight: 'split' | 'inline';
   nonce: string;
   packaged: boolean;
   /** Whether it's the middle view on screen as it's drawn. */
@@ -277,6 +328,10 @@ export interface DrawOptions {
    * when the reader compares other revisions. Nothing happens when the view hasn't it.
    */
   onTop?: string | undefined;
+  /** What was selected in the view it takes the place of, as this one has it. */
+  selected?: Selected | undefined;
+  /** What was open in the view it takes the place of, as this one has it. */
+  left?: LeftOpen | undefined;
   /** The viewed marks as they show: viewed files start closed. */
   marks: ShownMarks;
   /**
@@ -297,7 +352,10 @@ let draws = 0;
 /** Draws the view of `entries`, fills in what's been worked out, and hooks it up. */
 export function draw(options: DrawOptions): Drawing {
   draws += 1;
-  const { parent, tab, loader, entries, at, comparison, compareFrom } = options;
+  const { parent, tab, entries, at, comparison, compareFrom } = options;
+  /** What the files are of: the tab's loader, or once the view is held, what that kept of them. */
+  let { loader } = options;
+  let heldNow = options.held === true;
   /** A place in this view, as the tab's history keeps it: with the comparison it's in. */
   const entryAt = (target: Target): HistoryEntry => ({
     view: 'diff',
@@ -330,7 +388,15 @@ export function draw(options: DrawOptions): Drawing {
    * mark that changes again, as when GitHub didn't take it, doesn't open or close them.
    */
   const own = new Set<string>();
-  const files = entries.map((entry) => diffFileOf(entry, loader.shown(entry.id), markOf(entry)));
+  /** `entry` as it starts out: a large file the reader loaded, as any that shows its lines. */
+  const asLoaded = (entry: Entry): Entry =>
+    entry.versions.start === 'large' && loader.loaded(entry.id)
+      ? { ...entry, versions: { ...entry.versions, start: 'shown' } }
+      : entry;
+  const files = entries.map((entry) =>
+    diffFileOf(asLoaded(entry), loader.shown(entry.id), markOf(entry)),
+  );
+  const order = files.map(({ id }) => id);
   const drawn = new Map<string, Drawn>(
     files.map(({ id, skip, collapsed }) => [
       id,
@@ -364,7 +430,7 @@ export function draw(options: DrawOptions): Drawing {
   /** What's around the line `spot` is on, as the view shows it. */
   const around = (spot: Spot): Nearby | undefined =>
     spot.kind === 'line'
-      ? nearby(shownAs.get(spot.at.file)?.lines[spot.at.side], spot.at.line)
+      ? nearbyShown(shownAs.get(spot.at.file), spot.at.side, spot.at.line)
       : undefined;
   /** Files to change once the reader isn't looking at them, and how. */
   const pending = new Map<string, { change: Change; start: Start }>();
@@ -400,6 +466,21 @@ export function draw(options: DrawOptions): Drawing {
   /** Files whose lines came and wait their turn to go in, as the loader has them by then. */
   const coming = new Set<string>();
   const pacer = new Pacer();
+  /** `file` as it was left open or closed in the view this one takes the place of. */
+  const asLeft = (file: DiffFile): DiffFile => {
+    const was = options.left?.files.get(file.id);
+    if (!was) return file;
+    return { ...file, collapsed: was.closed ?? file.collapsed ?? false, opened: was.opened };
+  };
+  /** What the reader left open and closed: a file `e` closed is as its mark says. */
+  const leftOpen = (): LeftOpen => {
+    const { files: has, ...left } = view.left();
+    const open = [...has].map(([id, { closed, opened }]) => {
+      const theirs = closed !== (drawn.get(id) === 'collapsed') || (own.has(id) && !closed);
+      return [id, theirs ? { closed, opened } : { opened }] as const;
+    });
+    return { ...left, files: new Map(open) };
+  };
 
   /**
    * Changes the view while what the reader is at stays where it is: a comment box they write in, or
@@ -541,6 +622,12 @@ export function draw(options: DrawOptions): Drawing {
     showMoves(true);
   };
 
+  const linesOf = (id: string): Shown | undefined => {
+    const [on, now] = [shownAs.get(id), loader.shown(id)];
+    const isWhole = on && now?.gaps.length === 0 && sameSides(on.versions, now.versions);
+    return isWhole ? now : on;
+  };
+
   /** Whether a pass of `settleOne` is waiting its turn. */
   let settling = false;
 
@@ -605,10 +692,15 @@ export function draw(options: DrawOptions): Drawing {
         // has, so nothing on screen moves.
         if (looked.has(id) && !view.keepsShape(id, shown.lines, shown.diff)) {
           held.add(id);
+          // Its folds copy and open as they will, though they stay as they are for now.
+          if (shown.gaps.length === 0) view.setWaiting(id, shown.lines, shown.diff);
           continue;
         }
       }
-      if (out) drawn.set(id, 'shown');
+      if (out) {
+        drawn.set(id, 'shown');
+        pending.delete(id);
+      }
       taken.push(id);
       lines += size;
     }
@@ -636,11 +728,18 @@ export function draw(options: DrawOptions): Drawing {
     const box = parent.getBoundingClientRect();
     const shown = top !== undefined && top >= box.top && top < box.bottom;
     const viewport = view.viewport();
+    const written = view.writing();
     return {
       cursor,
       viewport,
       cursorAt: spot && shown ? { at: spot, offset: box.top - top } : undefined,
-      near: { cursor: spot && { spot, lines: around(spot) }, top: around(viewport.at) },
+      written,
+      empty: view.emptyUnder(),
+      near: {
+        cursor: spot && { spot, lines: around(spot) },
+        top: around(viewport.at),
+        written: written && around(written.at),
+      },
     };
   };
   // Once the reader stops scrolling, what's waiting on files that left the screen is done; and once
@@ -666,13 +765,14 @@ export function draw(options: DrawOptions): Drawing {
   const view = createDiffView(
     parent,
     {
-      files,
+      files: files.map(asLeft),
       layout: options.layout,
+      tight: options.tight,
       vimKeys: keys.vimKeys(),
       nonce: options.nonce,
       // Drawn behind another middle view, its place is held once it's first shown.
       hidden: !options.shown,
-      renderProblem,
+      renderProblem: problemsOf(tab.id),
       renderNotes,
       threads: threader()?.mode?.() ?? 'between',
       // The sides as the window's layout has them for every side-by-side diff, from the first frame.
@@ -699,14 +799,18 @@ export function draw(options: DrawOptions): Drawing {
         asked.add(id);
         loader.load(id);
       },
+      copied: (without, none) => {
+        if (none) refuse(NOT_LOADED);
+        else announce(copiedWithout(without));
+      },
       menu: (target, x, y) => {
         openMenu(target, { x, y });
       },
       find: findKey,
       // The edge between the sides, let go somewhere new or put back: for every side-by-side diff.
       sides: keepSides,
-      // Too narrow for side by side, or wide enough again: the menu's Side by side says so.
-      narrowed: menuStale,
+      // Another layout, or another room for two sides: the menu checks the one it's in, or dims both.
+      roomed: commandsChanged,
       arrived() {
         threader()?.arrived?.(tab.id);
       },
@@ -836,27 +940,33 @@ export function draw(options: DrawOptions): Drawing {
   /**
    * What the diff waits to show, once this view is on screen and can: a thread another feature
    * asked for, once it has it, shown as a jump to it shows it, with focus staying where it is, or in
-   * the code where a link from a view asked for it; or a place in the tab's history, in a view of another comparison than the one it was
-   * asked for in front of, with the cursor on it and focus in it. With code beside a reading view,
-   * the line Lands.
+   * the code where a link from a view asked for it; or a place asked for in front of another diff
+   * than this one, as one in the tab's history, in another comparison, with the cursor on it, and
+   * focus in it where that was asked for. With code beside a reading view, the line Lands. A thread
+   * shown in a view held is shown in the next too.
    */
+  let shownHeld: Wanted | undefined;
   const showWanted = () => {
     const wanted = wantedIn(tab.id);
-    if (showing === undefined || wanted === undefined) return;
+    if (showing === undefined || wanted === undefined || wanted === shownHeld) return;
     if (wanted.kind === 'thread') {
       if (!view.openThread(wanted.thread, true)) return;
-      shownWanted(tab.id);
+      if (heldNow) shownHeld = wanted;
+      else shownWanted(tab.id);
       view.showThread(wanted.thread);
       if (besideNow()) view.land({ kind: 'thread', thread: wanted.thread });
       if (wanted.focus) view.focus();
+      // Once the diff has its threads, and what draws a box over the code.
+      if (wanted.asked) queueMicrotask(wanted.asked.shown);
       return;
     }
     if (wanted.left === drawnName(at, comparison)) return;
     shownWanted(tab.id);
     strayed();
-    view.reveal(wanted.target);
+    if (wanted.target.kind === 'file') toTop(wanted.target.file);
+    else view.reveal(wanted.target);
     if (besideNow()) view.land(wanted.target);
-    view.focus();
+    if (!wanted.follows) view.focus();
   };
   // Each file's diff and highlighting came with it, or its failure.
   view.setMoves(shownMoves);
@@ -864,7 +974,7 @@ export function draw(options: DrawOptions): Drawing {
     const failure = loader.failure(id);
     if (failure) fail(id, failure);
   }
-  const detach = loader.attach({
+  const sink: Sink = {
     near: () => view.keysFile(),
     lines(id) {
       coming.add(id);
@@ -893,7 +1003,15 @@ export function draw(options: DrawOptions): Drawing {
         if (held.has(id) || coming.has(id) || shownAs.get(id)?.tokens === tokens) return;
         setTokens(id, tokens);
       }),
-  });
+  };
+  /** Hears the loader, as it is now. Returns a function that stops it. */
+  const hear = () => {
+    const each = [loader.attach(sink), loader.subscribe(startNow), loader.subscribe(showPartial)];
+    return () => {
+      for (const stop of each) stop();
+    };
+  };
+  let deaf = hear();
   const scrolled = () => {
     rest();
     // The reader moves, by the wheel, a key or a jump: labels that waited come unseen with it. A
@@ -903,13 +1021,24 @@ export function draw(options: DrawOptions): Drawing {
     pacer.run(() => showMoves(true));
   };
   parent.addEventListener('scroll', scrolled, { capture: true, passive: true });
+  // What comes in can take a box between lines out of the page and put it back, which breaks off a
+  // word an input method has half written in it: it waits until the word is in. The next can start in
+  // the keystroke that ended it.
+  let written: ReturnType<typeof setTimeout> | undefined;
+  const composes = ({ type }: Event) => {
+    clearTimeout(written);
+    if (type === 'compositionstart') pacer.wait();
+    else written = setTimeout(() => pacer.goOn());
+  };
+  const composing = ['compositionstart', 'compositionend', 'focusout'] as const;
+  for (const type of composing) parent.addEventListener(type, composes);
   const stops = [
     () => {
       parent.removeEventListener('scroll', scrolled, { capture: true });
       clearTimeout(still);
+      for (const type of composing) parent.removeEventListener(type, composes);
+      clearTimeout(written);
     },
-    loader.subscribe(startNow),
-    loader.subscribe(showPartial),
     keys.subscribe(() => view.setVimKeys(keys.vimKeys())),
     onExplained(tab.id, explain),
     onThreads(tab.id, () => showThreads()),
@@ -923,14 +1052,21 @@ export function draw(options: DrawOptions): Drawing {
       return;
     }
     showing = [
+      showsRevision(tab.id, at, comparison),
       setDrawn(tab.id, {
         view,
-        loader,
+        get loader() {
+          return loader;
+        },
+        get held() {
+          return heldNow;
+        },
         tab: tab.id,
         pull: { owner: tab.owner, repo: tab.repo, number: tab.number },
-        order: files.map((file) => file.id),
+        order,
         threaded,
         shownAs: (id) => shownAs.get(id),
+        linesOf,
         awaits: (id) => awaited.has(id) || asked.has(id),
         acted,
         enter,
@@ -981,16 +1117,21 @@ export function draw(options: DrawOptions): Drawing {
           view.scrollTo({ at: header, offset: box.top - place });
         },
         hasFocus: () => parent.contains(document.activeElement),
+        seen: () =>
+          // Unseen by its opacity: its own layer's, or its middle view's.
+          typeof parent.checkVisibility !== 'function' ||
+          parent.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
       }),
       setMiddle({
         focus: () => view.focus(),
         root: () => parent,
         holds: (element) => parent.contains(element) && inCodeOf(element, 'diff'),
         here: () => entryAt(view.keyState().target),
-        // A thread's popover pinned over the diff, or a new comment's, closes on `Esc` in the
-        // diff, and then an overview's note open in it.
+        // `Esc` in the diff ends what's selected of a thread's words, then closes a thread's popover
+        // pinned over it, or a new comment's, and then an overview's note open in it.
         escape: (focused) => {
           if (!parent.contains(focused)) return undefined;
+          if (view.inHand().words !== undefined) return () => view.endWords();
           if (view.popoverPinned()) return () => void view.closePopover();
           return view.hasOpenNote() ? () => view.closeNote() : undefined;
         },
@@ -1045,9 +1186,15 @@ export function draw(options: DrawOptions): Drawing {
     toTop(onTop);
   } else if (before) {
     view.reveal(before.cursor);
-    // The cursor's line where it was on the page, as when the reader changes the files' order; or
-    // what was at the top of the screen.
-    if (!(before.cursorAt && view.scrollTo(before.cursorAt))) view.scrollTo(before.viewport);
+    // The line of the comment box being written in where it was on the page, or the cursor's, as when
+    // the reader changes the files' order; or what was at the top of the screen. The files under it
+    // may be gone: but for the box, it's where the screen is as full as it was.
+    const { cursorAt, viewport, empty } = before;
+    if (options.selected) view.select(options.selected);
+    const stays = before.written
+      ? view.scrollTo(before.written)
+      : cursorAt && view.scrollTo(cursorAt, empty);
+    if (!stays) view.scrollTo(viewport, empty);
   }
   setShown(options.shown);
   // The diff at this head is on screen: it stays, until the reader loads a newer push, and so does
@@ -1066,7 +1213,8 @@ export function draw(options: DrawOptions): Drawing {
         // A header at a time, as a new list can change every file's.
         pacer.run(() => steady(() => sayHeader(entry.id)));
       }
-      const skip = skipOf(entry.versions.start);
+      const { versions } = asLoaded(entry);
+      const skip = skipOf(versions.start);
       if (skip && awaited.delete(entry.id)) {
         // As the local copy has it, none of its lines are to show after all.
         steady(() => view.setSkip(entry.id, skip));
@@ -1074,7 +1222,7 @@ export function draw(options: DrawOptions): Drawing {
         linesCame(tab.id);
       }
       if (own.has(entry.id)) continue;
-      const start = startWith(entry.versions, mark);
+      const start = startWith(versions, mark);
       const now = drawn.get(entry.id);
       const change = now === undefined ? undefined : changeFor(now, start);
       if (change) pending.set(entry.id, { change, start });
@@ -1085,11 +1233,17 @@ export function draw(options: DrawOptions): Drawing {
   // Drawn anew, its cursor is on no thread `]t` took the last one's to.
   threader()?.landed?.(tab.id, undefined);
   showThreads(true);
+  if (options.left) view.goOn(options.left);
   const last = threader()?.lastStop?.(tab.id);
   if (last !== undefined) view.walkFrom(last);
   made = true;
   return {
     view,
+    order,
+    shownAs: (id) => shownAs.get(id),
+    linesOf,
+    entryOf,
+    left: leftOpen,
     update(next) {
       take(next);
       // A file's local copy may show it from where it was viewed, which places its threads anew.
@@ -1102,11 +1256,18 @@ export function draw(options: DrawOptions): Drawing {
     },
     place: placeNow,
     setShown,
+    hold(copy) {
+      if (heldNow) return;
+      heldNow = true;
+      deaf();
+      loader = copy;
+      deaf = hear();
+    },
     stop() {
       setShown(false);
       pacer.stop();
       if (testing && window.loDiff === testing) window.loDiff = undefined;
-      detach();
+      deaf();
       for (const stop of stops) stop();
     },
   };
@@ -1120,7 +1281,21 @@ function threadFile({ id, key, versions }: Entry, since: boolean): ThreadedFile 
     path: versions.change === 'deleted' ? null : versions.path.text,
     old: versions.change === 'added' ? null : (versions.previous ?? versions.path).text,
     since,
+    blobs: { old: versions.old?.blob, new: versions.new?.blob },
   };
+}
+
+/**
+ * The diff a view of `entries`, the files `ready` in `loader`, would draw now, as threads and
+ * comment boxes are placed on it.
+ */
+export function diffOf(ready: Ready, entries: readonly Entry[], loader: Loader): DrawnDiff {
+  const files = entries.map((entry) => {
+    const { since } = drawnFrom(entry.versions, loader.shown(entry.id));
+    return threadFile(entry, since !== null);
+  });
+  const { at, comparison, compareFrom, start } = ready;
+  return { at, comparison, compareFrom, start, files };
 }
 
 /** Whether line `at` is in moved code `move`, at either end. */

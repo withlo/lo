@@ -4,7 +4,7 @@
 import type { PullLink } from '@lo/review';
 
 import type { Layer } from '../../stacks/window/shared.ts';
-import { TITLE_LIMIT, type Heading, type PullState } from '../../tab/contract.ts';
+import type { PullState } from '../../tab/contract.ts';
 import type { Tab } from '../../tab/window/shared.ts';
 
 /** A pull request in a list: what Lo knows of it so far, with nothing for what it doesn't. */
@@ -26,15 +26,6 @@ export function rowKey({ owner, repo, number }: PullLink): string {
 /** A pull request's link, as Lo writes one. */
 export function rowLink({ owner, repo, number }: PullLink): string {
   return `https://github.com/${owner}/${repo}/pull/${number}`;
-}
-
-/**
- * What `pull`'s row says that its tab shows until GitHub does: its title and state, where the row has
- * both, since one that came after the other would move it.
- */
-export function headingOf({ title, state }: ListedPull): Heading | undefined {
-  if (title === null || title.length > TITLE_LIMIT || state === null) return undefined;
-  return { title, state };
 }
 
 /** The link to the issue that has the number of the pull request named. */

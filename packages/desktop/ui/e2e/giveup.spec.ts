@@ -2,7 +2,7 @@
 
 import type { ElectronApplication, Page } from '@playwright/test';
 
-import { buildPage, expect, launch, test, utilities } from './electron.ts';
+import { buildPage, expect, inTheAppsFont, launch, test, utilities } from './electron.ts';
 
 /** Where the page is built, once in each worker. */
 const harness = () => buildPage('giveup.tsx', 'Give up', utilities);
@@ -58,21 +58,40 @@ test('a row that gave something up has it back as the room beside it grows, thou
   expect(await at(page, 1440)).toEqual(['', '']);
 });
 
-test('the header’s second row cuts its author’s name once its branches have gone and it still doesn’t fit, so nothing after is drawn over it', async () => {
+test('narrowed, the header’s second row gives up its branches, then what the chip after them says besides the revisions, then cuts its author’s name, and the chip is never drawn over that', async () => {
   const page = await open();
-  expect((await at(page, 160))[0]).toBe('branches');
-  // What the spacer beside it has to spare, past its least.
-  const spare = await page.evaluate(() => {
-    const row = document.querySelector('#frame .give-up:not(:has(h1))')!;
-    return row.nextElementSibling!.getBoundingClientRect().width - 8;
-  });
-  expect((await at(page, 160 - Math.floor(spare) - 4))[0]).toBe('branches cut');
-  const [author, after] = await page.evaluate(() => {
-    const row = document.querySelector('#frame .give-up:not(:has(h1))')!;
-    const name = row.querySelector('strong')!.getBoundingClientRect();
-    return [name.right, row.nextElementSibling!.getBoundingClientRect().left];
-  });
-  expect(author).toBeLessThanOrEqual(after);
+  const widths = Array.from({ length: 65 }, (_, step) => 1440 - step * 20);
+  const seen = await page.evaluate(async (each) => {
+    const frame = document.getElementById('header')!;
+    const row = frame.querySelector('.give-up:not(:has(h1))')!;
+    const name = row.querySelector('strong')!;
+    const chip = document.getElementById('chip')!;
+    const [revisions, reason] = chip.querySelectorAll('span');
+    const found = [];
+    for (const width of each) {
+      frame.style.width = `${width}px`;
+      await window.waits.resized(`the header laid out ${width} px wide`, frame);
+      found.push({
+        width,
+        gave: row.getAttribute('data-gave-up') ?? '',
+        cut: name.scrollWidth > name.clientWidth,
+        apart: name.getBoundingClientRect().right <= chip.getBoundingClientRect().left,
+        revisions: revisions!.offsetWidth,
+        heard: getComputedStyle(reason!).display !== 'none',
+      });
+    }
+    return found;
+  }, widths);
+  const gave = seen.map((each) => each.gave).filter((each, nth, all) => each !== all[nth - 1]);
+  expect(gave).toEqual(['', 'branches', 'branches reason', 'branches reason cut']);
+  for (const { width, gave: steps, cut, apart, revisions, heard } of seen) {
+    expect([cut, apart, revisions, heard], `${width} px`).toEqual([
+      steps.endsWith('cut'),
+      true,
+      seen[0]!.revisions,
+      true,
+    ]);
+  }
 });
 
 /** The first row of the header in its own frame, which holds the merge status. */
@@ -246,6 +265,42 @@ test('the merge status’s tooltip, pointed at again before it has gone, says wh
   await expect(page.locator('.tooltip')).toContainText(
     'Ready to merge · Merge commit into comments/base',
   );
+});
+
+test('narrowed, a pull request’s tab gives up its stack’s count and its repository for a few words of its title, and its number only for the title’s first letters', async () => {
+  const page = await open();
+  await inTheAppsFont(page);
+  const seen = await page.evaluate(async () => {
+    const strip = document.getElementById('tabs')!;
+    const labels = [...strip.querySelectorAll<HTMLElement>('.give-up')];
+    const found: { tab: string; width: number; steps: string; title: number }[] = [];
+    for (let width = 280; width >= 120; width -= 8) {
+      strip.style.setProperty('--lo-tab-w', `${width}px`);
+      await window.waits.resized(`the tabs laid out ${width} px wide`, labels[0]!);
+      for (const label of labels) {
+        found.push({
+          tab: label.closest('[data-tab]')!.getAttribute('data-tab')!,
+          width,
+          steps: label.getAttribute('data-gave-up') ?? '',
+          title: label.lastElementChild!.getBoundingClientRect().width,
+        });
+      }
+    }
+    return found;
+  });
+  const of = (tab: string) => seen.filter((each) => each.tab === tab);
+  const stepsOf = (tab: string) => [...new Set(of(tab).map((each) => each.steps))];
+  // On screen or not, with its state's ball or a spinner in its place, the narrowest keeps a number
+  // of six digits, with a pixel or two to spare. One of more digits than any has loses it last.
+  expect(stepsOf('selected'), JSON.stringify(seen)).toEqual(['', 'stack', 'stack repo']);
+  expect(stepsOf('refreshing')).toEqual(['', 'stack', 'stack repo']);
+  expect(stepsOf('long')).toEqual(['', 'stack', 'stack repo', 'stack repo number']);
+  for (const { steps, title } of seen) {
+    expect(title).toBeGreaterThanOrEqual(steps.includes('repo') ? 20 : 64);
+  }
+  // On screen, its close button covers what's left of the title there, and its number says it all.
+  await page.locator('#tabs [data-tab="selected"] .lo-num').first().hover();
+  await expect(page.locator('.tooltip')).toHaveText('rate-limits #140186 Back off between retries');
 });
 
 test('narrowed from 640 to 160 px, a diff’s note gives up its control, then its facts after the first one at a time, each only once it doesn’t fit, as what’s given up but still heard takes no room', async () => {

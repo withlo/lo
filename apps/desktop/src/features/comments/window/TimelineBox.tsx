@@ -11,8 +11,9 @@ import { Button, Key } from '@lo/ui';
 import { createComposer } from '@lo/ui/code';
 import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 
+import { inputsSoFar } from '../../../window/inputs.ts';
 import { useTabState, type PullTab } from '../../tab/window/shared.ts';
-import { checkAgain, closeAct, closedActs, noteKey, noteOf, threw } from './acts.ts';
+import { checkAgain, closeAct, closedActs, noteKey, noteOf, threw, wantedOnPull } from './acts.ts';
 import { acting } from './asked.ts';
 import {
   type Box,
@@ -26,7 +27,7 @@ import {
   timelineBox,
   timelineBoxes,
   timelineEvents,
-  timelineFrame,
+  outsideFrame,
 } from './boxes.ts';
 import { ActCallout, ThrewProblem } from './Card.tsx';
 import { type PullComment, removeOnPull } from './conversation.ts';
@@ -65,7 +66,7 @@ function TimelineComposer({
       parent,
       { draft: box.state.text, nonce, label, ...(hint === undefined ? {} : { hint }) },
       timelineEvents(box, back),
-      timelineFrame(box),
+      outsideFrame(box),
     );
     drawnInTimeline(box, made, back);
     // In insert mode at once, so no key typed meanwhile goes to the timeline instead. Its frame,
@@ -164,6 +165,8 @@ export function useEditingOnPull(view: string): ReadonlySet<string> {
 export interface PullNoteProps {
   readonly tab: PullTab;
   readonly comment: PullComment;
+  /** Brings the comment on screen, the keyboard on it, as a toast that says the same asks. */
+  readonly show: () => void;
 }
 
 /**
@@ -171,8 +174,16 @@ export interface PullNoteProps {
  * with "Try again", which asks again, or may not have, with "Check again", which looks again. Or
  * that an edit or delete of it failed before GitHub had it, with what came back.
  */
-export function PullNote({ tab, comment }: PullNoteProps): ReactNode {
+export function PullNote({ tab, comment, show }: PullNoteProps): ReactNode {
   const view = tab.id;
+  const wanted = useTabState(wantedOnPull, view, (each) =>
+    each?.comment === comment.id ? each : undefined,
+  );
+  useEffect(() => {
+    if (!wanted) return;
+    wantedOnPull.set(view, undefined);
+    if (inputsSoFar() === wanted.inputs) show();
+  }, [view, wanted, show]);
   const asked = useTabState(acting, view, (acts) => acts.get(comment.id));
   const isClosed = useTabState(
     closedActs,

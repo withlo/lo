@@ -12,8 +12,18 @@ import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab, PullView } from '../../tab/window/shared.ts';
 import type { ActRow, ThreadRow } from '../contract.ts';
 import { leaveActs, takeActs } from './acts.ts';
-import { resolveThread, useDeletedOnPull, whyNotNow } from './shared.ts';
-import { takeThreads } from './threads.ts';
+import { sentId } from './outbox.ts';
+import {
+  pendingIn,
+  resolveThread,
+  reviewNow,
+  showing,
+  threadsOf,
+  useDeletedOnPull,
+  useReviewWaits,
+  whyNotNow,
+} from './shared.ts';
+import { layComment, layPosting, liftComment, takeThreads } from './threads.ts';
 
 vi.mock('@lo/ui/code', () => ({ createComposer: () => undefined, plainKeys: {} }));
 vi.mock('../../tab/window/shared.ts', async (original) => ({
@@ -99,14 +109,14 @@ test('a resolve asks for what was offered, and nothing of a thread that’s so a
 });
 
 /** Main says the delete of the comment IC_1 on the pull request itself stands as `stands`. */
-function deleting(stands: ActRow['stands']): void {
-  const row = { thread: null, comment: 'IC_1', change: 'delete', stands } as const;
+function deleting(stands: ActRow['stands'], back?: true): void {
+  const row = { thread: null, comment: 'IC_1', change: 'delete', stands, back } as const;
   act(() => takeActs({ id: TAB.id, login: 'rozed-bot', acts: [row] }));
 }
 
 test('a comment on the pull request leaves its timeline as you delete it, until it didn’t go', () => {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
-  let deleted: ReadonlySet<string> | undefined;
+  let deleted: ReturnType<typeof useDeletedOnPull> | undefined;
   const Timeline = () => {
     deleted = useDeletedOnPull(TAB.id);
     return null;
@@ -123,10 +133,78 @@ test('a comment on the pull request leaves its timeline as you delete it, until 
   // Its answer lost, it stays gone while Lo looks whether it went.
   for (const now of ['sending', 'checking'] as const) {
     deleting(now);
-    expect([...deleted!]).toEqual(['IC_1']);
+    expect([...deleted!]).toEqual([['IC_1', undefined]]);
   }
+  // Until a look finds it still there.
+  deleting('checking', true);
+  expect([...deleted!]).toEqual([['IC_1', expect.objectContaining({ checking: true })]]);
   deleting('notDone');
   expect([...deleted!]).toEqual([]);
+});
+
+/** The view's threads are `T1`, whose one comment, `C1`, is in the reader's pending review. */
+function pendingC1(): void {
+  const [comment] = THREAD.comments;
+  const mine = { ...comment!, author: 'rozed-bot', state: 'PENDING' as const };
+  takeThreads({
+    id: TAB.id,
+    status: 'ready',
+    threads: [{ ...THREAD, comments: [mine] }],
+    missing: 0,
+    compared: null,
+    problem: null,
+  });
+}
+
+test('what goes with a review now has none whose delete Lo looks for, and names each it waits for', () => {
+  pendingC1();
+  const place = { kind: 'reply', thread: 'T1' } as const;
+  const reply = { send: 's1', place, text: 'Or two?', author: 'rozed-bot', on: HEAD, at: 1 };
+  layComment(TAB.id, { ...reply, pending: true, state: 'sending' });
+  onTestFinished(() => liftComment(TAB.id, 's1'));
+  expect(pendingIn(TAB.id, 'rozed-bot')).toEqual(['C1', sentId('s1')]);
+  expect([...reviewNow(TAB.id).checked]).toEqual([]);
+  layComment(TAB.id, { ...reply, pending: true, state: 'checking' });
+  expect([...reviewNow(TAB.id).checked]).toEqual([[sentId('s1'), 'comment']]);
+  const looked = { thread: 'T1', comment: 'C1', change: 'delete', stands: 'checking' } as const;
+  takeActs({ id: TAB.id, login: 'rozed-bot', acts: [{ ...looked, back: true }] });
+  // It's on its card, and in no review.
+  expect(threadsOf(TAB.id)[0]?.comments.map(({ id }) => id)).toEqual(['C1', sentId('s1')]);
+  expect(pendingIn(TAB.id, 'rozed-bot')).toEqual([sentId('s1')]);
+  expect([...reviewNow(TAB.id).checked]).toEqual([
+    [sentId('s1'), 'comment'],
+    ['C1', 'delete'],
+  ]);
+});
+
+test('a comment a review didn’t go for can be shown on its card, while there is one', () => {
+  pendingC1();
+  expect(showing(TAB.id, ['C9', 'C1'])).toBeDefined();
+  expect(showing(TAB.id, ['C9'])).toBeUndefined();
+});
+
+test('what’s sent since goes after a review only while that waits', () => {
+  Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
+  vi.useFakeTimers({ now: 5_000 });
+  let since: number | undefined;
+  const Card = () => {
+    since = useReviewWaits(TAB.id);
+    return null;
+  };
+  const root = createRoot(document.createElement('div'));
+  onTestFinished(() => {
+    act(() => {
+      root.unmount();
+      layPosting(TAB.id, undefined);
+    });
+    vi.useRealTimers();
+  });
+  act(() => root.render(createElement(Card)));
+  expect(since).toBeUndefined();
+  act(() => layPosting(TAB.id, { id: 'R1', stands: 'waiting' }));
+  expect(since).toBe(5_000);
+  act(() => layPosting(TAB.id, { id: 'R1', stands: 'going' }));
+  expect(since).toBeUndefined();
 });
 
 test('says why nothing can be asked of a thread: it’s at work, or gone', () => {

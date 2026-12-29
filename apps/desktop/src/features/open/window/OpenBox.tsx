@@ -40,7 +40,7 @@ import {
 } from './box.ts';
 import type { Row } from './listing.ts';
 import { LinkNote } from './Note.tsx';
-import { StateIcon, Viewed } from './PullParts.tsx';
+import { Account, PERSON, StateIcon, Viewed } from './PullParts.tsx';
 import {
   blockedLine,
   blockedWords,
@@ -56,9 +56,6 @@ function labels(keys: string): string[] {
   const { system } = registry();
   return keyLabels(systemStrokes(parseKeys(keys), system), system);
 }
-
-/** An account, as the box draws one beside its name. */
-const PERSON = <Icon name="user-round" size={14} className="text-fg-muted" />;
 
 /** The icon of each way on from a pull request that can't be opened. */
 const WAYS: Readonly<Record<BlockedWay['kind'], IconName>> = {
@@ -205,16 +202,6 @@ function Failed({
   );
 }
 
-/** An account beside its icon, as a fact at a row's end. */
-function Account({ login }: { login: string }) {
-  return (
-    <span className="flex items-center gap-4">
-      {PERSON}
-      {login}
-    </span>
-  );
-}
-
 /**
  * A row of the box, which names the account it opens as where there's more than one, `several`, and
  * the owner of its repository where another's has the same name, one of `shared`.
@@ -332,6 +319,7 @@ export function OpenBox() {
   return (
     <Palette<Row>
       open={state.open}
+      unseen={!state.shown}
       onOpenChange={(next) => {
         if (!next) closeBox();
       }}

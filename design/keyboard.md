@@ -41,19 +41,32 @@ every code view and comment box follows at once.
 - **Don't take a key that's already used,** by Lo or by Vim habits people bring with them
   (`j k w b gg G v / n`). Check [`docs/keys.md`](../docs/keys.md) before adding one.
 - **Copying is `y` plus a letter** (`yy`, `yl`, `yp`, `ya`). There is no single-key `y`, so none
-  collides with them.
+  collides with them. With Vim keys on, what Vim yanks in code is copied too, and in visual mode `y`
+  is Vim's, at once.
 - **Families stay families.** `]`/`[` jump forward and back, `g` goes somewhere, `z` folds, `⌘` acts
   on the window or the review. `\` is the row: `⌘\` and `⌘⇧\` its panels, `\` the other view. `<`,
   `>` and `=` size what has focus.
+- **Two keys are one shortcut or nothing.** The first is held, in the status bar, for as long as it
+  takes, and the second never means what it does alone. Where the two are no shortcut, neither acts,
+  and the status bar says where they work, or that they're none. In a code view with Vim keys on
+  both go to Vim, and only to Vim. A test presses every first key and every second one in each scope
+  (`window/commands/sequences.test.ts`). With Vim keys off, one key of the diff's pressed in other
+  code, a file shown whole or an overview's, says where it works as well (`noKey`).
+- **A key that scrolls a list moves the keyboard's row with it:** `gg`, `G`, `PgUp` and `PgDn` never
+  leave it out of sight (`pageList` in `@lo/ui`).
 - **Single letters act on what has focus.** In the file tree, `t`, `f`, `l` and `h` mean tree
   things; in the diff, the table's meanings hold.
 - **One act has one key, wherever it is.** `gx` opens what has focus on GitHub, and the pull request
   itself where nothing smaller has focus; `i` edits; `dd` deletes, or removes what loses its place,
-  and asks first; `⌘⏎` only sends; and `⌥⏎` is the other way, in a comment box as in a palette.
+  and asks first; `⌘⏎` only sends; `⌥⏎` is the other way, in a comment box as in a palette; and `/`
+  searches wherever `⌘F` does. So a thing's keys go wherever it's listed: a thread's work in the
+  threads panel and the timeline too, and a line's and its file's in a popover open at that line
+  (`on` in the popover's target).
 - **A right-click menu lists what its target can do, with the keys,** and greys what can't run
-  there, with the reason. `Menu` or `⇧F10` opens the menu of what has focus, a link's own on a link;
-  `j`/`k` or the arrows move, `⏎` runs, and `Esc` closes it and gives focus back where it was. A
-  menu runs the same command a key does, on what was clicked.
+  there, with the reason. `Menu` or `⇧F10` opens the menu of what has focus, a link's own on a link,
+  at it: under a list's row or the cursor's line, wherever the view is scrolled; `j`/`k` or the
+  arrows move, `⏎` runs, and `Esc` closes it and gives focus back where it was. A menu runs the same
+  command a key does, on what was clicked.
 - **A key that edits text never runs a command in a field that can be edited.** The keys are those
   that delete a word or to the line's start (`⌥⌫`, `⌘⌫`, `⌥⌦`; Ctrl+Backspace and Ctrl+Delete on
   Linux), select all, undo and redo, and move the caret or the selection by word, line, paragraph
@@ -108,7 +121,8 @@ in Settings.
 ## Focus
 
 - Keyboard focus shows `--lo-ring`: a 1.5 px Powder edge and a soft halo. Rows in lists, tabs and
-  summaries use `--lo-ring-inset`.
+  summaries use `--lo-ring-inset`. A list or tree shows it on its row, and nowhere while it has
+  none.
 - Focus only shows for the keyboard (`:focus-visible`). Pointer clicks don't draw a ring.
 - Focus is where the keyboard is. **Current** (a Powder ball, `lo-current` behind) is what's on
   screen. Both can show at once, on different rows.
@@ -121,11 +135,20 @@ in Settings.
   toggle, leaves focus where it was, and a key pressed on a control there, or on nothing, goes to
   what's in front: the view, or a dialog, menu or popover that's open. Chrome is what can't be
   selected (`user-select: none`), so anything in it to type in or copy still takes a click.
+- **A box keeps its keys until you click away from it.** A click on the edge of the comment box
+  you're writing in, on its heading or between its buttons, leaves focus in it. One on nothing in a
+  view, in that box's or in the one beside it, takes the keys to that view, so no letter goes in the
+  box.
 - **A key never acts on what you can't see.** Sight is asked of what the key acts on: some of the
   line, or of the thread's own card, has to be on screen, clear of the pinned header and of anything
-  over it. A key on what's hidden brings it back, so the next press acts. One on a file takes the
-  file the tree marks. A command on a line or a header that acts on its thread or its file says so
-  in its `keys.ts` (`acts`).
+  over it. A key on what's hidden brings it back, so the next press acts. Where nothing moves for
+  that, it's as much in sight as it gets, and the same press acts, so no key is dead. One on a file
+  takes the file the tree marks. A command on a line or a header that acts on its thread or its file
+  says so in its `keys.ts` (`acts`).
+- **Words meant for a field are never commands.** People type on as soon as they've pressed `c`, so
+  when a command that opens a field can't, the letters that follow at once do nothing, but for the
+  key that asked, which asks again. It's the same after a key that only brought its line back, and
+  the status bar then says to press it again. Such a command says `opensField` in its `keys.ts`.
 - **A view, a tab and a popup give focus back where it was.** A tab or a view comes back with focus
   on what had it there, a half-written comment first of all; a click on nothing in a view leaves
   that behind. A popover or menu gives it back to what had it as it opened, or else to its trigger.

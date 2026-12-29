@@ -192,6 +192,183 @@ test('one GitHub says changed every time is polled once for each glance, and gla
   expect(asked()).toEqual(log(...each.flatMap((secs) => [...glances(secs), ...poll(secs, true)])));
 });
 
+/** #1 on GitHub while its CI runs: what the check says of its head's check runs, and REST's look. */
+class Building {
+  readonly pull = new Living();
+  readonly #check = recorded().find(({ request }) => request.operation === 'PullRequestCheck')!;
+  head = 'a'.repeat(40);
+  finished = 1;
+  going = 2;
+  /** How many more REST counts as finished than the check does, as GitHub can for good. */
+  apart = 0;
+  /** What moves the look's ETag, and nothing it says. */
+  version = 0;
+  /** Whether the look's answer has its ETag. */
+  tagged = true;
+  /** What GitHub answers the look instead. */
+  refused: Interaction | undefined;
+  /** The ETag the look's last answer had. */
+  #given = '';
+
+  /** One of them finishes. */
+  finish(): void {
+    this.finished += 1;
+    this.going -= 1;
+  }
+
+  readonly there: There = (asked) => {
+    const check = this.#check;
+    if (asked === 'PullRequestCheck') {
+      return withBody(check, (body) => {
+        const states = { SUCCESS: this.finished, IN_PROGRESS: this.going };
+        const counts = Object.entries(states).map(([state, count]) => ({ state, count }));
+        Object.assign(object(body, 'data', 'repository', 'pullRequest'), {
+          headRefOid: this.head,
+          checkCounts: {
+            contexts: { checkRunCountsByState: counts, statusContextCountsByState: [] },
+          },
+        });
+      });
+    }
+    if (!LOOK.test(asked)) return this.pull.there(asked);
+    if (this.refused) return this.refused;
+    const total = this.finished + this.apart;
+    const etag = `"${total} ${this.version}"`;
+    const same = asked.endsWith('(etag)') && etag === this.#given;
+    this.#given = etag;
+    const headers: [string, string][] = this.tagged ? [['etag', etag]] : [];
+    if (same) return { request: check.request, response: { status: 304, headers: { etag } } };
+    return answer(check, 200, headers, JSON.stringify({ total_count: total, check_runs: [] }));
+  };
+}
+
+/** REST's count of a commit's check runs that have finished, with one of them, asked by ETag or not. */
+const LOOK = /^GET \/commits\/\w+\/check-runs\?status=completed&per_page=1( \(etag\))?$/;
+
+/** #1 open since the start as `github` has it, glanced at every 3 s and polled every 20 s. */
+async function building(options: Pick<PollingOptions, 'delay'> = {}) {
+  const github = new Building();
+  const r = recorded();
+  const t = await Polling.start('building', [...r, comment(r)], {
+    ...options,
+    there: github.there,
+    config: { glanceInterval: 3000, shownGlanceInterval: 10_000 },
+  });
+  void t.poller.setOpen(pr(1));
+  await t.run();
+  await t.runUntil(1);
+  /** When its check runs were looked at since the last call, up to `secs`, and when it was polled. */
+  const until = async (secs: number) => {
+    await t.runUntil(secs);
+    const asked = t.requests();
+    const looks = asked.filter(([, what]) => LOOK.test(what));
+    return {
+      looks: looks.map(([when]) => when),
+      free: looks.flatMap(([when, what]) => (what.endsWith('(etag)') ? [when] : [])),
+      polls: asked.flatMap(([when, what]) => (what === 'PullRequestCheck' ? [when] : [])),
+    };
+  };
+  await until(1);
+  t.events();
+  return { t, github, until };
+}
+
+test('while its check runs are going, each glance looks whether another has finished, and it’s polled at once as one does', async () => {
+  const { t, github, until } = await building();
+  expect(await until(8)).toEqual({ looks: [3, 6], free: [6], polls: [] });
+  github.finish();
+  // The next glances go on from that poll, and the check has what the look found.
+  expect(await until(19)).toEqual({ looks: [9, 12, 15, 18], free: [9, 12, 15, 18], polls: [9] });
+  // A poll that finds one before a look does leaves nothing for that.
+  await until(28);
+  github.finish();
+  expect(await until(33)).toEqual({ looks: [], free: [], polls: [29] });
+  // All have finished: nothing more is looked at.
+  expect(await until(60)).toEqual({ looks: [], free: [], polls: [49] });
+  expect([t.logs, t.status()]).toEqual([[], QUIET]);
+});
+
+test('where GitHub counts one apart for good, it’s polled once for that, and then as one finishes', async () => {
+  const { github, until } = await building();
+  github.apart = 1;
+  expect(await until(19)).toEqual({
+    looks: [3, 6, 9, 12, 15, 18],
+    free: [6, 9, 12, 15, 18],
+    polls: [3],
+  });
+  // Another ETag alone says nothing.
+  github.version += 1;
+  expect((await until(22)).polls).toEqual([]);
+  // Whichever finds one first, a poll or a look, it's polled once for it.
+  github.finish();
+  expect((await until(30)).polls).toEqual([23]);
+  github.finish();
+  expect((await until(33)).polls).toEqual([32]);
+});
+
+test('a look from before what a poll sent later found says nothing', async () => {
+  const { t, github, until } = await building({
+    delay: (what) => (LOOK.test(what) ? 2500 : undefined),
+  });
+  // The one at 6 s is answered at 8.5 s, with what it saw as it was sent.
+  await until(7);
+  github.finish();
+  void postComment(t.poller);
+  expect((await until(8)).polls).toEqual([7]);
+  expect((await until(20)).polls).toEqual([]);
+});
+
+test('the check runs of a push are looked at afresh', async () => {
+  const { github, until } = await building();
+  await until(8);
+  github.head = 'f'.repeat(40);
+  expect(await until(28)).toEqual({
+    looks: [9, 12, 15, 18, 23, 26],
+    free: [9, 12, 15, 18, 26],
+    polls: [20],
+  });
+});
+
+for (const [what, refuse] of [
+  ['refuses', (github: Building) => (github.refused = refused(403, 'Resource not accessible'))],
+  ['gives no ETag', (github: Building) => (github.tagged = false)],
+] as const) {
+  test(`a look GitHub ${what} isn’t made again of the same commit, as it would cost a point each time`, async () => {
+    const { t, github, until } = await building();
+    refuse(github);
+    expect(await until(19)).toEqual({ looks: [3], free: [], polls: [] });
+    expect([t.events(), t.logs, t.status()]).toEqual([[], [], QUIET]);
+    // Another push may be another matter.
+    github.head = 'f'.repeat(40);
+    expect((await until(30)).looks).toEqual([23]);
+  });
+}
+
+for (const status of [404, 422]) {
+  test(`a look at a commit GitHub answers ${status} for, as one of its servers can just after a push, is made once more`, async () => {
+    const { github, until } = await building();
+    github.refused = refused(status, 'No commit found for SHA');
+    expect((await until(4)).looks).toEqual([3]);
+    github.refused = undefined;
+    expect((await until(19)).looks).toEqual([6, 9, 12, 15, 18]);
+    // Unknown twice, it isn't there to ask about.
+    github.head = 'f'.repeat(40);
+    await until(21);
+    github.refused = refused(status, 'No commit found for SHA');
+    expect((await until(38)).looks).toEqual([23, 26]);
+  });
+}
+
+test('a look GitHub fails while it’s in trouble is made again with the next glance', async () => {
+  const { t, github, until } = await building();
+  github.refused = refused(502, 'Bad gateway');
+  expect((await until(8)).looks).toEqual([3, 6]);
+  github.refused = undefined;
+  github.finish();
+  expect(await until(10)).toEqual({ looks: [9], free: [], polls: [9] });
+  expect([t.logs, t.status()]).toEqual([[], QUIET]);
+});
+
 /** The titles #1's summary was said to have since the last call. */
 const titles = (t: Polling): string[] =>
   t.events().filter((event) => event.startsWith('summary') || event.startsWith('failed'));
@@ -219,10 +396,11 @@ test('a glance answered after a write ended, or after a poll sent later, shows n
     [4, 'GET /pulls/1 (since)'],
   ]);
   await posted;
-  await t.runUntil(6);
-  expect(titles(t)).toEqual([]);
-  await t.runUntil(8);
+  // The poll's own answer shows before its check is in.
+  await t.runUntil(5);
   expect(titles(t)).toEqual(['summary #1: Second']);
+  await t.runUntil(8);
+  expect(titles(t)).toEqual([]);
   // The one at 25 s is answered at 27.5 s, after the poll at 27 s.
   check = undefined;
   await t.runUntil(24);
@@ -391,17 +569,18 @@ for (const how of ['signed out', 'removed'] as const) {
  */
 async function tenMinutes(presence: Presence, tabs: number, onScreen = true) {
   const r = recorded();
+  const pull = at(r, 0);
+  const { headers } = pull.response;
+  const same = { request: pull.request, response: { status: 304, headers } };
   const t = await Polling.start('ten_minutes', r, {
     config: pollConfig({ jitter: 0 }),
     there: (what) => {
       const [, number, conditional] = /^GET \/pulls\/(\d+)( \(\w+\))?$/.exec(what) ?? [];
       if (number === undefined) return undefined;
-      const current = withBody(at(r, 0), (body) => {
+      if (conditional !== undefined) return same;
+      return withBody(pull, (body) => {
         object(body)['number'] = Number(number);
       });
-      if (conditional === undefined) return current;
-      const { headers } = current.response;
-      return { request: current.request, response: { status: 304, headers } };
     },
   });
   t.poller.setPresence(presence);
@@ -421,19 +600,31 @@ async function tenMinutes(presence: Presence, tabs: number, onScreen = true) {
   };
 }
 
-test('what ten minutes ask of GitHub while nothing changes, by where Lo is and how many tabs are open', async () => {
+test.each([
   // In front, a poll every 10 s, three glances between, and each other tab every 30 s.
-  expect(await tenMinutes('front', 1)).toEqual({ free: 240, checks: 60, details: 2, stacks: 5 });
-  expect(await tenMinutes('front', 10)).toEqual({ free: 420, checks: 60, details: 2, stacks: 5 });
+  ['in front with a tab', 'front', 1, { free: 240, checks: 60, details: 2, stacks: 5 }],
+  ['in front with ten tabs', 'front', 10, { free: 420, checks: 60, details: 2, stacks: 5 }],
   // Behind another window, a poll every 20 s and a glance between.
-  expect(await tenMinutes('shown', 1)).toEqual({ free: 60, checks: 30, details: 2, stacks: 5 });
-  expect(await tenMinutes('shown', 10)).toEqual({ free: 240, checks: 30, details: 2, stacks: 5 });
+  ['behind another window with a tab', 'shown', 1, { free: 60, checks: 30, details: 2, stacks: 5 }],
+  [
+    'behind another window with ten tabs',
+    'shown',
+    10,
+    { free: 240, checks: 30, details: 2, stacks: 5 },
+  ],
   // Off screen, everything every 5 minutes.
-  expect(await tenMinutes('away', 1)).toEqual({ free: 2, checks: 2, details: 0, stacks: 2 });
-  expect(await tenMinutes('away', 10)).toEqual({ free: 20, checks: 2, details: 0, stacks: 2 });
-  // An account with no tab on screen costs nothing.
-  const other = await tenMinutes('front', 10, false);
-  expect(other).toEqual({ free: 200, checks: 0, details: 0, stacks: 0 });
+  ['off screen with a tab', 'away', 1, { free: 2, checks: 2, details: 0, stacks: 2 }],
+  ['off screen with ten tabs', 'away', 10, { free: 20, checks: 2, details: 0, stacks: 2 }],
+] as const)(
+  'what ten minutes ask of GitHub while nothing changes, %s',
+  async (_, presence, tabs, asked) => {
+    expect(await tenMinutes(presence, tabs)).toEqual(asked);
+  },
+);
+
+test('what ten minutes ask of GitHub while nothing changes, with no tab of the account on screen', async () => {
+  const asked = await tenMinutes('front', 10, false);
+  expect(asked).toEqual({ free: 200, checks: 0, details: 0, stacks: 0 });
 });
 
 test('it’s glanced at less behind another window, never off screen, nor while its polls fail', async () => {

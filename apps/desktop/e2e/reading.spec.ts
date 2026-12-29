@@ -92,8 +92,8 @@ const REPO_ID = 'R_kgDOe2e';
 /** What `updateRefs` takes for a ref that isn't there. */
 const NONE = '0'.repeat(40);
 
-/** The timeline's reads, which the cassettes here don't hold. */
-const TIMELINE = /\bquery (Timeline|PullRequestSidebar)\b/;
+/** The timeline's reads, its description's HTML among them, which the cassettes here don't hold. */
+const TIMELINE = /\bquery (Timeline|PullRequestSidebar|RenderedBodies)\b/;
 
 /** The pictures of the people the tests make up, whom the cassettes here don't hold. */
 const PICTURES = /^\/images\/avatars\.githubusercontent\.com\/(?!rozed-bot$)/;
@@ -118,6 +118,9 @@ interface Overview {
   entries: { path: string; type: 'blob' | 'tree'; sha: string; size?: number }[];
   blobs: Map<string, Uint8Array>;
 }
+
+/** The overview's text. */
+const ARTIFACT = 'artifact.md';
 
 /** rozed-bot, as GitHub matches the commits it writes. */
 const BOT: Writer = { name: 'rozed-bot', login: 'rozed-bot' };
@@ -257,8 +260,15 @@ function json(outgoing: ServerResponse, status: number, body: unknown): void {
   outgoing.end(JSON.stringify(body));
 }
 
-/** Answers what GitHub would for `overview`'s commit, tree or blob at `path`; false for the rest. */
-function answerFor(overview: Overview, path: string, outgoing: ServerResponse): boolean {
+/**
+ * Answers what GitHub would for `overview`'s commit, tree or blob at `path`, or for its text by its
+ * path in the commit, which the query names; false for the rest.
+ */
+function answerFor(
+  overview: Overview,
+  { pathname: path, searchParams: query }: URL,
+  outgoing: ServerResponse,
+): boolean {
   const repo = '/repos/rozed-dev/e2e';
   const { name, login } = overview.writer;
   const who = { name, email: 'writer@example.com', date: '2026-11-11T09:30:00Z' };
@@ -280,6 +290,16 @@ function answerFor(overview: Overview, path: string, outgoing: ServerResponse): 
       })),
       truncated: false,
     });
+    return true;
+  }
+  if (path === `${repo}/contents/${ARTIFACT}` && query.get('ref') === overview.sha) {
+    const sha = overview.entries.find((entry) => entry.path === ARTIFACT)?.sha ?? '';
+    const bytes = overview.blobs.get(sha);
+    if (!bytes) json(outgoing, 404, { message: 'Not Found' });
+    else {
+      const content = Buffer.from(bytes).toString('base64');
+      json(outgoing, 200, { type: 'file', path: ARTIFACT, sha, encoding: 'base64', content });
+    }
     return true;
   }
   const blob = overview.blobs.get(path.slice(`${repo}/git/blobs/`.length));
@@ -410,7 +430,9 @@ async function frontOf(
     void (async () => {
       const body = await buffer(incoming);
       // The replay server serves GitHub's REST API under /api.
-      const path = new URL(incoming.url ?? '/', origin).pathname.replace(/^\/api\//, '/');
+      const asked = new URL(incoming.url ?? '/', origin);
+      asked.pathname = asked.pathname.replace(/^\/api\//, '/');
+      const path = asked.pathname;
       const { holds, terms } = ref;
       if (holds.kind === 'made' && !overviews.includes(holds.overview)) {
         overviews.push(holds.overview);
@@ -437,7 +459,7 @@ async function frontOf(
       if (ref.reading !== undefined && path.includes(APP_PULL.overview)) {
         await new Promise((resolve) => setTimeout(resolve, ref.reading));
       }
-      if (overviews.some((overview) => answerFor(overview, path, outgoing))) return;
+      if (overviews.some((overview) => answerFor(overview, asked, outgoing))) return;
       const method = incoming.method ?? 'GET';
       if (await wroteTerms(ref, written, { method, path, body }, outgoing)) return;
       if (path === '/graphql' && TIMELINE.test(body.toString())) {
@@ -757,7 +779,7 @@ test.describe('as a pull request opens', () => {
     // Read and checked once, so it's kept, and opened again from Recent with nothing left to fetch.
     const first = await open(page);
     await expect(overviewTab(page).getByRole('img')).toBeVisible({ timeout: 20_000 });
-    await page.evaluate((tab) => window.lo.invoke('tab.close', { id: tab }), first);
+    await page.evaluate((tab) => window.lo.invoke('tab.close', { ids: [tab] }), first);
     await expect(views(page)).toHaveCount(0);
 
     await openAsRecent(page);
@@ -2726,7 +2748,7 @@ async function openAgain(
   watch: () => Promise<void>,
 ): Promise<string> {
   if (id !== undefined) {
-    await page.evaluate((each) => window.lo.invoke('tab.close', { id: each }), id);
+    await page.evaluate((each) => window.lo.invoke('tab.close', { ids: [each] }), id);
     await expect(views(page)).toHaveCount(0);
   }
   await watch();

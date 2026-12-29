@@ -46,11 +46,11 @@ import { useStore } from 'zustand';
 
 import { currentMenu, useMenuTarget } from '../../../window/commands/menus.tsx';
 import { registry } from '../../../window/commands/registry.ts';
-import { useReviewUploading } from '../../comments/window/shared.ts';
+import { useReviewNow, useReviewUploading } from '../../comments/window/shared.ts';
 import {
-  headOnScreen,
   revisionLabel,
   revisionsOf,
+  useHeadOnScreen,
   useRevisions,
 } from '../../revisions/window/shared.ts';
 import stacks from '../../stacks/keys.ts';
@@ -97,12 +97,11 @@ import {
 import { joinLine, panelRows, queueHead, shownRows } from './places.ts';
 import { aheads, forgetAhead, readAhead } from './queued.ts';
 import { seen, sentOf } from './sent.ts';
-import { approving, merges, needsVerdict, shownState, type Sent } from './standing.ts';
+import { isDoing, merges, needsVerdict, shownState, workingOf, type Sent } from './standing.ts';
 import { merging, panels, type Panel } from './store.ts';
 import { Going, Shipping, Taking } from './together.tsx';
 import { typeCommit } from './typed.ts';
 import {
-  APPROVING,
   CANT_CHECK,
   cantOverride,
   detailsOf,
@@ -780,6 +779,7 @@ function Body({
   rows,
   revision,
   why,
+  tried,
   title,
   titled,
   list,
@@ -797,6 +797,8 @@ function Body({
   revision: string;
   /** Why the main button can't go, where nothing else in the panel says so. */
   why: string | undefined;
+  /** The main button was pressed since it can't. */
+  tried: boolean;
   /** The pull request's title. */
   title: string;
   /** What the panel's title is of. */
@@ -822,7 +824,8 @@ function Body({
         titled={titled}
       />
       {why !== undefined && (
-        <p role="status" className="m-0 text-warning text-small">
+        // A new line as it's pressed: a screen reader says it then, though it was on screen before.
+        <p key={String(tried)} role="status" className="m-0 text-warning text-small">
           {why}.
         </p>
       )}
@@ -903,6 +906,13 @@ function saysWhy({ ship, place }: MergeState, asked: Asked, rows: readonly Row[]
   return ship.kind === 'notPossible' && (ship.reason === 'blocked' || ship.reason === 'draft');
 }
 
+/** Whether how the last press ended, `sent`, says `why` already. */
+function endedFor(sent: Sent | undefined, why: string): boolean {
+  if (!sent?.needs) return false;
+  const { state } = sent.job;
+  return state.kind === 'notSent' && state.why === why;
+}
+
 /** Why a press of the main button did nothing, once one was `tried`, as its tooltip says it. */
 function whyNothing(lit: Lit | undefined, loading: boolean): string | undefined {
   if (!lit) return loading ? 'Merge status isn’t read yet' : undefined;
@@ -926,10 +936,11 @@ export function MergePanel({
   const { id, number } = tab;
   const panel = useTabState(panels, id);
   // Read for their changes: a merge Lo sent, what's being checked again, the revisions' labels, and
-  // whether a comment that goes with your approval waits for a file.
+  // whether a comment that goes with your approval waits for a file, or isn't confirmed yet.
   useStore(merging);
   useRevisions(id);
   useReviewUploading(id);
+  useReviewNow(id);
   const pull = usePull(id);
   const list = useRef<HTMLUListElement>(null);
   const open = panel.open && line.opens;
@@ -940,8 +951,9 @@ export function MergePanel({
   const merged = line.kind === 'merged';
   // As it's pressed, the panel stays as it was until it goes.
   const pressing = panel.sending !== undefined;
-  const goingNow = sent?.going === true && (merges(sent.job) || approving(sent.job));
-  const going = goingNow && !pressing ? sent.job : undefined;
+  const doing = !pressing && sent?.going === true && isDoing(sent.job) ? sent.job : undefined;
+  // A queue entry, or auto-merge, that waits with no approval first leaves the panel as it was pressed.
+  const going = doing && (merges(doing) || doing.approval !== undefined) ? doing : undefined;
   const held = sent?.held === true || panel.sending === 'hold';
   const state = view?.kind === 'known' ? shownState(view.state, sent) : undefined;
   const asked = state && askedOf(state, panel);
@@ -949,7 +961,7 @@ export function MergePanel({
     state && !merged ? litIn(tab, state) : { lit: undefined, titled: 'status' as const };
   const who = whoOf(tab);
   // The head on screen.
-  const on = headOnScreen(id) ?? '';
+  const on = useHeadOnScreen(id) ?? '';
   const rows =
     state && asked && !merged && !going
       ? shownRows(panelRows(state, queue, now, who), state, asked)
@@ -994,11 +1006,9 @@ export function MergePanel({
   const goes = { revision: revision(goesAt), login };
   const shown = state && asked && pressShown(state, asked, { who, head: on, chosen: panel.method });
   const head = ((): PanelHead => {
-    if (going) {
-      const { base: branch } = going;
-      const into = goesInto({ revision: revision(going.head), login: going.login });
-      const verdict = approving(going) ? APPROVING : 'Merging…';
-      return { kind: 'ready', verdict, ...into, branch };
+    if (doing) {
+      const into = goesInto({ revision: revision(doing.head), login: doing.login });
+      return { kind: 'ready', verdict: workingOf(doing), ...into, branch: doing.base };
     }
     const press = held ? (sent?.held ? sent.job : shown) : undefined;
     if (press) {
@@ -1073,6 +1083,8 @@ export function MergePanel({
       at={panel.at}
       scope="merge"
       state="ask"
+      // What was pressed is stopped by leaving until the last of it has left, which main says.
+      leaves={sent?.job.stoppable ? 'Cancel' : undefined}
       action={
         lit
           ? {
@@ -1134,10 +1146,14 @@ export function MergePanel({
           rows={rows}
           revision={namedAt(shown.head)}
           why={
-            nothing !== undefined && (tried || dimmedShip) && !(listed && lights === 'off')
+            nothing !== undefined &&
+            (tried || dimmedShip) &&
+            !(listed && lights === 'off') &&
+            !endedFor(sent, nothing)
               ? withoutBidi(nothing)
               : undefined
           }
+          tried={tried}
           title={title}
           titled={titled}
           list={list}

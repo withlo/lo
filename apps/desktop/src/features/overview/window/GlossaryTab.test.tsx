@@ -214,6 +214,17 @@ describe('a glossary’s tab', () => {
     expect(body(host)?.querySelectorAll('[role="option"]')).toHaveLength(2);
   });
 
+  it('gives its list the keys as anything around it is clicked', () => {
+    known(read());
+    const host = render();
+    const list = body(host)?.querySelector<HTMLElement>('[role="listbox"]');
+    act(() => {
+      list?.blur();
+      host.querySelector<HTMLElement>('[data-lo-glossary-tab]')?.focus();
+    });
+    expect(document.activeElement).toBe(list);
+  });
+
   it('keeps its head on a page that can’t be read, and says why once', () => {
     known(
       { kind: 'unreadable', repository: REPO, why: { kind: 'problem', problem: BROKEN } },

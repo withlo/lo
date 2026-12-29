@@ -9,16 +9,11 @@
 
 import { z } from 'zod';
 
-import {
-  type PostRef,
-  type PullWrite,
-  readyPosts,
-  type ReviewThreads,
-} from '../../comments/window/shared.ts';
-import type { ComparisonView } from '../../revisions/contract.ts';
-import { namedIn, type PullTab, pullOf, tabState } from '../../tab/window/shared.ts';
+import { type PostRef, readyPosts, type ReviewThreads } from '../../comments/window/shared.ts';
+import { revision, type ComparisonView, type RevisionRow } from '../../revisions/contract.ts';
+import { namedIn, type PullTab, pullOf, stillChoosing, tabState } from '../../tab/window/shared.ts';
 import type { Sidebar, SidebarView, Timeline, TimelineView } from '../contract.ts';
-import { atOnce, CLAIM_FOR, type Claim, holding, stillToCome } from './holding.ts';
+import { atOnce, CLAIM_FOR, type Claim, holding, stillToCome, type Write } from './holding.ts';
 import { main, revisions } from './main.ts';
 import {
   type Changes,
@@ -29,7 +24,7 @@ import {
   type Replies,
   repliesCame,
 } from './news.ts';
-import type { ReadingPlace } from './place.ts';
+import { type ReadingPlace, readingPlaceSchema } from './place.ts';
 import type { Front } from './reviews.ts';
 import { keysIn, type Row, rowFor, type RowsContext, rowsOf } from './rows.ts';
 import { loginOf } from './yours.ts';
@@ -50,14 +45,24 @@ export const shownThreads = tabState<ReviewThreads>(() => ({
   status: 'reading',
   lines: new Map(),
   replies: new Map(),
-  ordered: false,
 }));
 /** Whether each view's threads are being read again, as the reader asked. */
 export const readingAgain = tabState<boolean>(() => false);
 /** The reader's own writes whose change each view's timeline shows at once, as it comes. */
 const claims = tabState<readonly Claim[]>(() => []);
+/** What goes beside each view's description. */
 export const sidebars = tabState<Sidebar | undefined>(() => undefined);
-export const comparisons = tabState<ComparisonView | undefined>(() => undefined);
+/**
+ * The revisions each view's pushes are split by, as they were last settled. The ones main hasn't
+ * settled yet, as while the local copy's commits are read, take no one's place: they may still come
+ * and go, and each would split a push, or join two.
+ */
+export const revisionsIn = tabState<readonly RevisionRow[], RevisionRow[]>(() => NO_REVISIONS, {
+  part: 'revisions',
+  schema: z.array(revision),
+  write: (settled) => [...settled],
+  read: (kept) => kept,
+});
 /** The row the keyboard is on, by its key: the first row until the reader moves. */
 export const focusedRows = tabState<string | undefined, string>(() => undefined, {
   part: 'timelineRow',
@@ -65,10 +70,15 @@ export const focusedRows = tabState<string | undefined, string>(() => undefined,
   write: (key) => key,
   read: (key) => key,
 });
+/**
+ * Whether a key moved the keyboard to that row since focus came to the list: only then is it ringed,
+ * and not where the timeline opens.
+ */
+export const ringedRows = tabState<boolean>(() => false);
 /** Where the reader last was in each view's timeline, to open it there again. */
 export const places = tabState<ReadingPlace | undefined, ReadingPlace>(() => undefined, {
   part: 'timeline',
-  schema: z.object({ key: z.string(), offset: z.number() }),
+  schema: readingPlaceSchema,
   write: (place) => place,
   read: (place) => place,
 });
@@ -78,6 +88,15 @@ export const shownHidden = tabState<ReadonlySet<string>>(() => new Set());
 export const expandedRows = tabState<ReadonlySet<string>>(() => new Set());
 /** Which threads show under each review of many before the rest, as `withThreads` keeps them. */
 export const fronts = tabState<Front>(() => new Map());
+
+/** The reviews view `id`'s timeline has, as main last sent it, by their IDs, once it's all read. */
+export function reviewsListed(id: string): ReadonlySet<string> | undefined {
+  const view = timelines.get(id);
+  if (view?.status !== 'ready' || !view.timeline) return undefined;
+  return new Set(
+    view.timeline.items.flatMap(({ item }) => (item.kind === 'review' ? [item.review.id] : [])),
+  );
+}
 
 /** A timeline on screen, as what comes to it asks of it. */
 export interface OnScreen {
@@ -91,6 +110,9 @@ export interface OnScreen {
 
 /** Each view's timeline that's on screen. */
 const looked = new Map<string, OnScreen>();
+
+/** No revisions a timeline's pushes are split by, as before they've settled the first time. */
+const NO_REVISIONS: readonly RevisionRow[] = [];
 
 /** The rows of a timeline that isn't read yet. */
 export const NO_ROWS: readonly Row[] = [];
@@ -109,7 +131,7 @@ export function rowsIn(view: TimelineView): readonly Row[] {
   const repository = named ? `${named.owner}/${named.repo}` : '';
   const context: RowsContext = {
     sidebar: sidebars.get(id),
-    revisions: comparisons.get(id),
+    revisions: revisionsIn.get(id),
     author: pullOf(id)?.header?.author ?? undefined,
     // A timeline that's still loading is its newest page, while the older events are read.
     reading: view.status === 'loading',
@@ -175,8 +197,8 @@ function showIfStill(id: string): void {
 
 /** What came to a timeline as `view` took the place of `before`, which the reader has yet to see. */
 function noteNew(before: TimelineView | undefined, view: TimelineView): void {
-  // What the first read brings, a page at a time, isn't new.
-  if (before?.status !== 'ready' || !before.timeline || !view.timeline) return;
+  // What the first read brings, a page at a time or put right, isn't new.
+  if (before?.status !== 'ready' || !before.timeline || !view.timeline || view.amends) return;
   const had = new Set(rowsIn(before).flatMap(keysIn));
   const rows = rowsIn(view);
   const own = ownIn(rows, loginOf(view.id));
@@ -191,22 +213,30 @@ export function takeTimeline(view: TimelineView): void {
   const { id } = view;
   const before = timelines.get(id);
   timelines.set(id, view);
-  noteNew(before, view);
+  const ask = asked.get(id);
+  // Until the reader comes to it, nothing in it is newer than the rest, and nothing of it is put on
+  // screen, unless its tab may be about to show it.
+  if (!ask || ask.shown) noteNew(before, view);
+  else if (!shownTimelines.get(id) && !(view.timeline && stillChoosing(id))) return;
   const go = atOnce(view, shownTimelines.get(id), looked.has(id), claims.get(id), Date.now());
-  const pull = asked.get(id);
   if (!go) showIfStill(id);
-  else if (!pull || !view.timeline || shownTimelines.get(id)?.timeline) showHeld(id);
-  else if (!readying.has(id)) {
-    readying.add(id);
-    void readyPosts(id, pull, firstPosts(view)).then(() => {
-      readying.delete(id);
-      showHeld(id);
-    });
-  }
+  else if (!ask || !view.timeline || shownTimelines.get(id)?.timeline) showHeld(id);
+  else makeReady(view, ask.tab);
 }
 
 /** The views whose first rows wait for their posts. */
 const readying = new Set<string>();
+
+/** Puts the first rows of `tab`'s timeline, `view`, on screen once the posts among them can draw. */
+function makeReady(view: TimelineView, tab: PullTab): void {
+  const { id } = tab;
+  if (readying.has(id)) return;
+  readying.add(id);
+  void readyPosts(id, tab, firstPosts(view)).then(() => {
+    readying.delete(id);
+    showHeld(id);
+  });
+}
 
 /** How many posts are made ready before a timeline's first rows: more than fill a tall window. */
 const FIRST_POSTS = 8;
@@ -282,15 +312,13 @@ function linesOf({ status, lines }: ReviewThreads): string {
 
 /**
  * Puts `threads`, those under the reviews of view `id`'s timeline, on screen, where what the reader
- * looks at stays as lines come or go. Those that show under a review of many are chosen again once
- * the files' order is known. The replies that came to them since they were last taken are new.
+ * looks at stays as lines come or go. The replies that came to them since they were last taken are
+ * new.
  */
 export function takeReviewThreads(id: string, threads: ReviewThreads): void {
   const before = shownThreads.get(id);
   if (before === threads) return;
-  const inOrder = threads.ordered && !before.ordered;
-  if (inOrder || linesOf(before) !== linesOf(threads)) looked.get(id)?.take();
-  if (inOrder) chooseFronts(id);
+  if (linesOf(before) !== linesOf(threads)) looked.get(id)?.take();
   shownThreads.set(id, threads);
   const [view, waiting] = [timelines.get(id), unseenReplies.get(id)];
   if (!areRead(before) || !areRead(threads) || !view) return;
@@ -334,7 +362,7 @@ export function newsIn(id: string): News | undefined {
  * GitHub took the reader's `write` to view `view`'s pull request: what it changes in the timeline
  * goes on screen as it comes, and with it what came before, for a minute at most.
  */
-export function claim(view: string, write: PullWrite): void {
+export function claim(view: string, write: Write): void {
   const shown = shownTimelines.get(view)?.timeline;
   const by = loginOf(view);
   const had = write.kind === 'posted' ? holding(shown, write.text, by) : 0;
@@ -343,43 +371,107 @@ export function claim(view: string, write: PullWrite): void {
     ...waiting,
     { write, until: Date.now() + CLAIM_FOR, had, after, by },
   ]);
-  // It may be here already, held.
-  showHeld(view);
+  // It may be here already, held. One that isn't on screen yet goes there once its posts are ready.
+  if (shown) showHeld(view);
 }
 
-export function takeSidebar(view: SidebarView): void {
-  sidebars.set(view.id, view.sidebar ?? undefined);
+/** Takes what goes beside view `view.id`'s description, where what the reader looks at stays. */
+export function takeSidebar({ id, sidebar }: SidebarView): void {
+  looked.get(id)?.take();
+  sidebars.set(id, sidebar ?? undefined);
 }
-
-export function takeRevisions(view: ComparisonView): void {
-  comparisons.set(view.id, view);
-}
-
-/** The pull request of each view whose timeline main was asked for. */
-const asked = new Map<string, PullTab>();
 
 /**
- * The timeline of `tab` is shown: main reads it, the first time, and answers with what it has,
- * which fills in what it hasn't sent yet; the tab's revisions likewise.
+ * Takes a view's revisions once they're settled, which split its pushes: what the reader looks at
+ * stays where it is as rows above it become more.
+ */
+export function takeRevisions({
+  id,
+  settled,
+  revisions: sent,
+}: Pick<ComparisonView, 'id' | 'settled' | 'revisions'>): void {
+  heard.set(id, true);
+  if (!settled) return;
+  // What their commits say isn't shown here.
+  const now = sent.map((row) => {
+    const { subject: _, ...kept } = row;
+    return kept;
+  });
+  if (JSON.stringify(now) === JSON.stringify(revisionsIn.get(id))) return;
+  looked.get(id)?.take();
+  revisionsIn.set(id, now);
+}
+
+/** The views whose revisions main has sent. */
+const heard = tabState<boolean>(() => false);
+
+/** What main was asked of a view's timeline. */
+interface Ask {
+  readonly tab: PullTab;
+  /** The reader waits on it, or may be about to. */
+  readonly waited: boolean;
+  /** It has been on screen. */
+  readonly shown: boolean;
+}
+
+/** The views whose timeline main was asked for. */
+const asked = tabState<Ask | undefined>(() => undefined);
+
+/**
+ * The timeline of `tab` is shown: what was read ahead of it goes on screen, and the rest as it comes.
+ * One that failed meanwhile is read again, and shows as main has it then. While there's nothing of it
+ * yet, main hears that it's on screen, and reads what its description is drawn from beside it.
  */
 export function showTimeline(tab: PullTab): void {
   const { id } = tab;
-  if (asked.has(id)) return;
-  asked.set(id, tab);
+  const before = asked.get(id);
+  if (before?.shown) return;
+  const ask: Ask = { tab, waited: true, shown: true };
+  asked.set(id, ask);
+  const view = timelines.get(id);
+  const failed = view?.status === 'failed';
+  if (!before?.waited || !view?.timeline) askMain(ask, before === undefined);
+  if (!view || failed) return;
+  if (view.timeline && !shownTimelines.get(id)?.timeline) makeReady(view, tab);
+  else showHeld(id);
+}
+
+/**
+ * Has main read the timeline of `tab` before anyone comes to it, the first time; behind what's on
+ * screen, unless the reader may be about to come to it (`waited`).
+ */
+export function readTimeline(tab: PullTab, waited: boolean): void {
+  const { id } = tab;
+  const before = asked.get(id);
+  if (before && (before.waited || !waited)) return;
+  const ask: Ask = { tab, waited, shown: false };
+  asked.set(id, ask);
+  askMain(ask, before === undefined);
+}
+
+/**
+ * Asks main for a tab's timeline, which it reads the first time, and answers with what it has, which
+ * fills in what it hasn't sent yet; the tab's revisions likewise, the `first` time.
+ */
+function askMain({ tab: { id }, waited, shown }: Ask, first: boolean): void {
   main()
-    .show({ id })
+    .show({ id, waited, shown })
     .then(({ timeline, sidebar }) => {
-      if (timelines.get(id) === undefined) takeTimeline(timeline);
+      const has = timelines.get(id);
+      if (has === undefined) takeTimeline(timeline);
+      // It isn't read again, as while GitHub can't be reached: why stays, and shows.
+      else if (has.status === 'failed' && asked.get(id)?.shown) showHeld(id);
       if (sidebars.get(id) === undefined && sidebar.sidebar !== null) takeSidebar(sidebar);
     })
     .catch((error: unknown) => {
-      asked.delete(id);
+      asked.set(id, undefined);
       console.error("Lo couldn't ask for the timeline:", error);
     });
+  if (!first) return;
   revisions()
     .list({ id })
     .then((view) => {
-      if (view && comparisons.get(id) === undefined) takeRevisions(view);
+      if (view && !heard.get(id)) takeRevisions(view);
     })
     .catch((error: unknown) => console.error("Lo couldn't ask about a tab's revisions:", error));
 }

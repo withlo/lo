@@ -109,6 +109,7 @@ afterEach(() => {
 /** The threads of review `R1`: those `threads` names, the first with `replies`. */
 function threadsWith(replies: number, ...threads: string[]): ReviewThreads {
   const line = {
+    comment: 'C1',
     path: 'src/a.ts',
     where: 'line 5',
     words: 'Nit.',
@@ -129,16 +130,15 @@ function threadsWith(replies: number, ...threads: string[]): ReviewThreads {
     status: 'ready',
     lines: new Map([['R1', threads.map((thread) => ({ ...line, thread }))]]),
     replies: new Map(threads.map((thread, at) => [thread, at === 0 ? came : []])),
-    ordered: true,
   };
 }
 
-/** The review `R1`, which left `comments` comments in threads. */
-function review(comments: number): Item {
+/** The review `id`, which left `comments` comments in threads. */
+function review(comments: number, id = 'R1'): Item {
   return {
     kind: 'review',
     review: {
-      id: 'R1',
+      id,
       author: { login: 'ravi-k', type: 'User' },
       body: '',
       state: 'COMMENTED',
@@ -181,6 +181,16 @@ describe('holding', () => {
     expect(shows(timeline([...whole, said('IC_3', 'Ship it.')]), claimed)).toBe(true);
     // Without the item it came after, it counts the comments with its text.
     expect(shows(timeline([said('IC_1', 'Ship it.')]), claimed)).toBe(true);
+  });
+
+  test('a review the reader submitted shows once the timeline holds it, by its ID', () => {
+    const reviewed: Claim = {
+      write: { kind: 'reviewed', review: 'PRR_1' },
+      until: 1_000,
+      had: 0,
+    };
+    expect(shows(timeline([review(0, 'PRR_0')]), reviewed)).toBe(false);
+    expect(shows(timeline([review(0, 'PRR_0'), review(0, 'PRR_1')]), reviewed)).toBe(true);
   });
 
   test('an edit shows with its text, and a delete once the comment is gone', () => {
@@ -263,19 +273,6 @@ describe('holding', () => {
     fronts.set(VIEW, new Map([['R1', ['T1', 'T2', 'T3']]]));
     focusedRows.set(VIEW, 'R1/T2');
     onTestFinished(look(VIEW, place()));
-    expect(fronts.get(VIEW)).toEqual(new Map([['R1', ['T2']]]));
-  });
-
-  test('the threads that show under a review of many stay until the files’ order is known, and are chosen again then', () => {
-    const early = (...threads: string[]) => ({ ...threadsWith(0, ...threads), ordered: false });
-    onTestFinished(look(VIEW, place()));
-    takeReviewThreads(VIEW, early('T1', 'T2', 'T3'));
-    const front = new Map([['R1', ['T1', 'T2', 'T3']]]);
-    fronts.set(VIEW, front);
-    focusedRows.set(VIEW, 'R1/T2');
-    takeReviewThreads(VIEW, early('T1', 'T2', 'T3', 'T4'));
-    expect(fronts.get(VIEW)).toBe(front);
-    takeReviewThreads(VIEW, threadsWith(0, 'T4', 'T3', 'T2', 'T1'));
     expect(fronts.get(VIEW)).toEqual(new Map([['R1', ['T2']]]));
   });
 
@@ -394,6 +391,8 @@ describe('what i and dd act on', () => {
     // An edit of it is on its way.
     const saving = row({ going: { since: 0, edit: true } });
     expect(changeTarget(saving, false, 'rozed-bot', 'delete')).toBe('Saving…');
+    const deleted = row({ going: { since: 0, checking: true } });
+    expect(changeTarget(deleted, false, 'rozed-bot', 'edit')).toBe('Deleting…');
     const older: Row = { kind: 'older', key: 'older', count: 3, reading: false };
     expect(commentIn(older, false)).toBe('This event isn’t a comment');
   });

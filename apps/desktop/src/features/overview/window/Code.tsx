@@ -5,8 +5,9 @@
 // in, and those near it as the overview is first laid out draw before it's seen (`drawing.ts`);
 // one far from it draws once too, in turn with the others, for its height, and lets its code go,
 // keeping its room, or keeps it while the overview is searched. A block whose height is known from
-// when the tab last drew it has that room from the start (`rooms.ts`). The window keeps no code but
-// what's drawn, and what's read for it a little while.
+// when the tab last drew it has that room from the start (`rooms.ts`), and far from the screen isn't
+// drawn again while its code would be as high. The window keeps no code but what's drawn, and what's
+// read for it a little while.
 
 import type { CodeRange, Excerpt, Walkthrough as WalkthroughNode } from '@lo/artifact';
 import { Button, Key, unsearched } from '@lo/ui';
@@ -30,6 +31,7 @@ import {
   CodeNote,
   CodeSkeleton,
   Held,
+  linesDrawnAs,
   useNear,
   useNearness,
   Walkthrough,
@@ -43,7 +45,9 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type Dispatch,
   type ReactNode,
+  type SetStateAction,
 } from 'react';
 
 import { openMenu } from '../../../window/commands/menus.tsx';
@@ -60,7 +64,7 @@ import { keyOf, OVERVIEW_VIEW } from './labels.ts';
 import { blockChange, linesIn, type BlockChange } from './mapping.ts';
 import { CompareButton } from './OutOfDate.tsx';
 import { usePage } from './page.ts';
-import { keepRoom, roomOf } from './rooms.ts';
+import { drawingOf, keepDrawing, keepRoom, roomOf, type Changed } from './rooms.ts';
 import { fileSince } from './since.ts';
 import { flagWords, labelOf } from './stale.ts';
 import { revisions } from './store.ts';
@@ -72,6 +76,7 @@ import {
   blockThreader,
   drawBlock,
   onBlockThreads,
+  threadsBetween,
   threadsSettled,
   type DrawnBlock,
 } from './threaded.ts';
@@ -155,16 +160,17 @@ const STEP: FileEvents = { ...QUIET, find: findKey };
 /** No lines changed since. */
 const UNCHANGED: readonly number[] = [];
 
-/** How lines a block shows changed by a head, which its flag says once its code is drawn. */
-interface Changed {
-  readonly head: string;
-  readonly change: BlockChange;
-}
-
 /** How many lines `target` names. */
 function rowsOf(target: CodeRange): number {
   return target.lines.end - target.lines.start + 1;
 }
+
+/**
+ * How a block's room is as high as its code: its code is `drawn` in it; or was, and it's `kept` as
+ * that was let go; or it's `known` from when the tab was last on screen. While it's `waiting`, it may
+ * not be, whatever was kept.
+ */
+type Room = 'waiting' | 'known' | 'drawn' | 'kept';
 
 /**
  * Where a code block's code goes, as high as `target`'s code at `commit` was when tab `tab` last drew
@@ -181,13 +187,14 @@ function CodeRoom({
   tab: string;
   commit: string;
   target: CodeRange;
-  holds: 'waiting' | 'drawn' | 'note';
+  holds: 'waiting' | 'drawn' | 'kept' | 'note';
   children: ReactNode;
 }) {
   const body = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const element = body.current;
-    if (!element || holds === 'note') return undefined;
+    // Let go, its room is of the width its code was drawn at, whatever that is since.
+    if (!element || holds === 'note' || holds === 'kept') return undefined;
     if (holds === 'waiting') {
       const room = roomOf(tab, commit, target, element.getBoundingClientRect().width);
       if (room === undefined) return undefined;
@@ -198,13 +205,16 @@ function CodeRoom({
         delete element.dataset['loRoom'];
       };
     }
-    if (typeof ResizeObserver === 'undefined') return undefined;
     const block = element.closest(`[${BLOCK_ATTRIBUTE}]`);
     const at = (block && blockNumber(block)) ?? 0;
-    const sized = new ResizeObserver(() => {
+    const keep = () => {
       const { width, height } = element.getBoundingClientRect();
       keepRoom(tab, commit, target, { at, width, height });
-    });
+    };
+    // Now, as one far from the screen lets its code go next.
+    keep();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const sized = new ResizeObserver(keep);
     sized.observe(element);
     return () => sized.disconnect();
   }, [tab, commit, target, holds]);
@@ -213,6 +223,13 @@ function CodeRoom({
       {children}
     </CodeBody>
   );
+}
+
+/** What a block says changed by `head`, and whether that's known. */
+interface Told {
+  readonly head?: string | undefined;
+  readonly changed?: Changed | undefined;
+  readonly sure: boolean;
 }
 
 /** A `:::code` block: the lines it names, at the commit the overview describes. */
@@ -225,12 +242,15 @@ export function ExcerptBlock({ node, context }: { node: Excerpt; context: CodeCo
   const unread = failed?.read === read ? failed.why : undefined;
   const failing = useCallback((why: CodeCause) => setFailed({ read, why }), [read]);
   const variant: CodeBlockVariant = shows.kind === 'note' ? shows.variant : 'code';
-  // Which of its lines changed by the head on screen, said with its code, as it's drawn. After a
-  // newer push is loaded, what it said of the last head stays until it's said of the new one.
-  const [changed, setChanged] = useState<Changed | undefined>(undefined);
-  // Whether its code has been drawn, so its room is its code's height.
-  const [measured, setMeasured] = useState(false);
   const { head } = context;
+  // Which of its lines changed by the head on screen, said with its code, as it's drawn, and from
+  // the start where that's known. After a newer push is loaded, what it said of the last head stays
+  // until it's said of the new one.
+  const [changed, setChanged] = useState(() => {
+    const last = drawingOf(context.tab, context.commit, target)?.changed;
+    return last?.head === head ? last : undefined;
+  });
+  const [room, setRoom] = useState<Room>('waiting');
   const flagged =
     shows.kind === 'code' &&
     unread === undefined &&
@@ -264,8 +284,14 @@ export function ExcerptBlock({ node, context }: { node: Excerpt; context: CodeCo
           tab={context.tab}
           commit={context.commit}
           target={target}
+          // Known, it's the room it has already: taken off and put back, the page would be shorter
+          // for a moment, and could scroll.
           holds={
-            shows.kind === 'note' || unread !== undefined ? 'note' : measured ? 'drawn' : 'waiting'
+            shows.kind === 'note' || unread !== undefined
+              ? 'note'
+              : room === 'known'
+                ? 'waiting'
+                : room
           }
         >
           {shows.kind === 'note' ? (
@@ -287,8 +313,8 @@ export function ExcerptBlock({ node, context }: { node: Excerpt; context: CodeCo
               head={head}
               target={target}
               unread={failing}
-              measured={measured}
-              measure={setMeasured}
+              room={room}
+              roomIs={setRoom}
               changed={setChanged}
               stack={context.stack}
             />
@@ -299,7 +325,7 @@ export function ExcerptBlock({ node, context }: { node: Excerpt; context: CodeCo
   );
 }
 
-/** Each overview's far blocks drawn for their height, one at a time, once it's first seen. */
+/** Each overview's far blocks learning their height, one at a time, once it's first seen. */
 const measuring = new WeakMap<object, Promise<void>>();
 /** Where blocks outside an overview's first frame, as in tests, take turns. */
 const ALONE = {};
@@ -318,14 +344,68 @@ function turn(first: FirstDraw | undefined): { ready: Promise<void>; done: () =>
 }
 
 /**
+ * The block whose code `element` holds: the lines it names of the file at `path`, in tree `tree` of
+ * tab `tab`'s overview, as its threads are placed on it and comments are written on it. Its base side
+ * is `from`, and its file ends at line `last`, once that's known.
+ */
+function blockIn(
+  element: Element,
+  {
+    tab,
+    tree,
+    id,
+    commit,
+    path,
+    lines: { start, end },
+    from,
+    last = end,
+  }: Pick<DrawnBlock, 'tab' | 'commit' | 'path' | 'lines'> & {
+    tree: number;
+    id: string;
+    from: Start;
+    last?: number;
+  },
+): DrawnBlock {
+  return {
+    tab,
+    key: blockKey(commit, path, start, end),
+    block: blockIdOf(element, tree) ?? '',
+    file: id,
+    path,
+    commit,
+    from: from.layer === '' ? null : from.layer,
+    start: from.at === '' ? null : from.at,
+    lines: { start, end: Math.max(start, Math.min(end, last)) },
+    named: { start, end },
+  };
+}
+
+/**
+ * What the height of `block`'s code in `element` depends on, in words: the changes it shows, its
+ * width, how its lines are drawn and the `threads` between them; and the `head` whose changes its
+ * flag tells of. A block's code always wraps, and its two sides are never beside each other.
+ */
+function drawnAs(
+  element: Element,
+  { path, from, start }: DrawnBlock,
+  head: string | undefined,
+  threads: string,
+): string {
+  const width = Math.round(element.getBoundingClientRect().width);
+  const lines = linesDrawnAs(element.parentElement ?? element);
+  return JSON.stringify([path, from, start, width, lines, threads, head]);
+}
+
+/**
  * A code block's code: drawn once it's in, near the screen; far from it, drawn once in turn for its
- * height, and let go, keeping its room, which `measure` is told it has, or kept while the overview
- * is searched. Near the screen as the overview is first laid out, it draws before the overview is
- * seen. When `head`, the head on screen, isn't the overview's commit, it's drawn once what changed
- * in its file by the head is in too, its changed lines marked, and says which to `changed` as it's
- * drawn, for its flag. The review threads on its lines at the overview's commit show as they do in
- * the diff, beside its lines or between them, waiting a moment for their first read before it's
- * drawn, and comments are written under its lines.
+ * height, and let go, keeping its `room`, or kept while the overview is searched. Far from it with
+ * its room known, since it was last drawn as it would be now, it isn't drawn; once a thread comes or
+ * goes between its lines, it's drawn for its height again. Near the screen as the overview is first
+ * laid out, it draws before the overview is seen. When `head`, the head on screen, isn't the
+ * overview's commit, it's drawn once what changed in its file by the head is in too, its changed
+ * lines marked, and says which to `changed` as it's drawn, for its flag. The review threads on its
+ * lines at the overview's commit show as they do in the diff, beside its lines or between them,
+ * waiting a moment for their first read before it's drawn, and comments are written under its lines.
  */
 function ExcerptCode({
   tab,
@@ -335,8 +415,8 @@ function ExcerptCode({
   head,
   target,
   unread,
-  measured,
-  measure,
+  room,
+  roomIs,
   changed,
   stack,
 }: {
@@ -347,9 +427,8 @@ function ExcerptCode({
   head: string | undefined;
   target: CodeRange;
   unread: (why: CodeCause) => void;
-  /** Whether it's been drawn, so its room is its code's height. */
-  measured: boolean;
-  measure: (measured: boolean) => void;
+  room: Room;
+  roomIs: Dispatch<SetStateAction<Room>>;
   changed: (changed: Changed | undefined) => void;
   stack?: CodeContext['stack'];
 }) {
@@ -367,9 +446,11 @@ function ExcerptCode({
   // Its lines that changed by the head on screen, marked as it's drawn.
   const [stale, setStale] = useState<readonly number[]>(UNCHANGED);
   // Gone, as while the local copy is read again, so has its room.
-  useLayoutEffect(() => () => measure(false), [measure]);
+  useLayoutEffect(() => () => roomIs('waiting'), [roomIs]);
   const drawnView = useRef<ExcerptView>(undefined);
-  const want = near || searching || (nearness === 'far' && !measured);
+  // Far from the screen, for its height alone.
+  const learning = nearness === 'far' && room === 'waiting' && !searching;
+  const want = near || searching || learning;
   // Ends its turn to draw, far from the screen, once it has.
   const drew = useRef<(() => void) | undefined>(undefined);
   const own = useStartOf(tab, commit);
@@ -382,7 +463,9 @@ function ExcerptCode({
   useLayoutEffect(() => {
     failed.current = unread;
   }, [unread]);
-  // Who's told which of its lines changed.
+  // As it was last drawn, which of its lines changed by which head, and whether that's known; and
+  // who's told.
+  const told = useRef<Told>({ sure: false });
   const tell = useRef(changed);
   useLayoutEffect(() => {
     tell.current = changed;
@@ -406,6 +489,7 @@ function ExcerptCode({
   useEffect(() => {
     if (!want) {
       setCode(undefined);
+      roomIs((was) => (was === 'drawn' ? 'kept' : was));
       return undefined;
     }
     let live = true;
@@ -415,6 +499,23 @@ function ExcerptCode({
     void (async () => {
       await wait?.ready;
       if (!live) return;
+      const lines = { path, lines: { start, end } };
+      const last = learning ? drawingOf(tab, commit, lines)?.as : undefined;
+      if (last !== undefined) {
+        if (!stacked) await threadsSettled(tab);
+        const element = box.current;
+        if (!live || !element) return;
+        const { width } = element.getBoundingClientRect();
+        const block = blockIn(element, { tab, tree, id, commit, ...lines, from: { layer, at } });
+        const threads = stacked ? '' : threadsBetween(block);
+        if (
+          last === drawnAs(element, block, head, threads) &&
+          roomOf(tab, commit, lines, width) !== undefined
+        ) {
+          roomIs('known');
+          return;
+        }
+      }
       hold = holdFile(tab, commit, path, first?.onScreen() ?? true, at || layer, stacked);
       const found = await hold.code;
       // What changed by the head on screen, so the code is drawn once, with its flag.
@@ -435,7 +536,9 @@ function ExcerptCode({
       }
       const change = since && blockChange(since, { start, end });
       setStale(change?.kind === 'lines' ? linesIn(change.changed) : UNCHANGED);
-      tell.current(head === undefined || !change ? undefined : { head, change });
+      const said = head === undefined || !change ? undefined : { head, change };
+      told.current = { head, changed: said, sure: since?.kind !== 'unknown' };
+      tell.current(said);
       setCodeStart({ layer, at });
       setCode(found);
       // Drawn already, as one the reader went past while the overview is searched is, it's done.
@@ -446,7 +549,24 @@ function ExcerptCode({
       wait?.done();
       hold?.release();
     };
-  }, [want, near, first, tab, commit, head, path, start, end, layer, at, stacked]);
+  }, [
+    want,
+    near,
+    learning,
+    first,
+    tab,
+    tree,
+    id,
+    commit,
+    head,
+    path,
+    start,
+    end,
+    layer,
+    at,
+    stacked,
+    roomIs,
+  ]);
 
   // Its lines that changed, marked on the view it has, which isn't drawn again for them, so it
   // keeps its highlighting; and on the next one it's drawn with.
@@ -479,38 +599,47 @@ function ExcerptCode({
     drawnView.current = view;
     // `yy` copies from it.
     const forget = drawnLines(id, code.lines);
-    // The stack's overview's code shows none of the layer's threads, and takes no comments.
-    if (stacked) {
-      let frame = requestAnimationFrame(() => {
-        frame = requestAnimationFrame(() => {
-          measure(true);
-          drawn.current?.();
-          drew.current?.();
-        });
-      });
-      const stop = keys.subscribe(() => view.setVimKeys(keys.vimKeys()));
-      return () => {
-        drawnView.current = undefined;
-        cancelAnimationFrame(frame);
-        parent.style.minHeight = `${view.height()}px`;
-        forget();
-        stop();
-        view.destroy();
-      };
-    }
-    // The threads on its lines, drawn with it, and as they change; and the comments written on it.
-    const block: DrawnBlock = {
+    const named = { path, lines: { start, end } };
+    const block = blockIn(parent, {
       tab,
-      key: blockKey(commit, path, start, end),
-      block: blockIdOf(parent, tree) ?? '',
-      file: id,
-      path,
+      tree,
+      id,
       commit,
-      from: codeStart.layer === '' ? null : codeStart.layer,
-      start: codeStart.at === '' ? null : codeStart.at,
-      lines: { start, end: Math.max(start, Math.min(end, code.lines.new.length)) },
-      named: { start, end },
+      ...named,
+      from: { layer: codeStart.layer, at: codeStart.at },
+      last: code.lines.new.length,
+    });
+    // The threads between its lines, and whether its room is as high as it is with them.
+    let between = '';
+    let measured = false;
+    // Its height is its code's once the view has measured its lines, which it does a frame on.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        measured = true;
+        roomIs('drawn');
+        drawn.current?.();
+        drew.current?.();
+      });
+    });
+    const stop = keys.subscribe(() => view.setVimKeys(keys.vimKeys()));
+    // Let go far from the screen, it keeps its room: as tall as its lines, laid out.
+    const letGo = () => {
+      drawnView.current = undefined;
+      cancelAnimationFrame(frame);
+      const height = view.height();
+      if (measured) {
+        const { head: by, changed: said, sure } = told.current;
+        const as = sure && view.linesOnly() ? drawnAs(parent, block, by, between) : undefined;
+        keepDrawing(tab, commit, named, { as, changed: said });
+      }
+      parent.style.minHeight = `${height}px`;
+      forget();
+      stop();
+      view.destroy();
     };
+    // The stack's overview's code shows none of the layer's threads, and takes no comments.
+    if (stacked) return letGo;
+    // The threads on its lines, drawn with it, and as they change; and the comments written on it.
     let rendering:
       { threader: object; render: RenderThread; popover: RenderPopover | undefined } | undefined;
     const threads = () => {
@@ -527,29 +656,15 @@ function ExcerptCode({
       view.setThreadsMode(threader.mode?.() ?? 'between');
       const { render, popover } = rendering;
       view.setThreads(threader.threadsOn(block), render, popover ? { popover } : {});
+      between = threadsBetween(block);
     };
     threads();
     const unthread = onBlockThreads(tab, threads);
     const undraw = drawBlock(block, view, parent);
-    // Its height is its code's once the view has measured its lines, which it does a frame on.
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => {
-        measure(true);
-        drawn.current?.();
-        drew.current?.();
-      });
-    });
-    const stop = keys.subscribe(() => view.setVimKeys(keys.vimKeys()));
     return () => {
-      drawnView.current = undefined;
-      cancelAnimationFrame(frame);
-      // Let go far from the screen, it keeps its room: as tall as its lines, laid out.
-      parent.style.minHeight = `${view.height()}px`;
-      forget();
       unthread();
       undraw();
-      stop();
-      view.destroy();
+      letGo();
     };
   }, [
     code,
@@ -564,8 +679,21 @@ function ExcerptCode({
     tree,
     commit,
     stacked,
-    measure,
+    roomIs,
   ]);
+
+  // Its code let go, a thread that comes or goes between its lines makes its room another height.
+  const empty = code === undefined && room !== 'waiting' && !stacked;
+  useEffect(() => {
+    const element = box.current;
+    if (!empty || !element) return undefined;
+    const lines = { path, lines: { start, end } };
+    const block = blockIn(element, { tab, tree, id, commit, ...lines, from: { layer, at } });
+    const before = threadsBetween(block);
+    return onBlockThreads(tab, () => {
+      if (threadsBetween(block) !== before) roomIs('waiting');
+    });
+  }, [empty, tab, tree, id, commit, path, start, end, layer, at, roomIs]);
 
   // Highlighted near the screen once the diff's job has it, which changes no line's height; drawn
   // only for its height, far from it, it isn't.
@@ -586,7 +714,7 @@ function ExcerptCode({
   return (
     <div
       ref={box}
-      data-lo-code={code ? 'drawn' : measured ? 'measured' : 'waiting'}
+      data-lo-code={code ? 'drawn' : room === 'waiting' ? 'waiting' : 'measured'}
       data-lo-excerpt=""
       {...(code ? {} : unsearched('code'))}
     />

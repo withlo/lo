@@ -1,4 +1,5 @@
 import {
+  areaOfCommand,
   checkBar,
   checkClashes,
   checkEditingKeys,
@@ -11,6 +12,7 @@ import {
   checkVim,
   commandsOf,
   defineCommands,
+  Registry,
   type Declarations,
 } from '@lo/ui/commands';
 import { describe, expect, it } from 'vitest';
@@ -33,6 +35,12 @@ describe("every feature's commands", () => {
     expect(features.map((each) => each.feature)).toContain('keys');
   });
 
+  it('are each in a tab of Keyboard shortcuts', () => {
+    const registry = new Registry({ system: 'mac', commands: given });
+    const none = given.filter(({ id }) => areaOfCommand(registry, id) === undefined);
+    expect(none.map(({ id }) => id)).toEqual([]);
+  });
+
   it('have ids of their own, and name only scopes that exist', () => {
     expect(checkIds(features)).toEqual([]);
   });
@@ -43,6 +51,18 @@ describe("every feature's commands", () => {
 
   it('have a default key on each system they’re on', () => {
     expect(checkKeys(features)).toEqual([]);
+  });
+
+  it('say what to go to first, on something they don’t act on', () => {
+    const elsewhere = { kind: 'notice', notice: 'none', tab: 'none' } as const;
+    const registry = new Registry({ system: 'mac', commands: given });
+    const said = given.flatMap(({ id, handler, targets = ['none'] }) =>
+      handler === undefined || targets.includes('none') || targets.includes('notice')
+        ? []
+        : [registry.enabled(id, elsewhere)],
+    );
+    expect(said).toContain('Go to a timeline event first');
+    for (const each of said) expect(each).toMatch(/^Go to (an? |the diff)[a-z ]* ?first$/);
   });
 
   it('leave the keys that edit text to fields, but where no field is or they edit it', () => {

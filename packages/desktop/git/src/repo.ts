@@ -51,6 +51,7 @@ import { checkoutGitDir } from './cleanup.ts';
 import { removeLocksLeft, removeTemporaryPacks, removeUnfinishedPacks } from './leftovers.ts';
 import { type FetchFailure, GitError } from './errors.ts';
 import { type Fetching, failureMessage, type GitCommand, type Runner } from './git.ts';
+import { KeptAnswers } from './kept.ts';
 import type { FetchLimits } from './limits.ts';
 import type { CloneLock, Release } from './lock.ts';
 import type { ObjectInfo, ObjectReader } from './objects.ts';
@@ -111,6 +112,8 @@ export interface RepoHost {
   readonly limits: FetchLimits;
   /** A new path for a temporary file, ending in `extension`. */
   temporaryPath(extension: string): string;
+  /** Has closing the cache wait for `write`, which never rejects. */
+  waitFor(write: Promise<void>): void;
   /** Notes a line for the log. */
   note(line: string): void;
   /** Keeps the cache in bounds once a fetch has made a clone. */
@@ -239,6 +242,8 @@ export class Repo {
   readonly #holds = new Once<boolean>(RELATIONS_KEPT);
   /** Each tree being listed, shared by everyone who asks for it meanwhile. */
   readonly #listings = new Once<TreeEntry[]>(Infinity, () => false);
+  /** What git said of the clone's commits and trees before, in this run or an earlier one. */
+  readonly #answers: KeptAnswers;
   /** The comparisons made with the usual limits, but one refused, which may fit when asked again. */
   readonly #comparisons = new Once<Comparison | ComparisonRefused>(
     COMPARISONS_KEPT,
@@ -261,6 +266,9 @@ export class Repo {
     this.#reader = parts.reader;
     this.#replays = parts.replays;
     this.#checkouts = parts.checkouts;
+    this.#answers = new KeptAnswers(this.folder, this.#runner.given, (line) =>
+      this.#cache.note(`${this.name}: ${line}`),
+    );
   }
 
   /**
@@ -683,7 +691,7 @@ export class Repo {
    * far quicker than listing both. More than {@link MAX_ENTRIES} is `tooLarge`.
    */
   async changedEntries(from: Oid, to: Oid): Promise<ChangedEntry[]> {
-    const command = this.#git().arg(
+    const args = [
       'diff',
       '--no-ext-diff',
       '--no-textconv',
@@ -695,9 +703,13 @@ export class Repo {
       from,
       to,
       '--',
-    );
+    ];
+    const kept = await this.#answers.read(args);
+    if (kept !== undefined) return parseChangedEntries(kept);
+    const command = this.#git().arg(...args);
     const finished = await command.finish();
     if (finished.code !== 0) throw await this.#readFailure(command, finished, [from, to]);
+    this.#keep(args, finished.stdout);
     return parseChangedEntries(finished.stdout);
   }
 
@@ -717,7 +729,7 @@ export class Repo {
       maxEntries?: number | undefined;
     } = {},
   ): Promise<ChangedFile[]> {
-    const command = this.#git().arg(
+    const args = [
       'diff',
       '--no-ext-diff',
       '--no-textconv',
@@ -730,22 +742,38 @@ export class Repo {
       from,
       to,
       '--',
-    );
+    ];
+    const listed = (said: Uint8Array): Promise<ChangedFile[]> => {
+      let files = parseChanges(said, options.maxEntries);
+      if (options.paths !== undefined) {
+        checkPaths(options.paths);
+        const wanted = new Set(options.paths.map((path) => Buffer.from(path).toString('latin1')));
+        const isWanted = (version: FileVersion | undefined) =>
+          version !== undefined && wanted.has(version.path.toString('latin1'));
+        files = files.filter((file) => isWanted(file.old) || isWanted(file.new));
+      }
+      return this.#withSizes(files);
+    };
+    const kept = await this.#answers.read(args);
+    if (kept !== undefined) {
+      const files = await listed(kept);
+      // A clone that has lost a file since can't show it: git says so.
+      if (files.every(isWhole)) return files;
+    }
+    const command = this.#git().arg(...args);
     const finished = await command.finish();
     if (finished.code !== 0) {
       throw await this.#readFailure(command, finished, [from, to], () =>
         this.changedObjects(from, to),
       );
     }
-    let files = parseChanges(finished.stdout, options.maxEntries);
-    if (options.paths !== undefined) {
-      checkPaths(options.paths);
-      const wanted = new Set(options.paths.map((path) => Buffer.from(path).toString('latin1')));
-      const listed = (version: FileVersion | undefined) =>
-        version !== undefined && wanted.has(version.path.toString('latin1'));
-      files = files.filter((file) => listed(file.old) || listed(file.new));
-    }
-    return this.#withSizes(files);
+    this.#keep(args, finished.stdout);
+    return listed(finished.stdout);
+  }
+
+  /** Keeps what git `said` to `args`, given `input`, for the next time it's asked. */
+  #keep(args: readonly string[], said: Uint8Array, input?: Uint8Array): void {
+    this.#cache.waitFor(this.#answers.keep(args, said, input));
   }
 
   /** `files`, with each side's size but a submodule's, from what the clone has. */
@@ -1114,22 +1142,39 @@ export class Repo {
    * git reads the files from the commit itself (`check-attr --source`), so the answer is the
    * commit's, never a checkout's or the user's, and patterns match case-sensitively, as on GitHub,
    * whatever the disk. One `git check-attr --stdin` answers every path. When more than
-   * {@link MAX_ATTRIBUTE_FILES} files apply, it reads none: `tooManyAttributeFiles`.
+   * {@link MAX_ATTRIBUTE_FILES} files apply, it reads none: `tooManyAttributeFiles`. With
+   * `download`, it brings the files the clone lacks first, but not for an answer it has kept.
+   * Without `keep`, it neither keeps the answer nor looks for one, as about a whole tree, which
+   * would leave no room for the rest.
    */
   async attribute(
     rev: Oid,
     attribute: string,
     paths: readonly Uint8Array[],
+    {
+      download = false,
+      keep = true,
+    }: { readonly download?: boolean; readonly keep?: boolean } = {},
   ): Promise<(Attribute | undefined)[]> {
     checkAttributeQuestion(attribute, paths);
     if (paths.length === 0) return [];
+    // Git is only asked about paths no file the clone lacked applied to, so what it said holds.
+    const asks = attributeArguments(rev, attribute);
+    const kept = keep ? await this.#answers.read(asks, pathsInput(paths)) : undefined;
+    const known = kept && parseCheckAttr(kept, attribute, paths);
+    if (known) return known;
+    if (download) await this.downloadAttributes(rev, paths);
     const files = await this.#attributeFilesAt(rev, paths);
     const lacking = new Set(await this.missingObjects(unique(files.map((file) => file.oid))));
     const folders = new Set(
       files.filter((file) => lacking.has(file.oid)).map((file) => attributeFolder(file.path)),
     );
-    const known = paths.filter((path) => answerable(path, folders));
-    const answers = known.length === 0 ? [] : await this.#checkAttr(rev, attribute, known);
+    const asked = paths.filter((path) => answerable(path, folders));
+    const read = files.filter((file) => !lacking.has(file.oid));
+    const answers =
+      asked.length === 0
+        ? []
+        : await this.#checkAttr(rev, attribute, asked, keep ? read : undefined);
     let next = 0;
     return paths.map((path) => (answerable(path, folders) ? answers[next++] : undefined));
   }
@@ -1151,13 +1196,10 @@ export class Repo {
    * The `.gitattributes` files in `rev` that apply to `paths`, in their folders and the folders
    * above, refusing more than {@link MAX_ATTRIBUTE_FILES}. Reads only trees.
    */
-  async #attributeFilesAt(
-    rev: Oid,
-    paths: readonly Uint8Array[],
-  ): Promise<{ path: Buffer; oid: Oid }[]> {
+  async #attributeFilesAt(rev: Oid, paths: readonly Uint8Array[]): Promise<AttributeFile[]> {
     const walk = new TreeWalk(this.#reader);
     const root = await walk.root(rev);
-    const found: { path: Buffer; oid: Oid }[] = [];
+    const found: AttributeFile[] = [];
     for (const path of attributeFiles(paths)) {
       const entry = await walk.find(root, path);
       if (entry !== undefined && entry.mode !== 'folder' && entry.mode !== 'submodule') {
@@ -1184,24 +1226,19 @@ export class Repo {
     }
   }
 
-  /** What `git check-attr` says of `attribute` for each of `paths` in `rev`. */
+  /**
+   * What `git check-attr` says of `attribute` for each of `paths` in `rev`, kept if it's given the
+   * `.gitattributes` files there that apply to them.
+   */
   async #checkAttr(
     rev: Oid,
     attribute: string,
     paths: readonly Uint8Array[],
+    files: readonly AttributeFile[] | undefined,
   ): Promise<Attribute[]> {
-    const input = Buffer.concat(paths.flatMap((path) => [path, Buffer.from([0])]));
-    const command = this.#git().arg(
-      // A Mac's clone says its disk ignores case, which would make `Dist/**` match `dist/app.js`.
-      // GitHub's patterns, and the commit's paths, are case-sensitive.
-      '-c',
-      'core.ignorecase=false',
-      'check-attr',
-      `--source=${rev}`,
-      '-z',
-      '--stdin',
-      attribute,
-    );
+    const args = attributeArguments(rev, attribute);
+    const input = pathsInput(paths);
+    const command = this.#git().arg(...args);
     const finished = await command.finish(input);
     // When it can't read the commit or a `.gitattributes` file, git says so, and may answer
     // "unspecified" anyway and exit 0.
@@ -1216,7 +1253,32 @@ export class Repo {
         message: `printed something other than one answer for each of ${paths.length} paths`,
       });
     }
+    if (files) {
+      const keeps = this.#hasAttributes(rev, files).then(async (has) => {
+        if (has) await this.#answers.keep(args, finished.stdout, input);
+      });
+      this.#cache.waitFor(keeps);
+    }
     return answers;
+  }
+
+  /**
+   * Whether a new git finds `files` in `rev`, as the clone's own reader did. `check-attr` is a new
+   * one too, and where it can't read a `.gitattributes` or a folder above it, as in a pack that was
+   * deleted since the reader opened it, it takes the file for none, and answers without a word.
+   */
+  async #hasAttributes(rev: Oid, files: readonly AttributeFile[]): Promise<boolean> {
+    if (files.length === 0) return true;
+    const names = files.map(({ path }) => Buffer.concat([Buffer.from(`${rev}:`), path]));
+    try {
+      const found = await this.#git()
+        .arg('cat-file', '-z', '--batch-check=%(objectname) %(objecttype)')
+        .run(pathsInput(names));
+      return found.toString() === files.map(({ oid }) => `${oid} blob\n`).join('');
+    } catch (error) {
+      this.#cache.note(`${this.name}: looking for .gitattributes: ${String(error)}`);
+      return false;
+    }
   }
 
   /**
@@ -2102,6 +2164,40 @@ function isLostCommit(error: unknown, oid: Oid | undefined): boolean {
   return (
     (message.includes('not our ref') || message.includes('unadvertised object')) &&
     message.includes(oid)
+  );
+}
+
+/** A `.gitattributes` file in a commit. */
+interface AttributeFile {
+  readonly path: Buffer;
+  readonly oid: Oid;
+}
+
+/** What `git check-attr` is asked with, to say what `attribute` is in `rev`. */
+function attributeArguments(rev: Oid, attribute: string): string[] {
+  return [
+    // A Mac's clone says its disk ignores case, which would make `Dist/**` match `dist/app.js`.
+    // GitHub's patterns, and the commit's paths, are case-sensitive.
+    '-c',
+    'core.ignorecase=false',
+    'check-attr',
+    `--source=${rev}`,
+    '-z',
+    '--stdin',
+    attribute,
+  ];
+}
+
+/** `paths`, or other names, as git reads them from its input with `-z`. */
+function pathsInput(paths: readonly Uint8Array[]): Buffer {
+  return Buffer.concat(paths.flatMap((path) => [path, Buffer.from([0])]));
+}
+
+/** Whether the clone has both sides of `file`, which gives each its size, but a submodule's. */
+function isWhole(file: ChangedFile): boolean {
+  return [file.old, file.new].every(
+    (version) =>
+      version === undefined || version.mode === 'submodule' || version.size !== undefined,
   );
 }
 

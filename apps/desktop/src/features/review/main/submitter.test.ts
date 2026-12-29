@@ -11,19 +11,33 @@ import {
   type ReviewWriteRefusal,
   type Sent,
 } from '@lo/github';
+import { type ReviewEvent, sameCommentText } from '@lo/review';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { IpcError } from '../../../ipc/contract.ts';
-import { openDatabase } from '../../../main/database.ts';
+import { type Database, openDatabase } from '../../../main/database.ts';
 import { migrate } from '../../../main/migrations.ts';
 import { TestWindow } from '../../../main/test/window.ts';
 import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
-import type { DraftsService, ReviewsService, SummaryDraft } from '../../comments/service.ts';
+import { sentId } from '../../comments/contract.ts';
+import type {
+  DraftsService,
+  GoesWith,
+  ReviewsService,
+  SummaryDraft,
+} from '../../comments/service.ts';
 import { writtenIn, type PullTabInfo } from '../../tab/service.ts';
-import { CATCHES_UP, refusedAtOnce, type ShownComments, type Submission } from '../contract.ts';
+import {
+  CATCHES_UP,
+  howComments,
+  refusedAtOnce,
+  type ShownComments,
+  type Submission,
+} from '../contract.ts';
 import type { Approving } from '../service.ts';
 import { PressedStore } from './pressed.ts';
 import {
+  approvalRefusal,
   type Press,
   type ReviewNode,
   type ReviewsRead,
@@ -32,7 +46,9 @@ import {
   type SubmitPoller,
   type SubmitterOptions,
   unseen,
+  type Verdict,
 } from './submitter.ts';
+import { type Taken, TakenStore } from './taken.ts';
 
 // The feature's migrations, named by their paths in the app, as main finds them.
 const migrations = Object.fromEntries(
@@ -45,11 +61,16 @@ const migrations = Object.fromEntries(
   ).map(([path, sql]) => [path.replace(/^\.\.\//, '/src/features/review/'), sql]),
 );
 
-/** The reviews pressed, in a database of their own. */
-function pressedStore(): PressedStore {
+/** A database with the feature's tables, as Lo starts on it. */
+function reviewsDatabase(): Database {
   const database = openDatabase(':memory:');
   migrate(database, migrations);
-  return new PressedStore(database);
+  return database;
+}
+
+/** The reviews pressed, in a database of their own. */
+function pressedStore(): PressedStore {
+  return new PressedStore(reviewsDatabase());
 }
 
 const HEAD = 'a'.repeat(40);
@@ -100,6 +121,8 @@ interface Setup {
   answers?: Answer[];
   /** What each read of your reviews gets, in turn; the last repeats. */
   reads?: (ReviewsRead | Error)[];
+  /** What each read of your verdicts gets, in the same way. */
+  verdicts?: (Verdict[] | Promise<Verdict[]> | Error)[];
   view?: PullTabInfo;
   /**
    * Its turn comes a moment on, once the test has gone on, or never, or some milliseconds on, or else
@@ -114,12 +137,14 @@ interface Setup {
   short?: number;
   /** How many threads and comments GitHub left out of Lo's threads. */
   missing?: number;
-  /** The comments Lo has added to it since it started. */
+  /** The comments Lo has added to it since it started, each shown by {@link sentId} of its ID. */
   added?: string[];
   /** The summaries kept on this computer, as the database keeps them through a restart. */
   kept?: Map<string, SummaryDraft>;
   /** The reviews pressed that haven't settled, as the database keeps them through a restart. */
   pressed?: PressedStore;
+  /** The last verdicts GitHub took, as the database keeps them through a restart. */
+  taken?: TakenStore;
   /** GitHub's head, as Lo last read it. */
   latest?: string;
   /** What your latest review of the head says, as the merge's facts were last read, if they were. */
@@ -140,7 +165,30 @@ interface Setup {
    */
   waits?: number;
   takes?: number;
+  /** How what goes with a review stands as it's pressed: all of it answered for, unless it says. */
+  goesWith?: Stands;
 }
+
+/** What a test says of how what goes with a review stands. */
+type Stands = Partial<Pick<GoesWith, 'left' | 'checking' | 'changes'>> & {
+  readonly not?: Partial<GoesWith['not']>;
+};
+
+/** How what goes with a review stands once GitHub has answered for all of it, or as `but` says. */
+function answered({ not, ...but }: Stands = {}): GoesWith {
+  const none = {
+    unsent: [],
+    unsaved: [],
+    undeleted: [],
+    unconfirmed: [],
+    deleted: [],
+    changed: [],
+  };
+  return { left: 0, checking: [], changes: new Map(), ...but, not: { ...none, ...not } };
+}
+
+/** One comment of a review whose answer was lost, and that Lo looks for. */
+const ONE_CHECKED = { left: 1, checking: ['PRRC_1'] };
 
 /** Settles once `ms` have passed: at once for none. */
 function past(ms: number): Promise<void> {
@@ -184,7 +232,8 @@ class Pressed extends Submitter {
   }
 
   override approve(id: string, head: string, how: Partial<Approving> = {}) {
-    const press = { at: Date.now(), shown: this.#all, going: () => undefined };
+    const { signal } = new AbortController();
+    const press = { at: Date.now(), shown: this.#all, going: () => undefined, signal };
     return super.approve(id, head, { ...press, ...how });
   }
 }
@@ -202,6 +251,7 @@ function setup({
   pending = NONE,
   answers = [],
   reads = [{ reviews: [], ahead: 0 }],
+  verdicts = [[]],
   view = info(),
   turn,
   holds = holding((pending.kind === 'read' && pending.review?.comments.totalCount) || 0),
@@ -211,6 +261,7 @@ function setup({
   added = [],
   kept = new Map(),
   pressed = pressedStore(),
+  taken = new TakenStore(reviewsDatabase()),
   latest = HEAD,
   yours = () => undefined,
   writes = () => true,
@@ -220,6 +271,7 @@ function setup({
   reading = 0,
   waits = 0,
   takes = 0,
+  goesWith = {},
 }: Setup = {}) {
   const sent: ReviewWrite[] = [];
   const published: Submission[] = [];
@@ -227,7 +279,7 @@ function setup({
   const summaries: string[] = [];
   /** Whose approval of what was said to have been taken, or not to be known, or known again. */
   const approvals: string[] = [];
-  /** When each read of your reviews was made, by this computer's clock. */
+  /** When each read of your reviews, or of your verdicts, was made, by this computer's clock. */
   const readAt: number[] = [];
   /** Who waited on each read of your pending review asked for. */
   const asked: unknown[] = [];
@@ -239,9 +291,20 @@ function setup({
   const told = { times: 0 };
   /** How often GitHub was asked which comments your pending review holds. */
   const looked = { times: 0 };
+  const logs: string[] = [];
+  /** Which comments each review went with, as it was pressed, and what follows how those stand. */
+  const followed: { ids: readonly string[]; hears: Set<(now: GoesWith) => void> } = {
+    ids: [],
+    hears: new Set(),
+  };
+  /** How what goes with the reviews pressed stands now. */
+  let standsNow = answered(goesWith);
   /** GitHub, asked for the pull request read alone, for a write, or for a review's comments. */
   const client = {
-    get: () => Promise.resolve({ id: 'PR_94', head: latest, author }),
+    get: async () => {
+      await past(reading);
+      return { id: 'PR_94', head: latest, author };
+    },
     async graphqlWithErrors(_document: unknown, { id }: { id: string }) {
       looked.times += 1;
       await past(reading);
@@ -277,7 +340,13 @@ function setup({
   const reviews: ReviewsService = {
     current: () => ({ threads: undefined, review: undefined }),
     uploading: () => uploading,
-    inTurn: async (_id, write) => {
+    goesWith(_login, _pull, ids, heard) {
+      followed.ids = ids;
+      followed.hears.add(heard);
+      return { now: standsNow, stop: () => void followed.hears.delete(heard) };
+    },
+    inTurn: async (_id, write, until) => {
+      if (until) await until;
       if (turn === 'held') await new Promise((resolve) => setTimeout(resolve, 0));
       if (turn === 'never') await new Promise(() => undefined);
       if (typeof turn === 'number') await past(turn);
@@ -285,7 +354,7 @@ function setup({
         login: 'rozed-bot',
         pull: PULL,
         review: pending,
-        added: new Set(added),
+        made: new Map(added.map((id) => [id, sentId(id)])),
         async send(each, going) {
           await past(waits);
           const [next] = answers;
@@ -305,6 +374,12 @@ function setup({
     },
   };
   const drafts = summaryDrafts(kept, writes);
+  /** What a read made now gets: the next of `from`. */
+  const nextOf = <T>(from: (T | Promise<T> | Error)[]): Promise<T> => {
+    readAt.push(Date.now());
+    const next = from.length > 1 ? from.shift() : from[0];
+    return next instanceof Error ? Promise.reject(next) : Promise.resolve(next!);
+  };
   const options: SubmitterOptions = {
     view: (id) => (id === view.id ? view : undefined),
     written: (id, login) => (id === view.id ? writtenIn(view, login) : undefined),
@@ -313,17 +388,15 @@ function setup({
     reviews,
     drafts,
     pressed,
-    readReviews() {
-      readAt.push(Date.now());
-      const next = reads.length > 1 ? reads.shift() : reads[0];
-      return next instanceof Error ? Promise.reject(next) : Promise.resolve(next!);
-    },
+    taken,
+    readReviews: () => nextOf(reads),
+    readVerdicts: () => nextOf(verdicts),
     publish: (each) => published.push(each),
     summaryChanged: (pull, login) => summaries.push(`${login} on ${pull.toString()}`),
     approvalChanged: (pull, login) => approvals.push(`${login} on ${pull.toString()}`),
     refused: () => void (told.times += 1),
     front: () => front,
-    log: () => {},
+    log: (line) => logs.push(line),
     settleAfter: 10_000,
     retryAfter: 30_000,
   };
@@ -332,9 +405,16 @@ function setup({
   made.follow(view.id);
   const summary = () => drafts.summary('rozed-bot', PULL);
   const state = () => published.at(-1)?.state ?? null;
+  /** What goes with the reviews pressed stands so from here, which each hears. */
+  const stands = (now: Stands = {}) => {
+    standsNow = answered(now);
+    for (const heard of followed.hears) heard(standsNow);
+  };
   return {
     made,
     sent,
+    stands,
+    followed,
     published,
     readAt,
     summary,
@@ -347,7 +427,17 @@ function setup({
     told,
     looked,
     pressed,
+    logs,
   };
+}
+
+/** Has `pressed` keep nothing from here on, as on a full disk. */
+function filled(pressed: PressedStore): void {
+  for (const write of ['drop', 'refused', 'keep'] as const) {
+    vi.spyOn(pressed, write).mockImplementation(() => {
+      throw new Error('database or disk is full');
+    });
+  }
 }
 
 /** What a summary is kept by. */
@@ -399,8 +489,12 @@ function summaryDrafts(
         sentAt: sent === null ? null : at,
       });
     },
-    takeSummary(login, pull) {
-      kept.delete(key(login, pull));
+    tookSummary(login, pull, sent, also) {
+      const was = kept.get(key(login, pull));
+      if (was && !sameCommentText(was.text, sent) && was.text.trim() !== '') {
+        kept.set(key(login, pull), { ...was, sent: null, sentAt: null });
+      } else kept.delete(key(login, pull));
+      also();
     },
     markedSummaries: () =>
       [...kept.values()].flatMap((summary) =>
@@ -454,7 +548,7 @@ describe('submitting', () => {
     made.draft('t1', 'rozed-bot', 'Two small things inline.');
     expect(summary()?.text).toBe('Two small things inline.');
     const outcome = await made.submit('t1', HEAD, 'APPROVE', 'Two small things inline.');
-    expect(outcome).toEqual({ kind: 'submitted', event: 'APPROVE' });
+    expect(outcome).toEqual({ kind: 'submitted', event: 'APPROVE', id: 'PRR_1' });
     expect(sent).toEqual([
       {
         kind: 'submitReview',
@@ -475,7 +569,7 @@ describe('submitting', () => {
       review: null,
       refusal: null,
       untold: false,
-      submitted: { event: 'APPROVE', on: HEAD },
+      submitted: { event: 'APPROVE', on: HEAD, id: 'PRR_1' },
     });
   });
 
@@ -485,7 +579,7 @@ describe('submitting', () => {
     // Its tab closes before then: Lo lets go of the pull request.
     await Promise.resolve();
     details.closed = true;
-    await expect(went).resolves.toEqual({ kind: 'submitted', event: 'APPROVE' });
+    await expect(went).resolves.toMatchObject({ kind: 'submitted', event: 'APPROVE' });
     expect(sent).toMatchObject([{ variables: { commitOID: OLDER, event: 'APPROVE' } }]);
   });
 
@@ -598,16 +692,18 @@ describe('submitting', () => {
     expect(sent).toEqual([]);
   });
 
-  test('pending comments written here since the dialog was read go with the review, and fewer than it showed do', async () => {
+  test('pending comments listed before GitHub had named them go with the review, and fewer than it showed do', async () => {
     const accepts: Setup = { pending: pendingOn(HEAD, 1), answers: [{ review: 'PRR_1' }] };
-    const none = { shown: { count: 0, ids: [] } };
-    const wrote = setup({ ...accepts, holds: holding(3), added: holding(3) });
-    await wrote.made.submit('t1', HEAD, 'APPROVE', 'Fine', none);
+    const written = { ...accepts, holds: holding(3), added: holding(3) };
+    const ids = holding(3).map(sentId);
+    const wrote = setup(written);
+    await wrote.made.submit('t1', HEAD, 'APPROVE', 'Fine', { shown: { count: 3, ids } });
     expect(wrote.sent).toHaveLength(1);
-    // One written on github.com among them doesn't.
-    const mixed = setup({ ...accepts, holds: holding(3), added: holding(2) });
-    await expect(mixed.made.submit('t1', HEAD, 'APPROVE', '', none)).resolves.toMatchObject({
-      refusal: { kind: 'pendingUnseen' },
+    // One written here that it didn't list doesn't, as one found since.
+    const more = setup(written);
+    const shown = { count: 2, ids: ids.slice(0, 2) };
+    await expect(more.made.submit('t1', HEAD, 'APPROVE', '', { shown })).resolves.toMatchObject({
+      refusal: { kind: 'pendingUnseen', unseen: 1 },
     });
     const fewer = setup({ ...accepts, holds: ['PRRC_2'] });
     await fewer.made.submit('t1', HEAD, 'APPROVE', '', { shown: { count: 3, ids: holding(3) } });
@@ -772,11 +868,61 @@ function review(overrides: Partial<ReviewNode> = {}): ReviewNode {
   };
 }
 
+describe('GitHub’s answer, as nothing can be saved here any more', () => {
+  test('that it took a review has it submitted, and its summary isn’t offered again', async () => {
+    vi.useFakeTimers();
+    const { made, pressed, summary, published, sent, logs } = setup({
+      answers: [{ review: 'PRR_1' }],
+      takes: 1_000,
+    });
+    const went = made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(sent).toHaveLength(1);
+    filled(pressed);
+    await vi.advanceTimersByTimeAsync(500);
+
+    await expect(went).resolves.toEqual({ kind: 'submitted', event: 'APPROVE', id: 'PRR_1' });
+    expect(summary()).toBeUndefined();
+    expect(published.at(-1)).toMatchObject({
+      state: null,
+      submitted: { event: 'APPROVE', on: HEAD, id: 'PRR_1' },
+    });
+    expect(logs).toContain('keeping how a review went: database or disk is full');
+  });
+
+  test('that it took a review has it submitted, though what hears of it throws', async () => {
+    const { made, approvals, sent } = setup({ answers: [{ review: 'PRR_1' }], turn: 'held' });
+    const went = made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+    vi.spyOn(approvals, 'push').mockImplementation(() => {
+      throw new Error('No such pull request.');
+    });
+
+    await expect(went).resolves.toEqual({ kind: 'submitted', event: 'APPROVE', id: 'PRR_1' });
+    expect(sent).toHaveLength(1);
+  });
+
+  test('that it refused one has it said, its summary kept', async () => {
+    vi.useFakeTimers();
+    const { made, pressed, summary, state } = setup({
+      answers: [{ refusal: 'gone' }],
+      takes: 1_000,
+    });
+    const went = made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+    await vi.advanceTimersByTimeAsync(500);
+    filled(pressed);
+    await vi.advanceTimersByTimeAsync(500);
+
+    await expect(went).resolves.toMatchObject({ kind: 'refused' });
+    expect(state()).toBeNull();
+    expect(summary()).toMatchObject({ text: 'Ship it.', sent: null });
+  });
+});
+
 describe('a lost answer', () => {
   test('is looked for once the wait is over, never sent again meanwhile, and found, it’s done', async () => {
     vi.useFakeTimers();
     const sentAt = Date.now();
-    const { made, sent, summary, published, readAt, state } = setup({
+    const { made, sent, summary, published, readAt, state, logs } = setup({
       pending: pendingOn(HEAD),
       answers: [lost()],
       reads: [
@@ -791,6 +937,8 @@ describe('a lost answer', () => {
     });
     expect(state()).toBe('checking');
     expect(summary()).toMatchObject({ sent: 'Fix it.', sentAt });
+    // What was said of it, which no window says.
+    expect(logs).toEqual([expect.stringMatching(/^submitting a review, which may have gone: ./)]);
     // Until Lo knows, nothing more goes.
     await expect(made.submit('t1', HEAD, 'REQUEST_CHANGES', 'Fix it.')).resolves.toEqual({
       kind: 'refused',
@@ -804,7 +952,7 @@ describe('a lost answer', () => {
     expect(summary()).toBeUndefined();
     expect(published.at(-1)).toMatchObject({
       state: null,
-      submitted: { event: 'REQUEST_CHANGES', on: HEAD },
+      submitted: { event: 'REQUEST_CHANGES', on: HEAD, id: 'PRR_1' },
     });
   });
 
@@ -825,7 +973,7 @@ describe('a lost answer', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(state()).toBe('notSubmitted');
     expect(summary()).toMatchObject({ text: 'Reads well.', sent: null });
-    await expect(made.submit('t1', HEAD, 'COMMENT', 'Reads well.')).resolves.toEqual({
+    await expect(made.submit('t1', HEAD, 'COMMENT', 'Reads well.')).resolves.toMatchObject({
       kind: 'submitted',
       event: 'COMMENT',
     });
@@ -946,6 +1094,54 @@ describe('a lost answer', () => {
     expect(again.summary()).toBeUndefined();
     expect(again.published.at(-1)).toMatchObject({ submitted: { event: 'APPROVE', on: HEAD } });
     expect(first.pressed.list()).toEqual([]);
+  });
+
+  test('one sent before Lo quit wasn’t submitted only as a read 30 s after Lo starts again says', async () => {
+    vi.useFakeTimers();
+    const kept = new Map<string, SummaryDraft>();
+    const first = setup({ kept, takes: 60_000 });
+    void first.made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+    // GitHub may have had it until then.
+    await vi.advanceTimersByTimeAsync(20_000);
+    first.made.stop();
+    const again = setup({ kept, pressed: first.pressed });
+    again.made.resume();
+    await vi.advanceTimersByTimeAsync(CATCHES_UP - 1);
+    expect(again.readAt).not.toEqual([]);
+    expect(again.state()).toBe('checking');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(again.state()).toBe('notSubmitted');
+  });
+
+  test('one submitted again, its answer lost again, is looked for as long again', async () => {
+    vi.useFakeTimers();
+    const { made, state } = setup({ answers: [lost(), lost()] });
+    for (const looked of [1, 2]) {
+      await made.submit('t1', HEAD, 'COMMENT', 'Reads well.');
+      await vi.advanceTimersByTimeAsync(CATCHES_UP - 1);
+      expect([looked, state()]).toEqual([looked, 'checking']);
+      await vi.advanceTimersByTimeAsync(1);
+      expect([looked, state()]).toEqual([looked, 'notSubmitted']);
+    }
+  });
+
+  test('“Check again” counts from when the answer was lost', async () => {
+    vi.useFakeTimers();
+    const refused = new GithubError({ kind: 'notFound', message: 'gone' });
+    const { made, state } = setup({
+      answers: [lost()],
+      takes: 25_000,
+      reads: [refused, { reviews: [], ahead: 0 }],
+    });
+    void made.submit('t1', HEAD, 'COMMENT', 'Reads well.');
+    await vi.advanceTimersByTimeAsync(25_001);
+    expect(state()).toBe('unknown');
+    await vi.advanceTimersByTimeAsync(9_999);
+    made.check('t1');
+    await vi.advanceTimersByTimeAsync(CATCHES_UP - 10_001);
+    expect(state()).toBe('checking');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(state()).toBe('notSubmitted');
   });
 });
 
@@ -1069,14 +1265,333 @@ describe('a review 30 seconds after its press', () => {
   });
 });
 
+describe('a review of a comment whose answer was lost', () => {
+  /** The review `press`es, on `GOES`, waits for its one comment. */
+  const waiting = (given: Setup = {}) => {
+    vi.useFakeTimers();
+    const made = setup({ pending: pendingOn(HEAD, 1), goesWith: ONE_CHECKED, ...given });
+    const press = made.made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+    return { ...made, press };
+  };
+
+  test('waits, and goes by itself, as pressed, once GitHub is found to have the comment', async () => {
+    const { made, press, sent, state, stands, followed, published, summary } = waiting({
+      answers: [{ review: 'PRR_1' }],
+    });
+    expect(followed.ids).toEqual(['PRRC_1']);
+    // It never said that it was on its way.
+    expect(published.map((said) => said.state)).not.toContain('sending');
+    expect(state()).toBe('waiting');
+    expect(made.waitingOn('t1')).toBe(94);
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(published.at(-1)).toMatchObject({
+      state: 'waiting',
+      review: { event: 'APPROVE', on: HEAD },
+    });
+    expect(sent).toEqual([]);
+    expect(summary()).toMatchObject({ text: 'Ship it.', sent: null });
+    stands();
+    expect(state()).toBe('sending');
+    expect(made.waitingOn('t1')).toBeUndefined();
+    await expect(press).resolves.toMatchObject({ kind: 'submitted', event: 'APPROVE' });
+    expect(sent).toMatchObject([{ kind: 'submitReview', head: HEAD }]);
+    expect(followed.hears.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
+  test('waits for each, those still on their way as it was pressed too', async () => {
+    const { press, sent, state, stands } = waiting({
+      goesWith: { left: 2 },
+      answers: [{ review: 'PRR_1' }],
+    });
+    expect(state()).toBe('sending');
+    stands({ left: 2, checking: ['PRRC_1'] });
+    expect(state()).toBe('waiting');
+    stands({ left: 1 });
+    expect(state()).toBe('sending');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(sent).toEqual([]);
+    stands();
+    await expect(press).resolves.toMatchObject({ kind: 'submitted' });
+  });
+
+  test.each([
+    ['wasn’t sent', { unsent: ['PRRC_1'] }, { why: 'unsent', comments: ['PRRC_1'] }],
+    [
+      'has an edit that wasn’t saved',
+      { unsaved: ['PRRC_1'] },
+      { why: 'unsaved', comments: ['PRRC_1'] },
+    ],
+    [
+      'was deleted, and is still there',
+      { undeleted: ['PRRC_9'] },
+      { why: 'undeleted', comments: ['PRRC_9'] },
+    ],
+    ['can’t be told of', { unconfirmed: holding(2) }, { why: 'unconfirmed', comments: holding(2) }],
+    [
+      'wasn’t sent, though others can’t be told of',
+      { unsent: ['PRRC_1'], unconfirmed: holding(2) },
+      { why: 'unsent', comments: ['PRRC_1'] },
+    ],
+  ] as const)('never goes where one %s, then or later', async (_, not, why) => {
+    const { made, press, sent, state, stands, summary, pressed, followed } = waiting();
+    // Another may be looked for still.
+    stands({ ...ONE_CHECKED, not });
+    await expect(press).resolves.toMatchObject({
+      kind: 'refused',
+      refusal: { kind: 'comments', ...why },
+    });
+    expect(state()).toBeNull();
+    expect(summary()).toMatchObject({ text: 'Ship it.', sent: null });
+    expect(pressed.list()).toEqual([]);
+    expect(followed.hears.size).toBe(0);
+    // Pressed while it's so, it doesn't either.
+    await expect(made.submit('t1', HEAD, 'APPROVE', 'Ship it.')).resolves.toMatchObject({
+      refusal: { kind: 'comments' },
+    });
+    await vi.advanceTimersByTimeAsync(130_000);
+    expect(sent).toEqual([]);
+  });
+
+  test.each([
+    ['deleted', 'while it waits', ONE_CHECKED],
+    ['changed', 'while it waits', ONE_CHECKED],
+    ['deleted', 'once the comment is found, before it has left', {}],
+  ] as const)('never goes with one the reader %s %s, and says so', async (why, _, now) => {
+    const { press, sent, stands, summary } = waiting();
+    stands(now);
+    stands({ ...now, not: { [why]: ['PRRC_1'] } });
+    await expect(press).resolves.toEqual({
+      kind: 'refused',
+      refusal: { kind: 'comments', why, comments: ['PRRC_1'] },
+    });
+    expect(summary()).toMatchObject({ text: 'Ship it.', sent: null });
+    stands();
+    await vi.advanceTimersByTimeAsync(130_000);
+    expect(sent).toEqual([]);
+  });
+
+  test('says which of what nobody can tell of are edits or deletes, not comments', async () => {
+    const changes = new Map([
+      ['PRRC_2', 'edit'],
+      ['PRRC_3', 'delete'],
+      ['PRRC_4', 'delete'],
+      ['PRRC_9', 'delete'],
+    ] as const);
+    const comments = ['PRRC_1', 'PRRC_2', 'PRRC_3', 'PRRC_4'];
+    const { press, stands, made } = waiting({ goesWith: { ...ONE_CHECKED, changes } });
+    stands({ not: { unconfirmed: comments }, changes });
+    const refusal = {
+      kind: 'comments',
+      why: 'unconfirmed',
+      comments,
+      edits: 1,
+      deletes: 2,
+    } as const;
+    await expect(press).resolves.toEqual({ kind: 'refused', refusal });
+    expect(approvalRefusal(refusal)).toBe('1 comment, 1 edit and 2 deletes aren’t confirmed.');
+    stands({ left: 1, checking: ['PRRC_3'], changes });
+    await expect(made.approve('t1', HEAD)).resolves.toEqual({
+      kind: 'refused',
+      why: '1 delete isn’t confirmed yet.',
+    });
+  });
+
+  test('that never had to wait goes before what’s asked of one it has, but doesn’t come to wait for it', async () => {
+    const answers = [{ review: 'PRR_1' }];
+    for (const waits of [false, true]) {
+      const { press, stands } = waiting({ goesWith: { left: 1 }, answers });
+      const not = { deleted: ['PRRC_1'] };
+      stands({ left: 1, not });
+      stands({ ...(waits ? ONE_CHECKED : {}), not });
+      await expect(press).resolves.toMatchObject(
+        waits ? { refusal: { why: 'deleted', comments: ['PRRC_1'] } } : { kind: 'submitted' },
+      );
+    }
+  });
+
+  test('is taken back, and never goes, its summary kept', async () => {
+    const { made, press, sent, state, stands, summary, pressed, followed } = waiting();
+    expect(made.takeBack('t1')).toBe(true);
+    expect(state()).toBeNull();
+    await expect(press).resolves.toEqual({ kind: 'takenBack' });
+    expect(summary()).toMatchObject({ text: 'Ship it.', sent: null });
+    expect(pressed.list()).toEqual([]);
+    expect(followed.hears.size).toBe(0);
+    stands();
+    await vi.advanceTimersByTimeAsync(130_000);
+    expect(sent).toEqual([]);
+    expect(made.takeBack('t1')).toBe(false);
+  });
+
+  test('is taken back once the comment is found too, until it leaves, and one that never waited as well', async () => {
+    // It waits its turn, or has it, marked as sent, and hasn't left the account's queue.
+    for (const queued of [{ turn: 1_000 }, { waits: 1_000 }]) {
+      for (const goesWith of [ONE_CHECKED, {}]) {
+        const { made, press, sent, stands, state, summary, pressed } = waiting({
+          ...queued,
+          goesWith,
+          answers: [{ review: 'PRR_1' }],
+        });
+        stands();
+        await vi.advanceTimersByTimeAsync(999);
+        expect(state()).toBe('sending');
+        expect(made.takeBack('t1')).toBe(true);
+        await expect(press).resolves.toEqual({ kind: 'takenBack' });
+        expect([state(), pressed.list(), sent]).toEqual([null, [], []]);
+        expect(summary()).toMatchObject({ text: 'Ship it.', sent: null });
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(sent).toEqual([]);
+        // The next press goes.
+        const again = made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+        await vi.advanceTimersByTimeAsync(1_000);
+        await expect(again).resolves.toMatchObject({ kind: 'submitted' });
+        expect(sent).toHaveLength(1);
+      }
+    }
+  });
+
+  test('can’t be taken back once it has left, nor once it’s over', async () => {
+    const { made, press, stands, state, sent } = waiting({ takes: 1_000, answers: [{}] });
+    stands();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(sent).toHaveLength(1);
+    expect(made.takeBack('t1')).toBe(false);
+    expect(state()).toBe('sending');
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(press).resolves.toMatchObject({ kind: 'submitted' });
+    expect(made.takeBack('t1')).toBe(false);
+    expect(made.takeBack('t9')).toBe(false);
+  });
+
+  test('is the one that’s going: another press meanwhile is refused', async () => {
+    const { made, sent } = waiting();
+    await expect(made.submit('t1', HEAD, 'COMMENT', 'Ship it.')).resolves.toEqual({
+      kind: 'refused',
+      refusal: { kind: 'busy', why: 'sending' },
+    });
+    expect(sent).toEqual([]);
+    made.stop();
+  });
+
+  test('has 30 seconds from the comment’s answer, and two minutes in all', async () => {
+    for (const [after, left] of [
+      [50_000, 30_000],
+      [100_000, 20_000],
+    ] as const) {
+      const { made, press, sent, state, stands } = waiting({ turn: 'never' });
+      await vi.advanceTimersByTimeAsync(after);
+      stands();
+      await vi.advanceTimersByTimeAsync(left - 1);
+      expect(state()).toBe('sending');
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(press).resolves.toEqual({ kind: 'refused', refusal: { kind: 'late' } });
+      expect(sent).toEqual([]);
+      made.stop();
+    }
+    const { press, state } = waiting();
+    await vi.advanceTimersByTimeAsync(119_999);
+    expect(state()).toBe('waiting');
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(press).resolves.toEqual({ kind: 'refused', refusal: { kind: 'late' } });
+  });
+
+  test('never goes over two minutes after its press by the clock, where the computer slept', async () => {
+    const { press, sent, stands } = waiting({ answers: [{ review: 'PRR_1' }] });
+    vi.setSystemTime(Date.now() + 121_000);
+    stands();
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(press).resolves.toEqual({ kind: 'refused', refusal: { kind: 'late' } });
+    expect(sent).toEqual([]);
+  });
+
+  test('is taken back as Lo quits, which a Lo started again says, and so is one that comes to wait then', async () => {
+    for (const goesWith of [ONE_CHECKED, { left: 1 }]) {
+      const { made, press, sent, stands, pressed } = waiting({ goesWith });
+      made.stop();
+      if (!('checking' in goesWith)) stands(ONE_CHECKED);
+      await expect(press).resolves.toEqual({ kind: 'refused', refusal: { kind: 'quit' } });
+      stands();
+      await vi.advanceTimersByTimeAsync(130_000);
+      expect(sent).toEqual([]);
+      const again = setup({ pressed });
+      again.made.resume();
+      expect(again.published.at(-1)).toMatchObject({
+        state: 'notSubmitted',
+        review: { event: 'APPROVE', on: HEAD },
+        refusal: { kind: 'quit' },
+      });
+    }
+  });
+
+  test.each([
+    ['', ONE_CHECKED],
+    [', nor does one behind another write', { left: 1 }],
+  ])('never goes once its account is removed%s', async (_, goesWith) => {
+    const { made, press, sent, state, stands, pressed } = waiting({ goesWith });
+    // The comments hear of it first, and wait for nothing of it from then on.
+    stands();
+    made.forget('mira-chen');
+    expect(state()).toBe('sending');
+    made.forget('Rozed-Bot');
+    await expect(press).resolves.toEqual({ kind: 'takenBack' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent).toEqual([]);
+    expect(state()).toBeNull();
+    expect(pressed.list()).toEqual([]);
+  });
+
+  test('goes on though its window closes, and where it doesn’t go, the next window says so', async () => {
+    const window = new TestWindow();
+    const { press, stands, pressed, told } = waiting({ window });
+    window.close();
+    stands({ not: { unsent: ['PRRC_1'] } });
+    await press;
+    expect(told.times).toBe(1);
+    expect(pressed.list()).toMatchObject([
+      { event: 'APPROVE', refusal: { kind: 'comments', why: 'unsent', comments: ['PRRC_1'] } },
+    ]);
+  });
+
+  test('isn’t an approval Lo gives to merge: that’s refused at once, and goes once the comment is found', async () => {
+    const { made, sent, state, stands } = setup({
+      pending: pendingOn(HEAD, 1),
+      goesWith: ONE_CHECKED,
+      answers: [{ review: 'PRR_1' }],
+    });
+    await expect(made.approve('t1', HEAD)).resolves.toEqual({
+      kind: 'refused',
+      why: `${howComments('checking', 1)}.`,
+    });
+    expect(state()).toBeNull();
+    expect(sent).toEqual([]);
+    stands();
+    await expect(made.approve('t1', HEAD)).resolves.toEqual({ kind: 'approved' });
+  });
+
+  test('taken back, such an approval is refused, so nothing merges after it', async () => {
+    vi.useFakeTimers();
+    const { made, sent, state, pressed } = setup({ turn: 'never' });
+    const approving = made.approve('t1', HEAD);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state()).toBe('sending');
+    expect(made.takeBack('t1')).toBe(true);
+    const why = 'The approval was cancelled.';
+    await expect(approving).resolves.toEqual({ kind: 'refused', why });
+    expect([state(), pressed.list(), sent]).toEqual([null, [], []]);
+  });
+});
+
 test('a verdict GitHub took has the merge status read again once that’s sure to count it, and a comment doesn’t', async () => {
   vi.useFakeTimers();
-  for (const [event, read] of [
-    ['APPROVE', [MERGE_FACTS.name]],
-    ['COMMENT', []],
+  for (const [event, says, yours, read] of [
+    ['APPROVE', 'Fine.', undefined, [MERGE_FACTS.name]],
+    ['COMMENT', 'Fine.', undefined, []],
+    // Not sent, since the one before stands, which the window counts from now.
+    ['APPROVE', '', 'APPROVED', [MERGE_FACTS.name]],
   ] as const) {
-    const { made, due } = setup({ answers: [{ review: 'PRR_1' }] });
-    await made.submit('t1', HEAD, event, 'Fine.');
+    const { made, due } = setup({ answers: [{ review: 'PRR_1' }], yours: () => yours });
+    await made.submit('t1', HEAD, event, says);
     await vi.advanceTimersByTimeAsync(CATCHES_UP);
     expect(due).toEqual([]);
     await vi.advanceTimersByTimeAsync(1_000);
@@ -1108,7 +1623,7 @@ describe('a review pressed as Lo quits', () => {
     const went = made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
     expect(pressed.list()).toMatchObject([{ event: 'APPROVE', on: HEAD }]);
     made.stop();
-    await expect(went).resolves.toEqual({ kind: 'submitted', event: 'APPROVE' });
+    await expect(went).resolves.toMatchObject({ kind: 'submitted', event: 'APPROVE' });
     expect(sent).toHaveLength(1);
     expect(summary()).toBeUndefined();
     expect(pressed.list()).toEqual([]);
@@ -1319,28 +1834,98 @@ describe('a review pressed as Lo quits', () => {
     made.forget('Rozed-Bot');
     expect(pressed.list()).toEqual([]);
   });
+
+  test('that approve and ship asked for, still in the queue as its account is removed, says so', async () => {
+    vi.useFakeTimers();
+    const { made, sent } = setup({ turn: 'never' });
+    const approving = made.approve('t1', HEAD);
+    await vi.advanceTimersByTimeAsync(0);
+    made.forget('Rozed-Bot');
+    await expect(approving).resolves.toEqual({
+      kind: 'refused',
+      why: 'The account was removed.',
+    });
+    expect(sent).toEqual([]);
+  });
+
+  test('looked for as its account is removed, stands in nobody’s way once it’s signed in again', async () => {
+    vi.useFakeTimers();
+    const kept = new Map<string, SummaryDraft>();
+    const { made, state, sent } = setup({ answers: [lost(), {}], kept });
+    const approving = made.approve('t1', HEAD);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state()).toBe('checking');
+    made.forget('Rozed-Bot');
+    kept.clear();
+    await expect(approving).resolves.toMatchObject({ kind: 'unknown' });
+    made.follow('t1');
+    expect(state()).toBeNull();
+    const again = await made.submit('t1', HEAD, 'COMMENT', 'Again.');
+    expect(again).toMatchObject({ kind: 'submitted' });
+    expect(sent).toHaveLength(2);
+  });
+
+  test('still on its way as its account is removed, stands in the way only until its answer is lost', async () => {
+    vi.useFakeTimers();
+    const kept = new Map<string, SummaryDraft>();
+    const { made, sent } = setup({ answers: [lost(), {}], kept, takes: 1_000 });
+    const approving = made.approve('t1', HEAD);
+    await vi.advanceTimersByTimeAsync(500);
+    made.forget('Rozed-Bot');
+    kept.clear();
+    const press = () => made.submit('t1', HEAD, 'COMMENT', 'Again.');
+    await expect(press()).resolves.toMatchObject({ refusal: { kind: 'busy' } });
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(approving).resolves.toMatchObject({ kind: 'unknown' });
+    const again = press();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(again).resolves.toMatchObject({ kind: 'submitted' });
+    expect(sent).toHaveLength(2);
+  });
+
+  test.each([
+    ['forward', 3_600_000],
+    ['back', -3_600_000],
+  ])(
+    'and lost, isn’t said not to be submitted sooner or later for a clock set %s',
+    async (_, by) => {
+      vi.useFakeTimers();
+      const { made, state, readAt } = setup({ answers: [lost()], takes: 1_000 });
+      const sending = made.submit('t1', HEAD, 'COMMENT', 'Reads well.');
+      await vi.advanceTimersByTimeAsync(500);
+      vi.setSystemTime(Date.now() + by);
+      await vi.advanceTimersByTimeAsync(500);
+      await expect(sending).resolves.toEqual({ kind: 'lost' });
+      await vi.advanceTimersByTimeAsync(CATCHES_UP - 1);
+      expect(readAt.length).toBeGreaterThan(0);
+      expect(state()).toBe('checking');
+      await vi.advanceTimersByTimeAsync(1);
+      expect(state()).toBe('notSubmitted');
+    },
+  );
 });
 
 test('a review is found by its pending review, or else by when it was submitted, its summary and verdict', () => {
   const at = Date.parse('2026-11-13T10:00:10Z');
   const asked = { event: 'COMMENT' as const, pending: undefined };
   const one = review({ submittedAt: '2026-11-13T10:00:06Z' });
-  expect(submittedAmong([one], 'Reads well.', at, asked)).toEqual({ event: 'COMMENT', on: HEAD });
+  const found = { event: 'COMMENT', on: HEAD, id: one.id };
+  expect(submittedAmong([one], 'Reads well.', at, asked)).toEqual(found);
   expect(submittedAmong([one], 'Reads well.', at + 5_000, asked)).toBeUndefined();
   expect(submittedAmong([one], 'Other words', at, asked)).toBeUndefined();
   expect(
     submittedAmong([one], 'Reads well.', at, { event: 'APPROVE', pending: undefined }),
   ).toBeUndefined();
   // A blank summary leaves a summary written on GitHub's page.
-  expect(submittedAmong([one], ' ', at, asked)).toEqual({ event: 'COMMENT', on: HEAD });
+  expect(submittedAmong([one], ' ', at, asked)).toEqual(found);
   const pending = { event: 'COMMENT' as const, pending: 'PRR_1' };
   expect(submittedAmong([one], 'Reads well.', at, pending)).toBeUndefined();
   expect(
     submittedAmong([review({ id: 'PRR_1', state: 'DISMISSED', body: '' })], 'x', at, pending),
-  ).toEqual({ event: null, on: HEAD });
+  ).toEqual({ event: null, on: HEAD, id: 'PRR_1' });
 });
 
-test('a comment is unseen unless it was listed or written here, whatever was counted', () => {
+test('a comment is unseen unless it was listed, by either ID, whatever was counted', () => {
   const written = new Set(['PRRC_4']);
   const of = (held: string[], count: number, ids: string[] = []) =>
     unseen(held, { count, ids }, written);
@@ -1436,6 +2021,43 @@ describe('approving, as approve and ship does', () => {
         variables: { pullRequestReviewId: 'PRR_1', event: 'APPROVE', body: undefined },
       },
     ]);
+  });
+
+  test('taken back by who asked, it never goes, whatever it waits for by then, and is over at once', async () => {
+    vi.useFakeTimers();
+    const why = 'The approval was cancelled.';
+    // Waiting for its turn, in its turn, and before what's needed for that has been read.
+    for (const [given, after] of [
+      [{ turn: 'never' }, 0],
+      [{ waits: 1_000 }, 500],
+      [{}, undefined],
+    ] as [Setup, number | undefined][]) {
+      const { made, sent, state, pressed } = setup({ ...given, answers: [{ review: 'PRR_3' }] });
+      const taken = new AbortController();
+      const approving = made.approve('t1', HEAD, { signal: taken.signal });
+      if (after !== undefined) await vi.advanceTimersByTimeAsync(after);
+      expect(state()).toBe(after === undefined ? null : 'sending');
+      taken.abort();
+      await vi.advanceTimersByTimeAsync(0);
+      await expect(approving).resolves.toEqual({ kind: 'refused', why });
+      expect([state(), pressed.list()]).toEqual([null, []]);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(sent).toEqual([]);
+    }
+  });
+
+  test('taken back by who asked once it left, it goes on, as GitHub answers it', async () => {
+    vi.useFakeTimers();
+    const { made, sent, state } = setup({ takes: 1_000, answers: [{ review: 'PRR_3' }] });
+    const taken = new AbortController();
+    const approving = made.approve('t1', HEAD, { signal: taken.signal });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(sent).toHaveLength(1);
+    taken.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state()).toBe('sending');
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(approving).resolves.toEqual({ kind: 'approved' });
   });
 
   test('one told right before it goes that it may not approves nothing, and says why', async () => {
@@ -1626,9 +2248,15 @@ describe('approving, as approve and ship does', () => {
   });
 });
 
-/** A read of your reviews that has your approval as `state`. */
-function approvalAs(state: string): ReviewsRead {
-  return { reviews: [review({ state, body: '' })], ahead: 0 };
+/** Your verdicts, once your approval, `PRR_3`, is `state`, and `later` came after it. */
+function approvalAs(state: string, ...later: string[]): Verdict[] {
+  const after = later.map((each, at) => ({ id: `PRR_${at + 4}`, state: each }));
+  return [{ id: 'PRR_2', state: 'DISMISSED' }, { id: 'PRR_3', state }, ...after];
+}
+
+/** An approval of `HEAD` GitHub took just now, as it's kept. */
+function approval(): Taken {
+  return { id: 'PRR_3', state: 'APPROVED', head: HEAD, at: Date.now(), was: new Set(['']) };
 }
 
 describe('an approval GitHub took', () => {
@@ -1640,7 +2268,7 @@ describe('an approval GitHub took', () => {
       answers,
       yours: () => yours,
       // It doesn't show the first of these, and then the approval as it was given, and dismissed.
-      reads: [{ reviews: [], ahead: 0 }, approvalAs('APPROVED'), approvalAs('DISMISSED')],
+      verdicts: [[], approvalAs('APPROVED'), approvalAs('DISMISSED')],
     });
     await expect(made.approve('t1', HEAD)).resolves.toEqual({ kind: 'approved' });
     // Not shown yet, or shown, then and later: neither from the merge panel, nor from the dialog with
@@ -1653,10 +2281,7 @@ describe('an approval GitHub took', () => {
     ] as const) {
       yours = said;
       await vi.advanceTimersByTimeAsync(wait);
-      await expect(made.approve('t1', HEAD)).resolves.toEqual({
-        kind: 'refused',
-        why: 'You already approved this revision.',
-      });
+      await expect(made.approve('t1', HEAD)).resolves.toEqual({ kind: 'approved' });
       await vi.advanceTimersByTimeAsync(1);
       await expect(made.submit('t1', HEAD, 'APPROVE', ' ')).resolves.toEqual({
         kind: 'refused',
@@ -1670,20 +2295,139 @@ describe('an approval GitHub took', () => {
     expect(sent).toHaveLength(2);
   });
 
+  test('goes again with a summary written since, from approve and merge as from the dialog', async () => {
+    const { made, sent, summary } = setup({
+      answers: [{ review: 'PRR_3' }, { review: 'PRR_4' }],
+      yours: () => 'APPROVED',
+    });
+    await expect(made.approve('t1', HEAD)).resolves.toEqual({ kind: 'approved' });
+    expect(sent).toEqual([]);
+    made.draft('t1', 'rozed-bot', 'Still good.');
+    await expect(made.approve('t1', HEAD)).resolves.toEqual({ kind: 'approved' });
+    expect(sent).toMatchObject([{ variables: { event: 'APPROVE', body: 'Still good.' } }]);
+    expect(summary()).toBeUndefined();
+  });
+
+  test('goes again with pending comments and no summary, which are published with it', async () => {
+    const pending = pendingOn(HEAD, 1);
+    const answers = [{ review: 'PRR_1' }];
+    const { made, sent } = setup({ pending, answers, yours: () => 'APPROVED' });
+    await expect(made.submit('t1', HEAD, 'APPROVE', '')).resolves.toMatchObject({
+      kind: 'submitted',
+    });
+    expect(sent).toMatchObject([{ kind: 'submitReview', variables: { event: 'APPROVE' } }]);
+  });
+
+  test('pressed again, and taken back while Lo asks GitHub whether it stands, leaves the review after it on its way', async () => {
+    vi.useFakeTimers();
+    const { promise: stands, resolve: says } = Promise.withResolvers<Verdict[]>();
+    const answers = [{ review: 'PRR_3' }, { review: 'PRR_4' }];
+    const { made, sent, state } = setup({ takes: 1_000, answers, verdicts: [stands] });
+    void made.approve('t1', HEAD);
+    await vi.advanceTimersByTimeAsync(CATCHES_UP + 2_000);
+    const again = made.submit('t1', HEAD, 'APPROVE', '');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(made.takeBack('t1')).toBe(true);
+    await expect(again).resolves.toEqual({ kind: 'takenBack' });
+    void made.submit('t1', HEAD, 'COMMENT', 'Reads well.');
+    await vi.advanceTimersByTimeAsync(500);
+    says(approvalAs('APPROVED'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state()).toBe('sending');
+    await vi.advanceTimersByTimeAsync(500);
+    expect([sent.length, state()]).toEqual([2, null]);
+  });
+
+  test('is no failure as it’s pressed again: with its window closed, nobody is told of one', async () => {
+    const window = new TestWindow();
+    const { made, sent, state, pressed, told } = setup({ window, yours: () => 'APPROVED' });
+    const press = made.submit('t1', HEAD, 'APPROVE', '');
+    window.close();
+    await expect(press).resolves.toEqual({ kind: 'refused', refusal: { kind: 'approved' } });
+    expect([sent, state(), pressed.list(), told.times]).toEqual([[], null, [], 0]);
+  });
+
+  test('is what approve and merge goes on from once it’s in, and while it’s on its way, that’s refused', async () => {
+    vi.useFakeTimers();
+    const { made, sent, summary } = setup({ takes: 1_000, answers: [{ review: 'PRR_3' }] });
+    void made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(made.approve('t1', HEAD)).resolves.toEqual({
+      kind: 'refused',
+      why: 'Your last review is still being submitted.',
+    });
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(made.approve('t1', HEAD)).resolves.toEqual({ kind: 'approved' });
+    // Its summary went with it, and never again.
+    expect(sent).toHaveLength(1);
+    expect(summary()).toBeUndefined();
+  });
+
+  test.each<[string, Setup, ReviewEvent, (made: Submitter) => void]>([
+    ['it’s in', { takes: 1_000, answers: [{ review: 'PRR_3' }] }, 'APPROVE', () => undefined],
+    ['GitHub refused it', { takes: 1_000, answers: [ARCHIVED] }, 'COMMENT', () => undefined],
+    ['it’s taken back', { waits: 1_000 }, 'APPROVE', (made) => void made.takeBack('t1')],
+    [
+      'it’s taken back as it waits for a comment',
+      { pending: pendingOn(HEAD, 1), goesWith: ONE_CHECKED },
+      'REQUEST_CHANGES',
+      (made) => void made.takeBack('t1'),
+    ],
+  ])('is on its way until %s, and whoever asks hears of both', async (_, given, event, ends) => {
+    vi.useFakeTimers();
+    const { made, approvals } = setup(given);
+    const press = made.submit('t1', HEAD, event, 'Ship it.');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(made.onItsWay('rozed-bot', PULL)).toBe(event);
+    expect(made.onItsWay('elle-kzn', PULL)).toBeUndefined();
+    expect(approvals).toEqual([`rozed-bot on ${PULL.toString()}`]);
+    ends(made);
+    await vi.advanceTimersByTimeAsync(500);
+    await press;
+    expect(made.onItsWay('rozed-bot', PULL)).toBeUndefined();
+    expect(approvals).toHaveLength(2);
+  });
+
+  test('goes once, though it’s in while Lo reads the pull request for an approve and merge pressed before', async () => {
+    vi.useFakeTimers();
+    const answers = [{ review: 'PRR_3' }, { review: 'PRR_4' }];
+    const { made, sent, details } = setup({ takes: 1_000, reading: 1_000, answers });
+    void made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+    await vi.advanceTimersByTimeAsync(500);
+    details.closed = true;
+    const merges = made.approve('t1', HEAD);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(sent).toHaveLength(1);
+    await expect(merges).resolves.toMatchObject({ kind: 'refused' });
+  });
+
+  test('is the dialog’s to take back until it leaves, though approve and merge was pressed beside it', async () => {
+    vi.useFakeTimers();
+    const { made, sent, state } = setup({ waits: 1_000, answers: [{ review: 'PRR_3' }] });
+    const press = made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(made.approve('t1', HEAD)).resolves.toMatchObject({ kind: 'refused' });
+    expect(made.takeBack('t1')).toBe(true);
+    await expect(press).resolves.toEqual({ kind: 'takenBack' });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect([sent, state()]).toEqual([[], null]);
+  });
+
   test('is asked about once for each late read that shows none of yours, and says so once dismissed', async () => {
     vi.useFakeTimers();
     const offline = new GithubError({ kind: 'network', failure: 'offline', message: 'ENOTFOUND' });
-    // Dismissed, but given before this one was.
-    const older = review({ state: 'DISMISSED', submittedAt: '2026-01-01T00:00:00Z' });
+    // Dismissed, but given before this one was, which GitHub doesn't show yet.
+    const older = { id: 'PRR_2', state: 'DISMISSED' };
     const { made, approvals, readAt } = setup({
       answers: [{ review: 'PRR_3' }],
-      reads: [offline, { reviews: [older], ahead: 0 }, approvalAs('DISMISSED')],
+      verdicts: [offline, [older], approvalAs('DISMISSED')],
     });
     const given = (after: number) => made.given('rozed-bot', PULL, facts(undefined, { after }));
     await made.approve('t1', HEAD);
     expect(given(CATCHES_UP)).toBe(true);
     await vi.advanceTimersByTimeAsync(0);
-    expect([approvals.length, readAt.length]).toEqual([1, 0]);
+    // It left, and is in.
+    expect([approvals.length, readAt.length]).toEqual([2, 0]);
     for (const [at, reads] of [
       [1, 1],
       [1, 1],
@@ -1691,25 +2435,168 @@ describe('an approval GitHub took', () => {
     ] as const) {
       expect(given(CATCHES_UP + at)).toBe(true);
       await vi.advanceTimersByTimeAsync(0);
-      expect([approvals.length, readAt.length]).toEqual([1, reads]);
+      expect([approvals.length, readAt.length]).toEqual([2, reads]);
     }
     expect(given(CATCHES_UP + 3)).toBe(true);
     await vi.advanceTimersByTimeAsync(0);
-    expect(approvals).toHaveLength(2);
+    expect(approvals).toHaveLength(3);
     expect(given(CATCHES_UP + 4)).toBe(false);
   });
 
-  test('before Lo last quit counts from its start, unless a later one took its place', async () => {
-    const { made, sent, approvals } = setup({ answers: [{ review: 'PRR_3' }] });
-    const at = Date.now();
-    made.took('Rozed-Bot', PULL, HEAD.toUpperCase(), at - 1_000);
-    expect(approvals).toHaveLength(1);
-    expect(made.given('rozed-bot', PULL, facts())).toBe(true);
-    await expect(made.approve('t1', HEAD)).resolves.toMatchObject({ kind: 'refused' });
-    expect(sent).toEqual([]);
+  test.each([
+    ['stands, whatever was dismissed before it', approvalAs('APPROVED'), true],
+    ['stands once you approved again', approvalAs('DISMISSED', 'APPROVED'), true],
+    ['doesn’t once you requested changes', approvalAs('APPROVED', 'CHANGES_REQUESTED'), false],
+    ['doesn’t once those were dismissed', approvalAs('APPROVED', 'DISMISSED'), false],
+  ])('that no read shows %s', async (_, verdicts, stands) => {
+    vi.useFakeTimers();
+    const { made } = setup({ answers: [{ review: 'PRR_3' }], verdicts: [verdicts] });
+    const given = () => made.given('rozed-bot', PULL, facts(undefined, { after: CATCHES_UP + 1 }));
+    await made.approve('t1', HEAD);
+    expect(given()).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(given()).toBe(stands);
+  });
+
+  test('taken while the clock was ahead is from before Lo’s next start, so what came since counts', async () => {
+    vi.useFakeTimers();
+    const taken = new TakenStore(reviewsDatabase());
+    await setup({ taken, answers: [{ review: 'PRR_3' }] }).made.approve('t1', HEAD);
+    vi.setSystemTime(Date.now() - 600_000);
+    const { made } = setup({ taken, verdicts: [approvalAs('DISMISSED')] });
+    const late = { after: CATCHES_UP + 1 };
+    const given = (state?: string) => made.given('rozed-bot', PULL, facts(state, late));
+    expect([given('CHANGES_REQUESTED'), given()]).toEqual([false, true]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(given()).toBe(false);
+  });
+
+  test('may be given after a request for changes sent before Lo last quit, whatever an older read says', async () => {
+    const taken = new TakenStore(reviewsDatabase());
+    const again = () =>
+      setup({ taken, answers: [{ review: 'PRR_3' }], yours: () => 'APPROVED' }).made;
+    await again().submit('t1', HEAD, 'REQUEST_CHANGES', 'Hold on.');
+    await expect(again().approve('t1', HEAD)).resolves.toEqual({ kind: 'approved' });
+  });
+
+  test('before Lo last quit counts from its start, until a later one takes its place', async () => {
+    const taken = new TakenStore(reviewsDatabase());
+    const first = setup({
+      taken,
+      answers: [{ review: 'PRR_3' }],
+      yours: () => 'CHANGES_REQUESTED',
+    });
+    await first.made.approve('t1', HEAD);
+    const next = setup({ taken, answers: [{ review: 'PRR_4' }, { review: 'PRR_5' }] });
+    const given = (read: Cached<MergeFacts>) => next.made.given('rozed-bot', PULL, read);
+    // What Lo reads may still be from before the approval.
+    expect([given(facts()), given(facts('CHANGES_REQUESTED'))]).toEqual([true, true]);
+    expect(given(facts('DISMISSED'))).toBe(false);
+    await expect(next.made.approve('t1', HEAD)).resolves.toEqual({ kind: 'approved' });
+    expect(next.sent).toEqual([]);
+    // A comment leaves it as it is.
+    await next.made.submit('t1', HEAD, 'COMMENT', 'Reads well.');
+    expect(setup({ taken }).made.given('rozed-bot', PULL, facts())).toBe(true);
+    await next.made.submit('t1', HEAD, 'REQUEST_CHANGES', 'Hold on.');
+    expect(setup({ taken }).made.given('rozed-bot', PULL, facts())).toBe(false);
+  });
+
+  test('whose answer came as Lo quit counts from its next start', async () => {
+    vi.useFakeTimers();
+    const taken = new TakenStore(reviewsDatabase());
+    const { made } = setup({ taken, answers: [{ review: 'PRR_3' }], takes: 100 });
+    void made.approve('t1', HEAD);
+    await vi.advanceTimersByTimeAsync(50);
+    made.stop();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(setup({ taken }).made.given('rozed-bot', PULL, facts())).toBe(true);
+  });
+
+  test('counts no more in a Lo started again once GitHub said it was dismissed, or its account was removed', async () => {
+    vi.useFakeTimers();
+    const taken = new TakenStore(reviewsDatabase());
+    const counts = () => setup({ taken }).made.given('rozed-bot', PULL, facts());
+    for (const goes of [
+      ({ made }: ReturnType<typeof setup>) =>
+        made.given('rozed-bot', PULL, facts(undefined, { after: CATCHES_UP + 1 })),
+      ({ made }: ReturnType<typeof setup>) => made.forget('Rozed-Bot'),
+    ]) {
+      const run = setup({
+        taken,
+        answers: [{ review: 'PRR_3' }],
+        verdicts: [approvalAs('DISMISSED')],
+      });
+      await run.made.approve('t1', HEAD);
+      expect(counts()).toBe(true);
+      goes(run);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(counts()).toBe(false);
+    }
+  });
+
+  test('isn’t kept for an account removed as it was on its way', async () => {
+    vi.useFakeTimers();
+    const taken = new TakenStore(reviewsDatabase());
+    const kept = new Map<string, SummaryDraft>();
+    const { made } = setup({ taken, kept, answers: [{ review: 'PRR_3' }], takes: 100 });
+    const approved = made.approve('t1', HEAD);
+    await vi.advanceTimersByTimeAsync(50);
+    made.forget('Rozed-Bot');
+    // Its drafts go with it, the summary marked sent among them.
+    kept.clear();
+    await vi.advanceTimersByTimeAsync(50);
+    await expect(approved).resolves.toEqual({ kind: 'approved' });
+    expect(taken.list()).toEqual([]);
+  });
+
+  test('counts no more once a later review of yours is found, though not what that said', async () => {
+    vi.useFakeTimers();
+    const taken = new TakenStore(reviewsDatabase());
+    taken.keep('rozed-bot', PULL, approval());
+    const { made, state } = setup({
+      taken,
+      pending: pendingOn(HEAD),
+      answers: [lost()],
+      reads: [{ reviews: [review({ id: 'PRR_1', state: 'DISMISSED' })], ahead: 0 }],
+    });
     await made.submit('t1', HEAD, 'REQUEST_CHANGES', 'Hold on.');
-    made.took('rozed-bot', PULL, HEAD, at - 500);
-    expect(made.given('rozed-bot', PULL, facts())).toBe(false);
+    expect(taken.list()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(CATCHES_UP);
+    expect(state()).toBeNull();
+    expect(taken.list()).toEqual([]);
+  });
+
+  test('is kept for 90 days, and one Lo can’t read is left out', () => {
+    const database = reviewsDatabase();
+    let now = Date.now();
+    const taken = new TakenStore(database, () => now);
+    const given = { ...approval(), at: now };
+    taken.keep('rozed-bot', PULL, given);
+    taken.keep('elle-kzn', PULL, given);
+    database.exec("UPDATE review_taken SET was = '{' WHERE login = 'elle-kzn'");
+    const days = 24 * 60 * 60_000;
+    now += 90 * days;
+    expect(taken.list()).toEqual([{ login: 'rozed-bot', pull: PULL, taken: given }]);
+    now += 1;
+    expect(taken.list()).toEqual([]);
+    // It's gone for good.
+    now -= 1;
+    expect(taken.list()).toEqual([]);
+  });
+
+  test('takes the last one’s place, whole, whatever case the names are in', () => {
+    const taken = new TakenStore(reviewsDatabase());
+    taken.keep('rozed-bot', PULL, { ...approval(), at: Date.now() - 1_000 });
+    const pull = new PullRef('Rozed-Dev', 'E2E', PULL.number);
+    const later = {
+      id: 'PRR_4',
+      state: 'CHANGES_REQUESTED',
+      head: OLDER,
+      at: Date.now(),
+      was: new Set(['APPROVED']),
+    };
+    taken.keep('Rozed-Bot', pull, later);
+    expect(taken.list().map((each) => each.taken)).toEqual([later]);
   });
 
   test('goes again from the dialog with words of its own, or another verdict', async () => {
@@ -1758,6 +2645,46 @@ describe('an approval GitHub took', () => {
     expect(made.given('rozed-bot', PULL, facts())).toBe(false);
   });
 
+  test.each(['APPROVE', 'REQUEST_CHANGES'] as const)(
+    'as %s stands through a comment, which gives none, as a Lo started again has it too',
+    async (event) => {
+      const answers = [{ review: 'PRR_3' }, { review: 'PRR_4' }];
+      const taken = new TakenStore(reviewsDatabase());
+      // Your approval from before, which a read may still show.
+      const { made } = setup({ answers, taken, yours: () => 'APPROVED' });
+      await made.submit('t1', HEAD, event, 'As it is.');
+      await made.submit('t1', HEAD, 'COMMENT', 'Reads well.');
+      for (const lo of [made, setup({ taken }).made]) {
+        const says = (read: Cached<MergeFacts>) => lo.verdict('rozed-bot', PULL, read);
+        expect([says(facts()), says(facts('APPROVED'))]).toEqual([event, event]);
+        // Another revision is another matter, and what a read shows since is GitHub's to say.
+        expect(says(facts(undefined, { on: OLDER }))).toBeUndefined();
+        expect(says(facts('DISMISSED', { after: CATCHES_UP + 1 }))).toBeUndefined();
+      }
+    },
+  );
+
+  test.each([
+    ['APPROVE', 'APPROVED'],
+    ['REQUEST_CHANGES', 'CHANGES_REQUESTED'],
+  ] as const)('as %s, dismissed, comes back with no comment', async (event, state) => {
+    vi.useFakeTimers();
+    const id = 'PRR_3';
+    const { made } = setup({
+      answers: [{ review: id }, { review: 'PRR_4' }, { review: 'PRR_5' }],
+      verdicts: [[{ id, state }], [{ id, state: 'DISMISSED' }]],
+    });
+    const says = (after: number) =>
+      made.verdict('rozed-bot', PULL, facts(undefined, { after: CATCHES_UP + after }));
+    await made.submit('t1', HEAD, event, 'As it is.');
+    for (const after of [1, 2]) {
+      await made.submit('t1', HEAD, 'COMMENT', 'Reads well.');
+      expect(says(after)).toBe(event);
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    expect(says(3)).toBeUndefined();
+  });
+
   test('isn’t known while its answer is lost, which says so, and again once it’s found', async () => {
     vi.useFakeTimers();
     const { made, approvals } = setup({
@@ -1768,12 +2695,14 @@ describe('an approval GitHub took', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(made.unsure('rozed-bot', PULL)).toBe(true);
     expect(made.unsure('elle-kzn', PULL)).toBe(false);
+    expect(made.onItsWay('rozed-bot', PULL)).toBeUndefined();
     expect(made.given('rozed-bot', PULL, facts())).toBe(false);
-    expect(approvals).toHaveLength(1);
+    // It left, and its answer was lost.
+    expect(approvals).toHaveLength(2);
     await vi.advanceTimersByTimeAsync(10_000);
     await expect(approved).resolves.toEqual({ kind: 'approved' });
     expect(made.unsure('rozed-bot', PULL)).toBe(false);
     expect(made.given('rozed-bot', PULL, facts())).toBe(true);
-    expect(approvals).toHaveLength(2);
+    expect(approvals).toHaveLength(3);
   });
 });

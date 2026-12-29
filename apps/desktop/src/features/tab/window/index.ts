@@ -1,9 +1,14 @@
-import { handlers, type History, type NoTarget, type TabTarget } from '@lo/ui/commands';
+import {
+  commandsChanged,
+  handlers,
+  type History,
+  type NoTarget,
+  type TabTarget,
+} from '@lo/ui/commands';
 import { createElement } from 'react';
 
-import { menuStale } from '../../../window/commands/bar.ts';
 import { openMenuOf } from '../../../window/commands/menus.tsx';
-import { announce, fail, remark, saidBy } from '../../../window/commands/notices.tsx';
+import { remark } from '../../../window/commands/notices.tsx';
 import { registry } from '../../../window/commands/registry.ts';
 import type { WindowFeature } from '../../../window/features.ts';
 import { client } from '../../../window/ipc.ts';
@@ -68,7 +73,15 @@ import {
 import { keepPlaces } from './places.ts';
 import { PullRequestTab } from './PullRequestTab.tsx';
 import { refresh, refreshable, refreshingStore } from './refresh.ts';
-import { activeTab, kinds, middleShown, openOnGithub, viewsShown } from './shared.ts';
+import {
+  activeTab,
+  copy,
+  kinds,
+  middleShown,
+  openOnGithub,
+  type PullTab,
+  viewsShown,
+} from './shared.ts';
 import { pullsStore, showFiles, showLocal, showPull, showTabs, tabsStore } from './store.ts';
 
 declare global {
@@ -125,9 +138,12 @@ function stepMiddle(step: 1 | -1): void {
   if (next !== undefined) bringView(tab.id, next, two);
 }
 
+/** Why the middle views aren't stepped through, or put side by side, before there are two. */
+const ONE_SO_FAR = 'Only one view so far';
+
 /**
  * Why the middle view can't change: there's no pull request on screen, or one view at most, or
- * with the code beside, one reading view, with nothing to say.
+ * with the code beside, one reading view.
  */
 function middleSteps(): true | string {
   const tab = pullOnScreen();
@@ -135,39 +151,53 @@ function middleSteps(): true | string {
   const two = besideDrawn();
   const listed = steppedThrough(two).filter(Boolean).length;
   if (listed > 1) return true;
-  return two ? '' : 'Only one view so far';
+  return two ? 'No other view to show' : ONE_SO_FAR;
 }
 
 /** Why the code can't be put beside a reading view, or taken away, in the tab on screen. */
 function besideSwitch(): true | string {
-  const tab = activeTab();
-  // Recent, Settings and a merge queue have no row to lay out.
-  if (tab?.kind !== 'pull') return '';
   const why = rowless();
   if (why !== undefined) return why;
-  if (viewCounts.reading === 0 || viewCounts.code === 0) return '';
+  if (viewCounts.reading === 0 || viewCounts.code === 0) return ONE_SO_FAR;
   return besideDrawable();
 }
 
+/** Whether the window's layout has anything to put back, in the tab on screen, or why not. */
+function layoutMoved(): true | string {
+  return rowless() ?? (!firstLayout() || 'Already the default layout');
+}
+
+/** Why `\` has no other view to go to, where the tab shows one. */
+const ONE_VIEW = 'Only one view on screen';
+
 /**
- * The other of the two views on screen in the tab on screen, from the one focus is in, or why
- * there's none to go to: `''`, with nothing to say, where there's one view, or focus isn't in one.
+ * The other of the two views on screen in tab `tab`, the one on screen, from the one focus is in, or
+ * why there's none to go to.
  */
-function otherView(): string {
-  const tab = activeTab();
-  if (tab?.kind !== 'pull' || rowless() !== undefined) return '';
+function otherView(tab: PullTab): { readonly id: string } | string {
+  const none = rowless();
+  if (none !== undefined) return none;
   const saved = layout.getState();
-  if (!saved.beside || viewCounts.reading === 0 || viewCounts.code === 0) return '';
+  if (!saved.beside || viewCounts.reading === 0 || viewCounts.code === 0) return ONE_VIEW;
   const id = document.activeElement
     ?.closest('[data-lo-views] [data-lo-middle-view]')
     ?.getAttribute('data-lo-middle-view');
   const shown = viewsShown(tab.id);
-  if (!id || !shown.includes(id)) return '';
-  if (shown.length === 2) return shown.find((each) => each !== id) ?? '';
+  if (!id || !shown.includes(id)) return 'Go to a view first';
+  const other = shown.find((each) => each !== id);
+  if (other !== undefined) return { id: other };
   // With room for one, the other of the tab's two.
   const two = viewsOf(tab.id, panels.get(tab.id), undefined, true);
-  if (!two.beside) return '';
-  return kindOf(id) === 'code' ? two.reading : two.code;
+  if (!two.beside) return ONE_VIEW;
+  return { id: kindOf(id) === 'code' ? two.reading : two.code };
+}
+
+/** Whether `\` has another view to go to in the tab on screen, or why not. */
+function hasOtherView(): true | string {
+  const tab = pullOnScreen();
+  if (typeof tab === 'string') return tab;
+  const other = otherView(tab);
+  return typeof other === 'string' ? other : true;
 }
 
 /**
@@ -175,9 +205,11 @@ function otherView(): string {
  * the place of the one that had focus, and takes it.
  */
 function goToOtherView(): void {
-  const tab = activeTab();
-  const id = otherView();
-  if (tab?.kind !== 'pull' || id === '') return;
+  const tab = pullOnScreen();
+  if (typeof tab === 'string') return;
+  const other = otherView(tab);
+  if (typeof other === 'string') return;
+  const { id } = other;
   if (viewsShown(tab.id).length === 2) {
     focusView(id);
     return;
@@ -246,18 +278,6 @@ function branchOf(target: TabTarget | NoTarget): string | undefined {
   const tab = pullOf(target);
   if (typeof tab === 'string') return undefined;
   return pullsStore.getState().views.get(tab.id)?.header?.head.branch;
-}
-
-/** Copies `text`, `what` of a pull request, and says so, or what failed. */
-async function copy(text: string, what: 'link' | 'branch name'): Promise<void> {
-  try {
-    await main().copy({ text });
-  } catch (error) {
-    console.error(`Lo couldn't copy the ${what}:`, error);
-    fail(`Couldn’t copy the ${what}`, saidBy(error));
-    return;
-  }
-  announce(`Copied ${what}`);
 }
 
 /** Copies the link to `target`'s pull request. */
@@ -388,14 +408,11 @@ export default {
       checked: () => rowless() === undefined && besideDrawn(),
       described: () => besideDescription(overviews.now()),
     },
-    otherView: { run: goToOtherView, enabled: () => otherView() !== '' || '' },
+    otherView: { run: goToOtherView, enabled: hasOtherView },
     widen: { run: () => stepWidth(1), enabled: () => steppable(1) },
     narrow: { run: () => stepWidth(-1), enabled: () => steppable(-1) },
     resetWidth: { run: resetWidth, enabled: resettable },
-    resetLayout: {
-      run: resetLayout,
-      enabled: () => (rowless() === undefined && !firstLayout()) || '',
-    },
+    resetLayout: { run: resetLayout, enabled: layoutMoved },
     nextView: { run: () => stepMiddle(1), enabled: middleSteps },
     previousView: { run: () => stepMiddle(-1), enabled: middleSteps },
     openOnGithub: { run: openThere, enabled: linkable, listed: onPull },
@@ -501,7 +518,7 @@ export default {
     // as the layout changes, and as the row's width puts a panel away or brings it back, but not at
     // each frame of a drag.
     for (const store of [tabsStore, panels, layout, refreshingStore]) {
-      store.subscribe(() => menuStale());
+      store.subscribe(() => commandsChanged());
     }
     let choice = choosable(activeTab());
     for (const store of [pullsStore, switchesStore]) {
@@ -509,7 +526,7 @@ export default {
         const now = choosable(activeTab());
         if (now === choice) return;
         choice = now;
-        menuStale();
+        commandsChanged();
       });
     }
     let shownRow = rowShown();
@@ -517,7 +534,7 @@ export default {
       const now = rowShown();
       if (now === shownRow) return;
       shownRow = now;
-      menuStale();
+      commandsChanged();
     });
     tabs
       .list()

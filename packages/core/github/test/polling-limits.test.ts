@@ -330,7 +330,6 @@ test('requests refused together are one refusal, then go one at a time, what the
     [63, 'StackNeighbours'],
     [64, 'PullRequest'],
     [65, 'TrunkRules'],
-    [66, 'StackNeighbours'],
   ]);
   // Ten minutes after the pause, several go at once again.
   await t.runUntil(700);
@@ -411,9 +410,12 @@ test('of two secondary refusals together, the longest wait holds', async () => {
   void t.poller.setOpen(pr(1));
   await t.runUntil(3);
   expect(t.status().rateLimit).toMatchObject({ kind: 'paused', until: wall(901) });
-  // And for ten minutes after that one, requests go one at a time.
+  // And for ten minutes after that one, requests go one at a time, a write too.
   refuses = false;
   t.requests();
+  expect(t.poller.writesAhead()).toBe(false);
+  await t.runUntil(901.5);
+  expect(t.poller.writesAhead()).toBe(true);
   await t.runUntil(903);
   expect(t.requests()).toEqual([
     [901, 'GET /pulls/1'],

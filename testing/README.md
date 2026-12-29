@@ -73,6 +73,31 @@ recorded together are answered out of that. An answer a cassette did record alwa
 `neighbours` cassette holds GitHub's own answers to every step, asked one at a time, so their order
 doesn't turn on how long GitHub took over each.
 
+### A timeline nobody looks at
+
+Lo reads a pull request's timeline, and what goes beside its description (`Timeline` and
+`PullRequestSidebar`), as its tab comes on screen, whatever view the tab opens on. Most cassettes
+were recorded when it read them only once the timeline was shown. For a pull request a cassette
+recorded none of, the replay answers as for one nothing has happened to since it was opened, with no
+description (`src/timelines.ts`), so a test of the diff or the overview needs nothing of it. Record
+a cassette's own for a test that looks at one. Once it has an answer to either about a pull request,
+only that answers it.
+
+### Check runs that go on
+
+While some of a head's check runs are going, Lo looks every few seconds whether another has finished
+(`GET commits/<head>/check-runs`), and checks the pull request at once when one has. How many times
+it does depends on how long it runs, and most cassettes were recorded before it did. For a head a
+cassette recorded none of, the replay says that none has since the last check it answered with
+(`src/runs.ts`), so what a test sees change comes with the checks recorded, as it did.
+
+### An overview's text
+
+Lo asks for an overview's `artifact.md` by its path in the overview's commit
+(`GET contents/artifact.md?ref=<commit>`) beside the commit's tree, not by its ID once the tree has
+named it. For a cassette that recorded the tree and the file by its ID, the replay answers with that
+file (`src/overviews.ts`), as GitHub gives one by its path.
+
 ### When a query changes
 
 Each recorded GraphQL request keeps `query_sha256`, a hash of its query normalized: parsed and

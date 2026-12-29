@@ -7,7 +7,7 @@ import type { JobView, MergeState, MergeView } from '../contract.ts';
 import { main } from './main.ts';
 import type { Sent } from './standing.ts';
 import { jobOf, merging, statuses } from './store.ts';
-import { leftLayers, outcomeTitle, takenBack } from './words.ts';
+import { canCheck, leftLayers, outcomeTitle, takenBack } from './words.ts';
 
 /**
  * The views' statuses as main said what each write it sent came to: main says so on `jobs` as GitHub
@@ -103,7 +103,7 @@ export function seen(key: string): void {
 /**
  * The merge panel of view `id`, which said how the last merge of its pull request ended, closed: the
  * reader has seen it, but where there's something left to do about it, layers to move, or a merge no
- * read has settled yet.
+ * read has settled yet, and one may.
  */
 export function seenIn(id: string): void {
   const pull = namedIn(id);
@@ -111,6 +111,6 @@ export function seenIn(id: string): void {
   if (!sent?.needs) return;
   const { state } = sent.job;
   if (leftLayers(sent.job).length > 0) return;
-  if (state.kind === 'unknown' && state.shows !== 'open') return;
+  if (canCheck(state) && state.shows !== 'open') return;
   seen(sent.job.key);
 }

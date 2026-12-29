@@ -5,7 +5,8 @@
 // the merge itself, is "Checking…" until main says the merge is pending again. Refused, or only a
 // read, it's the control's own again as the answer comes. How a merge ended is said once: by its
 // pull request's header while that has it on screen, and in a toast otherwise, one confirmed before Lo
-// last quit once Lo has started. And the newer push to offer after a refusal.
+// last quit once Lo has started. And the newer push to offer after a refusal, and what's said of an
+// approve and merge the reader takes back.
 
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
@@ -13,7 +14,7 @@ import { notices, withdraw } from '../../../window/commands/notices.tsx';
 import { installBridge } from '../../../window/test/bridge.ts';
 import type { Tab } from '../../tab/contract.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
-import type { Confirmed, JobView, Refusal } from '../contract.ts';
+import type { Confirmed, JobView, Refusal, TakenBack } from '../contract.ts';
 import {
   askAgain,
   catchUpJobs,
@@ -25,6 +26,7 @@ import {
   turningOff,
 } from './merging.ts';
 import { headerDrawn } from './sent.ts';
+import { shipIn, stopShip } from './shared.ts';
 import { merging, pullKey } from './store.ts';
 
 /** The tab on screen: none until main says. */
@@ -44,6 +46,7 @@ vi.mock('../../tab/window/shared.ts', async (original) => ({
     acting: { kind: 'account', login: 'rozed-bot' },
     connection: { kind: 'live' },
   }),
+  namedIn: (id: string) => (id === TAB.id ? TAB : undefined),
 }));
 
 const HEAD = 'a'.repeat(40);
@@ -73,6 +76,7 @@ const OFF = '00000000-0000-4000-8000-000000000002';
 let off: Confirmed = { kind: 'sent' };
 let asks = true;
 let moves: Confirmed = { kind: 'sent' };
+let letsGo: () => TakenBack = () => ({ went: 'all', moved: null });
 
 /** The merges main has as the window loads. */
 let sent: JobView[] = [];
@@ -84,6 +88,7 @@ const bridge = installBridge({
   'merge.askAgain': () => asks,
   'merge.dismiss': () => undefined,
   'merge.moveLayers': () => moves,
+  'merge.letGo': () => letsGo(),
 });
 
 /** Lets main's answers to what was asked come. */
@@ -415,4 +420,95 @@ test('offers the newer push a refusal names, or one Lo read since a refusal that
     from: HEAD,
     to: 'c'.repeat(40),
   });
+});
+
+/** What main was asked to take back. */
+const takenBack = () => bridge.calls.filter(([channel]) => channel === 'merge.letGo');
+
+/** Main has a write of `kind` to #225, which starts with an approval, as `change` says. */
+function ships(kind: JobView['kind'], change: Partial<JobView> = {}): void {
+  const ship: JobView = {
+    ...job(ON, kind, { kind: 'sending' }),
+    approval: 'now',
+    stoppable: true,
+    ...change,
+  };
+  merging.setState({ jobs: new Map([[pullKey('rozed-dev', 'e2e', 225), ship]]) });
+}
+
+test('an approve and merge says what it’s at for the submit dialog, from the press until it’s over, and whether it can be stopped', () => {
+  expect(shipIn(TAB.id)).toBeUndefined();
+  const says = (kind: JobView['kind'], change: Partial<JobView>) => {
+    ships(kind, change);
+    const { at, working, says: whole, stoppable } = shipIn(TAB.id) ?? {};
+    return [at, working, whole, stoppable];
+  };
+  const waits = { state: { kind: 'checking' }, approval: 'waits' } as const;
+  const held = 'Checking… then approves and merges into main';
+  expect(says('merge', waits)).toEqual(['held', 'Checking…', held, true]);
+  expect(says('merge', {})).toEqual(['approving', 'Approving…', 'Approving…', true]);
+  for (const [kind, working, whole] of [
+    ['merge', 'Merging…', 'Approved. Merging…'],
+    ['enqueue', 'Adding…', 'Approved. Adding to the merge queue…'],
+    ['autoMerge', 'Turning on…', 'Approved. Turning on auto-merge…'],
+    ['whenReady', 'Turning on…', 'Approved. Turning on auto-merge…'],
+  ] as const) {
+    expect(says(kind, { approval: 'done' })).toEqual(['merging', working, whole, true]);
+    const gone = { approval: 'done', stoppable: undefined } as const;
+    expect(says(kind, gone)).toEqual(['merging', working, whole, false]);
+  }
+  const pending = { kind: 'pending', trouble: null } as const;
+  expect(says('merge', { approval: 'done', state: pending })[0]).toBe('merging');
+  expect(says('merge', { approval: 'done', state: { kind: 'merged' } })[0]).toBe('over');
+  const never = { kind: 'notSent', why: '' } as const;
+  expect(says('merge', { approval: 'done', state: never })[0]).toBe('over');
+  for (const approval of ['waits', 'failed', 'unknown'] as const) {
+    expect(says('merge', { approval, state: never })[0]).toBe('unapproved');
+  }
+  expect(shipIn('t9')).toBeUndefined();
+  ships('merge', { approval: undefined });
+  expect(shipIn(TAB.id)).toBeUndefined();
+});
+
+test('an approve and merge the submit dialog cancels is taken back only while main says it can be, and says how much of it never goes', async () => {
+  ships('merge', { stoppable: undefined });
+  stopShip(TAB.id);
+  ships('merge');
+  stopShip('t9');
+  expect(takenBack()).toEqual([]);
+
+  const had = 'Your approval had already gone.';
+  for (const [went, kind, said] of [
+    ['all', 'merge', [['Cancelled your approval', '']]],
+    ['rest', 'merge', [['Cancelled the merge of #225', had]]],
+    ['rest', 'enqueue', [['Cancelled adding #225 to the merge queue', had]]],
+    ['left', 'merge', [['Couldn’t cancel the merge of #225', 'It had already gone.']]],
+    // How it ended says itself.
+    ['over', 'merge', []],
+  ] as const) {
+    letsGo = () => ({ went, moved: null });
+    ships(kind);
+    stopShip(TAB.id);
+    await answered();
+    expect(notices().map(({ title, body }) => [title, body])).toEqual(said);
+    for (const { title, body } of notices()) withdraw(title, body);
+  }
+  expect(takenBack()).toEqual(Array.from({ length: 5 }, () => ['merge.letGo', { key: ON }]));
+});
+
+test('a cancel main never answers says that it may still go, with why', async () => {
+  letsGo = () => {
+    throw new Error('Main is gone.');
+  };
+  ships('merge');
+  stopShip(TAB.id);
+  await answered();
+  expect(notices()).toMatchObject([
+    {
+      title: 'Couldn’t cancel the merge of #225',
+      body: 'It may still go.',
+      tone: 'danger',
+      details: 'Main is gone.',
+    },
+  ]);
 });

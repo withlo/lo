@@ -658,7 +658,6 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       git: gone,
       login: 'rozed-bot',
       repository: 'rozed-dev/e2e',
-      offlineAfter: 2_000,
     });
     after.tab.show();
     // Not at once: one failed poll in a blip says nothing.
@@ -678,7 +677,10 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       });
     expect(after.sent.pull?.header?.title).toBe(TITLE);
     expect(after.sent.pull?.shown).toBe(APP_PULL.head);
-    await expect.poll(() => after.sent.pull?.connection.kind, { timeout: 10_000 }).toBe('offline');
+    expect(after.sent.pull?.connection.kind).toBe('live');
+    // At once, where the reader asks for what's new.
+    await after.tab.refresh();
+    expect(after.sent.pull?.connection.kind).toBe('offline');
     expect(after.sent.pull?.checked).toEqual(expect.any(Number));
     expect(after.sent.pull?.problem).toBe(null);
     after.tab.close();
@@ -935,6 +937,10 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     expect(after.tab.info()).toMatchObject({ provisional: false });
     expect(after.tab.info().saved).toBeUndefined();
     expect(after.sent.pull?.header?.title).toBe(TITLE);
+    // What GitHub says is kept as its own though Lo had saved the same, and its poll changes nothing.
+    const titled = after.kept.filter((each) => each.title !== undefined);
+    expect(titled[0]).toEqual({ title: TITLE, state: 'open', saved: true });
+    expect(titled.at(-1)).toEqual({ title: TITLE, state: 'open' });
     after.tab.close();
   });
 
@@ -1246,6 +1252,20 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     tab.close();
   });
 
+  it('says Lo has nothing of a pull request it never opened, until GitHub says its head', async () => {
+    const read = Promise.withResolvers<void>();
+    const { github } = replayGithub('app_e2e', { beforeRead: () => read.promise });
+    const { tab } = tabFor({ github, git: await testGit() });
+    expect(tab.info().fresh).toBeUndefined();
+    tab.show();
+    await expect.poll(() => tab.info().fresh, { timeout: 10_000 }).toBe(true);
+    expect(tab.info()).toMatchObject({ acting: { kind: 'account', login: 'rozed-bot' } });
+    read.resolve();
+    await expect.poll(() => tab.info().shown, { timeout: 10_000 }).toBe(APP_PULL.head);
+    expect(tab.info().fresh).toBeUndefined();
+    tab.close();
+  });
+
   it('reads again once its poller is signed in again after GitHub refuses the token, not on a timer of its own', async () => {
     const replay = replayFetch('app_e2e');
     let answering = false;
@@ -1408,6 +1428,28 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     reachable = true;
     await expect.poll(() => sent.pull?.header?.title, { timeout: 10_000 }).toBe(TITLE);
     expect(sent.pull).toMatchObject({ problem: null, connection: { kind: 'live' } });
+    tab.close();
+  });
+
+  it('says at once that GitHub is out of reach where the reader asks for what’s new', async () => {
+    const github: TabGithub = {
+      ...replayGithub('app_e2e').github,
+      anonymous: new GithubClient({
+        fetch: () =>
+          Promise.reject(new TypeError('fetch failed', { cause: { code: 'ENOTFOUND' } })),
+        urls: GITHUB,
+      }),
+      accounts: () => Promise.resolve([]),
+    };
+    const { tab, sent, lines } = tabFor({ github, git: await testGit() });
+    tab.show();
+    await expect.poll(() => lines.some((line) => line.startsWith('reading'))).toBe(true);
+    expect(sent.pull).toMatchObject({ problem: null, connection: { kind: 'live' } });
+    await tab.refresh();
+    expect(sent.pull).toMatchObject({
+      problem: { kind: 'failed', cause: { kind: 'offline' } },
+      connection: { kind: 'offline' },
+    });
     tab.close();
   });
 
@@ -1661,6 +1703,58 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       expect(sent.pull?.acting).toEqual({ kind: 'account', login: 'rozed-bot' });
       tab.close();
     });
+  });
+
+  it('says GitHub has answered its checks with an error for a minute, until one comes in, and checks again as asked', async () => {
+    const replay = replayGithub('app_e2e');
+    const git = await testGit();
+    const { tab, sent } = tabFor({ github: replay.github, git });
+    tab.show();
+    await expect.poll(() => sent.pull?.header?.title).toBe(TITLE);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const start = Date.now();
+    /** A check GitHub answers with an error, `after` the first that did. */
+    const fails = (after: number) => {
+      vi.setSystemTime(start + after);
+      const error = { kind: 'api' as const, status: 502, message: 'Bad Gateway', errors: [] };
+      replay.pollEvent('rozed-bot', { kind: 'failed', target: tab.pull, error });
+    };
+    const checkComesIn = () =>
+      replay.pollEvent('rozed-bot', { kind: 'recovered', target: tab.pull });
+    fails(0);
+    fails(50_000);
+    expect(sent.pull?.connection).toEqual({ kind: 'live' });
+    // One that comes in starts it over, and one that fails says nothing however long ago it was.
+    checkComesIn();
+    fails(55_000);
+    vi.setSystemTime(start + 200_000);
+    tab.show();
+    expect(sent.pull?.connection).toEqual({ kind: 'live' });
+    fails(200_000);
+    const failing = {
+      connection: {
+        kind: 'failing',
+        cause: { kind: 'github' },
+        error: expect.stringMatching('502'),
+      },
+      // What's on screen stays, with when it was last checked.
+      header: { title: TITLE },
+      problem: null,
+      checked: expect.any(Number),
+    };
+    expect(sent.pull).toMatchObject(failing);
+    // Trying again has it checked now, and goes on saying so until a check comes in.
+    const refresh = vi.spyOn(replay.pollers.get('rozed-bot')!, 'refresh').mockResolvedValue();
+    tab.retry();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(sent.pull).toMatchObject(failing);
+    checkComesIn();
+    expect(sent.pull?.connection).toEqual({ kind: 'live' });
+    expect(sent.pull).not.toHaveProperty('checked');
+    tab.close();
   });
 
   it('says what reading it ran into, and an organization’s link to fix it, until it can be read', async () => {

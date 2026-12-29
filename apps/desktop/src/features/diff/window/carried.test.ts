@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { carried, lineNow, nearby } from './carried.ts';
+import { carried, lineNow, lineStill, nearby, nearbyShown } from './carried.ts';
 import type { Place } from './drawing.ts';
 
 const WAS = [
@@ -63,6 +63,21 @@ describe('a line a push may have moved', () => {
     expect(nearby(WAS, 1)?.lines).toHaveLength(4);
   });
 
+  it('has nothing around it that GitHub’s diff leaves out, whose text isn’t known', () => {
+    const shown = {
+      lines: { old: WAS, new: ['', '', '', ...WAS.slice(3, 6), ''] },
+      gaps: [
+        { side: 'new', from: 1, to: 3 },
+        { side: 'new', from: 7, to: 7 },
+      ] as const,
+    };
+    expect(nearbyShown(shown, 'new', 4)).toEqual({ ...nearby(WAS.slice(3, 6), 1), line: 4 });
+    expect(nearbyShown(shown, 'new', 6)).toEqual({ ...nearby(WAS.slice(3, 6), 3), line: 6 });
+    expect(nearbyShown(shown, 'new', 2)).toBeUndefined();
+    expect(nearbyShown(shown, 'old', 4)).toEqual(nearby(WAS, 4));
+    expect(nearbyShown(undefined, 'old', 4)).toBeUndefined();
+  });
+
   it('is known by none of its text', () => {
     const { lines } = nearby(['const token = "abc";', '', '}'], 2)!;
     expect(lines.every(Number.isInteger)).toBe(true);
@@ -77,12 +92,35 @@ function at(line: number) {
   return { kind: 'line', at: { file: 'f', side: 'new', line } } as const;
 }
 
+/** Line `line` of `WAS`, as `lines` have it, if they do. */
+function still(line: number, lines: readonly string[]): number | undefined {
+  return lineStill(nearby(WAS, line)!, lines);
+}
+
+describe('a line another revision may have', () => {
+  it('is there with some of what was around it', () => {
+    expect(still(8, WAS)).toBe(8);
+    expect(still(8, ['// new', ...WAS.slice(0, 8)])).toBe(9);
+  });
+
+  it('isn’t where it was rewritten, or alone among other code', () => {
+    expect(still(8, WAS.with(7, '  return 3;'))).toBeUndefined();
+    expect(still(8, ['if (x) {', '  return 2;', '} else {'])).toBeUndefined();
+    expect(still(8, [])).toBeUndefined();
+  });
+});
+
 describe('where the reader was, in a newer revision', () => {
   const place: Place = {
     cursor: at(8),
     viewport: { at: at(3), offset: 6 },
     cursorAt: { at: at(8), offset: -90 },
-    near: { cursor: { spot: at(8), lines: nearby(WAS, 8) }, top: nearby(WAS, 3) },
+    written: { at: at(5), offset: -40 },
+    near: {
+      cursor: { spot: at(8), lines: nearby(WAS, 8) },
+      top: nearby(WAS, 3),
+      written: nearby(WAS, 5),
+    },
   };
 
   it('is on the same lines, as far from the screen’s top', () => {
@@ -91,6 +129,7 @@ describe('where the reader was, in a newer revision', () => {
       cursor: at(9),
       viewport: { at: at(4), offset: 6 },
       cursorAt: { at: at(9), offset: -90 },
+      written: { at: at(6), offset: -40 },
     });
   });
 

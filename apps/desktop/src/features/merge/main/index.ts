@@ -115,8 +115,10 @@ export default defineFeature(contract, {
     hold: ({ id, shown, title, message, pending }) =>
       merges().hold(id, shown, { title, message }, pending),
     letGo({ key }) {
-      merging?.letGo(key);
+      const went = merging?.letGo(key) ?? 'over';
+      return { went, moved: merging?.movesFirst(key) ?? null };
     },
+    moved: async ({ key }) => (await merging?.movedFirst(key)) ?? null,
     typed: ({ id }) => texts?.get(id),
     keepTyped({ id, title, message }) {
       texts?.set(id, { title, message });
@@ -174,7 +176,7 @@ export default defineFeature(contract, {
         const clone = service.clone(id);
         return clone === undefined ? undefined : holdsIn(await clone, tip, head);
       },
-      given: (login, pull, read) => reviewing.given(login, pull, read),
+      verdict: (login, pull, read) => reviewing.verdict(login, pull, read),
       placing: places,
       offers: (view, poller, facts, place) =>
         merging?.offers(view, poller, facts, place) ?? NO_OFFERS,
@@ -235,6 +237,7 @@ export default defineFeature(contract, {
         if (event.kind !== 'removed') return;
         pressed.forget(event.login);
         commits.forget(event.login);
+        made.removed(event.login);
       }),
       // What approving takes with it, which the panel names, as it's typed, and that it's approved, as
       // soon as GitHub took it.

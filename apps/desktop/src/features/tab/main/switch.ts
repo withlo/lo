@@ -26,6 +26,8 @@ export interface SwitchTabs {
   subject(id: string): TabSubject | undefined;
   /** Every name tab `id`'s repository is known by among the open tabs, and by `also`. */
   names(id: string, also?: readonly RepoRef[]): RepoRef[];
+  /** The pull request in one of `repos` whose review waits for a comment before it goes, if any does. */
+  waiting(repos: readonly RepoRef[]): number | undefined;
   /**
    * Has every tab of the repository known by `names` act as `poller`'s account, at once. Throws, and
    * changes none of them, where they can't be written.
@@ -44,6 +46,9 @@ export interface SwitcherOptions {
 
 /** A tab's accounts, before it's known which of two it's newer than. */
 type Accounts = Omit<TabAccounts, 'order'>;
+
+/** What's on its way, which keeps a repository's account as it is. */
+type Under = Extract<Switched, { kind: 'sending' }>;
 
 /** What asking whether an account can see a repository came to. */
 type Found = { readonly can: true } | { readonly can: false; readonly why: Refusal };
@@ -124,8 +129,8 @@ export class Switcher {
     if (subject.login !== undefined && sameLogin(subject.login, as)) {
       return { kind: 'switched', login: as };
     }
-    const sending = github.sends.underWay(tabs.names(id, [subject.repo]));
-    if (sending !== undefined) return { kind: 'sending', login: sending };
+    const sending = this.#sending(tabs.names(id, [subject.repo]));
+    if (sending) return sending;
 
     let repo: RepoRef;
     let poller: Poller;
@@ -143,8 +148,8 @@ export class Switcher {
     // what began meanwhile stops the switch.
     if (!tabs.subject(id)) throw new IpcError('missing', 'The tab closed.');
     const names = tabs.names(id, [subject.repo, repo]);
-    const begun = github.sends.underWay(names);
-    if (begun !== undefined) return { kind: 'sending', login: begun };
+    const begun = this.#sending(names);
+    if (begun) return begun;
     const resume = github.sends.pause(names);
     try {
       const before = (await github.remembered(repo)).repo;
@@ -245,7 +250,7 @@ export class Switcher {
     const reach = poller?.status().offline?.cause;
     const offline =
       reach?.kind === 'offline' || reach?.kind === 'proxy' ? githubCause(reach) : undefined;
-    const sending = github.sends.underWay(tabs.names(id, [subject.repo]));
+    const sending = this.#sending(tabs.names(id, [subject.repo]));
     const { login: using } = subject;
     return {
       id,
@@ -265,10 +270,19 @@ export class Switcher {
     };
   }
 
+  /** What's on its way to one of `repos`, which keeps their account as it is, or nothing. */
+  #sending(repos: readonly RepoRef[]): Under | undefined {
+    const { github, tabs } = this.#options;
+    const login = github.sends.underWay(repos);
+    if (login === undefined) return undefined;
+    const review = tabs.waiting(repos);
+    return { kind: 'sending', login, ...(review !== undefined && { review }) };
+  }
+
   #standing(
     { account: { login }, signedOut }: AccountState,
     repo: RepoRef,
-    sending: string | undefined,
+    sending: Under | undefined,
     offline: Cause | undefined,
   ): AccountStanding {
     if (signedOut !== undefined) {
@@ -279,7 +293,7 @@ export class Switcher {
     // Signed in again since it was asked: asked again as the menu next opens.
     if (found?.can === false && found.why.cause.kind === 'signedOut') return { kind: 'can' };
     if (found?.can === false) return { kind: 'cant', cause: found.why.cause, link: found.why.link };
-    if (sending !== undefined) return { kind: 'sending', login: sending };
+    if (sending) return sending;
     return found ? { kind: 'can' } : { kind: 'checking' };
   }
 

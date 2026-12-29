@@ -12,6 +12,7 @@ import { resizing } from '../drag.ts';
 import { EDIT_SLOT, NOTE_TEXT } from '../edits.ts';
 import { giveUp } from '../giveUp.ts';
 import { glyphNodes, iconElement } from '../iconElement.ts';
+import type { IconName } from '../icons.ts';
 import { type FileHeader, viewControls } from './api.ts';
 import { type Bubble, bubbleElement, type LaneTone, sameBubble } from './bubbles.ts';
 import type { NoteCard } from './notecards.ts';
@@ -63,25 +64,40 @@ export interface HeaderInfo {
 }
 
 /**
- * Which of a header's two groups a column draws. A file's header is one band across both sides:
- * the left column draws its start, the path and the counts, and the right column its end, from the
- * tags to the `⋯`. One column, inline, draws both.
+ * Which end of a header's band a column draws. A file's header is one band across both sides, and
+ * the right column, over the left, draws all it says, from where the left one's code starts: the
+ * path has the room the whole band leaves it. The left column draws its `start`, the ground alone,
+ * and the bubble of the file's own threads in its lane. One column, inline, draws `both`.
  */
 export type HeaderPart = 'start' | 'end' | 'both';
 
-/**
- * The file whose header the keyboard is on, shared by every column's headers and kept by the view:
- * that header's band takes the ring, whichever column the cursor is in. None while the keys aren't
- * the code's, or the cursor is on a line.
- */
-export interface HeaderRing {
+/** What every column's headers share, kept by the view, which each reads as it's drawn. */
+export interface HeadersShared {
+  /**
+   * The file whose header the cursor is on: that header's band is marked, whichever column the
+   * cursor is in. None while the cursor is on a line.
+   */
   file: number | undefined;
+  /** Whether that band is ringed too, while the keys are the code's and one of them brought it there. */
+  ringed: boolean;
+  /** How far over the left column the right one's headers reach, in pixels. */
+  reach: number;
 }
 
-/** The class that rings the band of the file the keyboard is on. */
-export const RING_CLASS = 'is-keyed';
+/** Marks a file's header `head` as the cursor is on it, or not. */
+export function markHeader(head: Element, file: number, headers: HeadersShared): void {
+  const on = headers.file === file;
+  head.classList.toggle('is-keyed', on);
+  head.classList.toggle('is-ringed', on && headers.ringed);
+}
 
-/** The row's key a file's header carries, which the ring and the pinned row find it by. */
+/** Has what the right column's header `head` says start `reach` pixels back, over the left one. */
+export function reachHeader(head: Element, reach: number): void {
+  const start = head.querySelector<HTMLElement>(':scope > .lo-diffhead__start');
+  if (start) start.style.marginInlineStart = `${-reach}px`;
+}
+
+/** The row's key a file's header carries, which the cursor's mark and the pinned row find it by. */
 export function headerRow(file: number): string {
   return `h:${file}`;
 }
@@ -102,7 +118,7 @@ export function moreLabel(path: string): string {
 
 /**
  * A header's start: the path, the folder in `lo-fg-muted` and the name whole, then its note: a
- * rename's old path and the counts. Narrow, it gives up its note, then its folder (`headerSteps`).
+ * rename's old path and the counts. Narrow, it gives up its note, then its folder (`HEADER_STEPS`).
  */
 function headerStart(info: HeaderInfo): HTMLElement[] {
   const { header } = info;
@@ -141,7 +157,8 @@ function headerStart(info: HeaderInfo): HTMLElement[] {
 
 /**
  * A header's end, in this order: its tags, "Changed since viewed", its threads, the tree's letter
- * for its change, its viewed ball and the `⋯` that opens its menu. It never wraps. Its tags and
+ * for its change, its viewed ball, the arrows to the previous change and the next, and the `⋯` that
+ * opens its menu. It never wraps. Its tags and
  * "Changed since viewed" are part of the header's note, which it gives up first; the rest is never
  * cut.
  */
@@ -171,6 +188,12 @@ function headerEnd(info: HeaderInfo): HTMLElement {
     end.append(mark);
   }
   if (ball) end.append(ball.ball);
+  const jumps = element('span', 'lo-diffhead__jumps');
+  jumps.append(
+    jumpButton(viewControls.previousChange, 'arrow-up', 'Previous change'),
+    jumpButton(viewControls.nextChange, 'arrow-down', 'Next change'),
+  );
+  end.append(jumps);
   const more = element('button', 'lo-diffhead__more');
   more.type = 'button';
   more.tabIndex = -1;
@@ -183,6 +206,19 @@ function headerEnd(info: HeaderInfo): HTMLElement {
   return end;
 }
 
+/** A header's arrow that runs `command`, a change jump, as its key does. */
+function jumpButton(command: string, icon: IconName, label: string): HTMLElement {
+  const jump = element('button', 'lo-diffhead__jump');
+  jump.type = 'button';
+  jump.tabIndex = -1;
+  jump.dataset.command = command;
+  jump.setAttribute('aria-label', label);
+  jump.append(iconElement(icon, 16));
+  // A press leaves the cursor where it is, which the jump goes on from.
+  jump.addEventListener('mousedown', (event) => event.preventDefault());
+  return jump;
+}
+
 /**
  * What a header gives up where it's too narrow for all it draws, a step at a time, each step whole
  * (`design/css/code.css`): its note (the counts, a rename's old path, its tags and "Changed since
@@ -191,22 +227,14 @@ function headerEnd(info: HeaderInfo): HTMLElement {
  */
 const HEADER_STEPS = ['note', 'folders'] as const;
 
-/**
- * Fits a header to its band, as each is drawn and as its room changes: side by side, the pinned
- * copy's two halves each in its column, as each column's own header is, and otherwise the whole
- * band at once, so an inline header gives up its tags with its counts.
- */
+/** Fits a header to its band, as it's drawn and as its room changes. */
 export function fitHeader(head: HTMLElement): void {
-  if (!head.isConnected) return;
-  const parts = [...head.querySelectorAll<HTMLElement>(':scope > [data-fit]')];
-  const halves = head.parentElement?.classList.contains('is-split') === true;
-  for (const each of halves ? [head] : parts) each.removeAttribute('data-gave-up');
-  for (const each of halves ? parts : [head]) giveUp(each, HEADER_STEPS);
+  if (head.isConnected) giveUp(head, HEADER_STEPS);
 }
 
 /**
- * Every header drawn, fitted again as its band, or a half of it, changes width: one observer for
- * all of them, which a header leaves as it's taken down (`unwatchHeader`).
+ * Every header drawn, fitted again as its band, or the room of a group in it, changes width: one
+ * observer for all of them, which a header leaves as it's taken down (`unwatchHeader`).
  */
 const resized =
   typeof ResizeObserver === 'undefined'
@@ -224,7 +252,7 @@ const resized =
 function watchHeader(head: HTMLElement): void {
   if (!resized) return;
   resized.observe(head);
-  // The pinned copy's halves change width with the sides, inside a band that doesn't.
+  // Side by side, how far the start reaches back can change while its column keeps its width.
   for (const part of head.querySelectorAll(':scope > [data-fit]')) resized.observe(part);
 }
 
@@ -236,8 +264,8 @@ export function unwatchHeader(head: HTMLElement): void {
 }
 
 /**
- * A file's header band, or the part of it one column draws. `pinned` for the copy the view pins
- * under its bar, which takes no row's key, so nothing lines it up or rings it. It fits itself to its
+ * A file's header band, or the end of it one column draws. `pinned` for the copy the view pins
+ * under its bar, which takes no row's key, so nothing lines it up or marks it. It fits itself to its
  * band from the frame it's first laid out in (`fitHeader`), until `unwatchHeader`.
  */
 export function drawHeader(
@@ -252,20 +280,15 @@ export function drawHeader(
   if (header.change === 'deleted') head.classList.add('is-deleted');
   if (!pinned) head.dataset.row = headerRow(file);
   head.dataset.file = String(file);
-  // Each half names its file, though only the left draws the path.
+  // Each half names its file, though only the right draws the path.
   head.dataset.path = info.path;
+  if (part === 'start') return head;
   // Each group draws what it holds whole, or what it gives up gives way: never cut past its end.
-  if (part !== 'end') {
-    const start = element('span', 'lo-diffhead__start');
-    start.dataset.fit = '';
-    start.append(...headerStart(info));
-    head.append(start);
-  }
-  if (part !== 'start') {
-    const end = headerEnd(info);
-    end.dataset.fit = '';
-    head.append(end);
-  }
+  const start = element('span', 'lo-diffhead__start');
+  start.append(...headerStart(info));
+  const end = headerEnd(info);
+  for (const group of [start, end]) group.dataset.fit = '';
+  head.append(start, end);
   watchHeader(head);
   return head;
 }
@@ -357,14 +380,14 @@ export interface FileBubble {
 }
 
 /**
- * A file's header, or the part of it its column draws, with the row under it where the file has
+ * A file's header, or the end of it its column draws, with the row under it where the file has
  * no lines on this side to put it in place of, and under that the threads and comment boxes on the
  * file, on the side they're on. A `Problem` with the file comes first under the header, in the
  * element the caller drew it in, which moves into whichever block draws it last. Each is part of
  * the header's block, not a block after it: CodeMirror's decoration cursor can lose a block that
  * sits after another at the same place when a chunk of decorations ends between them, and then
- * draws it where it shouldn't, above the lines it draws. The column that draws the path draws the
- * bubble of the file's threads, in the lane its band covers.
+ * draws it where it shouldn't, above the lines it draws. The left column draws the bubble of the
+ * file's threads, in the lane its band covers.
  */
 export class HeaderWidget extends WidgetType {
   readonly file: number;
@@ -372,7 +395,7 @@ export class HeaderWidget extends WidgetType {
   readonly part: HeaderPart;
   readonly row: FileRow | undefined;
   readonly under: UnderHeader | undefined;
-  readonly ring: HeaderRing;
+  readonly headers: HeadersShared;
   readonly problem: HeaderProblem | undefined;
   readonly bubble: FileBubble | undefined;
   /** Whether its bubble tints from the colour it had, which it does the first time it's drawn. */
@@ -382,7 +405,7 @@ export class HeaderWidget extends WidgetType {
     file: number,
     info: HeaderInfo,
     part: HeaderPart,
-    ring: HeaderRing,
+    headers: HeadersShared,
     row?: FileRow,
     under?: UnderHeader,
     problem?: HeaderProblem,
@@ -392,7 +415,7 @@ export class HeaderWidget extends WidgetType {
     this.file = file;
     this.info = info;
     this.part = part;
-    this.ring = ring;
+    this.headers = headers;
     this.row = row;
     this.under = under;
     this.problem = problem;
@@ -404,7 +427,7 @@ export class HeaderWidget extends WidgetType {
       other.file === this.file &&
       other.part === this.part &&
       other.info === this.info &&
-      other.ring === this.ring &&
+      other.headers === this.headers &&
       other.problem?.dom === this.problem?.dom &&
       other.problem?.drawing === this.problem?.drawing &&
       sameRow(other.row, this.row) &&
@@ -417,7 +440,8 @@ export class HeaderWidget extends WidgetType {
 
   toDOM(): HTMLElement {
     const head = drawHeader(this.file, this.info, this.part);
-    if (this.ring.file === this.file) head.classList.add(RING_CLASS);
+    markHeader(head, this.file, this.headers);
+    if (this.part === 'end') reachHeader(head, this.headers.reach);
     const { bubble } = this;
     if (bubble) {
       const control = bubbleElement(bubble.bubble, {
@@ -445,6 +469,13 @@ export class HeaderWidget extends WidgetType {
       block.append(threads);
     }
     return block;
+  }
+
+  /** The thread, the box or the `Problem` under it that `part` is in, which the next block takes. */
+  holding(part: Element): HTMLElement | undefined {
+    const { threads = [], boxes = [] } = this.under ?? {};
+    const held = [...threads, ...boxes, ...(this.problem ? [this.problem] : [])];
+    return held.find(({ dom }) => dom.contains(part))?.dom;
   }
 
   /** Its header stops fitting itself as it's taken down. */
@@ -476,11 +507,12 @@ export class HeaderWidget extends WidgetType {
    * and the bubble of the file's threads, handle theirs.
    */
   override ignoreEvent(event: Event): boolean {
-    const { target } = event;
-    return (
-      target instanceof Element &&
-      target.closest('.lo-diffthread, .lo-fileproblem, .lo-diffhead__bubble') !== null
-    );
+    // The page says its selection changed on the document: it's where that starts that counts. Were
+    // words selected under the header the editor's, it would put the page's selection on its own.
+    const at =
+      event.type === 'selectionchange' ? document.getSelection()?.anchorNode : event.target;
+    const within = at instanceof Element ? at : at instanceof Node ? at.parentElement : null;
+    return !!within?.closest('.lo-diffthread, .lo-fileproblem, .lo-diffhead__bubble');
   }
 }
 
@@ -518,6 +550,7 @@ const FOLD_TIPS: Record<FoldEnd, string> = {
  * dimmed, with the reason as the tooltip: nothing can show them until the whole file comes.
  */
 export class CollapsedWidget extends WidgetType {
+  readonly sign: FoldSign | undefined;
   readonly key: string;
   readonly text: string;
   readonly row: string | undefined;
@@ -528,7 +561,7 @@ export class CollapsedWidget extends WidgetType {
   /**
    * `key` tells blocks apart: equal keys draw the same. `row` is its row's key, if it has one.
    * `missing` lines are placeholders; `quiet` draws the ground alone. `ends` are those it opens
-   * from, some at a time: without them, it opens whole.
+   * from, some at a time: without them, it opens whole, or, with a `sign`, at the threads inside it.
    */
   constructor(
     key: string,
@@ -537,6 +570,7 @@ export class CollapsedWidget extends WidgetType {
     quiet = false,
     missing = false,
     ends?: Readonly<Record<FoldEnd, boolean>>,
+    sign?: FoldSign,
   ) {
     super();
     this.key = key;
@@ -545,6 +579,7 @@ export class CollapsedWidget extends WidgetType {
     this.quiet = quiet;
     this.missing = missing;
     this.ends = ends;
+    this.sign = sign;
   }
 
   override eq(other: CollapsedWidget): boolean {
@@ -553,7 +588,8 @@ export class CollapsedWidget extends WidgetType {
       other.quiet === this.quiet &&
       other.text === this.text &&
       other.ends?.first === this.ends?.first &&
-      other.ends?.last === this.ends?.last
+      other.ends?.last === this.ends?.last &&
+      sameSign(other.sign, this.sign)
     );
   }
 
@@ -566,7 +602,8 @@ export class CollapsedWidget extends WidgetType {
     } else {
       block.dataset.command = viewControls.open;
     }
-    const { ends } = this;
+    const { ends, sign } = this;
+    if (sign && !this.missing) block.dataset.tip = sign.waits ? SHOW_NEW_THREAD : SHOW_THREAD;
     if (ends) {
       setFoldEnd(block, ends.first ? 'first' : 'last');
       if (ends.first && ends.last) block.dataset.ends = '';
@@ -576,6 +613,7 @@ export class CollapsedWidget extends WidgetType {
       return block;
     }
     block.append(element('span', '', this.text));
+    if (sign) block.append(signElement(sign));
     if (ends) {
       const more = element('span', 'lo-collapsed__more');
       for (const end of ['first', 'last'] as const) {
@@ -596,6 +634,26 @@ export class CollapsedWidget extends WidgetType {
   override get estimatedHeight(): number {
     return 20;
   }
+}
+
+/** What a fold's row says of the threads that came inside it while it was on screen. */
+export interface FoldSign {
+  readonly total: number;
+  readonly unresolved: number;
+  /** Whether it says so as a line does where someone else's new thread waits, rather than how many. */
+  readonly waits: boolean;
+}
+
+function sameSign(a: FoldSign | undefined, b: FoldSign | undefined): boolean {
+  return a?.total === b?.total && a?.unresolved === b?.unresolved && a?.waits === b?.waits;
+}
+
+/** A fold's `sign`: a mark, not a control, since a press on it is one on its row. */
+function signElement({ total, unresolved, waits }: FoldSign): HTMLElement {
+  if (waits) return element('span', 'lo-arrived', NEW_THREAD);
+  const count = threadCount(total, unresolved);
+  delete count.dataset.tip;
+  return count;
 }
 
 /** A word in a fold's row that shows some of its lines. A press on it leaves focus where it is. */
@@ -906,6 +964,12 @@ export class ThreadWidget extends WidgetType {
     );
   }
 
+  /** The thread, the box or the peek in it that `part` is in, which goes into the block drawn next. */
+  holding(part: Element): HTMLElement | undefined {
+    const held = [...this.threads, ...this.boxes, ...(this.peek ? [this.peek] : [])];
+    return held.find(({ dom }) => dom.contains(part))?.dom;
+  }
+
   toDOM(): HTMLElement {
     // The space around the card is padding, not margin: the editor measures a block by its box,
     // which leaves margins out.
@@ -1061,6 +1125,8 @@ export class HintWidget extends WidgetType {
 export const NEW_THREAD = 'New thread';
 /** What a click on the marker does, as its name and its tooltip. */
 export const SHOW_NEW_THREAD = 'Show new thread';
+/** What a press on a fold does where threads came inside it, as its tooltip. */
+export const SHOW_THREAD = 'Show thread';
 
 /**
  * Someone else's new thread on a line on screen, which waits there so nothing moves under the

@@ -4,7 +4,7 @@
 // on. A review and each thread under it show in the diff, and with code beside, the diff follows the
 // one the keyboard is on.
 
-import { bringBack, reveal, type RevealOptions } from '@lo/ui';
+import { bringBack, pageList, type Paging, reveal, type RevealOptions } from '@lo/ui';
 import type { RowTarget, Target } from '@lo/ui/commands';
 
 import { notify, refuse } from '../../../window/commands/notices.tsx';
@@ -13,13 +13,31 @@ import {
   goToThread,
   rereadThreads,
   resolveThread,
+  type ReviewLine,
   whyNotNow,
 } from '../../comments/window/shared.ts';
 import { goToThread as followThread, showDiff, type ShowHow } from '../../diff/window/shared.ts';
-import { activeTab, type PullTab } from '../../tab/window/shared.ts';
-import { keysIn, reviewOf, rowFor, rowNamed, type Row, type RevisionMark } from './rows.ts';
-import { expandedRows, focusedRows, newsIn, readingAgain, showHeld, shownHidden } from './store.ts';
+import { activeTab, asksForDiff, besideNow, type PullTab } from '../../tab/window/shared.ts';
+import {
+  type ForcePush,
+  keysIn,
+  reviewOf,
+  type RevisionMark,
+  type Row,
+  rowFor,
+  rowNamed,
+} from './rows.ts';
+import {
+  expandedRows,
+  focusedRows,
+  newsIn,
+  readingAgain,
+  ringedRows,
+  showHeld,
+  shownHidden,
+} from './store.ts';
 import { revisions, tabs } from './main.ts';
+import { SENT } from './yours.ts';
 
 /** The timeline drawn on screen: its tab, its rows, and its list. */
 export interface DrawnTimeline {
@@ -200,8 +218,40 @@ export function move(by: 1 | -1): void {
   const held = first !== undefined && (!there || there === timeline.rows[at]);
   if (by === 1 && held && at === timeline.rows.length - 1) nextNew();
   else if (next) focusRow(timeline, next.key);
+  moved(timeline);
+}
+
+/** Shows row `key` of `timeline`, the keyboard on it as if a key had gone there. */
+export function showRow(timeline: DrawnTimeline, key: string): void {
+  focusRow(timeline, key);
+  moved(timeline);
+}
+
+/** A key moved the keyboard in `timeline`: its row takes the ring, and the list focus. */
+function moved(timeline: DrawnTimeline): void {
+  ringedRows.set(timeline.tab.id, true);
   const list = timeline.list();
   if (list && document.activeElement !== list) list.focus({ preventScroll: true });
+}
+
+/**
+ * `gg`, `G`, `PgDn` and `PgUp`: scrolls the timeline to an end, or by a page, and puts the keyboard on
+ * a row that's on screen then.
+ */
+export function movePage(to: Paging): void {
+  const timeline = onScreen();
+  if (typeof timeline === 'string') return;
+  const list = timeline.list();
+  const rows = [...(list?.children ?? [])].filter((row) => row instanceof HTMLElement);
+  const key = pageList(
+    rows.filter((row) => row.dataset['key'] !== undefined),
+    to,
+  )?.dataset['key'];
+  if (key === undefined) return;
+  // One a key before had on its way stays where that leaves it.
+  coming = undefined;
+  focusedRows.set(timeline.tab.id, key);
+  moved(timeline);
 }
 
 /** The box at the timeline's end, which comments on the pull request itself. */
@@ -271,12 +321,13 @@ export function isUnread(row: Row): boolean {
 
 /**
  * What {@link enterRow} does to the row `target` names, where that's not to show it in the diff:
- * "Expand review", or "Try again".
+ * "Expand review", "Compare", or "Try again".
  */
 export function enterName(target: RowTarget): string | undefined {
   const at = rowAt(target);
   if (typeof at === 'string') return undefined;
   if (isUnread(at.row)) return 'Try again';
+  if (comparedBy(at.row)) return 'Compare';
   return at.row.kind === 'moreThreads' ? toggleName(target) : undefined;
 }
 
@@ -284,17 +335,24 @@ export function enterName(target: RowTarget): string | undefined {
 export function whyNotEnter(row: Row, { tab }: DrawnTimeline): string | undefined {
   if (isReading(row) || (isUnread(row) && readingAgain.get(tab.id))) return READING_COMMENTS;
   if (isUnread(row) || row.kind === 'moreThreads' || hasCode(row)) return undefined;
-  return 'No comments from this event';
+  return comparedBy(row) ? undefined : 'No comments from this event';
+}
+
+/** The revisions before and after `row`, a force-push's, where both can be compared. */
+export function comparedBy(row: Row): ForcePush['compare'] {
+  return row.kind === 'forcePush' ? row.compare : undefined;
 }
 
 /**
- * What `⏎` does on `row` of `timeline`: shows it in the diff, a review at its first thread; opens the
- * line that stands for the rest of a review's threads, or closes it; or reads again the comments that
- * couldn't be read.
+ * What `⏎` does on `row` of `timeline`: shows it in the diff, a review at its first thread; compares
+ * the revisions before and after a force-push; opens the line that stands for the rest of a review's
+ * threads, or closes it; or reads again the comments that couldn't be read.
  */
 export function enterRow(row: Row, timeline: DrawnTimeline): void {
+  const pair = comparedBy(row);
   if (isUnread(row)) readThreadsAgain(timeline);
   else if (row.kind === 'moreThreads') toggleRow(timeline, row);
+  else if (pair) compare(timeline.tab.id, pair.from, pair.to);
   else showRowInDiff(timeline.tab, row, 'go');
 }
 
@@ -310,10 +368,19 @@ export function pressRow(row: Row, timeline: DrawnTimeline): void {
 }
 
 /**
+ * Rings `row` of `timeline`, which a key opened or closed, where it's the line that stands for the
+ * rest of a review's threads: the lines after it come or go, and it's where the reader still is.
+ */
+export function ringOpened(row: Row, { tab }: DrawnTimeline): void {
+  if (row.kind === 'moreThreads') ringedRows.set(tab.id, true);
+}
+
+/**
  * Shows `row` in tab `tab`'s diff, a review at its first comment's thread, `how` says how: to `go`,
- * as Show in diff does, a jump with focus in the code; to `follow`, as the code beside follows the
- * row the keyboard is on, nothing recorded and focus where it is. Without the thread, as for a review
- * that came since they were read, `go` shows the diff as it is, and `follow` does nothing.
+ * as Show in diff does, a jump, with focus in the code where the diff takes the timeline's place, and
+ * on the timeline where the code is beside it; to `follow`, as the code beside follows the row the
+ * keyboard is on, nothing recorded and focus where it is. Without the thread, as for a review that
+ * came since they were read, `go` shows the diff as it is, and `follow` does nothing.
  */
 export function showRowInDiff(tab: PullTab, row: Row, how: ShowHow): void {
   if (!hasCode(row)) return;
@@ -326,30 +393,45 @@ export function showRowInDiff(tab: PullTab, row: Row, how: ShowHow): void {
   if (how === 'follow') {
     if (thread !== undefined) followThread(tab.id, thread, how);
   } else if (thread === undefined) showDiff(tab.id);
-  else goToThread(tab, thread);
+  else goToThread(tab, thread, besideNow());
+}
+
+/** The thread `row` is, as its line has it, or why it isn't one a key can act on yet. */
+export function threadIn(row: Row): ReviewLine | string {
+  if (row.kind !== 'thread') return 'This event isn’t a thread';
+  return row.line ?? READING_COMMENTS;
 }
 
 /**
- * Why `x` does nothing on `row` of a timeline: it's no thread, or one that isn't read yet, that's
- * gone, or that's being resolved. Nothing when it can.
+ * A command on a line under a review, a thread, that acts on the thread, `act`, enabled where `why`
+ * doesn't say why not.
  */
-export function whyNotResolve(row: Row, { tab }: DrawnTimeline): string | undefined {
-  if (row.kind !== 'thread') return 'This event isn’t a thread';
-  return row.line === undefined ? READING_COMMENTS : whyNotNow(tab.id, row.line.thread);
+export function onLine(
+  why: (line: ReviewLine, tab: PullTab) => string | undefined,
+  act: (line: ReviewLine, tab: PullTab) => void | Promise<void>,
+) {
+  return onRow(
+    (row, { tab }) => {
+      const line = threadIn(row);
+      return typeof line === 'string' ? line : why(line, tab);
+    },
+    async (row, { tab }) => {
+      const line = threadIn(row);
+      if (typeof line !== 'string') await act(line, tab);
+    },
+  );
 }
 
-/** Resolves the thread `row` of tab `tab` is, or unresolves one its line says is resolved. */
-export async function resolveRow(tab: PullTab, row: Row): Promise<void> {
-  if (row.kind === 'thread' && row.line) {
-    await resolveThread(tab, row.line.thread, !row.line.resolved);
-  }
-}
+/** `x`: resolves the thread, or unresolves one its line says is resolved. */
+export const resolveLine = onLine(
+  ({ thread }, tab) => whyNotNow(tab.id, thread),
+  ({ thread, resolved }, tab) => resolveThread(tab, thread, !resolved),
+);
 
-/** What {@link resolveRow} would do to the row `target` names: "Unresolve thread". */
-export function resolveName(target: RowTarget): string | undefined {
+/** Whether the thread the row `target` names is resolved: nothing where it isn't one, or not yet. */
+export function resolvedAt(target: RowTarget): boolean | undefined {
   const at = rowAt(target);
-  if (typeof at === 'string' || at.row.kind !== 'thread' || !at.row.line) return undefined;
-  return at.row.line.resolved ? 'Unresolve thread' : 'Resolve thread';
+  return typeof at === 'string' || at.row.kind !== 'thread' ? undefined : at.row.line?.resolved;
 }
 
 /** Whether `target`, what a click landed on, is in a link or button of a row, or in an edit box. */
@@ -391,6 +473,9 @@ export function nextLink(by: 1 | -1): void {
   reveal(next === list ? element : next);
 }
 
+/** Why an event has no link to copy: GitHub gives it none. */
+const NO_LINK = 'No link to this event';
+
 /** The pull request's page on GitHub, and the path under it. */
 function pullPage(tab: PullTab, under = ''): string {
   return `https://github.com/${tab.owner}/${tab.repo}/pull/${tab.number}${under}`;
@@ -404,7 +489,8 @@ export function linkOf(tab: PullTab, row: Row): string {
     case 'thread':
     case 'moreThreads':
     case 'unread':
-      return row.url;
+      // A review just submitted has none yet.
+      return row.url === '' ? pullPage(tab) : row.url;
     case 'push':
       return pullPage(tab, `/commits/${row.commits.at(-1)?.oid ?? ''}`);
     case 'checks':
@@ -422,6 +508,36 @@ export function linkOf(tab: PullTab, row: Row): string {
     default:
       row satisfies never;
       return pullPage(tab);
+  }
+}
+
+/**
+ * Why there's no link to copy for `row`, if there's none: its comment is on its way still, or it's an
+ * event GitHub gives none, for which {@link linkOf} has the pull request's.
+ */
+export function whyNoLink(row: Row): string | undefined {
+  switch (row.kind) {
+    case 'sent':
+      return SENT;
+    case 'comment':
+    case 'review':
+    case 'thread':
+    case 'moreThreads':
+    case 'unread':
+      return row.url === '' ? SENT : undefined;
+    case 'forcePush':
+      return row.before !== undefined && row.after !== undefined ? undefined : NO_LINK;
+    case 'event':
+      return row.url === undefined ? NO_LINK : undefined;
+    case 'older':
+      return NO_LINK;
+    case 'description':
+    case 'push':
+    case 'checks':
+      return undefined;
+    default:
+      row satisfies never;
+      return undefined;
   }
 }
 
@@ -509,6 +625,7 @@ export function toggleName(target: RowTarget): string | undefined {
 /** Compares revision `from` with `to`, as a force-push's "Compare" does, and shows the diff. */
 export function compare(tab: string, from: RevisionMark, to: RevisionMark): void {
   showDiff(tab);
+  asksForDiff(tab);
   revisions()
     .compare({ id: tab, from: from.head, to: to.head })
     .catch((error: unknown) => {

@@ -15,11 +15,13 @@ import type {
   Blocker,
   Check,
   InQueue,
+  JobState,
   JobView,
   MergePlan,
   MergeState,
   MergeView,
   Method,
+  Moved,
   Named,
   Off,
   Offer,
@@ -1749,6 +1751,63 @@ export function notSentTitle({
       kind satisfies never;
       return `#${number} not merged`;
   }
+}
+
+/** What a press is known by once the reader cancelled it. */
+type Cancelled = Pick<JobView, 'kind' | 'number' | 'already'>;
+
+/**
+ * What a press the reader cancelled was to do, as a title names it: what follows your approval, or
+ * that alone where the merge queue or auto-merge has the pull request already.
+ */
+function cancelledOf({ kind, number, already }: Cancelled): string {
+  if (already) return `the approval of #${number}`;
+  switch (kind) {
+    case 'merge':
+    case 'override':
+      return `the merge of #${number}`;
+    case 'enqueue':
+      return `adding #${number} to the merge queue`;
+    case 'autoMerge':
+    case 'whenReady':
+      return `turning on auto-merge for #${number}`;
+    case 'autoMergeOff':
+      return `turning off auto-merge for #${number}`;
+    default:
+      kind satisfies never;
+      return `the merge of #${number}`;
+  }
+}
+
+/** What's said of `press`, cancelled before it merged anything: what hadn't left never goes. */
+export function cancelledMerge(press: Cancelled): string {
+  const { kind, number, already } = press;
+  const on = kind === 'autoMerge' || kind === 'whenReady';
+  // "Cancelled auto-merge" would say that it had been on.
+  return on && !already
+    ? `Didn’t turn on auto-merge for #${number}`
+    : `Cancelled ${cancelledOf(press)}`;
+}
+
+/** Why {@link cancelledMerge} wasn't all of it. */
+export const HAD_APPROVED = 'Your approval had already gone.';
+
+/** What stays of a press the reader cancelled: the base branch it had moved `pr` onto, or may have. */
+export function stays({ pr, to, sure }: Moved): string {
+  return sure ? `#${pr}’s base branch is now ${to}.` : `#${pr}’s base branch move isn’t confirmed.`;
+}
+
+/** What's said of `press`, cancelled once all of it had left. */
+export function couldntCancel(press: Cancelled): string {
+  return `Couldn’t cancel ${cancelledOf(press)}`;
+}
+
+/**
+ * Whether Lo can look again how a merge went that ended as `state`: nobody can tell of it, and the
+ * account that sent it is still there to ask as.
+ */
+export function canCheck(state: JobState): state is Extract<JobState, { kind: 'unknown' }> {
+  return state.kind === 'unknown' && state.why !== 'removed';
 }
 
 /** Whether `job` is a press the reader took back before it went. */

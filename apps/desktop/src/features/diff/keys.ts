@@ -1,7 +1,8 @@
 // The diff view's keys, and the whole-file view's. Lo's jumps run in Vim, under the keys the
 // registry gives it, so counts and visual mode work; the rest act on the cursor's line, or the
 // lines `v` selected, or the header the cursor is on, or the thread under the line, and `e` on the
-// file, or in the whole-file view on the file while it shows a note. With the cursor scrolled out of
+// file, or in the whole-file view on the file while it shows a note. In a popover over the code,
+// those on the file, and the jumps, act as from the line under it. With the cursor scrolled out of
 // sight, those on a file (`acts`) take the one on screen, and the rest bring back what they act on
 // first. Vim's own moves and search are listed too, for key help: they're never taken.
 
@@ -9,6 +10,9 @@ import { defineCommands, type When } from '@lo/ui/commands';
 
 const diff: When = { scope: 'diff' };
 const normal: When = { scope: 'diff', mode: 'normal' };
+/** In the diff, or in a popover over it, for the line or the file that's open at. */
+const inCode: When = { scope: ['diff', 'thread'] };
+const inCodeNormal: When = { scope: ['diff', 'thread'], mode: 'normal' };
 /** In either code view: the diff, or a file whole. */
 const code: When = { scope: ['diff', 'file'] };
 const codeNormal: When = { scope: ['diff', 'file'], mode: 'normal' };
@@ -30,42 +34,70 @@ export default defineCommands('diff', {
   nextChange: {
     label: 'Next change',
     group: 'Go',
-    control: 'Previous change and Next change in the diff bar',
+    control: 'the arrows in a file’s header',
     bar: { menu: 'Go', section: 'steps', order: 10 },
     keys: ['] c'],
-    // From the line, as a key; from anywhere, as its button.
-    targets: ['line', 'none'],
+    // From the line, as Vim's motion; from a popover over the code, as a key of its own; from a
+    // file's header, as its arrow; and from anywhere, as a menu row.
+    targets: ['line', 'header', 'thread', 'note', 'none'],
     vim: 'motion',
-    when: diff,
+    when: inCode,
   },
   previousChange: {
     label: 'Previous change',
     group: 'Go',
-    control: 'Previous change and Next change in the diff bar',
+    control: 'the arrows in a file’s header',
     bar: { menu: 'Go', section: 'steps', order: 20 },
     keys: ['[ c'],
-    // From the line, as a key; from anywhere, as its button.
-    targets: ['line', 'none'],
+    // As Next change.
+    targets: ['line', 'header', 'thread', 'note', 'none'],
     vim: 'motion',
-    when: diff,
+    when: inCode,
   },
   nextFile: {
     label: 'Next file',
     group: 'Go',
     bar: { menu: 'Go', section: 'steps', order: 30 },
     keys: ['] f'],
-    targets: ['line'],
+    // As Next change.
+    targets: ['line', 'thread', 'note'],
     vim: 'motion',
-    when: diff,
+    when: inCode,
   },
   previousFile: {
     label: 'Previous file',
     group: 'Go',
     bar: { menu: 'Go', section: 'steps', order: 40 },
     keys: ['[ f'],
-    targets: ['line'],
+    // As Next change.
+    targets: ['line', 'thread', 'note'],
     vim: 'motion',
-    when: diff,
+    when: inCode,
+  },
+  /**
+   * Goes where `e` would, to the next file that isn't viewed, round the end, and marks nothing: past
+   * one to come back to. From the file `e` would mark.
+   */
+  nextUnviewed: {
+    label: 'Next unviewed file',
+    group: 'Go',
+    bar: { menu: 'Go', section: 'steps', order: 43 },
+    keys: ['] e'],
+    targets: ['line', 'header'],
+    acts: 'file',
+    jump: true,
+    when: inCodeNormal,
+  },
+  previousUnviewed: {
+    label: 'Previous unviewed file',
+    group: 'Go',
+    bar: { menu: 'Go', section: 'steps', order: 46 },
+    keys: ['[ e'],
+    // As Next unviewed file.
+    targets: ['line', 'header'],
+    acts: 'file',
+    jump: true,
+    when: inCodeNormal,
   },
   /**
    * The next review thread under a line, in the files' order, a closed file opening for it, and then
@@ -81,7 +113,7 @@ export default defineCommands('diff', {
     // From the line, as Vim's motion; from the popover, beside lines, as a key of its own.
     targets: ['line', 'thread', 'note'],
     vim: 'motion',
-    when: { scope: ['diff', 'thread'] },
+    when: inCode,
   },
   previousThread: {
     label: 'Previous thread',
@@ -90,7 +122,7 @@ export default defineCommands('diff', {
     keys: ['[ t'],
     targets: ['line', 'thread', 'note'],
     vim: 'motion',
-    when: { scope: ['diff', 'thread'] },
+    when: inCode,
   },
   /**
    * The next of the overview's notes, by its ball, in the files' order: the cursor goes to the
@@ -105,7 +137,7 @@ export default defineCommands('diff', {
     // From the line, as Vim's motion; from the popover, beside lines, as a key of its own.
     targets: ['line', 'thread', 'note'],
     vim: 'motion',
-    when: { scope: ['diff', 'thread'] },
+    when: inCode,
   },
   previousNote: {
     label: 'Previous overview note',
@@ -114,7 +146,7 @@ export default defineCommands('diff', {
     keys: ['[ o'],
     targets: ['line', 'thread', 'note'],
     vim: 'motion',
-    when: { scope: ['diff', 'thread'] },
+    when: inCode,
   },
   /**
    * From moved code on the cursor's line to the same line at the other end, where the code went or
@@ -147,15 +179,15 @@ export default defineCommands('diff', {
     acts: 'file',
     overVim: true,
     count: 'files',
-    when: normal,
+    when: inCodeNormal,
     menu: { on: 'header', order: 5 },
   },
-  /** The cursor's row on the other side. */
+  /** The cursor's row on the other side: of two, the next one and the one before. */
   otherSide: {
     label: 'Go to other side',
     control: 'a line on the other side',
     group: 'Go',
-    keys: ['tab'],
+    keys: ['tab', 'shift+tab'],
     when: normal,
   },
   /** Sets the diff side by side, as the setting: with `diff.inline`, a choice of two. */
@@ -236,9 +268,19 @@ export default defineCommands('diff', {
     keys: ['z a'],
     targets: ['line', 'header'],
     acts: 'file',
-    when: normal,
+    when: inCodeNormal,
     // Named by what it would do: the handler says "Expand" on a file collapsed.
     menu: { on: 'header', order: 10, label: 'Collapse' },
+  },
+  /** The same from the file's header, which opens and closes as a folder does in the tree. */
+  enterFile: {
+    label: 'Collapse file',
+    group: 'View',
+    control: 'the row under a file’s header',
+    keys: ['enter'],
+    targets: ['header'],
+    overVim: true,
+    when: { scope: 'diff', mode: 'normal', on: 'header' },
   },
   /**
    * Collapses the review thread the key is on, the one `]t` landed on or the only one on the
@@ -267,7 +309,7 @@ export default defineCommands('diff', {
     targets: ['line', 'header'],
     acts: 'file',
     jump: true,
-    when: normal,
+    when: inCodeNormal,
     menu: { on: 'line', order: 30 },
   },
   /** In the whole-file view, a file larger than Lo loads at once, loaded anyway. */
@@ -281,8 +323,9 @@ export default defineCommands('diff', {
     when: { scope: 'file', mode: 'normal' },
   },
   /**
-   * The cursor's line, or the lines `v` selected, across files and sides too, onto the clipboard.
-   * A count copies that many from the cursor's, as Vim's `2yy` yanks two.
+   * The cursor's line, or the lines selected, across files and sides too, onto the clipboard. A count
+   * copies that many from the cursor's, as Vim's `2yy` yanks two. With Vim keys on, `y` copies what
+   * `v` selected, at once ({@link yank}).
    */
   copyLines: {
     label: 'Copy lines',
@@ -295,8 +338,8 @@ export default defineCommands('diff', {
     menu: { on: 'line', order: 10 },
   },
   /**
-   * GitHub's link to the cursor's line: in the pull request's changes, or for a file it leaves
-   * alone, in the file at the head.
+   * GitHub's link to the cursor's line, in the revision on screen: in the pull request's changes, or
+   * where GitHub shows none that have it, in the file itself.
    */
   copyLink: {
     label: 'Copy link to line',
@@ -318,8 +361,8 @@ export default defineCommands('diff', {
     menu: { on: 'header', order: 20 },
   },
   /**
-   * The cursor's line, or the file, on GitHub: in the pull request's changes, or for a file it
-   * leaves alone, at the head.
+   * The cursor's line, or the file, on GitHub, in the revision on screen: in the pull request's
+   * changes, or where GitHub shows none that have it, the file itself.
    */
   openOnGithub: {
     label: 'Open on GitHub',
@@ -358,11 +401,21 @@ export default defineCommands('diff', {
     keys: ['g o'],
     // From the line, or from the popover, beside lines.
     targets: ['line', 'note'],
-    when: { scope: ['diff', 'thread'] },
+    when: inCode,
   },
   down: { label: 'Next line', group: 'Go', keys: ['j'], vim: 'own', when: code },
   up: { label: 'Previous line', group: 'Go', keys: ['k'], vim: 'own', when: code },
+  top: { label: 'Go to top', group: 'Go', keys: ['g g'], vim: 'own', when: code },
+  bottom: { label: 'Go to bottom', group: 'Go', keys: ['G'], vim: 'own', when: code },
   select: { label: 'Select lines', group: 'Go', keys: ['v'], vim: 'own', when: code },
+  /** As any yank of Vim's in code, `yw` or `y$`, onto the clipboard as well as in a register. */
+  yank: {
+    label: 'Copy selected text',
+    group: 'Code',
+    keys: ['y'],
+    vim: 'own',
+    when: { scope: ['diff', 'file'], mode: 'visual' },
+  },
   /** Vim's own search, or with Vim keys off, the find bar (`features/find`). */
   search: { label: 'Find…', group: 'Go', keys: ['/'], vim: 'own', when: code },
   nextMatch: { label: 'Next match', group: 'Go', keys: ['n'], vim: 'own', when: code },

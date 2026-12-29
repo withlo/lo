@@ -11,6 +11,7 @@ import { afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } fr
 
 import { notice } from '../../../window/commands/notices.tsx';
 import { createRegistry } from '../../../window/commands/registry.ts';
+import { inputsSoFar } from '../../../window/inputs.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
 import type * as OverviewShared from '../../overview/window/shared.ts';
 import { blockKey, type WritingBlock } from '../../overview/window/shared.ts';
@@ -18,6 +19,7 @@ import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab, PullView } from '../../tab/window/shared.ts';
 import type { DraftHomeRow, DraftRow, SendOutcome } from '../contract.ts';
 import type { Rendered } from '../jobs.ts';
+import { wantedOnPull } from './acts.ts';
 import {
   type Box,
   keepBoxesOf,
@@ -29,7 +31,7 @@ import {
 } from './boxes.ts';
 import type * as Main from './main.ts';
 import { onPull } from './onpull.ts';
-import { PullBox } from './TimelineBox.tsx';
+import { PullBox, PullNote } from './TimelineBox.tsx';
 import { ON_PULL } from './writing.ts';
 
 const HEAD = 'a'.repeat(40);
@@ -61,6 +63,7 @@ vi.mock('@lo/ui/code', () => ({
       mode: 'insert',
       previewing: false,
       focus: () => field.focus(),
+      reveal() {},
       insert() {},
       replace(from: number, to: number, text: string) {
         field.value = field.value.slice(0, from) + text + field.value.slice(to);
@@ -94,11 +97,23 @@ const threadsShow = vi.hoisted(() => ({ mode: 'between' as 'beside' | 'between' 
 vi.mock('./mode.ts', () => ({ threadsMode: () => threadsShow.mode }));
 
 const said = vi.hoisted(() => ({ pull: undefined as unknown }));
-vi.mock('../../tab/window/shared.ts', async (original) => ({
-  ...(await original<typeof TabShared>()),
-  pullOf: () => said.pull,
-  runOf: () => undefined,
+/** Where the boxes open in each view are, which comes back with the tab's place. */
+const openIn = vi.hoisted(() => ({
+  state: undefined as { set(view: string, places: unknown): void } | undefined,
 }));
+vi.mock('../../tab/window/shared.ts', async (original) => {
+  const shared = await original<typeof TabShared>();
+  return {
+    ...shared,
+    tabState<T, K = never>(initial: () => T, saved?: TabShared.Saved<T, K>) {
+      const state = shared.tabState(initial, saved);
+      if (saved?.part === 'box') openIn.state = state;
+      return state;
+    },
+    pullOf: () => said.pull,
+    runOf: () => undefined,
+  };
+});
 
 const overview = vi.hoisted(() => ({
   /** The blocks drawn, by their keys. */
@@ -197,6 +212,7 @@ function drawBlock(): { writing: WritingBlock; texts: string[]; marks: DraftMark
         onScreen: true,
         freeze() {},
         focus() {},
+        reveal() {},
         insert() {},
         replace() {},
         preview() {},
@@ -270,6 +286,8 @@ afterEach(() => {
 
 test('while Lo is still checking the overview, the box says so, not that the draft is under its block', async () => {
   overview.has.set(KEY, 'unknown');
+  // Its box was open as the tab went.
+  openIn.state!.set(VIEW, [draft().place]);
   takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [draft()] });
   const { box } = await drawBox();
   expect(box.textContent).toContain('Checking overview…');
@@ -321,7 +339,7 @@ test('the draft it shows stays, with its text and focus, while the overview goes
   expect(block.texts).toEqual([]);
 });
 
-test('once the timeline goes, a draft it showed opens under its block, though the block was drawn first', async () => {
+test('once the timeline goes, a draft it showed has its mark on its block, though the block was drawn first', async () => {
   overview.has.set(KEY, false);
   takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [draft()] });
   const { unmount } = await drawBox();
@@ -330,10 +348,12 @@ test('once the timeline goes, a draft it showed opens under its block, though th
   restoreBlock(block.writing);
   await overviewChanged();
   expect(block.texts).toEqual([]);
+  expect(block.marks).toEqual([]);
   unmount();
   await settle();
   expect(drawn?.dismissed).toBe(true);
-  expect(block.texts).toEqual(['On the pull request']);
+  expect(block.texts).toEqual([]);
+  expect(block.marks).toMatchObject([{ words: 'line 7', shown: false }]);
 });
 
 /**
@@ -433,4 +453,33 @@ test('a comment that couldn’t be sent never takes the place of one being writt
   await settle();
   expect(timelineBox(VIEW, ON_PULL)).toBe(next);
   expect(drawnNow().value).toBe('And this');
+});
+
+test('a comment a toast asked for is shown once, as it’s drawn or already is, unless the reader has gone on', () => {
+  const shown: string[] = [];
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  unmounts.push(() => act(() => root.unmount()));
+  const can = { viewerCanUpdate: true, viewerCanDelete: true };
+  const notes = ['IC_1', 'IC_2'].map((id) => (
+    <PullNote
+      key={id}
+      tab={tab()}
+      comment={{ id, author: 'rozed-bot', body: 'Hm', ...can }}
+      show={() => shown.push(id)}
+    />
+  ));
+  const ask = (comment: string) => wantedOnPull.set(VIEW, { comment, inputs: inputsSoFar() });
+  ask('IC_1');
+  act(() => root.render(notes));
+  expect(shown).toEqual(['IC_1']);
+  act(() => root.render(notes));
+  act(() => ask('IC_2'));
+  expect(shown).toEqual(['IC_1', 'IC_2']);
+  act(() => {
+    ask('IC_1');
+    window.dispatchEvent(new Event('wheel'));
+  });
+  expect(shown).toEqual(['IC_1', 'IC_2']);
+  expect(wantedOnPull.get(VIEW)).toBeUndefined();
 });

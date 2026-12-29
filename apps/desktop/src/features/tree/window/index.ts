@@ -96,6 +96,16 @@ export default {
     pageDown: { run: onTab((tab) => movePage(tab, 1)), enabled: inPull },
     pageUp: { run: onTab((tab) => movePage(tab, -1)), enabled: inPull },
     open: { run: onTab(openRow), enabled: inPull },
+    enter: {
+      run: (target) => {
+        const tab = pullOnScreen();
+        if (typeof tab !== 'string') show(tab.id, target.file, true);
+      },
+      enabled: (target) => {
+        const tab = pullOnScreen();
+        return typeof tab === 'string' ? tab : showable(tab.id, target.file);
+      },
+    },
     close: { run: onTab(closeRow), enabled: inPull },
     openAll: { run: onTab((tab) => setAll(tab, true)), enabled: inPull },
     closeAll: { run: onTab((tab) => setAll(tab, false)), enabled: inPull },
@@ -154,10 +164,14 @@ export default {
     openOnGithub: {
       run: async (target) => {
         const tab = pullOnScreen();
-        if (typeof tab === 'string') return;
-        await tabs().openExternal({ url: await githubPage(tab, target.file) });
+        const link = typeof tab === 'string' ? undefined : githubPage(tab, target.file);
+        if (link) await tabs().openExternal({ url: await link() });
       },
-      enabled: inPull,
+      enabled: (target) => {
+        const tab = pullOnScreen();
+        if (typeof tab === 'string') return tab;
+        return githubPage(tab, target.file) !== undefined || 'No link to this file';
+      },
     },
   }),
   views: [

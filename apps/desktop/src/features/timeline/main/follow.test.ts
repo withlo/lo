@@ -95,6 +95,7 @@ function pollerOf(first: PullRequestTimeline | Error) {
       Promise.resolve(cached(kept.sidebar)),
     ),
     pushHistory: vi.fn<TimelinePoller['pushHistory']>(() => Promise.resolve(undefined)),
+    look: vi.fn<TimelinePoller['look']>(),
     onEvent(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -131,10 +132,11 @@ function pollerOf(first: PullRequestTimeline | Error) {
       retryAt = at;
       changed();
     },
-    /** A poll read the timeline again, as `next`. */
-    read(next: PullRequestTimeline) {
+    /** A poll read the timeline again, as `next`, which `amends` the first one, if it does. */
+    read(next: PullRequestTimeline, amends = false) {
       kept.timeline = next;
-      for (const listener of listeners) listener({ kind: 'read', pull: PULL, name: TIMELINE.name });
+      const event = { kind: 'read', pull: PULL, name: TIMELINE.name, amends } as const;
+      for (const listener of listeners) listener(event);
     },
     failed(error: GithubErrorDetail = { kind: 'notFound', message: 'Not Found' }) {
       for (const listener of listeners) {
@@ -149,15 +151,17 @@ function tabOf(poller: TimelinePoller, readWait?: number) {
   const sidebars: SidebarView[] = [];
   const asked = vi.fn<(login: string) => Promise<TimelinePoller>>(() => Promise.resolve(poller));
   const screen: { on: string | undefined } = { on: 't1' };
+  const described = vi.fn<() => Promise<void>>(() => Promise.resolve());
   const tab = new TimelineTab({
     id: 't1',
     github: { poller: asked },
     onScreen: () => screen.on,
+    describe: described,
     publish: { timeline: (view) => timelines.push(view), sidebar: (view) => sidebars.push(view) },
     log: () => undefined,
     readWait,
   });
-  return { tab, timelines, sidebars, asked, screen };
+  return { tab, timelines, sidebars, asked, screen, described };
 }
 
 /** A read's priority as it stands now, as the poller takes it whenever the queue comes free. */
@@ -166,18 +170,18 @@ function now(first: ReadPriorityNow | undefined): string | undefined {
 }
 
 describe('TimelineTab', () => {
-  it('reads nothing until the timeline is first shown, then keeps it current', async () => {
+  it('reads nothing until the timeline is first asked for, then keeps it current', async () => {
     const polled = pollerOf(timeline('First'));
     const { tab, timelines, sidebars, asked } = tabOf(polled.poller);
     tab.update(info());
     expect(asked).not.toHaveBeenCalled();
-    expect(tab.show().timeline).toMatchObject({ status: 'loading', timeline: null });
+    expect(tab.show(true).timeline).toMatchObject({ status: 'loading', timeline: null });
     await vi.waitFor(() => expect(timelines.at(-1)?.status).toBe('ready'));
     expect(asked).toHaveBeenCalledWith('rozed-bot');
     expect(timelines.at(-1)?.timeline?.description.body).toBe('First');
     expect(sidebars.at(-1)?.sidebar?.labels).toEqual([{ name: 'api', color: '2700af' }]);
 
-    tab.show();
+    tab.show(true);
     expect(polled.poller.timeline).toHaveBeenCalledTimes(1);
     polled.read(timeline('Edited'));
     expect(timelines.at(-1)?.timeline?.description.body).toBe('Edited');
@@ -186,12 +190,26 @@ describe('TimelineTab', () => {
     expect(polled.listeners.size).toBe(0);
   });
 
+  it('says that a timeline puts the first one right, and nothing of that with the next', async () => {
+    const polled = pollerOf(timeline('First'));
+    const { tab, timelines } = tabOf(polled.poller);
+    tab.update(info());
+    tab.show(true);
+    await vi.waitFor(() => expect(timelines.at(-1)?.status).toBe('ready'));
+    expect(timelines.at(-1)?.amends).toBeUndefined();
+    polled.read(timeline('Right'), true);
+    expect(timelines.at(-1)?.amends).toBe(true);
+    polled.read(timeline('Later'));
+    expect(timelines.at(-1)?.amends).toBeUndefined();
+    tab.close();
+  });
+
   it('reads the timeline and what goes beside it ahead of polls while its tab is on screen, then the push history', async () => {
     const polled = pollerOf(timeline('First'));
     polled.empty();
     const { tab, screen } = tabOf(polled.poller);
     tab.update(info());
-    tab.show();
+    tab.show(true);
     await vi.waitFor(() => expect(polled.poller.pullRequestSidebar).toHaveBeenCalled());
     const read = vi.mocked(polled.poller.timeline).mock.calls[0]?.[1];
     const beside = vi.mocked(polled.poller.pullRequestSidebar).mock.calls[0]?.[1];
@@ -214,12 +232,111 @@ describe('TimelineTab', () => {
     tab.close();
   });
 
+  it('reads the timeline behind what’s on screen until the reader waits on it, and leaves the push history until then', async () => {
+    const polled = pollerOf(timeline('First'));
+    polled.empty();
+    const { tab } = tabOf(polled.poller);
+    tab.update(info());
+    tab.show(false);
+    await vi.waitFor(() => expect(polled.poller.pullRequestSidebar).toHaveBeenCalled());
+    const read = vi.mocked(polled.poller.timeline).mock.calls[0]?.[1];
+    const beside = vi.mocked(polled.poller.pullRequestSidebar).mock.calls[0]?.[1];
+    expect([now(read), now(beside)]).toEqual(['background', 'background']);
+    // The diff on screen may wait on that: the revisions feature says how soon it goes.
+    expect(polled.poller.pushHistory).not.toHaveBeenCalled();
+
+    tab.show(true);
+    expect([now(read), now(beside)]).toEqual(['foreground', 'foreground']);
+    const pushes = vi.mocked(polled.poller.pushHistory).mock.calls[0]?.[1];
+    expect(now(pushes)).toBe('next');
+    expect(polled.poller.look).toHaveBeenCalledOnce();
+    // Each is still read once, and waited on from then on.
+    tab.show(false);
+    expect(now(read)).toBe('foreground');
+    expect(polled.poller.timeline).toHaveBeenCalledOnce();
+    tab.close();
+  });
+
+  it('has the description’s HTML read beside a first timeline on screen, once GitHub has the pull request', async () => {
+    const polled = pollerOf(timeline('First'));
+    polled.empty();
+    const { tab, described } = tabOf(polled.poller);
+    tab.update(info({ state: undefined }));
+    tab.show(true);
+    tab.shown();
+    await vi.waitFor(() => expect(polled.poller.timeline).toHaveBeenCalled());
+    expect(described).not.toHaveBeenCalled();
+    tab.update(info());
+    expect(described).toHaveBeenCalledTimes(1);
+    // Once is enough: the window asks for what it draws.
+    tab.update(info({ state: 'draft' }));
+    tab.shown();
+    expect(described).toHaveBeenCalledTimes(1);
+    // Another account may see another one.
+    tab.update(info({ acting: { kind: 'account', login: 'rozed' } }));
+    await vi.waitFor(() => expect(described).toHaveBeenCalledTimes(2));
+  });
+
+  it('leaves the description’s HTML to the window until it’s on screen, though the reader may be about to come, and once a timeline is in', async () => {
+    const polled = pollerOf(timeline('First'));
+    polled.empty();
+    const { tab, described } = tabOf(polled.poller);
+    tab.update(info());
+    tab.show(true);
+    await vi.waitFor(() => expect(polled.poller.timeline).toHaveBeenCalled());
+    expect(described).not.toHaveBeenCalled();
+
+    const other = tabOf(pollerOf(timeline('First')).poller);
+    other.tab.update(info());
+    other.tab.show(true);
+    await vi.waitFor(() => expect(other.timelines.at(-1)?.status).toBe('ready'));
+    other.tab.shown();
+    // Nor as another account while what the last one read is still on screen.
+    other.tab.update(info({ acting: { kind: 'account', login: 'rozed' } }));
+    await vi.waitFor(() => expect(other.asked).toHaveBeenCalledTimes(2));
+    expect(other.described).not.toHaveBeenCalled();
+  });
+
+  it('loads again at once as the reader comes to one that failed before, unless GitHub can’t be reached', async () => {
+    const failing = pollerOf(new Error('GitHub is down'));
+    const { tab, timelines } = tabOf(failing.poller);
+    tab.update(info());
+    tab.show(false);
+    await vi.waitFor(() => expect(timelines.at(-1)?.status).toBe('failed'));
+    // It couldn't be reached meanwhile: what's said of that stays.
+    failing.goes({
+      offline: { since: 0, retryAt: 2_000_000, cause: { kind: 'offline' }, error: 'Offline.' },
+    });
+    expect(tab.show(true).timeline).toMatchObject({ status: 'failed', cause: { kind: 'offline' } });
+    expect(failing.readAfresh).not.toHaveBeenCalled();
+    failing.goes({ offline: undefined });
+    expect(tab.show(true).timeline).toMatchObject({ status: 'loading', cause: null });
+    expect(timelines.at(-1)?.status).toBe('loading');
+    expect(failing.readAfresh).toHaveBeenCalledWith(PULL, TIMELINE);
+    failing.read(timeline('At last'));
+    expect(timelines.at(-1)?.status).toBe('ready');
+    tab.close();
+  });
+
+  it('asks for the account’s poller again as the reader comes, when it couldn’t be had before', async () => {
+    const polled = pollerOf(timeline('First'));
+    const { tab, timelines, asked } = tabOf(polled.poller);
+    asked.mockRejectedValueOnce(new Error('No token'));
+    tab.update(info());
+    tab.show(false);
+    await vi.waitFor(() => expect(timelines.at(-1)?.status).toBe('failed'));
+    expect(tab.show(true).timeline.status).toBe('loading');
+    await vi.waitFor(() => expect(timelines.at(-1)?.status).toBe('ready'));
+    expect(asked).toHaveBeenCalledTimes(2);
+    tab.close();
+  });
+
   it('draws a long timeline’s newest page while its older pages are read', async () => {
     const polled = pollerOf(timeline('First'));
     polled.empty();
-    const { tab, timelines } = tabOf(polled.poller);
+    const { tab, timelines, described } = tabOf(polled.poller);
     tab.update(info());
-    tab.show();
+    tab.show(true);
     await vi.waitFor(() => expect(polled.poller.timeline).toHaveBeenCalled());
     const onNewest = vi.mocked(polled.poller.timeline).mock.calls[0]?.[2];
     onNewest?.({ ...timeline('First'), leftOut: 120 });
@@ -227,6 +344,9 @@ describe('TimelineTab', () => {
       status: 'loading',
       timeline: { leftOut: 120, description: { body: 'First' } },
     });
+    // The window has the description from it, and asks for its HTML itself.
+    tab.shown();
+    expect(described).not.toHaveBeenCalled();
     // The whole timeline takes its place.
     polled.read(timeline('First'));
     expect(timelines.at(-1)).toMatchObject({ status: 'ready', timeline: { leftOut: 0 } });
@@ -244,7 +364,7 @@ describe('TimelineTab', () => {
     vi.mocked(polled.poller.timeline).mockImplementationOnce(() => left.promise);
     const { tab, timelines } = tabOf(polled.poller);
     tab.update(info());
-    tab.show();
+    tab.show(true);
     await vi.waitFor(() => expect(polled.poller.timeline).toHaveBeenCalled());
     const onNewest = vi.mocked(polled.poller.timeline).mock.calls[0]?.[2];
     // The tab goes to #24 as the same account, so the same poller reads it.
@@ -265,7 +385,7 @@ describe('TimelineTab', () => {
     polled.empty();
     const { tab, timelines } = tabOf(polled.poller);
     tab.update(info());
-    tab.show();
+    tab.show(true);
     await vi.waitFor(() => expect(polled.poller.timeline).toHaveBeenCalled());
     vi.mocked(polled.poller.timeline).mock.calls[0]?.[2]?.({ ...timeline('First'), leftOut: 120 });
     polled.failed({ kind: 'api', status: 502, message: 'Server Error', errors: [] });
@@ -277,9 +397,9 @@ describe('TimelineTab', () => {
     const polled = pollerOf(timeline('First'));
     const { tab, asked } = tabOf(polled.poller);
     tab.update(info({ acting: { kind: 'anonymous' } }));
-    expect(tab.show().timeline).toMatchObject({ status: 'signIn' });
+    expect(tab.show(true).timeline).toMatchObject({ status: 'signIn' });
     tab.update(info({ run: [23, 24] }));
-    expect(tab.show().timeline).toMatchObject({ status: 'run' });
+    expect(tab.show(true).timeline).toMatchObject({ status: 'run' });
     expect(asked).not.toHaveBeenCalled();
   });
 
@@ -289,7 +409,7 @@ describe('TimelineTab', () => {
     );
     const { tab, timelines } = tabOf(polled.poller);
     tab.update(info());
-    tab.show();
+    tab.show(true);
     await vi.waitFor(() => expect(timelines.at(-1)?.status).toBe('failed'));
     // GitHub's cause, which the window words, and only what GitHub said for Details.
     expect(timelines.at(-1)).toMatchObject({
@@ -344,7 +464,7 @@ describe('TimelineTab', () => {
     const polled = pollerOf(new Error('GitHub is down'));
     const { tab, timelines } = tabOf(polled.poller);
     tab.update(info());
-    tab.show();
+    tab.show(true);
     await vi.waitFor(() => expect(timelines.at(-1)?.status).toBe('failed'));
     let answered = false;
     const retried = tab.retry().then(() => {
@@ -367,7 +487,7 @@ describe('TimelineTab', () => {
     const polled = pollerOf(new Error('GitHub is down'));
     const { tab, timelines } = tabOf(polled.poller, 50);
     tab.update(info());
-    tab.show();
+    tab.show(true);
     await vi.waitFor(() => expect(timelines.at(-1)?.status).toBe('failed'));
     // GitHub goes unreachable while it waits: no read will answer.
     const offline = tab.retry();
@@ -401,7 +521,7 @@ describe('TimelineTab', () => {
     });
     const { tab, timelines } = tabOf(polled.poller);
     tab.update(info());
-    expect(tab.show().timeline.status).toBe('loading');
+    expect(tab.show(true).timeline.status).toBe('loading');
     await vi.waitFor(() => expect(timelines.at(-1)?.status).toBe('ready'));
     expect(timelines.map((view) => view.status)).not.toContain('failed');
 
@@ -418,7 +538,7 @@ describe('TimelineTab', () => {
     });
     const opened = tabOf(empty.poller);
     opened.tab.update(info());
-    opened.tab.show();
+    opened.tab.show(true);
     await vi.waitFor(() => expect(opened.timelines.at(-1)?.status).toBe('failed'));
     expect(opened.timelines.at(-1)).toMatchObject({
       cause: { kind: 'timeout' },
@@ -463,7 +583,7 @@ describe('TimelineTab', () => {
     const polled = pollerOf(first);
     const { tab, timelines, sidebars, asked } = tabOf(polled.poller);
     tab.update(info());
-    tab.show();
+    tab.show(true);
     await vi.waitFor(() => expect(timelines.at(-1)?.status).toBe('ready'));
     polled.empty();
     tab.update(info({ acting: { kind: 'account', login: 'mona' } }));

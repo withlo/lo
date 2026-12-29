@@ -11,7 +11,8 @@
 // ready for a queue says what's ahead of it, read once as the panel opens. Where the pull request sits
 // says what its main button merges: a GitHub stack's layers below it too, a chain's bottom layer,
 // with the layers it moves, or nothing until the chain is a GitHub stack, which the panel offers while
-// the stacks offer it over the tree. The button is busy while the status doesn't say yet.
+// the stacks offer it over the tree. The button is busy while the status doesn't say yet. And whether
+// your verdict is still to be read, for the review's buttons beside it.
 
 import { handlers, holdRegistry } from '@lo/ui/commands';
 import { act, type ReactNode } from 'react';
@@ -30,6 +31,7 @@ import feature from './index.ts';
 import { LeftBanner } from './LeftBanner.tsx';
 import { MergeHeader } from './MergeHeader.tsx';
 import { autoMergeFromPanel, canAutoMerge, turnOffAutoMerge } from './merging.ts';
+import { useReadsVerdict } from './shared.ts';
 import { merging, panels } from './store.ts';
 import { HEAD, NOW, stateOf } from './test/states.ts';
 
@@ -39,6 +41,8 @@ const on = vi.hoisted(() => {
   const tabs = {
     tab: undefined as unknown,
     reading: undefined as true | undefined,
+    /** What the header says its state is, before a test says. */
+    state: undefined as string | undefined,
     /** Hears each view whose repo is switched to another account. */
     left: undefined as ((view: string) => void) | undefined,
   };
@@ -46,6 +50,7 @@ const on = vi.hoisted(() => {
     acting: { kind: 'account', login: 'rozed-bot' },
     connection: { kind: 'live' },
     reading: tabs.reading,
+    header: tabs.state === undefined ? null : { state: tabs.state },
     shown: 'a'.repeat(40),
     newer: null,
   });
@@ -430,6 +435,27 @@ it('says it can’t check merge status once a read failed, and its panel says wh
   expect(panel()?.querySelector('[role="alert"]')?.textContent).toBe('GitHub didn’t answer.');
 });
 
+function Reads() {
+  return String(useReadsVerdict('t52'));
+}
+
+it('has your verdict still to be read until the first read says, or fails', () => {
+  const page = draw(<Reads />);
+  const says = (view: MergeView) => {
+    act(() => bridge.push('merge.status', { id: 't52', view }));
+    return page.textContent;
+  };
+  expect([page.textContent, says({ kind: 'loading' })]).toEqual(['true', 'true']);
+  for (const view of [
+    { kind: 'known', state: BLOCKED },
+    { kind: 'failed', why: 'GitHub didn’t answer.' },
+    { kind: 'none', why: 'Sign in to merge' },
+  ] satisfies MergeView[]) {
+    expect(says(view)).toBe('false');
+    says({ kind: 'loading' });
+  }
+});
+
 it('says in its line what a read may be missing, and nothing of it on hover', async () => {
   views.set('t13', { kind: 'known', state: stateOf({ partial: true }) });
   const page = draw(<MergeHeader tab={tabOf('t13')} />);
@@ -465,6 +491,29 @@ it('says it merged as soon as the merge Lo sent merged, before its status is rea
   expect(page.querySelector('button')).toBeNull();
   expect(page.textContent).toContain('Merged');
   await until(() => panel() === null);
+});
+
+/** Main says tab `id`'s pull request is in merge state `state`. */
+const say = (id: string, state: MergeState) =>
+  act(() => bridge.push('merge.status', { id, view: { kind: 'known', state } }));
+
+it('has no status for a pull request already merged or closed, and keeps one that merges here', () => {
+  onTestFinished(() => {
+    on.state = undefined;
+  });
+  for (const [index, verdict] of (['merged', 'closed'] as const).entries()) {
+    on.state = verdict;
+    const page = draw(<MergeHeader tab={tabOf(`t20${index}`, 152 + index)} />);
+    say(`t20${index}`, stateOf({ verdict }));
+    expect(page.textContent).toBe('');
+  }
+  on.state = 'open';
+  const page = draw(<MergeHeader tab={tabOf('t203', 155)} />);
+  say('t203', stateOf());
+  expect(page.textContent).toContain('Ready to merge');
+  on.state = 'merged';
+  say('t203', stateOf({ verdict: 'merged' }));
+  expect(page.textContent).toContain('Merged');
 });
 
 it('reads GitHub’s squash text as the panel opens, without what turns text around, and keeps what the reader typed', async () => {

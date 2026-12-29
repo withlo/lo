@@ -32,6 +32,7 @@ function review(comments: number): Row {
 function line(thread: string, resolved = false): ReviewLine {
   return {
     thread,
+    comment: `${thread}.1`,
     path: 'src/a.ts',
     where: 'line 5',
     words: `Words of ${thread}`,
@@ -51,7 +52,6 @@ function read(lines: ReviewLine[], status: ReviewThreads['status'] = 'ready'): R
     status,
     lines: new Map(lines.length > 0 ? [['R1', lines]] : []),
     replies: new Map(),
-    ordered: true,
   };
 }
 

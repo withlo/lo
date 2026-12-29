@@ -23,12 +23,7 @@ function runs(key: string, focus: Focus, system: System): string | undefined {
   let pending: Parameters<typeof match>[1];
   let outcome: ReturnType<typeof match>['outcome'] | undefined;
   for (const stroke of systemStrokes(parseKeys(key), system)) {
-    const matched = match(
-      bindings,
-      pending,
-      { stroke, repeat: false, composing: false, time: 0 },
-      focus,
-    );
+    const matched = match(bindings, pending, { stroke, repeat: false, composing: false }, focus);
     pending = matched.pending;
     outcome = matched.outcome;
   }

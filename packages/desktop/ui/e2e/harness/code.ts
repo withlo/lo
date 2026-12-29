@@ -33,6 +33,7 @@ import {
   defineCommands,
   type HeaderTarget,
   holdRegistry,
+  KEY_EVENT,
   type KeySource,
   type LineTarget,
   listen,
@@ -85,6 +86,19 @@ const textOf = (lines: readonly string[]): string => `${lines.join('\n')}\n`;
 const linesOf = (name: string, count: number): string[] =>
   Array.from({ length: count }, (_, index) => `${name} ${index + 1}`);
 
+/** Files of a diff by their paths: the numbers of the first and the last line of each. */
+type Numbered = Readonly<Record<string, readonly [first: number, last: number]>>;
+
+/** The files `openNumbered` drew last. */
+let numbered: Numbered = {};
+
+/** `at`, a line of a file of `was`, in `files`, which have the file: its line, or the nearest left. */
+function numberedIn(files: Numbered, was: Numbered, at: Place): Place {
+  const [first, last] = files[at.file]!;
+  const number = was[at.file]![0] + at.line - 1;
+  return { ...at, line: Math.min(Math.max(number, first), last) - first + 1 };
+}
+
 /** How tall each thread's card is drawn, by its id. */
 const heights = new Map<string, number>();
 /** The threads whose card is drawn two frames after it's asked for, as a component may be. */
@@ -101,7 +115,10 @@ const render: RenderThread = (host, thread) => {
   } else host.append(card);
   cards.set(thread.id, card);
   return {
-    update() {},
+    // Closed, it's its header alone.
+    update({ open }) {
+      card.style.height = `${open ? (heights.get(thread.id) ?? 60) : 30}px`;
+    },
     destroy() {
       card.remove();
       cards.delete(thread.id);
@@ -112,14 +129,15 @@ const render: RenderThread = (host, thread) => {
 const ignore = (): void => {};
 
 /**
- * The threads' popover, beside lines, as a caller draws it: a card 120 px tall for each thread, and
- * the slot a new comment's box goes in, where one is open in it.
+ * The threads' popover, beside lines, as a caller draws it, scrolling as Lo's does (`thread-pop`): a
+ * card 120 px tall for each thread, and the slot a new comment's box goes in, where one is open in
+ * it.
  */
 const popover: RenderPopover = (host, shown) => {
   const pane = document.createElement('div');
   pane.setAttribute('data-thread-pop', '');
-  pane.style.maxHeight = 'var(--lo-pop-max)';
-  pane.style.overflowY = 'auto';
+  pane.className = 'thread-pop';
+  pane.tabIndex = -1;
   const list = document.createElement('div');
   pane.append(list);
   const slot = document.createElement('div');
@@ -194,12 +212,14 @@ const rests: (Place | undefined)[] = [];
 
 /** Each share the view said to keep as the edge between the sides moved, or none put back. */
 const shares: (number | undefined)[] = [];
-/** Each time the view said its box became too narrow for two sides, or wide enough again. */
-const narrows: boolean[] = [];
+/** The room for two sides the view said its box came to have, each time. */
+const rooms: string[] = [];
 
 let shown: DiffView | undefined;
 let whole: FileView | undefined;
 let excerpt: ExcerptView | undefined;
+/** How often the box in the scene of a large diff was sent. */
+let sends = 0;
 /** The file the view had the tree follow last, in the scene with a deleted file. */
 let followed: string | undefined;
 
@@ -210,7 +230,7 @@ const commenting = defineCommands('comments', {
     control: 'the + beside a line',
     group: 'Comments',
     keys: ['c'],
-    targets: ['line'],
+    targets: ['line', 'header'],
     when: { scope: 'diff' },
   },
   commentOnBlock: {
@@ -348,6 +368,34 @@ function root(): HTMLElement {
   return found;
 }
 
+/** A block `down` px down the page, which scrolls. */
+function blockAt(down: number): HTMLElement {
+  // As the overview's scroll is, so the popover's layer in it moves with what it scrolls.
+  root().style.cssText = 'position: relative; overflow-y: auto';
+  const block = document.createElement('div');
+  block.style.margin = `${down}px 0 1500px`;
+  root().append(block);
+  return block;
+}
+
+/** New lines 20 to `to` of the file's diff, drawn in `block`. */
+function excerptIn(block: HTMLElement, to: number, threads: ThreadsMode): ExcerptView {
+  return createExcerptView(
+    block,
+    {
+      id: 'a',
+      path: 'src/a.ts',
+      lines: { old, new: changed },
+      diff: diffText(textOf(old), textOf(changed)),
+      range: { side: 'new', from: 20, to },
+      vimKeys: [],
+      nonce: 'harness',
+      threads,
+    },
+    { cursor: ignore, mode: ignore, jumped: ignore, menu: ignore },
+  );
+}
+
 const harness = {
   /**
    * Draws the view in `layout`, its first `wrapped` lines long enough to wrap, and `added` lines
@@ -380,7 +428,7 @@ const harness = {
         menu: ignore,
         rested: (at) => rests.push(at),
         sides: (share) => shares.push(share),
-        narrowed: (narrow) => narrows.push(narrow),
+        roomed: (room) => rooms.push(room),
       },
     );
     shown.setDiff('a', diffText(textOf(old), textOf(changed)));
@@ -418,6 +466,87 @@ const harness = {
       const before = lines.old.length === 0 ? undefined : textOf(lines.old);
       shown.setDiff(id, diffText(before, textOf(lines.new)));
     }
+  },
+  /**
+   * Draws two files side by side, every one of `src/a.ts`'s 300 lines wrapped, and in `src/b.ts`, a
+   * comment box under its header holding `words`, with focus in it: a new comment's, or with `reply`,
+   * one in a thread on the file. The cursor is on a line below it.
+   */
+  openOnFile(reply: boolean): void {
+    setLines(300);
+    const b = linesOf('b', 60);
+    const header = { additions: 1, deletions: 1 };
+    shown = createDiffView(
+      root(),
+      {
+        files: [
+          { id: 'a', path: 'src/a.ts', change: 'modified', lines: { old, new: changed }, header },
+          { id: 'b', path: 'src/b.ts', change: 'added', lines: { old: [], new: b }, header },
+        ],
+        layout: 'split',
+        vimKeys: [],
+        nonce: 'harness',
+      },
+      { cursor: ignore, mode: ignore, file: ignore, jumped: ignore, load: ignore, menu: ignore },
+    );
+    shown.setDiff('a', diffText(textOf(old), textOf(changed)));
+    shown.setDiff('b', diffText(undefined, textOf(b)));
+    const at = { file: 'b' };
+    if (reply) shown.setThreads([{ id: 't', at, open: true, version: 1 }], render, { now: true });
+    const on = { change: ignore, submit: ignore, close: ignore };
+    shown.scrollTo({ at: { kind: 'header', file: 'b', side: 'new' }, offset: 0 });
+    shown.compose(reply ? { thread: 't' } : at, 'words', on);
+    shown.reveal({ kind: 'line', at: { file: 'b', side: 'new', line: 9 } });
+    document.querySelector<HTMLElement>('.lo-diffcomposer .cm-content')!.focus();
+  },
+  /**
+   * Draws `count` files side by side, `src/1.ts` and on, each with a line changed and a thread open
+   * under it, whose height puts the header after it a part of a pixel further down than the one
+   * before, with focus on the first header. `c` comments, and `commented` gives on what.
+   */
+  openMany(count: number): void {
+    hearComments();
+    const lines = { old: ['one', 'two'], new: ['one', 'too'] };
+    const ids = Array.from({ length: count }, (_, index) => `${index + 1}`);
+    shown = createDiffView(
+      root(),
+      {
+        files: ids.map((id) => ({
+          id,
+          path: `src/${id}.ts`,
+          change: 'modified',
+          lines,
+          header: { additions: 1, deletions: 1 },
+        })),
+        layout: 'split',
+        vimKeys: [],
+        nonce: 'harness',
+      },
+      {
+        cursor: ignore,
+        mode: ignore,
+        file: ignore,
+        jumped: ignore,
+        load: ignore,
+        menu: ignore,
+      },
+    );
+    for (const id of ids) {
+      shown.setDiff(id, diffText(textOf(lines.old), textOf(lines.new)));
+      heights.set(id, 60.3);
+    }
+    shown.setThreads(
+      ids.map((id) => ({
+        id,
+        at: { file: id, side: 'new', line: 2 },
+        open: true,
+        version: 1,
+      })),
+      render,
+      { now: true },
+    );
+    shown.reveal({ kind: 'header', file: '1', side: 'new' });
+    shown.focus();
   },
   /**
    * Draws three files side by side: `src/a.ts`, 40 lines, deleted, and `src/b.ts` and `src/c.ts`, 60
@@ -465,6 +594,7 @@ const harness = {
    * in it, threads shown `mode`.
    */
   openComing(layout: DiffLayout, mode: ThreadsMode): void {
+    shown?.destroy();
     const b = linesOf('b', 60);
     const header = { additions: 60, deletions: 0 };
     shown = createDiffView(
@@ -489,9 +619,243 @@ const harness = {
       close: ignore,
     });
   },
-  /** `src/a.ts`'s 60 lines come, in the scene where they're on their way, as the app has them come. */
-  come(): void {
-    const a = linesOf('a', 60);
+  /**
+   * Draws a large diff in `layout`, its files' lines on their way, `f0` to `f11`, 400 lines each, but
+   * for `src/b.ts` in the middle of them: threads shown `mode`, a thread on its line 2, whose card
+   * takes focus and holds a video that plays, and a comment box on its line 3, with focus in `words`.
+   */
+  async openLarge(layout: DiffLayout, mode: ThreadsMode): Promise<void> {
+    shown?.destroy();
+    const b = linesOf('b', 60);
+    const coming = Array.from({ length: 12 }, (_, index) => `f${index}`);
+    const files = [...coming.slice(0, 6), 'b', ...coming.slice(6)].map((id) => ({
+      id,
+      path: `src/${id}.ts`,
+      change: 'added' as const,
+      header: { additions: id === 'b' ? 60 : 400, deletions: 0 },
+      ...(id === 'b' ? { lines: { old: [], new: b } } : { coming: true }),
+    }));
+    shown = createDiffView(
+      root(),
+      { files, layout, vimKeys: [], nonce: 'harness', threads: mode },
+      { cursor: ignore, mode: ignore, file: ignore, jumped: ignore, load: ignore, menu: ignore },
+    );
+    const at = { file: 'b', side: 'new' as const, line: 2 };
+    shown.setThreads([{ id: 't1', at, open: true, version: 1 }], render, { popover, now: true });
+    shown.setDiff('b', diffText(undefined, textOf(b)));
+    // What's under the cursor's line is drawn wherever the screen is.
+    shown.reveal({ kind: 'line', at: { file: 'b', side: 'new', line: 1 } });
+    if (mode === 'between') {
+      await window.waits.frames('the thread to be drawn', 2);
+      const card = cards.get('t1')!;
+      card.tabIndex = -1;
+      const video = document.createElement('video');
+      video.muted = true;
+      video.srcObject = new MediaStream();
+      video.height = 40;
+      card.append(video);
+      // Plays from the call, though this one never has a picture to show.
+      void video.play().catch(ignore);
+    }
+    sends = 0;
+    shown.compose({ file: 'b', side: 'new', line: 3 }, 'words', {
+      change: ignore,
+      submit: () => (sends += 1),
+      close: ignore,
+    });
+  },
+  /** The 400 lines of file `id` of that scene come, as the app has them come. */
+  comes(id: string): void {
+    const text = linesOf(id, 400);
+    const diff = diffText(undefined, textOf(text));
+    view().keepStill(() => view().setLines([{ id, lines: { old: [], new: text }, diff }]));
+  },
+  /**
+   * What the box between lines holds, its text and what's selected in it, where it and the scene's line
+   * 3 are on screen, how often it was sent, what has focus, and whether the thread's video plays.
+   */
+  written() {
+    const text = document.querySelector<HTMLElement>('.lo-diffcomposer .cm-content')!;
+    const { activeElement } = document;
+    const box = text.closest('.lo-diffcomposer')!;
+    const line = [...document.querySelectorAll('.cm-line')].find(
+      (each) => each.textContent === 'b 3' && each.getClientRects().length > 0,
+    );
+    return {
+      text: text.textContent,
+      selected: getSelection()?.toString(),
+      sends,
+      top: box.closest('.lo-away') ? undefined : box.getBoundingClientRect().top,
+      line: line?.getBoundingClientRect().top,
+      focus:
+        activeElement === text
+          ? 'text'
+          : activeElement === cards.get('t1')
+            ? 'card'
+            : (activeElement?.closest('[data-lo-scope]')?.getAttribute('data-lo-scope') ??
+              undefined),
+      plays: cards.get('t1')?.querySelector('video')?.paused === false,
+    };
+  },
+  /** Gives the thread's card of that scene focus, its video playing. */
+  toCard(): void {
+    const card = cards.get('t1')!;
+    card.focus({ preventScroll: true });
+    void card.querySelector('video')!.play().catch(ignore);
+  },
+  /**
+   * Draws the diff anew in `layout`, threads shown `mode`, as the next one is drawn in place of the
+   * last, under a note 38 px tall: new line `line` 100 px down from the top of the screen, the cursor
+   * on it, and the comment box under it open as it was, with focus back in it, or in the code.
+   */
+  openAnew(layout: DiffLayout, mode: ThreadsMode, line: number, focus: 'box' | 'code'): void {
+    shown?.destroy();
+    document.body.style.cssText = 'display: flex; flex-direction: column; height: 638px';
+    root().style.cssText = 'flex: 1; min-height: 0; width: 1000px';
+    harness.note(38);
+    harness.open(layout);
+    harness.threadsMode(mode);
+    harness.cursor(line);
+    harness.scrollTo(line, 100);
+    harness.composeLines(line, line, mode, 'words', 'new', true);
+    if (focus === 'code') view().focus();
+    else document.querySelector<HTMLElement>('.lo-diffcomposer .cm-content')!.focus();
+  },
+  /**
+   * Draws two files in `layout`, threads shown `mode`, as a push of them comes: `src/a.ts`, `lines`
+   * lines long, with the cursor on its line 2, and under it `src/b.ts`, with a comment box open on its
+   * line 3, with focus. With `push`, it's drawn anew in place of the last, whose box is where it was.
+   */
+  openTwo(layout: DiffLayout, mode: ThreadsMode, lines: number, push = false): void {
+    const was = push ? view().writing() : undefined;
+    shown?.destroy();
+    const files = [
+      { id: 'a', path: 'src/a.ts', text: linesOf('a', lines) },
+      { id: 'b', path: 'src/b.ts', text: linesOf('b', 60) },
+    ];
+    shown = createDiffView(
+      root(),
+      {
+        files: files.map(({ id, path, text }) => ({
+          id,
+          path,
+          change: 'added',
+          lines: { old: [], new: text },
+          header: { additions: text.length, deletions: 0 },
+        })),
+        layout,
+        vimKeys: [],
+        nonce: 'harness',
+        threads: mode,
+      },
+      { cursor: ignore, mode: ignore, file: ignore, jumped: ignore, load: ignore, menu: ignore },
+    );
+    for (const { id, text } of files) shown.setDiff(id, diffText(undefined, textOf(text)));
+    shown.setThreads([], render, { popover });
+    harness.cursor(2);
+    if (was) shown.scrollTo(was);
+    const on = { change: ignore, submit: ignore, close: ignore };
+    const kept = push ? { text: 'words', editor: undefined } : undefined;
+    shown.compose({ file: 'b', side: 'new', line: 3 }, 'words', on, undefined, { kept });
+    document.querySelector<HTMLElement>('.lo-diffcomposer .cm-content')!.focus();
+  },
+  /**
+   * Draws `files` side by side, all their lines added, each its file's path and its number: `a 1`.
+   * With `push`, that's in place of the last ones drawn, as the app draws a push: the cursor on its
+   * line, and that where it was on the screen, or, with it off the screen, what was at the top.
+   */
+  openNumbered(files: Numbered, push = false): void {
+    const [was, last] = [numbered, shown];
+    const { target } = last?.keyState() ?? {};
+    const cursor = push && target?.kind === 'line' && 'line' in target.at ? target.at : undefined;
+    const top = push ? last?.viewport() : undefined;
+    const empty = last?.emptyUnder();
+    const { top: over, bottom: under } = root().getBoundingClientRect();
+    const drawn = cursor && last?.probe.spotTop({ kind: 'line', at: cursor });
+    const sees = drawn !== undefined && drawn >= over && drawn < under;
+    last?.destroy();
+    numbered = files;
+    const drawing = Object.entries(files).map(([path, [first, end]]) => ({
+      path,
+      text: linesOf(path, end).slice(first - 1),
+    }));
+    shown = createDiffView(
+      root(),
+      {
+        files: drawing.map(({ path, text }) => ({
+          id: path,
+          path,
+          change: 'added',
+          lines: { old: [], new: text },
+          header: { additions: text.length, deletions: 0 },
+        })),
+        layout: 'split',
+        vimKeys: [],
+        nonce: 'harness',
+      },
+      { cursor: ignore, mode: ignore, file: ignore, jumped: ignore, load: ignore, menu: ignore },
+    );
+    for (const { path, text } of drawing) shown.setDiff(path, diffText(undefined, textOf(text)));
+    if (cursor && files[cursor.file]) {
+      const at = { kind: 'line', at: numberedIn(files, was, cursor) } as const;
+      shown.reveal(at);
+      if (sees) {
+        shown.scrollTo({ at, offset: over - drawn }, empty);
+        return;
+      }
+    }
+    if (!top) return;
+    const at = top.at.kind === 'line' ? top.at.at : { ...top.at, line: 0 };
+    if (!files[at.file]) return;
+    const spot =
+      top.at.kind === 'line' ? ({ kind: 'line', at: numberedIn(files, was, at) } as const) : top.at;
+    shown.scrollTo({ at: spot, offset: top.offset }, empty);
+  },
+  /** Puts line `line` of the file `id`, or its header for line 0, `below` pixels under the top of the screen. */
+  putAt(id: string, line: number, below = 0): void {
+    const at =
+      line === 0
+        ? ({ kind: 'header', file: id, side: 'new' } as const)
+        : ({ kind: 'line', at: { file: id, side: 'new', line } } as const);
+    view().reveal(at);
+    view().scrollTo({ at, offset: -below });
+  },
+  /** Scrolls line `line` of the file `id` to the top of the screen, as the reader's wheel does. */
+  wheelTo(id: string, line: number): void {
+    const box = document.querySelector('.lo-diffview')!;
+    const at = { kind: 'line', at: { file: id, side: 'new', line } } as const;
+    for (let turn = 0; turn < 3; turn += 1) {
+      const top = view().probe.spotTop(at);
+      if (top === undefined) throw new Error(`Line ${line} of ${id} isn’t drawn.`);
+      box.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+      box.scrollTop += top - screen().top;
+    }
+  },
+  /** The lines on screen that say something, by what they say, and where each starts on it. */
+  linesSeen(): Record<string, number> {
+    const { top, bottom } = screen();
+    const lines = [...document.querySelectorAll('.cm-content[aria-label="After"] .cm-line')];
+    return Object.fromEntries(
+      lines.flatMap((line) => {
+        const box = line.getBoundingClientRect();
+        const isSeen = box.top < bottom - 1 && box.bottom > top + 1 && line.textContent !== '';
+        return isSeen ? [[line.textContent, box.top - top]] : [];
+      }),
+    );
+  },
+  /** Makes the note over the view `height` pixels tall, which the view gives room, or takes it back. */
+  note(height: number): void {
+    const note = document.getElementById('note') ?? document.createElement('div');
+    note.id = 'note';
+    note.style.cssText = `flex: none; height: ${height}px`;
+    root().before(note);
+  },
+  /**
+   * `src/a.ts`'s lines come, `count` of them, in the scene where they're on their way, as the app has
+   * them come.
+   */
+  come(count = 60): void {
+    const a = linesOf('a', count);
     const lines = { old: [], new: a };
     const diff = diffText(undefined, textOf(a));
     view().keepStill(() => view().setLines([{ id: 'a', lines, diff }]));
@@ -518,9 +882,12 @@ const harness = {
       }
     );
   },
-  /** Brings `what` at the cursor back in sight, as the first press of a key on it does. */
-  bringBack(what: 'line' | 'thread'): void {
-    codeOnPage().keyState().away?.[what]?.();
+  /**
+   * Brings `what` at the cursor back in sight, as the first press of a key on it does, and says
+   * whether anything moved for that, or nothing where it's in sight.
+   */
+  bringBack(what: 'line' | 'thread'): boolean | undefined {
+    return codeOnPage().keyState().away?.[what]?.();
   },
   /** Draws something over the whole of the box the view is in, as a panel over a narrow window is. */
   cover(on: boolean): void {
@@ -615,9 +982,17 @@ const harness = {
    * In the scene that picks lines, threads shown `mode`, opens a new comment's box on `src/a.ts`'s
    * lines `from` to `to` of `side`, holding `text`, focus in it, with its draft's mark. As Lo does,
    * the box goes to the lines it asks for (`ComposerEvents.lines`), its mark with it, where they
-   * take a comment: `relined` says which it asked for.
+   * take a comment: `relined` says which it asked for. With `kept`, it's one opened as it was, in a
+   * view drawn anew.
    */
-  composeLines(from: number, to: number, mode: ThreadsMode, text = '', side: Side = 'new'): void {
+  composeLines(
+    from: number,
+    to: number,
+    mode: ThreadsMode,
+    text = '',
+    side: Side = 'new',
+    kept = false,
+  ): void {
     const diff = view();
     diff.setThreads([], render, { popover });
     diff.setThreadsMode(mode);
@@ -628,21 +1003,27 @@ const harness = {
       open: ignore,
     });
     const at: Span = { file: 'a', side, from, to };
-    const composer: Composer = diff.compose(at.from === at.to ? mark(at).at : at, text, {
-      change: ignore,
-      submit: ignore,
-      close: ignore,
-      lines: (asked) => {
-        const span =
-          'from' in asked
-            ? asked
-            : { file: asked.file, side: asked.side, from: asked.line, to: asked.line };
-        relined.push(span);
-        if (takes(span.file, span.side, span.from) && takes(span.file, span.side, span.to)) {
-          if (composer.move(asked)) diff.setDrafts([mark(span)]);
-        }
+    const composer: Composer = diff.compose(
+      at.from === at.to ? mark(at).at : at,
+      text,
+      {
+        change: ignore,
+        submit: ignore,
+        close: ignore,
+        lines: (asked) => {
+          const span =
+            'from' in asked
+              ? asked
+              : { file: asked.file, side: asked.side, from: asked.line, to: asked.line };
+          relined.push(span);
+          if (takes(span.file, span.side, span.from) && takes(span.file, span.side, span.to)) {
+            if (composer.move(asked)) diff.setDrafts([mark(span)]);
+          }
+        },
       },
-    });
+      undefined,
+      kept ? { kept: { text, editor: undefined } } : {},
+    );
     diff.setDrafts([mark(at)]);
     composing = { composer, mark };
   },
@@ -718,6 +1099,39 @@ const harness = {
     harness.fileScrollTo(line);
   },
   /**
+   * Draws a file of `lines` whole, one of them short, and says how many rows each takes, which its
+   * words start on, and whether all of it is within the view.
+   */
+  rowsOf(lines: string[]): { rows: number; from: number; inside: boolean }[] {
+    whole?.destroy();
+    changed = lines;
+    drawFile();
+    const drawn = [...document.querySelectorAll('.cm-line')].map((line) => {
+      const texts = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+      const first = document.createRange();
+      for (let text = texts.nextNode(); text; text = texts.nextNode()) {
+        const at = text.textContent!.search(/\S/);
+        if (at === -1) continue;
+        first.setStart(text, at);
+        first.setEnd(text, at + 1);
+        break;
+      }
+      const { top, height } = line.getBoundingClientRect();
+      const word = first.getBoundingClientRect();
+      const all = document.createRange();
+      all.selectNodeContents(line);
+      const inside = all.getBoundingClientRect().right <= root().getBoundingClientRect().right;
+      return { height, from: word.top + word.height / 2 - top, inside };
+    });
+    // One of them is short.
+    const row = Math.min(...drawn.map(({ height }) => height));
+    return drawn.map(({ height, from, inside }) => ({
+      rows: Math.round(height / row),
+      from: Math.floor(from / row) + 1,
+      inside,
+    }));
+  },
+  /**
    * Draws the whole file again, as when its tab is back, with the cursor on line `line` and what was
    * at the top of the screen put back there.
    */
@@ -729,33 +1143,18 @@ const harness = {
     file().scrollTo(was);
   },
   /**
-   * Draws new lines 20 to 39 of the file's diff in a block, 300 px down a page that scrolls, with
-   * thread `t` on line 22, `mode` lines, focus in the code and the cursor on that line; beside
-   * lines, its popover pinned. The `+` comments, as where lines are picked.
+   * Draws new lines 20 to `to` of the file's diff, `added` lines of it before line 20, in a block, 300
+   * px down a page that scrolls, with thread `t` on line 22, `mode` lines, focus in the code and the
+   * cursor on that line; beside lines, its popover pinned. The `+` comments, as where lines are picked.
    */
-  openExcerpt(mode: ThreadsMode): void {
+  openExcerpt(
+    mode: ThreadsMode,
+    { to = 39, added = 0 }: { to?: number; added?: number } = {},
+  ): void {
     hearComments();
-    setLines(0);
-    // As the overview's scroll is, so the popover's layer in it moves with what it scrolls.
-    root().style.cssText = 'position: relative; overflow-y: auto';
-    const block = document.createElement('div');
-    block.style.margin = '300px 0 1500px';
-    root().append(block);
+    setLines(0, added);
+    excerpt = excerptIn(blockAt(300), to, mode);
     const at: Place = { file: 'a', side: 'new', line: 22 };
-    excerpt = createExcerptView(
-      block,
-      {
-        id: 'a',
-        path: 'src/a.ts',
-        lines: { old, new: changed },
-        diff: diffText(textOf(old), textOf(changed)),
-        range: { side: 'new', from: 20, to: 39 },
-        vimKeys: [],
-        nonce: 'harness',
-        threads: mode,
-      },
-      { cursor: ignore, mode: ignore, jumped: ignore, menu: ignore },
-    );
     heights.set('t', 120);
     excerpt.setThreads([{ id: 't', at, open: true, version: 1, mark: markOf(22) }], render, {
       popover,
@@ -763,6 +1162,28 @@ const harness = {
     excerpt.reveal({ kind: 'line', at });
     excerpt.focus();
     if (mode === 'beside') excerpt.pinThread('t');
+  },
+  /**
+   * Draws new lines 20 to `to` of the file's diff, each long enough to wrap, in a block 6,000 px down a
+   * page that scrolls, with a line of words after it.
+   */
+  openFarExcerpt(to: number): void {
+    setLines(300);
+    const block = blockAt(6000);
+    excerpt = excerptIn(block, to, 'between');
+    const after = document.createElement('p');
+    after.id = 'after';
+    after.textContent = 'What the code is for.';
+    block.append(after);
+  },
+  /** How far down that page the words after its block start, wherever it's scrolled. */
+  afterExcerpt(): number {
+    return document.getElementById('after')!.getBoundingClientRect().top + root().scrollTop;
+  },
+  /** Opens a comment box on line `line` of that block, with focus in `words`. */
+  excerptBox(line: number): void {
+    const on = { change: ignore, submit: ignore, close: ignore };
+    excerpt!.compose({ file: 'a', side: 'new', line }, 'words', on);
   },
   /** Puts the whole file's line `line` at the top of the screen, or `below` pixels below it. */
   fileScrollTo(line: number, below = 0): void {
@@ -843,9 +1264,15 @@ const harness = {
     const at = view().keyState().target;
     view().fold(at, how);
   },
+  /** Searches for `text`, as the find bar does as it's typed, and says how many there are. */
+  find(text: string): number | undefined {
+    const { finder } = shown ?? file();
+    finder.find(text);
+    return finder.found?.count;
+  },
   /** The new side's line the cursor is on. */
   cursorLine(): number | undefined {
-    const { target } = view().keyState();
+    const { target } = (shown ?? file()).keyState();
     if (target.kind !== 'line') return undefined;
     return 'line' in target.at ? target.at.line : target.at.to;
   },
@@ -928,6 +1355,10 @@ const harness = {
       { popover, now: true },
     );
   },
+  /** Closes thread `id`, between lines, as the reader had it in the view this one comes in place of. */
+  goOnClosed(id: string): void {
+    view().goOn({ threads: new Map([[id, false]]), pinned: undefined });
+  },
   /** Shows threads beside lines or between them, as the setting does. */
   threadsMode(mode: ThreadsMode): void {
     view().setThreadsMode(mode);
@@ -946,6 +1377,14 @@ const harness = {
   /** Pins thread `id`'s popover, beside lines, as a key does. */
   pin(id: string): boolean {
     return view().pinThread(id);
+  },
+  /** Goes back to the thread pinned, or a peek, as the note over a diff that waits for it does. */
+  backTo(what: 'threads' | 'peek'): void {
+    view().backTo(what);
+  },
+  /** The number of the words selected in a card, while there are any. */
+  words(): number | undefined {
+    return view().inHand().words;
   },
   /** Closes the threads' popover, as `Esc` does. */
   closePopover(): boolean {
@@ -990,6 +1429,11 @@ const harness = {
   narrow(width: number): void {
     root().style.width = `${width}px`;
   },
+  /** The window narrows, or widens, and the view with it, to `width`. */
+  narrowWindow(width: number): void {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    harness.narrow(width);
+  },
   /**
    * The view narrows to `width` as the next key comes, before anything on the page hears of it, so
    * what the key does is done at the new width.
@@ -1026,16 +1470,24 @@ const harness = {
   cursorOnScreen(): boolean {
     return view().probe.cursor()?.onScreen ?? false;
   },
-  /** Shows the view in `layout`, as when the setting changes, with no input. */
-  layout(layout: DiffLayout): void {
+  /**
+   * Shows the view in `layout`, and in `tight` where two sides are tight, `layout` unless given, as
+   * when the setting changes, with no input.
+   */
+  layout(layout: DiffLayout, tight?: DiffLayout): void {
+    view().setLayout(layout, { tight });
+  },
+  /** Shows the view in `layout`, as `gi` does: a key of Lo's, which the view hears of first. */
+  layoutOnKey(layout: DiffLayout): void {
+    document.activeElement?.dispatchEvent(new Event(KEY_EVENT, { bubbles: true }));
     view().setLayout(layout);
   },
   /**
-   * The layout drawn, whether the view says its box is too narrow for two sides, and each time it
-   * said that changed.
+   * The layout drawn, the room for two sides the view says its box has, and that room each time it
+   * said it or the layout changed.
    */
-  drawn(): { layout: DiffLayout; narrow: boolean; said: boolean[] } {
-    return { layout: view().probe.layout, narrow: view().narrow, said: [...narrows] };
+  drawn(): { layout: DiffLayout; room: string; said: string[] } {
+    return { layout: view().probe.layout, room: view().room, said: [...rooms] };
   },
   /** How far down the screen the top of the cursor's row is. */
   cursorTop(): number | undefined {
@@ -1046,13 +1498,14 @@ const harness = {
   vim(on: boolean): void {
     setVim(on);
   },
-  /** Opens a comment box under `side`'s line `line`, holding `text`, with focus in it. */
-  compose(line: number, text = '', side: 'old' | 'new' = 'new'): void {
-    view().compose({ file: 'a', side, line }, text, {
-      change: ignore,
-      submit: ignore,
-      close: ignore,
-    });
+  /**
+   * Opens a comment box under `side`'s line `line`, holding `text`, with focus in it: `kept`, as one
+   * already open elsewhere that goes on here.
+   */
+  compose(line: number, text = '', side: 'old' | 'new' = 'new', kept = false): void {
+    const on = { change: ignore, submit: ignore, close: ignore };
+    const options = kept ? { kept: { text, editor: undefined } } : {};
+    view().compose({ file: 'a', side, line }, text, on, undefined, options);
   },
   /** Opens a peek under new line `line`, its code `lines` lines long, in its frame. */
   peek(line: number, lines = 9): boolean {

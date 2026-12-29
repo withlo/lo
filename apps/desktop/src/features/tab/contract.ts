@@ -24,6 +24,23 @@ export const TITLE_LIMIT = 1024;
 export const heading = z.strictObject({ title: z.string().max(TITLE_LIMIT), state: pullState });
 export type Heading = z.output<typeof heading>;
 
+/**
+ * What a list's row says of its pull request that the pull request's tab shows until GitHub does: its
+ * title and state, where the row has both, since one that came after the other would move it.
+ */
+export function headingIn({
+  title,
+  state,
+}: {
+  readonly title: string | null;
+  readonly state: PullState | null;
+}): Heading | undefined {
+  if (title === null || title === '' || title.length > TITLE_LIMIT || state === null) {
+    return undefined;
+  }
+  return { title, state };
+}
+
 /** A tab's id, which main gives it as it opens. */
 export const tabId = z.string().min(1).max(64);
 
@@ -181,6 +198,11 @@ export type Kind = Tab['kind'];
  * - `overview`, what's at the top of the overview, and `sections`, those opened and closed in it;
  * - `code`, how high the code on an overview's first screen was, so its room is there before it is;
  * - `timeline`, the row at the top of the timeline, and `timelineRow`, the one the keyboard is on;
+ * - `revisions`, those its pushes were last split by, so its first rows are as tall as they stay;
+ * - `file`, the one the file tree marks, `folders`, those opened and closed in it by hand, with its
+ *   filter, and `treeRow`, the row at the top of it;
+ * - `threads`, the threads panel's filter;
+ * - `box`, the comment box open;
  * - `comparison`, the revisions compared.
  */
 export const placePart = z.enum([
@@ -193,6 +215,12 @@ export const placePart = z.enum([
   'code',
   'timeline',
   'timelineRow',
+  'revisions',
+  'file',
+  'folders',
+  'treeRow',
+  'threads',
+  'box',
   'comparison',
 ]);
 export type PlacePart = z.output<typeof placePart>;
@@ -247,8 +275,9 @@ const panelLayout = z.strictObject({
  * The window's layout of a pull request's tab's row, one for every tab, which main keeps across
  * restarts: the left panel and the threads panel, each open or not and its width; whether the code
  * is beside a reading view; the reading view's share of the two views' room once its edge has been
- * dragged; and the old side's share of a side-by-side diff's width, for every one, once the edge
- * between the sides has been: each share unset while it's the default.
+ * dragged; the old side's share of a side-by-side diff's width, for every one, once the edge
+ * between the sides has been, each share unset while it's the default; and whether a diff is side by
+ * side where two sides are tight too, once the reader has asked for it there.
  */
 export const windowLayout = z.strictObject({
   left: panelLayout,
@@ -256,6 +285,7 @@ export const windowLayout = z.strictObject({
   beside: z.boolean(),
   reading: z.number().min(0).max(1).optional(),
   sides: z.number().min(0).max(1).optional(),
+  tight: z.literal(true).optional(),
 });
 export type WindowLayout = z.output<typeof windowLayout>;
 
@@ -497,8 +527,9 @@ export type Header = z.output<typeof header>;
 /**
  * How what a tab shows stands with GitHub, worst first: the account is signed out, the rate limit
  * is used up or GitHub asked Lo to slow down, GitHub gives no answer (`offline`, with its `cause`:
- * no connection at all, no answer in time, a proxy in the way, and so on), or the rate limit is
- * low, so Lo asks less often. `live` when none of these is so.
+ * no connection at all, no answer in time, a proxy in the way, and so on), GitHub has answered each
+ * check of the pull request with an error for a while (`failing`), so what's shown may be out of
+ * date, or the rate limit is low, so Lo asks less often. `live` when none of these is so.
  */
 export const connection = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('live') }),
@@ -516,6 +547,7 @@ export const connection = z.discriminatedUnion('kind', [
     cause,
     error: z.string(),
   }),
+  z.strictObject({ kind: z.literal('failing'), cause, error: z.string() }),
   z.strictObject({ kind: z.literal('limitLow'), remaining: z.number().int(), reset: time }),
 ]);
 export type Connection = z.output<typeof connection>;
@@ -582,8 +614,8 @@ export const pull = z.strictObject({
   moved: z.literal(true).optional(),
   /**
    * When GitHub last confirmed what's shown, while what's shown may be out of date: offline, signed
-   * out, the rate limit reached, or its last read failed. Nothing while it's live, or before GitHub
-   * confirmed anything.
+   * out, the rate limit reached, its checks failing, or its last read failed. Nothing while it's
+   * live, or before GitHub confirmed anything.
    */
   checked: time.optional(),
 });
@@ -592,12 +624,13 @@ export type PullView = z.output<typeof pull>;
 /**
  * How an account stands with a tab's repository, as its menu says it: it can be switched to
  * (`can`), or whether it can isn't known yet (`checking`); it can't, with why and GitHub's link to
- * fix it, if it has one (`cant`); or not while something is on its way as `login` (`sending`).
+ * fix it, if it has one (`cant`); or not while something is on its way as `login` (`sending`), the
+ * review of pull request `review` where that waits for a comment before it goes.
  */
 export const accountStanding = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('can') }),
   z.strictObject({ kind: z.literal('checking') }),
-  z.strictObject({ kind: z.literal('sending'), login }),
+  z.strictObject({ kind: z.literal('sending'), login, review: pullNumber.optional() }),
   z.strictObject({ kind: z.literal('cant'), cause, link: helpLink.nullable() }),
 ]);
 export type AccountStanding = z.output<typeof accountStanding>;
@@ -619,12 +652,13 @@ export type TabAccounts = z.output<typeof tabAccounts>;
 
 /**
  * What came of switching a tab's repository's account: its tabs act as `login` now; or they don't,
- * since something is on its way as `login` (`sending`), or for `cause`, with GitHub's link to fix it
- * and what it said, for Details (`refused`).
+ * since something is on its way as `login` (`sending`), a review that waits where it says so, as for
+ * {@link accountStanding}, or for `cause`, with GitHub's link to fix it and what it said, for Details
+ * (`refused`).
  */
 export const switched = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('switched'), login }),
-  z.strictObject({ kind: z.literal('sending'), login }),
+  z.strictObject({ kind: z.literal('sending'), login, review: pullNumber.optional() }),
   z.strictObject({
     kind: z.literal('refused'),
     cause,
@@ -785,8 +819,14 @@ export const contract = defineContract('tab', {
      * its tab.
      */
     open: { input: opening, reply: reply<string>() },
-    /** Closes a tab, or without an id, the one on screen. Recent can't be closed. */
-    close: { input: z.strictObject({ id: tabId.optional() }), reply: reply<void>() },
+    /**
+     * Closes tabs in one go, each as if after the one before it, or without `ids`, the one on screen.
+     * Recent can't be closed.
+     */
+    close: {
+      input: z.strictObject({ ids: z.array(tabId).min(1).optional() }),
+      reply: reply<void>(),
+    },
     /**
      * Opens the tab closed last again and shows it, at its place in the strip and the layer it was
      * at: nothing with none closed since Lo started that isn't open again.
@@ -796,11 +836,12 @@ export const contract = defineContract('tab', {
     /**
      * Shows a pull request's tab, named by its id or one of its views', at layer `number`: its view
      * of that pull request, made the first time, which lives until the tab closes. The pull request
-     * the tab opened on is its own layer. A run of layers on screen is left for it. Replies with
-     * the view's id: nothing when there's no such tab.
+     * the tab opened on is its own layer. A run of layers on screen is left for it. A layer nothing
+     * has been said of yet shows `heading`, what its stack's row said, until GitHub says how it is.
+     * Replies with the view's id: nothing when there's no such tab.
      */
     layer: {
-      input: z.strictObject({ id: tabId, number: pullNumber }),
+      input: z.strictObject({ id: tabId, number: pullNumber, heading: heading.optional() }),
       reply: reply<string | undefined>(),
     },
     /**

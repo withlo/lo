@@ -442,8 +442,14 @@ describe('a box’s notes', () => {
       'rozed-bot can’t unresolve this thread',
     );
     expect(actText({ kind: 'changed' }, 'delete')).toBe('This comment was edited elsewhere');
-    expect(actText({ kind: 'paused', until: 0 }, 'resolve')).toMatch(
+    expect(actText({ kind: 'posted' }, 'delete')).toBe('It was posted with your review');
+    expect(actText({ kind: 'replied' }, 'delete')).toBe('It has a reply now');
+    expect(actText({ kind: 'alone' }, 'delete')).toBe('The rest of its thread was deleted');
+    expect(actText({ kind: 'paused', until: Date.now() + 60_000 }, 'resolve')).toMatch(
       /^GitHub’s rate limit resets at [^.]+$/,
+    );
+    expect(actText({ kind: 'paused', until: 0 }, 'resolve')).toBe(
+      'GitHub’s rate limit was reached',
     );
   });
 
@@ -451,6 +457,10 @@ describe('a box’s notes', () => {
     expect(actReason({ kind: 'changed' }, 'delete')).toBe('This comment was edited elsewhere.');
     expect(actReason({ kind: 'github', message: 'It broke.' }, 'resolve')).toBe('It broke.');
     expect(actReason({ kind: 'busy' }, 'resolve')).toBe('Another change to it is on its way.');
+    expect(actReason({ kind: 'quit' }, 'resolve')).toBe('It wasn’t sent before Lo quit.');
+    expect(actReason({ kind: 'quit' }, 'resolve', undefined, 2)).toBe(
+      'They weren’t sent before Lo quit.',
+    );
   });
 
   test('while it’s on its way the box is its card, which says so: no note', () => {

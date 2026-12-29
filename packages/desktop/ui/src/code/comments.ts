@@ -30,7 +30,7 @@ import {
   Prec,
   Transaction,
 } from '@codemirror/state';
-import { drawSelection, EditorView, keymap, placeholder, runScopeHandlers } from '@codemirror/view';
+import { EditorView, keymap, placeholder, runScopeHandlers } from '@codemirror/view';
 import { classHighlighter } from '@lezer/highlight';
 import { getCM, Vim } from '@replit/codemirror-vim';
 
@@ -41,6 +41,7 @@ import {
   type Target,
   type VimKey,
 } from '../commands/index.ts';
+import { keepToastsClear } from '../clear.ts';
 import { SEEN, sinceSame } from '../commands/press.ts';
 import { iconElement } from '../iconElement.ts';
 import { reveal, scrollPane } from '../reveal.ts';
@@ -57,6 +58,7 @@ import type {
   Span,
 } from './api.ts';
 import { mapJumps } from './jumps.ts';
+import { isDrawn } from './keepfocus.ts';
 import {
   clearVim,
   idle,
@@ -75,6 +77,8 @@ import {
 } from './keys.ts';
 import type { Side } from './layout.ts';
 import type { ModeName } from './mode.ts';
+import { blinkingSelection } from './selection.ts';
+import { oneSelection } from './single.ts';
 import type { BoxHost } from './widgets.ts';
 
 /** The scope of the box's own keys, `⌘⏎`, `⌥⏎`, `⌘⇧V` and `⌘⇧A`, which its editor runs first. */
@@ -196,6 +200,8 @@ export class CommentBox implements BoxHost, KeySource {
   #doubled = false;
   /** Focus left the box as it moved into another widget, and is on its way back. */
   #refocusing = false;
+  /** Another box goes on from it: it stays as it looked, under what that's drawn in. */
+  #passedOn = false;
   readonly #shown: ((box: CommentBox) => void) | undefined;
   /** Stops keeping the box on screen whole, while it's kept there. */
   #settle: (() => void) | undefined;
@@ -252,7 +258,8 @@ export class CommentBox implements BoxHost, KeySource {
       // Without Vim, the editor's own keys: typing, moving, selecting and undoing, as anywhere.
       switchVim(keymap.of([...historyKeymap, ...boxKeymap])),
       this.#held.of([]),
-      drawSelection(),
+      blinkingSelection,
+      oneSelection(),
       history(),
       markdown(),
       syntaxHighlighting(classHighlighter),
@@ -359,7 +366,8 @@ export class CommentBox implements BoxHost, KeySource {
     this.dom.addEventListener('focusin', () => this.dom.classList.add('is-focused'));
     this.dom.addEventListener('focusout', (event) => {
       const to = event.relatedTarget;
-      if (!(to instanceof Node) || !this.dom.contains(to)) this.dom.classList.remove('is-focused');
+      if (this.#passedOn || (to instanceof Node && this.dom.contains(to))) return;
+      this.dom.classList.remove('is-focused');
     });
     this.#takeFiles();
     if (was) this.#resumeAs(was.editor);
@@ -377,7 +385,7 @@ export class CommentBox implements BoxHost, KeySource {
 
   /**
    * Brings the box on screen whole, by the least scroll of its pane that does, as it does as it takes
-   * focus, wherever its caret is: as it's moved to other lines.
+   * focus, wherever its caret is: as it's moved to other lines, or into the diff from outside it.
    */
   reveal(): void {
     this.#show();
@@ -450,7 +458,7 @@ export class CommentBox implements BoxHost, KeySource {
   #show(): void {
     this.#settle?.();
     const show = (): void => {
-      if (!this.dom.isConnected) return;
+      if (!isDrawn(this.dom)) return;
       // In a popover whose comments scroll, the popover comes on screen too.
       let at: HTMLElement = this.dom;
       for (let pane = scrollPane(at); pane; pane = scrollPane(at)) {
@@ -654,8 +662,9 @@ export class CommentBox implements BoxHost, KeySource {
     if (cm && !inserting) Vim.handleKey(cm, 'A', 'user');
   }
 
-  /** The box as it is, for another to open as it was. */
+  /** The box as it is, for another to open as it was, in its place. */
   keep(): KeptBox {
+    this.#passedOn = true;
     const cm = vimOn() ? getCM(this.view) : null;
     const sel = cm?.state.vim?.visualMode ? cm.state.vim.sel : undefined;
     const editor: Editor = {
@@ -839,6 +848,7 @@ export class CommentBox implements BoxHost, KeySource {
         return onScreen();
       },
       focus: () => this.focus(),
+      reveal: () => this.reveal(),
       freeze: (on) => this.freeze(on),
       hold: (on, text) => this.hold(on, text),
       insert: (text) => this.insert(text),
@@ -848,7 +858,12 @@ export class CommentBox implements BoxHost, KeySource {
       dismiss: () => (options.dismiss ? options.dismiss(this) : options.close(this, false)),
       leave: () => this.#escape(this),
       keep: () => this.keep(),
-      move: (at) => options.move?.(this, at) ?? false,
+      move: (at) => {
+        const moved = options.move?.(this, at) ?? false;
+        // A toast that's up may be over the lines it's on now.
+        if (moved) keepToastsClear();
+        return moved;
+      },
     };
   }
 

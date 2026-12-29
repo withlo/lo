@@ -31,6 +31,7 @@ import {
   test as base,
 } from './app.ts';
 import { holdFiles } from './ports.ts';
+import { startTrace, styled } from './trace.ts';
 
 declare global {
   interface Window {
@@ -57,6 +58,8 @@ declare global {
     loFrames?: number[];
     /** Where the diff was scrolled to at each frame while a test timed them. */
     loTops?: number[];
+    /** Whether the local copy's files have all gone in, as a frame a test timed saw. */
+    loCame?: boolean;
     /**
      * What moved on the page while a test watched it: the line at the top of the screen, or the one
      * in its middle, on a frame the reader gave no input.
@@ -353,7 +356,7 @@ async function focusDiff(page: Page): Promise<void> {
   await expect.poll(async () => (await cursor(page))?.header).toBe(true);
 }
 
-test('draws every changed file in the left panel’s order, each as it starts out, with no styles refused', async ({
+test('draws every changed file in the left panel’s order, each as it starts out, with no styles refused, and little styled twice', async ({
   page,
 }) => {
   const refused: string[] = [];
@@ -374,7 +377,7 @@ test('draws every changed file in the left panel’s order, each as it starts ou
   ]);
   const view = page.locator('.lo-diffview');
   // A binary file's header shows its two sizes and no counts; a large one waits for its button;
-  // a lockfile starts closed. The left column's half of a header names the file, the right's ends it.
+  // a lockfile starts closed. The right column draws all a header says.
   const mark = view.locator('.cm-editor .lo-diffhead[data-path="assets/mark.png"]');
   await expect(mark.last()).toContainText(/binary · \d+ B → \d+ B/);
   await expect(mark.locator('.lo-stat')).toHaveCount(0);
@@ -399,6 +402,59 @@ test('draws every changed file in the left panel’s order, each as it starts ou
   await view.getByRole('button', { name: 'Expand file' }).first().click();
   await expect(view.getByText('Expand file')).toHaveCount(0);
   expect(refused).toEqual([]);
+
+  // Focus going from the code to the window's middle and back has the browser work out the styles
+  // of what shows it. One rule that asks about whatever is in an element with focus, and it works
+  // out every element's, both times.
+  const elements = await page.evaluate(() => document.querySelectorAll('*').length);
+  const code = view.locator('.cm-editor:visible .cm-content').last();
+  await code.focus();
+  const count = await styled(page, () =>
+    code.evaluate((each: HTMLElement) => {
+      document.querySelector<HTMLElement>('main[data-lo-middle]')?.focus({ preventScroll: true });
+      each.focus({ preventScroll: true });
+    }),
+  );
+  expect(count).toBeGreaterThan(0);
+  expect(count).toBeLessThan(elements / 2);
+
+  // What opens over the window comes last in it. One rule that asks about what's in a last child, and
+  // it works out every element's. The pointer goes by where the ball is, since a locator has styles
+  // of its own worked out as it finds it.
+  const ball = view.locator('.cm-editor:visible .lo-diffhead--end [role="checkbox"]').last();
+  const box = (await ball.boundingBox())!;
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  for (const [what, open, close] of [
+    ['.lo-tip', () => page.mouse.move(x, y), () => page.mouse.move(0, 0)],
+    [
+      '[role="menu"]',
+      () => page.mouse.click(x, y, { button: 'right' }),
+      () => press(page, 'Escape'),
+    ],
+    ['[role="dialog"]', () => press(page, 'ControlOrMeta+Shift+p'), () => press(page, 'Escape')],
+  ] as const) {
+    const opened = await styled(page, async () => {
+      await open();
+      await page.waitForSelector(what);
+    });
+    expect(opened, what).toBeLessThan(elements / 2);
+    await close();
+    await expect(page.locator(what)).toHaveCount(0);
+  }
+
+  // Everything in the left panel's style worked out again, as when a view is shown: each element's
+  // once, but for a few. A `::selection` that names more has its own, and both highlights', worked
+  // out with it: four for each.
+  const panel = page.locator('[data-lo-left]');
+  const inside = await panel.evaluate((each) => each.querySelectorAll('*').length + 1);
+  const anew = await styled(page, () =>
+    panel.evaluate((each: HTMLElement) => {
+      each.style.setProperty('--lo-probe', '1');
+      return each.offsetHeight;
+    }),
+  );
+  expect(anew).toBeGreaterThanOrEqual(inside);
+  expect(anew).toBeLessThan(inside * 3);
 });
 
 test('answers its keys: files, changes, sides, layout, whitespace and folds, Esc on an overview’s note, and copying', async ({
@@ -452,12 +508,19 @@ test('answers its keys: files, changes, sides, layout, whitespace and folds, Esc
     await press(page, 'Tab');
     await expect.poll(async () => (await cursor(page))?.pane).toBe('new');
 
-    // The diff bar's Previous change and Next change jump as `[c` and `]c` do, and leave focus in
-    // the diff.
+    // The arrows in the file's header, or the one pinned for it, jump as `[c` and `]c` do, and leave
+    // focus in the diff.
     const landed = await cursor(page);
-    await page.getByRole('button', { name: 'Previous change' }).click();
+    const arrow = (name: string) =>
+      page
+        .locator(
+          `.lo-diffview .lo-diffhead[data-path="src/parser.ts"] button[aria-label="${name}"]`,
+        )
+        .filter({ visible: true })
+        .first();
+    await arrow('Previous change').click();
     await expect.poll(() => cursor(page)).not.toEqual(landed);
-    await page.getByRole('button', { name: 'Next change' }).click();
+    await arrow('Next change').click();
     await expect.poll(() => cursor(page)).toEqual(landed);
 
     // `zR` opens the file's unchanged lines: src/parser.ts is the sixth file.
@@ -1221,7 +1284,7 @@ test.describe('when the tree has the changed files after the diff does', () => {
     app,
     page,
   }) => {
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1100, 440));
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1200, 440));
     // Where the diff is scrolled to at each frame, from before the tab opens.
     await page.evaluate(() => {
       const tops: number[] = [];
@@ -1347,7 +1410,7 @@ test.describe('while the local copy takes GitHub’s place', () => {
       page,
     }) => {
       await app.evaluate(({ BrowserWindow }) =>
-        BrowserWindow.getAllWindows()[0]?.setSize(1100, 440),
+        BrowserWindow.getAllWindows()[0]?.setSize(1200, 440),
       );
       const id = await drawn(page, 'github', { moves: false });
       const view = page.locator('.lo-diffview');
@@ -1414,63 +1477,26 @@ interface Task {
   cpu: number;
 }
 
-/** A trace event, as Chromium writes it: times in microseconds. */
-interface TraceEvent {
-  name?: string;
-  ph?: string;
-  pid?: number;
-  tid?: number;
-  ts?: number;
-  dur?: number;
-  tdur?: number;
+/** A time the page's main thread laid the page out: when, on the page's clock, and how many boxes. */
+interface Layout {
+  start: number;
+  boxes: number;
 }
 
 /**
- * Traces the page's main thread, from a trace of the page's timeline: the tasks it runs from now
- * until the returned function is called, which gives them in order. Each task's CPU time leaves
- * out time the machine gave other processes while it ran. A mark the page makes as the trace
- * starts sets the trace's clock against the page's, and names the page's main thread. A trace
- * that lost some of its events fails, since what it lost would read as no work.
+ * Traces the page's main thread: the tasks it runs from now until the returned function is called,
+ * which gives them in order, and each time it lays the page out. Each task's CPU time leaves out
+ * time the machine gave other processes while it ran.
  */
-async function traceMainThread(page: Page): Promise<() => Promise<Task[]>> {
-  const devtools = await page.context().newCDPSession(page);
-  await devtools.send('Tracing.start', {
-    transferMode: 'ReturnAsStream',
-    traceConfig: { includedCategories: ['toplevel', 'blink.user_timing'] },
-  });
-  const mark = await page.evaluate(() => performance.mark('lo-main-thread').startTime);
+async function traceMainThread(
+  page: Page,
+): Promise<() => Promise<{ tasks: Task[]; layouts: Layout[] }>> {
+  const stop = await startTrace(page, ['toplevel', 'devtools.timeline']);
   return async () => {
-    const complete = new Promise<{ stream?: string; dataLossOccurred: boolean }>((resolve) =>
-      devtools.once('Tracing.tracingComplete', resolve),
-    );
-    await devtools.send('Tracing.end');
-    const { stream, dataLossOccurred } = await complete;
-    if (dataLossOccurred) throw new Error('the trace lost some of its events');
-    if (!stream) throw new Error('the trace came without its stream');
-    let text = '';
-    for (;;) {
-      const chunk = await devtools.send('IO.read', { handle: stream });
-      text += chunk.base64Encoded ? Buffer.from(chunk.data, 'base64').toString() : chunk.data;
-      if (chunk.eof) break;
-    }
-    await devtools.send('IO.close', { handle: stream });
-    await devtools.detach();
-    const parsed: unknown = JSON.parse(text);
-    const listed: unknown = Array.isArray(parsed)
-      ? parsed
-      : Reflect.get(Object(parsed), 'traceEvents');
-    const events: TraceEvent[] = Array.isArray(listed) ? listed : [];
-    const marked = events.find((event) => event.name === 'lo-main-thread');
-    if (marked?.ts === undefined) throw new Error('the trace has no mark from the page');
-    // The trace's clock, in milliseconds, less the page's.
-    const offset = marked.ts / 1000 - mark;
+    const { events, offset } = await stop();
     const ran = events
       .flatMap((event) =>
-        event.pid === marked.pid &&
-        event.tid === marked.tid &&
-        event.ph === 'X' &&
-        event.name === 'ThreadControllerImpl::RunTask' &&
-        event.ts !== undefined
+        event.ph === 'X' && event.name === 'ThreadControllerImpl::RunTask' && event.ts !== undefined
           ? [{ ts: event.ts, dur: event.dur ?? 0, tdur: event.tdur }]
           : [],
       )
@@ -1489,7 +1515,12 @@ async function traceMainThread(page: Page): Promise<() => Promise<Task[]>> {
       });
     }
     if (tasks.length === 0) throw new Error('the trace has none of the page’s tasks');
-    return tasks;
+    const layouts = events.flatMap(({ name, ts, args }) =>
+      name === 'Layout' && ts !== undefined
+        ? [{ start: ts / 1000 - offset, boxes: args?.beginData?.dirtyObjects ?? 0 }]
+        : [],
+    );
+    return { tasks, layouts };
   };
 }
 
@@ -1502,7 +1533,7 @@ test.describe('when the local copy comes after GitHub’s diff', () => {
     page,
   }) => {
     // A short window, so the pull request's few files scroll.
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1100, 440));
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1200, 440));
     // Without src/format.ts's patch, there's no move to find.
     const id = await drawn(page, 'github', { moves: false });
     // GitHub's list has no patch of src/format.ts, so GitHub's diff keeps it out.
@@ -1550,7 +1581,8 @@ test.describe('when the local copy comes after GitHub’s diff', () => {
 
     // The local copy comes, and swaps GitHub's diff out a file at a time, frames timed meanwhile,
     // the page's main thread traced, with where the row, the box and the scroll are, for a failure
-    // to show.
+    // to show. The page itself says when the swap is done, as Playwright's looking for words, again
+    // and again, would run in the frames being timed.
     const traced = await traceMainThread(page);
     await page.evaluate((key) => {
       const frames: number[] = [];
@@ -1577,6 +1609,13 @@ test.describe('when the local copy comes after GitHub’s diff', () => {
         frames.push(performance.now());
         window.loTops?.push(document.querySelector('.lo-diffview')?.scrollTop ?? 0);
         sample('frame');
+        // The status bar says neither whose diff it is nor how far it is, and src/format.ts, off
+        // screen, came in.
+        const says = document.querySelector('footer')?.textContent ?? '';
+        const out = [...document.querySelectorAll('.lo-diffview .lo-filerow')];
+        window.loCame =
+          !/GitHub’s diff|Diffing files/.test(says) &&
+          !out.some((each) => each.textContent === 'Show 20 lines');
         setTimeout(() => sample('painted'), 0);
         if (window.loFrames === frames) requestAnimationFrame(tick);
       };
@@ -1586,17 +1625,9 @@ test.describe('when the local copy comes after GitHub’s diff', () => {
     }, row);
     writeAppRemote(test.info().outputPath('remote'));
     await page.evaluate((tab) => window.lo.invoke('tab.retry', { id: tab }), id);
-    // Looked for in the status bar alone, so looking costs the page's frames little.
-    const status = page.locator('footer');
-    await expect(status.getByText('GitHub’s diff', { exact: true })).toHaveCount(0, {
-      timeout: 30_000,
-    });
-    await expect(status.getByText(/^Diffing files · \d+ of \d+$/)).toHaveCount(0, {
-      timeout: 20_000,
-    });
-    // src/format.ts, off screen, came in; src/parser.ts, on screen, keeps GitHub's lines.
-    await expect(formatNote).toHaveCount(0);
-    await expect(page.locator('.lo-diffview .lo-collapsed.is-missing').first()).toBeAttached();
+    await expect
+      .poll(() => page.evaluate(() => window.loCame), { timeout: 50_000, intervals: [500] })
+      .toBe(true);
     await page.waitForTimeout(500);
     const { frames, tops } = await page.evaluate(() => {
       const timed = { frames: window.loFrames ?? [], tops: window.loTops ?? [] };
@@ -1604,7 +1635,14 @@ test.describe('when the local copy comes after GitHub’s diff', () => {
       window.loTops = undefined;
       return timed;
     });
-    const tasks = await traced();
+    const { tasks, layouts } = await traced();
+    // src/parser.ts, on screen, keeps GitHub's rows, with none for the lines past its last hunk.
+    await expect(formatNote).toHaveCount(0);
+    const folds = page.locator(
+      '.lo-diffview .cm-content[aria-label="Before"] .lo-collapsed[data-row^="c:5:"]',
+    );
+    await expect(folds).toHaveCount(1);
+    await expect(folds).toHaveAttribute('data-row', 'c:5:1');
     // Each frame ends with the task that ran its animation callbacks, which lays out and paints
     // what changed since the frame before. So from one such task's end to the next's, a frame
     // holds the pacer's share, which runs once the frame before is painted, and its own layout.
@@ -1623,12 +1661,14 @@ test.describe('when the local copy comes after GitHub’s diff', () => {
       return ran.start + ran.wall;
     });
     // Each frame with the CPU time of the page's tasks in it: its own work, without the time the
-    // machine gave other processes meanwhile.
+    // machine gave other processes meanwhile. And how many boxes it lays out, each time it does.
     const timed = ends.slice(1).map((end, index) => {
       const start = ends[index]!;
       const held = tasks.filter((task) => task.start >= start && task.start < end);
       if (held.length === 0) throw new Error(`the frame at ${start.toFixed(1)} ms holds no task`);
-      return { start, length: end - start, own: held.reduce((sum, task) => sum + task.cpu, 0) };
+      const own = held.reduce((sum, task) => sum + task.cpu, 0);
+      const laid = layouts.filter((layout) => layout.start >= start && layout.start < end);
+      return { start, length: end - start, own, laid: laid.map(({ boxes }) => boxes) };
     });
 
     // The same view, and the row that was at the top of the screen where it was on the page,
@@ -1649,19 +1689,49 @@ test.describe('when the local copy comes after GitHub’s diff', () => {
     writeFileSync(test.info().outputPath('where.txt'), trace);
     if (Math.abs(after - (before ?? Number.NaN)) > 0.5) console.log(trace);
     expect(Math.abs(after - (before ?? Number.NaN))).toBeLessThanOrEqual(1);
-    // No frame runs long: none takes 50 ms of the page's main thread. The time from one frame to
-    // the next also counts the time the machine gave its other processes, which on a CI runner
-    // shared with another copy of Lo and other suites has stretched frames to two or three times
-    // the page's own work, past 80 ms. A frame that waits, as on a synchronous call or the GPU,
-    // takes no CPU time while it does, so none may take long however its time went.
-    expect(timed.length).toBeGreaterThan(0);
-    expect(Math.max(...timed.map((frame) => frame.own))).toBeLessThan(50);
+    // No frame does much more than bring a file in. How long one takes says little: one CI runner
+    // takes three to five times as long over the same frame as a Mac does, and itself more one time
+    // than the next. How often a frame lays the page out, and how many boxes, is the same on each.
+    // A file coming in is 8 or 9 times, and 250 boxes. Every row laid out again is over 1,500, and
+    // the sides lined up from the start again are 12 times or more.
+    const longest = timed.toSorted((a, b) => b.own - a.own).slice(0, 3);
+    // Whether it passes or not, so its log says how near the limits it comes.
+    for (const { own, laid } of longest) {
+      console.log(`long frame: ${own.toFixed(1)} ms, boxes laid out ${laid.join(' + ') || 'none'}`);
+    }
+    let most = 0;
+    for (const { start, laid } of timed) {
+      const frame = `the frame at ${start.toFixed(1)} ms, which laid out ${laid.join(' + ')}`;
+      const boxes = laid.reduce((sum, each) => sum + each, 0);
+      most = Math.max(most, boxes);
+      expect(laid.length, `how often: ${frame}`).toBeLessThan(11);
+      expect(boxes, `how many boxes: ${frame}`).toBeLessThan(500);
+    }
+    // Were it none, Chromium would no longer say it in the trace the way it's read here.
+    expect(most, 'the most boxes a frame laid out').toBeGreaterThan(100);
+    // What that can't see is slow code that lays nothing out. It shows here only past what the
+    // slowest runner takes over the frame as it is: none takes 100 ms of the page's main thread.
+    // The time from one frame to the next also counts the time the machine gave its other
+    // processes, which on a CI runner shared with another copy of Lo and other suites has stretched
+    // frames to two or three times the page's own work, past 80 ms. A frame that waits, as on a
+    // synchronous call or the GPU, takes no CPU time while it does, so none may take long however
+    // its time went.
+    expect(longest[0]?.own).toBeLessThan(100);
     expect(Math.max(...timed.map((frame) => frame.length))).toBeLessThan(200);
     // One view from the tab's opening on: the panel's order came with the first, and the local
     // copy's files went into it. No frame went back to the top.
     expect(await page.evaluate(() => window.loDiff?.draws)).toBe(1);
     expect(tops.length).toBeGreaterThan(0);
     expect(Math.min(...tops)).toBeGreaterThan(0);
+
+    // Its lines are the local copy's by now, so its fold opens with a click.
+    await folds.click();
+    await expect(
+      page.getByText('/** A line of input: its number, from 1, and its text. */').first(),
+    ).toBeVisible();
+    // The one left holds those past its last hunk.
+    await expect(folds).toHaveCount(1);
+    await expect(folds).not.toHaveAttribute('data-row', 'c:5:1');
   });
 });
 
@@ -1669,7 +1739,7 @@ test.describe('when the local copy comes after GitHub’s diff, on a file the re
   test.use({ cassette: 'app_e2e_late', lateRemote: true });
 
   test('leaves the file as it was until it’s scrolled away', async ({ app, page }) => {
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1100, 440));
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1200, 440));
     const id = await drawn(page, 'github', { moves: false });
     // src/format.ts's row under its header, whose words the left column draws.
     const keptOut = page
@@ -1725,7 +1795,7 @@ test.describe('when the local copy comes after GitHub’s diff, on a file the re
 
 /** Opens #80 in a short window, GitHub's diff with a banner's row over it. */
 async function underBanner(app: ElectronApplication, page: Page): Promise<void> {
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1100, 440));
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1200, 440));
   await drawn(page, 'github', { moves: false });
   await rowOver(page);
 }

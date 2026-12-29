@@ -9,20 +9,18 @@ import { beforeAll, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
 import { createRegistry } from '../../../window/commands/registry.ts';
 import mergeKeys from '../../merge/keys.ts';
-import type * as MergeShared from '../../merge/window/shared.ts';
 import type * as RevisionsShared from '../../revisions/window/shared.ts';
 import type { ShownMarks } from '../../revisions/window/shared.ts';
 import reviewKeys from '../../review/keys.ts';
+import type * as ReviewShared from '../../review/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
 import { AllViewed, allViewed } from './AllViewed.tsx';
 
-const HEAD = 'a'.repeat(40);
-
-/** What the marks, your verdict and each command say now. */
+/** What the marks, whether you approved, if Lo knows, and each command say now. */
 const now = vi.hoisted(() => ({
   viewed: [] as string[],
-  yours: null as { event: string; on: string } | null,
+  approved: false as boolean | undefined,
   off: new Set<string>(),
   ran: [] as string[],
 }));
@@ -33,11 +31,10 @@ vi.mock('../../revisions/window/shared.ts', async (original) => ({
     byPath: new Map(now.viewed.map((path) => [path, 'viewed'])),
     count: undefined,
   }),
-  headOnScreen: () => HEAD,
 }));
-vi.mock('../../merge/window/shared.ts', async (original) => ({
-  ...(await original<typeof MergeShared>()),
-  useYourVerdict: () => ({ yours: now.yours, readAt: 0 }),
+vi.mock('../../review/window/shared.ts', async (original) => ({
+  ...(await original<typeof ReviewShared>()),
+  useApproved: () => now.approved,
 }));
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
@@ -60,7 +57,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   now.viewed = ['a.ts', 'b.ts', 'c.ts'];
-  now.yours = null;
+  now.approved = false;
   now.off.clear();
   now.ran = [];
 });
@@ -92,6 +89,7 @@ function drawn(files: Files, range?: string) {
     draw,
     says: () => host.querySelector('[role="status"]')?.textContent,
     buttons: () => [...host.querySelectorAll('button')].map(wordsOf),
+    hidden: () => [...host.querySelectorAll<HTMLElement>('.invisible button')].map(wordsOf),
     press: (label: string) =>
       act(() =>
         [...host.querySelectorAll('button')]
@@ -135,12 +133,18 @@ it('leaves out what can’t run, and Approve… once you’ve approved what’s 
   const line = drawn(filesAt('a.ts', 'b.ts', 'c.ts'));
   expect(line.buttons()).toEqual(['Submit review…', 'Merge panel']);
   now.off.clear();
-  now.yours = { event: 'APPROVE', on: HEAD };
+  now.approved = true;
   line.draw(filesAt('a.ts', 'b.ts', 'c.ts'));
   expect(line.buttons()).toEqual(['Submit review…', 'Merge panel']);
-  now.yours = { event: 'APPROVE', on: 'b'.repeat(40) };
-  line.draw(filesAt('a.ts', 'b.ts', 'c.ts'));
-  expect(line.buttons()).toHaveLength(3);
+  // While Lo doesn't know, it has only its room.
+  for (const [approved, hidden] of [
+    [undefined, ['Approve…']],
+    [false, []],
+  ] as const) {
+    now.approved = approved;
+    line.draw(filesAt('a.ts', 'b.ts', 'c.ts'));
+    expect([line.buttons().length, line.hidden()]).toEqual([3, hidden]);
+  }
 });
 
 it('stays as it was while the diff holds the view it drew', () => {

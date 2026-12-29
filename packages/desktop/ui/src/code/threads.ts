@@ -146,6 +146,11 @@ export class ThreadHost {
     return this.#open;
   }
 
+  /** Whether the reader opened or closed it, since the caller last said. */
+  get moved(): boolean {
+    return this.#open !== this.#given.open;
+  }
+
   /**
    * Takes what the caller says of the thread now. Whether it's open changes only when the caller
    * says something other than it said last, so the reader's `openThread` stands until then. What's
@@ -162,11 +167,11 @@ export class ThreadHost {
     return true;
   }
 
-  /** Opens or collapses it, as the reader asked: its next change of size is theirs. */
-  setOpen(open: boolean): void {
+  /** Opens or collapses it, as the reader `asked`: then its next change of size is theirs. */
+  setOpen(open: boolean, asked = true): void {
     if (open === this.#open) return;
     this.#open = open;
-    this.#asked = true;
+    if (asked) this.#asked = true;
     this.#content?.update(this.thread);
   }
 

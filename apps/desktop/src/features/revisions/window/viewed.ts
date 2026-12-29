@@ -20,7 +20,7 @@ import { offlineLabel } from '../../../window/explain.ts';
 import { PATH_LIMIT, pathBytes, type TreePath } from '../../tree/contract.ts';
 import type { Marked } from '../contract.ts';
 import { main } from './main.ts';
-import { views } from './store.ts';
+import { drawn, drawsNext, views } from './store.ts';
 
 /** A changed file's viewed mark: viewed, not yet, or changed since it was viewed. */
 export type Mark = 'viewed' | 'unviewed' | 'dismissed';
@@ -39,7 +39,10 @@ export interface MarkFailure {
 export interface ShownMarks {
   /** Each file's mark, by the path GitHub lists it at: only paths short enough to key a map by. */
   readonly byPath: ReadonlyMap<string, Mark>;
-  /** Each file whose last mark or clear GitHub didn't take, by the same path, until the next. */
+  /**
+   * Each file whose last mark or clear GitHub didn't take, by the same path, until the next, or until
+   * GitHub's own marks show that it did.
+   */
   readonly failed?: ReadonlyMap<string, MarkFailure> | undefined;
   /** How many files show as viewed, of how many the pull request changes, once GitHub has said. */
   readonly count: { readonly viewed: number; readonly total: number } | undefined;
@@ -53,11 +56,11 @@ const GITHUB = { viewed: 'VIEWED', unviewed: 'UNVIEWED', dismissed: 'DISMISSED' 
 /** What each tab's marks show, re-rendering what reads them as they change. */
 export const shownMarks = tabState<ShownMarks>(() => NONE);
 
-/** A tab's marks, the files GitHub last listed, and the writes GitHub didn't take. */
+/** A tab's marks, the files GitHub last listed, and the writes GitHub didn't take: a `mark`, or a clear. */
 interface Model {
   marks: ViewedMarks;
   files: Files | undefined;
-  readonly failed: Map<string, MarkFailure>;
+  readonly failed: Map<string, { readonly mark: boolean; readonly failure: MarkFailure }>;
 }
 
 const models = tabState<Model | undefined>(() => undefined);
@@ -103,9 +106,15 @@ function show(tab: string, model: Model): void {
     if (mark === 'viewed') viewed += 1;
   }
   const total = model.files?.total;
+  const failed = new Map<string, MarkFailure>();
+  for (const [path, { mark, failure }] of model.failed) {
+    // One GitHub shows as asked went after all, as one can whose answer was lost.
+    if ((model.marks.githubState(path) === 'VIEWED') === mark) model.failed.delete(path);
+    else failed.set(path, failure);
+  }
   shownMarks.set(tab, {
     byPath,
-    failed: new Map(model.failed),
+    failed,
     count: total === undefined ? undefined : { viewed, total },
   });
 }
@@ -231,6 +240,7 @@ function connectionRefusal(pull: PullView): string | undefined {
     case 'rateLimited':
       return `GitHub’s rate limit resets at ${timeOf(connection.until)}`;
     case 'live':
+    case 'failing':
     case 'limitLow':
       return sendsOff(pull);
     default:
@@ -240,11 +250,30 @@ function connectionRefusal(pull: PullView): string | undefined {
 }
 
 /**
- * The head of what `tab`'s diff shows: the newer side of the comparison on screen, or the head on
- * screen.
+ * The head on screen in `tab`, whose pull request is `pull`: the one its diff there draws, or while
+ * no diff is, the newer side of what main compares, or the head it shows.
  */
-function headOf(tab: string, pull: PullView): string | undefined {
-  return views.get(tab)?.comparison?.to ?? pull.shown ?? undefined;
+export function headOf(tab: string, pull: PullView | undefined): string | undefined {
+  return drawn.get(tab)?.head ?? views.get(tab)?.comparison?.to ?? pull?.shown ?? undefined;
+}
+
+/**
+ * The head of the push loaded in `tab`, as its pull request `pull` has it, that's newer than the
+ * one its diff on screen still draws: none while that's the newest loaded, or once main, with that
+ * push, compares what's drawn, as two older revisions.
+ */
+export function loadedPast(tab: string, pull: PullView | undefined): string | undefined {
+  const on = drawn.get(tab)?.head;
+  if (on === undefined) return undefined;
+  const view = views.get(tab);
+  if (view && view.shown === (pull?.shown ?? view.shown) && drawsNext(tab)) return undefined;
+  const heads = view?.revisions.map(({ head }) => head) ?? [];
+  const at = heads.indexOf(on);
+  // One the revisions don't have yet was pushed since they were read.
+  const newer = (head: string) =>
+    head !== on && (!heads.includes(head) || (at !== -1 && heads.indexOf(head) > at));
+  for (const head of [pull?.shown, view?.comparison?.to]) if (head && newer(head)) return head;
+  return undefined;
 }
 
 /**
@@ -313,7 +342,12 @@ function writable(
   if (at === undefined) return refused('Opening pull request…');
   // GitHub marks a file viewed as of the newest push, so only a diff up to it can.
   if (marking && pull.newer !== null) return refused('This revision is out of date');
-  if (marking && at !== pull.shown) return refused('Compare up to the latest revision first');
+  if (marking && at !== pull.shown) {
+    const loading = loadedPast(tab, pull);
+    if (loading === undefined) return refused('Compare up to the latest revision first');
+    const number = views.get(tab)?.revisions.find((each) => each.head === loading)?.number;
+    return refused(`${number ? `r${number}` : 'The newest push'} isn’t on screen yet`);
+  }
   return { kind: 'can', as: pull.acting.login, model, path, marking, at };
 }
 
@@ -365,7 +399,7 @@ async function write(
   }
   model.marks.finish(made, failure === undefined, Date.now());
   if (failure === undefined) model.failed.delete(made.path);
-  else model.failed.set(made.path, failure);
+  else model.failed.set(made.path, { mark: made.mark, failure });
   // Unless the tab closed meanwhile.
   const now = models.get(tab);
   if (now?.marks === model.marks) show(tab, now);

@@ -2,10 +2,11 @@
 // drafts; and submitting your review, in its turn among the comments feature's writes to the pull
 // request (`./submitter.ts`). When GitHub's answer is lost, your latest reviews are read afresh
 // (`YourReviews`) to find out whether it was submitted, with GitHub's clock as that answer gives
-// it, and again when the reader asks. Other features approve the same way, through
-// `review.submissions`, as approve and ship does before it merges.
+// it, and again when the reader asks. Where what the merge needs doesn't show an approval of yours,
+// your latest verdicts are read (`YourVerdicts`) to find out whether it was dismissed. Other features
+// approve the same way, through `review.submissions`, as approve and ship does before it merges.
 
-import { PullRef, YourReviewsDocument } from '@lo/github';
+import { PullRef, YourReviewsDocument, YourVerdictsDocument } from '@lo/github';
 
 import { defineFeature } from '../../../main/features.ts';
 import { provides } from '../../../main/services.ts';
@@ -15,6 +16,7 @@ import { openAgain, tabs } from '../../tab/service.ts';
 import { contract } from '../contract.ts';
 import { submissions, type Submissions } from '../service.ts';
 import { PressedStore } from './pressed.ts';
+import { TakenStore } from './taken.ts';
 import { type ReviewNode, Submitter } from './submitter.ts';
 
 const log = (line: string) => console.error(`review: ${line}`);
@@ -45,8 +47,9 @@ export default defineFeature(contract, {
         changeHeard.add(heard);
         return () => changeHeard.delete(heard);
       },
+      verdict: (login, pull, read) => submitter?.verdict(login, pull, read),
       given: (login, pull, read) => submitter?.given(login, pull, read) ?? false,
-      took: (login, pull, head, at) => submitter?.took(login, pull, head, at),
+      onItsWay: (login, pull) => submitter?.onItsWay(login, pull),
       unsure: (login, pull) => submitter?.unsure(login, pull) ?? false,
       approve: (...asking) => started().approve(...asking),
       settled: (login, pull) => started().settled(login, pull),
@@ -64,10 +67,14 @@ export default defineFeature(contract, {
     kept: ({ id, as }) => started().kept(id, as),
     submit: ({ id, as, on, event, body, ...pressed }, { use }, { page }) =>
       started().keeping(id, as, body, () =>
-        use(tabs).sending(id, as, () =>
-          started().submit(id, on, event, body, { ...pressed, page }),
+        use(tabs).sending(
+          id,
+          as,
+          () => started().submit(id, on, event, body, { ...pressed, page }),
+          () => submitter?.waitingOn(id),
         ),
       ),
+    takeBack: ({ id }) => started().takeBack(id),
     check: ({ id }) => started().check(id),
     unsaid: () => started().unsaid(),
     openAgain: ({ pull: { owner, repo, number }, as }, { use }) =>
@@ -82,6 +89,7 @@ export default defineFeature(contract, {
       reviews: use(reviews),
       drafts: use(drafts),
       pressed: new PressedStore(database),
+      taken: new TakenStore(database),
       async readReviews(login, pull) {
         const poller = await use(github).poller(login);
         const { owner, name } = pull.repo;
@@ -111,6 +119,15 @@ export default defineFeature(contract, {
           ),
           ahead: read.ahead,
         };
+      },
+      async readVerdicts(login, pull) {
+        const poller = await use(github).poller(login);
+        const { owner, name } = pull.repo;
+        const variables = { owner, name, number: pull.number, login };
+        const read = await poller.readOnce((client) =>
+          client.graphql(YourVerdictsDocument, variables),
+        );
+        return (read.repository?.pullRequest?.reviews?.nodes ?? []).flatMap((node) => node ?? []);
       },
       publish: (submission) => publish('submitted', submission),
       summaryChanged: changed,

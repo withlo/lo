@@ -521,11 +521,11 @@ test('marks the lines it explains in the diff at r2, opens what it says of them,
           ?.getBoundingClientRect();
         if (top === undefined || bottom === undefined || !frame) return undefined;
         if (top < frame.top || bottom > frame.bottom) return undefined;
-        const after = document
-          .querySelector('.cm-content[aria-label="After"]')
-          ?.closest('.cm-editor');
-        const balls = [...(after?.querySelectorAll('.lo-ovcolumn .lo-ov-marker') ?? [])];
-        const found = balls.find((each) => {
+        // Side by side or inline, as the window has room for: the editor out of sight has no box.
+        const balls = document.querySelectorAll(
+          '[data-lo-middle-view="diff.view"] .lo-ovcolumn .lo-ov-marker',
+        );
+        const found = [...balls].find((each) => {
           const box = each.getBoundingClientRect();
           const middle = (box.top + box.bottom) / 2;
           return middle >= top && middle <= bottom;

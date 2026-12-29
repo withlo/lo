@@ -5,19 +5,27 @@
 
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { notice } from '../../../window/commands/notices.tsx';
+import { notice, notices } from '../../../window/commands/notices.tsx';
 import type * as Ipc from '../../../window/ipc.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { ComparisonView, RevisionRow } from '../contract.ts';
 import {
+  comparedHere,
   comparedIn,
   comparisonComing,
+  comparisonHere,
   comparisonName,
   comparisonNamed,
+  comparisonNext,
   compareTo,
+  couldntCompare,
+  drawsCompared,
+  headDrawn,
+  headLoading,
   headOnScreen,
   sameCompared,
   showRevision,
+  showsRevision,
 } from './shared.ts';
 import { views } from './store.ts';
 
@@ -76,7 +84,6 @@ function view(overrides: Partial<ComparisonView> = {}): ComparisonView {
     offered: null,
     waitingFor: null,
     settled: true,
-    nothingNewSince: null,
     replay: null,
     conflicted: 0,
     uncertain: false,
@@ -125,6 +132,59 @@ describe('what a tab compares', () => {
   });
 });
 
+describe('the diff on screen, while the next one loads', () => {
+  const id = 'loading';
+  const between = { from: FIRST, to: HEAD };
+  const others = { from: NEWER, to: HEAD };
+
+  it('is of the head and the comparison it draws, though main is on the next', () => {
+    views.set(id, view({ id }));
+    const gone = showsRevision(id, HEAD, null);
+    expect(drawsCompared(id)).toBe(true);
+    views.set(id, view({ id, shown: LATEST, comparison: { from: null, to: LATEST } }));
+    expect(headOnScreen(id)).toBe(HEAD);
+    expect(headDrawn(id)).toBe(HEAD);
+    expect(comparedHere(id)).toEqual({ from: null, to: HEAD });
+    // The whole pull request, whichever head it's at.
+    expect(comparisonHere(id)).toBe('whole');
+    expect(comparisonNext(id)).toBe('whole');
+    expect(drawsCompared(id)).toBe(false);
+    // On another view, it's as main has it.
+    gone();
+    expect(headDrawn(id)).toBeUndefined();
+    expect(headOnScreen(id)).toBe(LATEST);
+    expect(comparedHere(id)).toEqual({ from: null, to: LATEST });
+  });
+
+  it('compares what it did as it was first drawn, shown again though main compares another pair', () => {
+    views.set(id, view({ id, comparison: between }));
+    showsRevision(id, HEAD, 'r1..r2')();
+    views.set(id, view({ id, comparison: others }));
+    const gone = showsRevision(id, HEAD, 'r1..r2');
+    expect(comparedHere(id)).toEqual(between);
+    expect(comparisonHere(id)).toBe(`${FIRST}..${HEAD}`);
+    expect(comparisonNext(id)).toBe(`${NEWER}..${HEAD}`);
+    expect(drawsCompared(id)).toBe(false);
+    // The next, once it takes its place, isn't forgotten by the one before going.
+    const next = showsRevision(id, HEAD, 'r3..r2');
+    gone();
+    expect(comparedHere(id)).toEqual(others);
+    expect(drawsCompared(id)).toBe(true);
+    next();
+  });
+
+  it('has the push that loads named, for what goes by the newest', () => {
+    const revisions = [FIRST, HEAD, NEWER].map(revisionAt);
+    views.set(id, view({ id, revisions, comparison: { from: null, to: NEWER } }));
+    const gone = showsRevision(id, HEAD, null);
+    expect(headLoading(id)).toBe(NEWER);
+    const next = showsRevision(id, NEWER, null);
+    gone();
+    expect(headLoading(id)).toBeUndefined();
+    next();
+  });
+});
+
 describe('comparing another pair', () => {
   const whole = { from: null, to: HEAD };
   const first = { from: null, to: FIRST };
@@ -157,11 +217,34 @@ describe('comparing another pair', () => {
     expect(notice()).toBeUndefined();
   });
 
-  it('says in a note what main couldn’t compare, with what it said behind Details', async () => {
+  it('takes back what it said once it couldn’t be made, and says that as the note over the diff does', async () => {
+    const id = 'couldnt';
+    const revisions = [FIRST, HEAD].map(revisionAt);
+    const problem = { kind: 'compare', ...first, why: { kind: 'unknown' } } as const;
+    const say = { title: 'Showing r1 for this thread', body: '' };
+    views.set(id, view({ id, revisions, problem }));
+    expect(couldntCompare(id, first)).toBe('Couldn’t compare base → r1');
+    expect(couldntCompare(id, whole)).toBeUndefined();
+    // Asked for again, what went wrong before is over, though main has yet to say so.
+    expect(compareTo(id, first, say)).toBe('coming');
+    views.set(id, view({ id, revisions, problem }));
+    expect(couldntCompare(id, first)).toBeUndefined();
+    expect(notice()).toMatchObject(say);
+    views.set(id, view({ id, revisions, pending: first }));
+    answers.at(-1)?.();
+    await Promise.resolve();
+    expect(notice()).toMatchObject(say);
+    views.set(id, view({ id, revisions, problem }));
+    expect(notice()).toBeUndefined();
+    expect(couldntCompare(id, first)).toBe('Couldn’t compare base → r1');
+  });
+
+  it('says in a note what main couldn’t compare, with what it said behind Details, in place of what it said as it was asked for', async () => {
     views.set('failing', view({ id: 'failing', comparison: whole }));
-    expect(compareTo('failing', first)).toBe('coming');
+    expect(compareTo('failing', first, { title: 'Showing r1', body: '' })).toBe('coming');
     refusals.at(-1)?.(new Error('The revision is gone.'));
     await vi.waitFor(() => expect(notice()?.title).toMatch(/^Couldn’t compare /));
+    expect(notices()).toHaveLength(1);
     expect(notice()).toMatchObject({ body: '', tone: 'danger', details: 'The revision is gone.' });
   });
 

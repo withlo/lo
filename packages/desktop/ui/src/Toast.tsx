@@ -2,6 +2,7 @@ import { cva } from 'class-variance-authority';
 import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 
 import { Button } from './Button.tsx';
+import { useClearOfBox } from './clear.ts';
 import { Collapse } from './Collapse.tsx';
 import { Glyphs, Icon } from './Icon.tsx';
 import type { IconName } from './icons.ts';
@@ -92,7 +93,10 @@ export function Toast({
   const { more: opener, shown, open } = useDetails(details);
   useEffect(() => onDetails?.(open), [open, onDetails]);
   return (
-    <div className="grid w-toast-w toast items-start rounded-md bg-bg-overlay text-fg shadow-pop text-ui">
+    <div
+      data-lo-toast=""
+      className="grid w-toast-w toast items-start rounded-md bg-bg-overlay text-fg shadow-pop text-ui"
+    >
       <span className={icon({ tone })}>{mark ?? <Icon name={ICONS[tone]} size={14} />}</span>
       <div className="line-clamp-3 min-w-0 font-semibold wrap-anywhere">
         {typeof title === 'string' ? <Glyphs text={title} size={14} /> : title}
@@ -198,7 +202,7 @@ export interface ToastStackProps {
  * newest lowest. Each stays four seconds of its own, or eight with a button or Details, which stop
  * while the pointer or focus is on it, its Details is open, or the reader is in another window, and
  * a fourth sends the oldest away. One comes by making its room and rising into it, and goes by
- * fading and giving the room back.
+ * fading and giving the room back. They keep clear of the comment box being written in: `clear.ts`.
  *
  * The region is always there, and isn't atomic, so a screen reader hears each toast as it comes
  * and not the others again.
@@ -234,8 +238,17 @@ export function ToastStack({ toasts, onDismiss, waiting }: ToastStackProps) {
   }, [overIds]);
   const hidden = new Set(over.map((toast) => toast.id));
   const away = useAway();
+  const region = useRef<HTMLDivElement>(null);
+  const clear = useClearOfBox(region);
   return (
-    <div className="toast-floating">
+    <div
+      ref={region}
+      className="toast-floating"
+      onPointerLeave={clear}
+      onBlur={({ currentTarget, relatedTarget }) => {
+        if (!currentTarget.contains(relatedTarget)) clear();
+      }}
+    >
       <div role="status" aria-atomic="false" className="flex flex-col">
         {drawn.current.map((toast) => (
           <Collapse

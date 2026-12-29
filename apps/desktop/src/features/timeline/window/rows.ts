@@ -15,7 +15,7 @@ import type {
 import { shallow } from 'zustand/shallow';
 
 import type { ReviewLine } from '../../comments/window/shared.ts';
-import type { ComparisonView } from '../../revisions/contract.ts';
+import type { RevisionRow } from '../../revisions/contract.ts';
 import type { Actor, Item, Reviewer, Sidebar, Timeline } from '../contract.ts';
 
 /**
@@ -143,6 +143,12 @@ export type Row =
        * came since the threads were read, its card says how many comments it left.
        */
       readonly threads?: 'under' | 'reading' | 'unread';
+      /**
+       * The reader submitted it from here, and the timeline doesn't show it yet: how it stands on its
+       * way, in its time's place, until GitHub has it. GitHub's copy takes its place once the timeline
+       * has that. `url` is empty until then.
+       */
+      readonly sent?: { readonly going: CommentGoing | undefined } | undefined;
     } & Written)
   /**
    * A thread a review left a comment in, under the review: no `line` until it's read. Its `url` is
@@ -231,11 +237,8 @@ export type Row =
 export interface RowsContext {
   /** What goes beside the description, once read. */
   readonly sidebar: Sidebar | undefined;
-  /**
-   * The tab's revisions, once read. Pushes split by them, and say them, only once they're settled,
-   * so a row doesn't split one way and then another as the local copy's commits come.
-   */
-  readonly revisions: ComparisonView | undefined;
+  /** The tab's revisions, as last settled, which split its pushes: none before. */
+  readonly revisions: readonly RevisionRow[];
   /** The pull request's author, as its header names them. */
   readonly author: string | undefined;
   /** Whether the timeline is its newest page, while the older items are read. */
@@ -296,6 +299,11 @@ function standing(state: string): TimelineReviewerState | undefined {
   }
 }
 
+/** The number of the one of `revisions` whose head is `head`. */
+export function numberOf(revisions: readonly RevisionRow[], head: string): number | undefined {
+  return revisions.find((each) => each.head === head)?.number ?? undefined;
+}
+
 /** A review's state as its card says what it did. */
 function verdictOf(state: string): TimelineVerdict {
   switch (state) {
@@ -334,7 +342,7 @@ export function reviewersOf(
 }
 
 /** Each revision with a number, by its head. */
-function revisionsByHead(revisions: ComparisonView['revisions']): Map<string, RevisionMark> {
+function revisionsByHead(revisions: readonly RevisionRow[]): Map<string, RevisionMark> {
   const byHead = new Map<string, RevisionMark>();
   for (const revision of revisions) {
     if (revision.number !== null)
@@ -840,12 +848,12 @@ function takeEarlier(rows: Row[], { branch, event }: ForcePushed) {
  * repository leaves out.
  */
 export function rowsOf(timeline: Timeline, repository: string, context: RowsContext): Row[] {
-  const settled = context.revisions?.settled ? context.revisions.revisions : [];
-  const byHead = revisionsByHead(settled);
+  const { revisions } = context;
+  const byHead = revisionsByHead(revisions);
   const revisionOf = (head: string | undefined) =>
     head === undefined ? undefined : byHead.get(head);
   const pushers = new Map<string, string>();
-  for (const revision of settled) {
+  for (const revision of revisions) {
     if (revision.pusher !== null) pushers.set(revision.head, revision.pusher);
   }
   const { description } = timeline;
@@ -903,9 +911,9 @@ export function rowsOf(timeline: Timeline, repository: string, context: RowsCont
     }
   };
 
-  const positions = new Map(settled.map((revision, at) => [revision.head, at]));
+  const positions = new Map(revisions.map((revision, at) => [revision.head, at]));
   const available = new Set(
-    settled.flatMap((revision) => (revision.available ? [revision.head] : [])),
+    revisions.flatMap((revision) => (revision.available ? [revision.head] : [])),
   );
 
   /** What "Compare" compares for a push from `before` to `after`, when both can be compared. */
@@ -926,12 +934,12 @@ export function rowsOf(timeline: Timeline, repository: string, context: RowsCont
    */
   const reviewed = (commit: string | undefined, submittedAt: string) => {
     const isLater = (head: string) => {
-      const pushed = settled[positions.get(head) ?? -1]?.pushedAt;
+      const pushed = revisions[positions.get(head) ?? -1]?.pushedAt;
       const at = pushed?.kind === 'exact' ? pushed.at : Infinity;
       return Math.min(came.get(head) ?? 0, at) > Date.parse(submittedAt);
     };
     if (commit === undefined || !isLater(commit)) return revisionOf(commit)?.number;
-    const before = settled.slice(0, positions.get(commit) ?? 0);
+    const before = revisions.slice(0, positions.get(commit) ?? 0);
     return (
       before.findLast(({ head, number }) => number !== null && !isLater(head))?.number ?? undefined
     );

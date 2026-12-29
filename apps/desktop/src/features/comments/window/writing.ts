@@ -5,23 +5,25 @@
 // an edit of your comment on it are; and what a box's frame says of where it is and how sending it
 // stands, and why a change to a thread, or to a comment, wasn't made.
 
-import { CommentableLines, Line, lineRefText, Lines, type Screen } from '@lo/review';
+import { CommentableLines, Line, type LineRef, lineRefText, Lines, type Screen } from '@lo/review';
 import { clock } from '@lo/ui';
 import type { HeaderTarget, LineTarget } from '@lo/ui/commands';
 import type { OnFile, Place, Span } from '@lo/ui/code';
 
 import type { DrawnDiff, ThreadedFile } from '../../diff/window/shared.ts';
 import type { CommentOnHead, FileWhy } from '../../overview/window/shared.ts';
-import type {
-  ActRefusal,
-  Commentable,
-  CommentLinesRow,
-  ConversationPlaceRow,
-  DraftPlaceRow,
-  HunkRow,
-  SendRefusal,
-  Sending,
-  ThreadPlaceRow,
+import {
+  type ActRefusal,
+  type Commentable,
+  type CommentLinesRow,
+  type ConversationPlaceRow,
+  type DraftPlaceRow,
+  type HunkRow,
+  QUIT,
+  type SendRefusal,
+  type Sending,
+  type ThreadPlaceRow,
+  type ThreadRow,
 } from '../contract.ts';
 
 /**
@@ -220,6 +222,30 @@ export function whereText(place: DraftPlaceRow): string {
   return lineRefText({ lines: place.lines });
 }
 
+/** The file's name in `path`, without its folders. */
+export function baseName(path: string): string {
+  return path.slice(path.lastIndexOf('/') + 1);
+}
+
+/** The lines thread `row` is on, as a line reference has them: `null` for one on a file. */
+export function threadLines(row: ThreadRow): LineRef['lines'] {
+  const end = row.line ?? row.originalLine;
+  if (row.subject === 'FILE') return null;
+  if (end === null) return undefined;
+  const start = row.line === null ? row.originalStartLine : row.startLine;
+  const side = row.side === 'LEFT' ? 'LEFT' : 'RIGHT';
+  const startSide = row.startSide === 'LEFT' ? 'LEFT' : side;
+  return {
+    start: start === null ? null : { side: startSide, number: start },
+    end: { side, number: end },
+  };
+}
+
+/** Where thread `row`, on `ref`, is, its file's name first: "retry.ts · line 41 · r1". */
+export function threadWhere(row: ThreadRow, ref: LineRef): string {
+  return [baseName(row.path), lineRefText(ref, true)].filter((each) => each !== '').join(' · ');
+}
+
 /**
  * What the commands that comment act on, from `target`: the lines selected that a right-click was
  * inside, where it gives them, else what it's on.
@@ -374,6 +400,12 @@ export function actText(refusal: ActRefusal, doing: Doing, login = ACCOUNT): str
       return `${login} can’t ${refusal.resolved ? 'resolve' : 'unresolve'} this thread`;
     case 'changed':
       return 'This comment was edited elsewhere';
+    case 'posted':
+      return 'It was posted with your review';
+    case 'replied':
+      return 'It has a reply now';
+    case 'alone':
+      return 'The rest of its thread was deleted';
     case 'gone':
       return doing === 'resolve' || doing === 'unresolve'
         ? 'That thread was deleted elsewhere'
@@ -382,8 +414,13 @@ export function actText(refusal: ActRefusal, doing: Doing, login = ACCOUNT): str
       return AT_WORK[doing];
     case 'noBase':
       return NO_BASE.slice(0, -1);
+    case 'quit':
+      return QUIT;
     case 'paused':
-      return `GitHub’s rate limit resets at ${clock(refusal.until)}`;
+      // Said later than it was refused, as after a restart, it may have been reset since.
+      return refusal.until > Date.now()
+        ? `GitHub’s rate limit resets at ${clock(refusal.until)}`
+        : 'GitHub’s rate limit was reached';
     case 'signIn':
       return SIGN_IN;
     case 'run':
@@ -397,11 +434,12 @@ export function actText(refusal: ActRefusal, doing: Doing, login = ACCOUNT): str
 }
 
 /**
- * The same, as the line under what wasn't done, on a card or in a toast: a sentence, with its full
- * stop.
+ * The same, as the line under what wasn't done, on a card or in a toast that says it of `count`: a
+ * sentence, with its full stop.
  */
-export function actReason(refusal: ActRefusal, doing: Doing, login?: string): string {
+export function actReason(refusal: ActRefusal, doing: Doing, login?: string, count = 1): string {
   if (refusal.kind === 'busy') return 'Another change to it is on its way.';
+  if (refusal.kind === 'quit' && count > 1) return 'They weren’t sent before Lo quit.';
   const why = actText(refusal, doing, login);
   return /[.…!?]$/u.test(why) ? why : `${why}.`;
 }
@@ -470,7 +508,11 @@ export function refusalNote(
     case 'theirs':
     case 'notAllowed':
     case 'cantResolve':
+    case 'posted':
+    case 'replied':
+    case 'alone':
     case 'busy':
+    case 'quit':
       return note(actText(refusal, doing, login));
     default:
       refusal satisfies never;
@@ -548,13 +590,18 @@ export function notesOf(
   return notes.filter((each, at) => notes.findIndex((other) => other.key === each.key) === at);
 }
 
-/** What a sent comment's card says while GitHub hasn't answered for it: an edit's, `edit`. */
+/**
+ * What a sent comment's card says while GitHub hasn't answered for it: an edit's, `edit`; `after` a
+ * review that waits, as it goes once that has.
+ */
 export function sentLabel(
   { sending, uploading }: { readonly sending: Sending | null; readonly uploading: boolean },
   edit: boolean,
+  after = false,
 ): string {
   if (uploading) return 'Uploading…';
   if (sending === 'checking') return 'Checking…';
+  if (after) return 'After your review';
   return edit ? 'Saving…' : 'Sending…';
 }
 
@@ -576,6 +623,12 @@ export const UNCHANGED_FILE = 'This revision doesn’t change this file';
 
 /** Why a line refuses a comment where Lo couldn't read its file's patch. */
 export const NO_LINES = 'Couldn’t check which lines take comments';
+
+/** Why a thread the diff on screen doesn't have can't be written in there. */
+export const NOT_HERE = 'This thread isn’t in this diff';
+
+/** Why nothing is sent from a box whose thread the diff has yet to show. */
+export const NOT_THERE_YET = 'The thread isn’t on screen yet';
 
 /** Why a view acting as nobody can't write. */
 export const SIGN_IN = 'Sign in to comment';

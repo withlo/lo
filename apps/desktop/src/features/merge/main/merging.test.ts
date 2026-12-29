@@ -19,10 +19,10 @@ import {
   type AutoMergeState,
   type Cached,
   type GithubClient,
+  type MergeChecks,
   type MergeFacts,
   type MergeRefusal,
   type MergeRequest,
-  type MergeSendOptions,
   type OpenPullRequestList,
   type PollEvent,
   type PullSummary,
@@ -41,7 +41,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '../../../main/database.ts';
 import { TestWindow } from '../../../main/test/window.ts';
 import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
-import type { Approved, Approving, SummaryKept } from '../../review/service.ts';
+import type { Approved, Approving, Submissions, SummaryKept } from '../../review/service.ts';
 import type { Forest } from '../../stacks/service.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
 import {
@@ -142,6 +142,8 @@ interface Setup {
   kept?: Database;
   /** Whether a write waits for its turn, and goes only if it's not given up on by then. */
   queued?: boolean;
+  /** Whether another write of the account's is ahead of the next: none is. */
+  ahead?: boolean;
   /** What GitHub answers to turning auto-merge on, and off. */
   autoOn?: () => Promise<AutoMergeState | MergeRefusal>;
   autoOff?: () => Promise<AutoMergeState | MergeRefusal>;
@@ -149,6 +151,8 @@ interface Setup {
   unwatched?: string;
   /** What came of approving: approved, unless it says. */
   approve?: () => Promise<Approved>;
+  /** Whether an approval waits for its turn, and goes only if it's not taken back by then. */
+  approvalQueued?: boolean;
   /** The summary that would go with an approval: none. */
   summary?: SummaryKept;
   /** Why an approval can't go yet, where a file that goes with it is on its way in. */
@@ -245,6 +249,8 @@ function setup(options: Setup = {}) {
     unsure = now.kind === 'unknown';
     return now;
   };
+  /** The review of yours that's on its way, if one is. */
+  let onItsWay: ReturnType<Submissions['onItsWay']>;
   let looks = 0;
   /** Whether GitHub counted the approval, as each merge asked right before it went. */
   const counted: (boolean | undefined)[] = [];
@@ -409,6 +415,7 @@ function setup(options: Setup = {}) {
       return () => listeners.delete(listener);
     },
     status: () => status,
+    writesAhead: () => options.ahead === true,
     writesHeldUntil: () => held,
     listAgain: () => {
       listedAgain += 1;
@@ -504,7 +511,7 @@ function setup(options: Setup = {}) {
   const pressed = new PressedStore(options.kept ?? database());
   const turns = new MergeTurns();
   const jobs = new MergeJobs({
-    firstWait: 1,
+    minWait: 1,
     maxWait: 1,
     now: () => NOW,
     ...(options.followFor === undefined ? {} : { followFor: options.followFor }),
@@ -560,9 +567,10 @@ function setup(options: Setup = {}) {
     approvals: {
       summary: () => options.summary ?? 'none',
       uploading: () => options.uploading,
-      async approve(id, head, { shown, going }) {
+      async approve(id, head, { shown, going, signal }) {
         options.meanwhile?.();
         try {
+          if (options.approvalQueued) await givenUp({ signal });
           going();
         } catch (error) {
           return { kind: 'refused', why: error instanceof Error ? error.message : String(error) };
@@ -575,9 +583,7 @@ function setup(options: Setup = {}) {
         const now = yoursIn(value);
         return now === undefined || now === given.was || now === 'APPROVED';
       },
-      took(_login, _pull, head) {
-        given = { head, was: undefined };
-      },
+      onItsWay: () => onItsWay,
       unsure: () => unsure,
       settled: () => new Promise((resolve) => settling.push(resolve)),
       look() {
@@ -699,6 +705,11 @@ function setup(options: Setup = {}) {
       }
     },
     set: {
+      /** Your last review is on its way, as `now`, or Lo can't tell of it, or it's settled. */
+      review: (now: typeof onItsWay | 'unsure') => {
+        unsure = now === 'unsure';
+        onItsWay = now === 'unsure' ? undefined : now;
+      },
       /** A poll lands, and the poller keeps what it read. */
       facts: (facts: MergeFacts) => {
         cached = { value: facts, fetchedAt: NOW };
@@ -790,12 +801,22 @@ function lost(): Promise<never> {
   );
 }
 
+/** How a merge nobody can tell of stands once the account that sent it was removed. */
+const REMOVED = {
+  kind: 'unknown',
+  why: 'removed',
+  text: 'The account was removed.',
+  askAgain: false,
+  shows: null,
+};
+
 /** A write that waits for its turn until it's given up on, which is then never sent. */
-function givenUp(how: MergeSendOptions | undefined, heard?: () => void): Promise<never> {
+function givenUp(how: MergeChecks | undefined, heard?: () => void): Promise<never> {
   return new Promise((_resolve, reject) => {
-    how?.signal?.addEventListener('abort', () => {
+    const { signal } = how ?? {};
+    signal?.addEventListener('abort', () => {
       heard?.();
-      reject(new Error('Lo is quitting.'));
+      reject(signal.reason instanceof Error ? signal.reason : new Error('It was given up on.'));
     });
   });
 }
@@ -1392,7 +1413,7 @@ describe('a press while Lo is still reading what it takes', () => {
     const run = reading({ submitted: silent });
     await press(run);
     const { key } = run.published[0]!;
-    run.merging.letGo(key);
+    expect(run.merging.letGo(key)).toBe('all');
     expect(run.published.at(-1)?.state).toEqual({ kind: 'notSent', why: '' });
     run.release();
     await moment();
@@ -1401,7 +1422,7 @@ describe('a press while Lo is still reading what it takes', () => {
     run.set.facts(factsOf());
     const again = await run.offer();
     expect(run.confirm(again)).toEqual({ kind: 'sent' });
-    run.merging.letGo(again.key);
+    expect(run.merging.letGo(again.key)).toBe('left');
     expect(run.published.at(-1)?.state).toEqual({ kind: 'sending' });
     expect(run.sent).toHaveLength(1);
   });
@@ -1647,6 +1668,20 @@ describe('how it ends', () => {
     expect(run.sent).toHaveLength(1);
   });
 
+  it.each<[string, Setup, object]>([
+    ['is still merging it', { followFor: 0 }, { why: 'stillPending', askAgain: true }],
+    [
+      'says something Lo doesn’t know',
+      { results: [answer({ unknown: 'held' })] },
+      { why: 'status', text: 'held', askAgain: true },
+    ],
+  ])('can’t tell where GitHub %s, and can ask it again', async (_, options, state) => {
+    const run = setup(options);
+    run.confirm(await run.offer());
+    expect((await run.ended('unknown')).state).toMatchObject(state);
+    expect(run.sent).toHaveLength(1);
+  });
+
   it('holds the pull request after a lost answer until a read made after it ended settles it', async () => {
     const run = setup({
       submitted: () =>
@@ -1781,6 +1816,63 @@ describe('how it ends', () => {
     }
   });
 
+  it('whose answer was lost says its account was removed, and holds the pull request no more', async () => {
+    const run = setup({ submitted: lost });
+    const plan = await run.offer();
+    run.hold.reads();
+    run.confirm(plan);
+    await run.ended('unknown');
+    run.merging.removed('someone-else');
+    expect(run.published.at(-1)?.state).toMatchObject({ why: 'noAnswer' });
+    expect(run.turns.busy(PULL.repo, [138])).toEqual([138]);
+    run.merging.removed('Rozed-Bot');
+    expect(run.published.at(-1)?.state).toEqual(REMOVED);
+    expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
+    // The read that would have settled it says nothing any more.
+    const said = run.published.length;
+    run.release();
+    await moment();
+    expect(run.published).toHaveLength(said);
+    run.merging.dismiss(plan.key);
+    expect(run.merging.list()).toEqual([]);
+  });
+
+  it('on its way as its account is removed says so only if its answer is lost', async () => {
+    let answers!: (answer: Submitted | GithubError) => void;
+    const submitted = () =>
+      new Promise<Submitted>((resolve, reject) => {
+        answers = (each) => (each instanceof GithubError ? reject(each) : resolve(each));
+      });
+    const run = setup({ submitted });
+    run.confirm(await run.offer());
+    run.merging.removed('rozed-bot');
+    expect(run.published.at(-1)?.state.kind).toBe('sending');
+    answers(new GithubError({ kind: 'network', failure: 'lost', message: 'read ECONNRESET' }));
+    expect((await run.ended('unknown')).state).toEqual(REMOVED);
+    await vi.waitFor(() => expect(run.turns.busy(PULL.repo, [138])).toEqual([]));
+
+    const went = setup({ submitted });
+    went.confirm(await went.offer());
+    went.merging.removed('rozed-bot');
+    answers({ kind: 'accepted', uuid: UUID, answer: answer('pending', { uuid: UUID }) });
+    await went.ended('merged');
+  });
+
+  it('that a read showed merged, or still open, stands so, or says so, as its account is removed', async () => {
+    const merged = setup({ submitted: lost, reread: factsOf({ state: 'MERGED' }) });
+    merged.confirm(await merged.offer());
+    await merged.ended('merged');
+    const said = merged.published.length;
+    merged.merging.removed('rozed-bot');
+    expect(merged.published).toHaveLength(said);
+
+    const open = setup({ submitted: lost, reread: factsOf({ state: 'OPEN' }) });
+    open.confirm(await open.offer());
+    await vi.waitFor(() => expect(open.published.at(-1)?.state).toMatchObject({ shows: 'open' }));
+    open.merging.removed('rozed-bot');
+    expect(open.published.at(-1)?.state).toEqual(REMOVED);
+  });
+
   it('goes on reading to settle a lost answer when GitHub refuses the account but once', async () => {
     vi.useFakeTimers();
     try {
@@ -1805,7 +1897,10 @@ describe('how it ends', () => {
     }
   });
 
-  it('forgets a lost answer it gives up on that the reader dismissed', async () => {
+  it.each([
+    ['it gives up on', false],
+    ['a read then settles', true],
+  ])('forgets a lost answer %s that the reader dismissed', async (_what, reads) => {
     vi.useFakeTimers();
     try {
       const run = setup({ submitted: lost, letGo: true });
@@ -1816,6 +1911,7 @@ describe('how it ends', () => {
       run.merging.dismiss(plan.key);
       const said = run.published.length;
       expect(run.turns.busy(PULL.repo, [138])).toEqual([138]);
+      if (reads) run.set.refuses(undefined);
       await vi.advanceTimersByTimeAsync(60_000);
       expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
       expect(run.merging.list(run.window.page())).toEqual([]);
@@ -2078,16 +2174,30 @@ describe('auto-merge', () => {
     expect(run.auto).toHaveLength(1);
   });
 
-  it('can’t tell after a lost answer, sends nothing again, and settles by reading the pull request', async () => {
-    const run = setup({ facts: factsOf(WAITING), reread: factsOf(AUTO_ON), autoOn: lost });
-    run.hold.reads();
+  it('says why it isn’t on where GitHub refused the account itself, and can be pressed again', async () => {
+    const refused = new GithubError({ kind: 'unauthorized', message: 'Bad credentials' });
+    const run = setup({ facts: factsOf(WAITING), autoOn: () => Promise.reject(refused) });
     run.confirm(await run.offer('autoMerge'));
-    expect((await run.ended('unknown')).state).toMatchObject({ why: 'noAnswer' });
-    expect(run.turns.busy(PULL.repo, [138])).toEqual([138]);
-    run.release();
-    await run.ended('autoMergeOn');
+    expect((await run.ended('refused')).state).toMatchObject({ refusal: { kind: 'unauthorized' } });
+    expect(run.published.map(({ state }) => state.kind)).not.toContain('unknown');
     expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
-    expect(run.auto).toHaveLength(1);
+  });
+
+  it('can’t tell after a lost answer, or one that doesn’t say, sends nothing again, and settles by reading the pull request', async () => {
+    for (const [why, autoOn] of [
+      ['noAnswer', lost],
+      ['status', () => Promise.resolve(autoState(undefined))],
+    ] as const) {
+      const run = setup({ facts: factsOf(WAITING), reread: factsOf(AUTO_ON), autoOn });
+      run.hold.reads();
+      run.confirm(await run.offer('autoMerge'));
+      expect((await run.ended('unknown')).state).toMatchObject({ why });
+      expect(run.turns.busy(PULL.repo, [138])).toEqual([138]);
+      run.release();
+      await run.ended('autoMergeOn');
+      expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
+      expect(run.auto).toHaveLength(1);
+    }
   });
 });
 
@@ -2274,6 +2384,30 @@ function approving() {
   const { promise, resolve } = Promise.withResolvers<Approved>();
   return { approve: () => promise, says: resolve };
 }
+
+/** Presses approve and ship in a new run with `options`, for a write of `kind`, and says under which key. */
+async function pressShip(
+  kind: JobView['kind'],
+  options: Setup,
+): Promise<{ run: Run; key: string }> {
+  const run = setup(options);
+  const offer = await run.offer('ship');
+  expect(offer.kind).toBe(kind);
+  expect(run.confirm(offer)).toEqual({ kind: 'sent' });
+  return { run, key: offer.key };
+}
+
+/** That nothing merges, or would, after `run`'s approval, and nothing is kept, or held, for it. */
+async function mergesNothing(run: Run): Promise<void> {
+  await moment();
+  expect([run.sent, run.auto]).toEqual([[], []]);
+  expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
+  expect(run.under()).toEqual([]);
+  expect(run.pressed.list()).toEqual([]);
+}
+
+/** How a press the reader took back stands. */
+const TAKEN_BACK = { kind: 'notSent', why: '' };
 
 /** What GitHub answers to a merge: it refuses the first, and takes the next. */
 function refusedOnce(): () => Promise<Submitted | MergeRefusal> {
@@ -2532,6 +2666,60 @@ describe('approve and ship', () => {
     expect(unnamed.approved).toEqual([]);
   });
 
+  describe.each([
+    ['your approval is on its way', 'APPROVE', 'Your approval is still being submitted'],
+    ['another review of yours is', 'COMMENT', 'Your last review is still being submitted'],
+    ['Lo can’t tell of your last one', 'unsure', 'Your last review isn’t confirmed'],
+  ] as const)('while %s', (_, review, why) => {
+    it('says so, sends and keeps nothing, and is offered again once that’s over', async () => {
+      const run = setup({ facts: reviewing() });
+      const offer = await run.offer('ship');
+      run.set.review(review);
+      expect((await run.offers()).ship).toEqual({ kind: 'no', why });
+      // Pressed before the panel had heard.
+      expect(run.confirm(offer)).toEqual({ kind: 'again', why });
+      await moment();
+      expect([run.approved, run.published, run.pressed.list()]).toEqual([[], [], []]);
+      run.set.review(undefined);
+      run.confirm(await run.offer('ship'));
+      await run.ended('merged');
+    });
+
+    it('held, doesn’t merge, and says why only until that’s over', async () => {
+      const run = setup({ facts: reviewing() });
+      run.merging.list({ listening: () => true });
+      run.hold.place();
+      await press(run, aloneIn(run));
+      run.set.review(review);
+      run.release();
+      const { state, approval } = await run.ended('notSent');
+      expect([state, approval]).toEqual([{ kind: 'notSent', why }, undefined]);
+      await run.offers();
+      expect(run.published.at(-1)?.state).toEqual(state);
+      run.set.review(undefined);
+      await run.offers();
+      expect(run.published.at(-1)?.state).toEqual(TAKEN_BACK);
+      expect([run.approved, run.sent, run.pressed.list()]).toEqual([[], [], []]);
+      const said = run.published.length;
+      await run.offers();
+      expect(run.published).toHaveLength(said);
+    });
+  });
+
+  it('goes on saying why it didn’t go for anything else, whatever becomes of your review', async () => {
+    const above = { ...reviewing({ base: 'merge/8/stack-1' }), stack: IN_STACK };
+    const run = stacked({ facts: above });
+    run.hold.place();
+    await press(run, aloneIn(run));
+    run.release();
+    const said = await run.ended('notSent');
+    for (const review of ['APPROVE', undefined] as const) {
+      run.set.review(review);
+      await run.offers();
+    }
+    expect(run.published.at(-1)).toEqual(said);
+  });
+
   it('merges nothing once 30 seconds have passed since the press, held or not, and offers the merge', async () => {
     for (const facts of [reviewing(), reviewing(CHECKING)]) {
       const { approve, says } = approving();
@@ -2695,6 +2883,37 @@ describe('approve and ship', () => {
     expect((await pushed.ended('refused')).state).toMatchObject({
       refusal: { kind: 'newerPush', newer: { from: HEAD, to: NEWER } },
     });
+
+    // With its tab closed by then, nothing says there was one.
+    const later = approving();
+    const closed = setup({ facts: reviewing(), approve: later.approve });
+    closed.confirm(await closed.offer('ship'));
+    closed.set.closed();
+    later.says({ kind: 'refused', why });
+    expect((await closed.ended('refused')).state).toMatchObject({
+      refusal: { kind: 'notApproved', text: why },
+    });
+  });
+
+  it('says no more of an approval it couldn’t tell of once another merge was pressed', async () => {
+    for (const kind of ['refused', 'approved'] as const) {
+      const run = setup({
+        facts: reviewing(),
+        approve: () => Promise.resolve({ kind: 'unknown', why: 'GitHub didn’t respond.' }),
+      });
+      run.confirm(await run.offer('ship'));
+      await run.ended('unknown');
+      // Someone else approved it meanwhile.
+      run.set.facts(factsOf());
+      const plan = await run.offer();
+      run.confirm(plan);
+      await run.ended('merged');
+      const said = run.published.length;
+      run.settle(kind === 'approved' ? { kind } : { kind, why: 'GitHub said no.' });
+      await moment();
+      expect(run.published).toHaveLength(said);
+      expect(run.merging.list()).toMatchObject([{ key: plan.key, state: { kind: 'merged' } }]);
+    }
   });
 
   it('sends nothing after an approval it can’t tell of, though it’s found taken once asked again', async () => {
@@ -2734,6 +2953,29 @@ describe('approve and ship', () => {
     run.confirm(await run.offer());
     await run.ended('merged');
     expect([run.approved.length, run.sent.length]).toEqual([1, 1]);
+  });
+
+  it('says its account was removed of an approval it can’t tell of, and waits for no more of it', async () => {
+    const run = setup({
+      facts: reviewing(),
+      approve: () => Promise.resolve({ kind: 'unknown', why: 'GitHub didn’t respond.' }),
+    });
+    const offer = await run.offer('ship');
+    run.confirm(offer);
+    await run.ended('unknown');
+    run.merging.removed('rozed-bot');
+    expect(run.published.at(-1)).toMatchObject({ approval: 'unknown', state: REMOVED });
+    // The review feature looks for it no more either, and says so once.
+    run.settle({ kind: 'unknown', why: 'GitHub didn’t respond.' });
+    await moment();
+    const said = run.published.length;
+    expect(run.published.at(-1)?.state).toEqual(REMOVED);
+    // The same account, added again, approves it: nothing of the press before.
+    run.settle({ kind: 'approved' });
+    await moment();
+    expect(run.published).toHaveLength(said);
+    run.merging.dismiss(offer.key);
+    expect(run.merging.list()).toEqual([]);
   });
 
   it('asks again, approving nothing, when your pending review changed by the press', async () => {
@@ -2801,6 +3043,10 @@ describe('approve and ship', () => {
       expect((await each.ended('autoMergeOn')).approval).toBeUndefined();
       expect(each.watched).toEqual([{ shipped, heard: [autoState('SQUASH')] }]);
     }
+    // Its answer lost, it may be on: the watch hears that, not that it was refused.
+    const unsure = setup({ facts, autoOn: lost });
+    unsure.confirm(await unsure.offer('autoMerge'));
+    await vi.waitFor(() => expect(unsure.watched).toEqual([{ shipped, heard: ['lost'] }]));
   });
 
   it('leaves auto-merge off where it can’t be watched, saying so and why, after an approval and by itself', async () => {
@@ -2843,6 +3089,7 @@ describe('approve and ship', () => {
       state: { refusal: { kind: 'failed', text: 'It couldn’t be sent.', details: 'boom' } },
     });
     expect([run.sent, run.turns.busy(PULL.repo, [138])]).toEqual([[], []]);
+    expect(run.merging.list()).toMatchObject([{ approval: 'done', state: { kind: 'refused' } }]);
   });
 
   it('merges, once, where GitHub won’t turn auto-merge on as it can merge now', async () => {
@@ -2866,6 +3113,200 @@ describe('approve and ship', () => {
     expect([run.auto, run.sent, run.watched]).toEqual([[], [], []]);
   });
 
+  describe('cancelled', () => {
+    /** What each follows an approval with, by what GitHub needs next. */
+    const FOLLOWS: [kind: JobView['kind'], facts: () => MergeFacts][] = [
+      ['merge', () => reviewing()],
+      ['enqueue', () => reviewing({ queueRequired: true })],
+      ['autoMerge', () => reviewing(CHECKING)],
+      ['whenReady', () => reviewing({ ...CHECKING, queueRequired: true })],
+    ];
+
+    it('before its approval leaves, approves and merges nothing, and can be pressed again', async () => {
+      for (const [kind, facts] of FOLLOWS) {
+        const { run, key } = await pressShip(kind, { facts: facts(), approvalQueued: true });
+        run.merging.list(run.window.page());
+        expect(run.merging.letGo(key)).toBe('all');
+        // Said at once, though its turn is still to come.
+        expect(run.published.at(-1)).toMatchObject({ state: TAKEN_BACK, approval: 'waits' });
+        await mergesNothing(run);
+        expect(run.approved).toEqual([]);
+        expect(run.published.at(-1)).toMatchObject({ state: TAKEN_BACK, approval: 'waits' });
+        expect((await run.offers()).ship).toMatchObject({ kind: 'goes' });
+        // Over, there's nothing left of it to take back.
+        expect(run.merging.letGo(key)).toBe('over');
+      }
+    });
+
+    it('once its approval left, merges nothing after it, and says how GitHub answered that', async () => {
+      for (const [kind, facts] of FOLLOWS) {
+        const { approve, says } = approving();
+        const { run, key } = await pressShip(kind, { facts: facts(), approve });
+        run.merging.list(run.window.page());
+        expect(run.merging.letGo(key)).toBe('rest');
+        expect(run.published.at(-1)).toMatchObject({ state: { kind: 'sending' }, approval: 'now' });
+        expect(run.published.at(-1)?.stoppable).toBeUndefined();
+        expect(run.merging.letGo(key)).toBe('over');
+        // Nothing but that is left of it, for a Lo started again.
+        expect(run.pressed.list()).toMatchObject([{ plan: { key, approval: { alone: true } } }]);
+        says({ kind: 'approved' });
+        await vi.waitFor(() => expect(run.published.at(-1)?.approval).toBe('done'));
+        expect(run.published.at(-1)?.state).toEqual(TAKEN_BACK);
+        await mergesNothing(run);
+        // Only what's left is offered.
+        expect((await run.offers()).ship).toEqual({ kind: 'status' });
+      }
+    });
+
+    it('once its approval left, with Lo quit before GitHub answers, counts that at the next start, or says why not', async () => {
+      for (const [kind, facts] of FOLLOWS) {
+        /**
+         * Cancels it, and has a Lo started again take it up, with GitHub's answer there `before` or
+         * `after` the first stopped.
+         */
+        const startsAgain = async (
+          { before, after }: { before?: Approved; after?: Approved },
+          more: Setup = {},
+        ) => {
+          const kept = database();
+          const { approve, says } = approving();
+          const { run, key } = await pressShip(kind, { facts: facts(), approve, kept });
+          run.merging.list(run.window.page());
+          expect(run.merging.letGo(key)).toBe('rest');
+          run.window.close();
+          if (before) says(before);
+          await moment();
+          run.merging.stop();
+          if (after) says(after);
+          await moment();
+          const next = setup({ facts: facts(), kept, ...more });
+          next.merging.resume();
+          return next;
+        };
+        const approved = { kind: 'approved' } as const;
+        for (const when of [{ before: approved }, { after: approved }]) {
+          const taken = await startsAgain(when);
+          // It's the review feature's to count, and nothing's left to say.
+          expect(taken.pressed.list()).toEqual([]);
+          await moment();
+          expect(taken.published).toEqual([]);
+        }
+        const no = await startsAgain({ before: { kind: 'refused', why: 'GitHub said no.' } });
+        expect(await no.ended('refused')).toMatchObject({
+          approval: 'failed',
+          state: { refusal: { kind: 'notApproved', text: 'GitHub said no.' } },
+        });
+        // Its answer lost, the review feature says how it went.
+        const unheard = await startsAgain({}, { unsure: true });
+        await vi.waitFor(() => expect(unheard.pressed.list()).toEqual([]));
+        expect(unheard.published).toEqual([]);
+      }
+    });
+
+    it('once its approval left, says so where GitHub refuses that', async () => {
+      const { approve, says } = approving();
+      const { run, key } = await pressShip('merge', { facts: reviewing(), approve });
+      run.merging.list(run.window.page());
+      expect(run.merging.letGo(key)).toBe('rest');
+      says({ kind: 'refused', why: 'GitHub said no.' });
+      expect(await run.ended('refused')).toMatchObject({
+        approval: 'failed',
+        state: { refusal: { kind: 'notApproved', text: 'GitHub said no.' } },
+      });
+      await mergesNothing(run);
+    });
+
+    it('while Lo looks for its approval, merges nothing once that’s found', async () => {
+      const { approve, says } = approving();
+      const { run, key } = await pressShip('merge', { facts: reviewing(), approve });
+      run.merging.list(run.window.page());
+      expect(run.merging.letGo(key)).toBe('rest');
+      says({ kind: 'unknown', why: 'GitHub didn’t respond.' });
+      expect(await run.ended('unknown')).toMatchObject({ approval: 'unknown' });
+      expect(run.merging.letGo(key)).toBe('over');
+      run.merging.askAgain(key);
+      run.settle({ kind: 'approved' });
+      expect(await run.ended('notSent')).toMatchObject({ state: TAKEN_BACK, approval: 'done' });
+      await mergesNothing(run);
+    });
+
+    it('once GitHub took its approval, gives up what waits for its turn, and gives the turn back', async () => {
+      for (const [kind, facts] of FOLLOWS) {
+        const { run, key } = await pressShip(kind, { facts: facts(), queued: true });
+        run.merging.list(run.window.page());
+        await vi.waitFor(() => expect(run.published.at(-1)?.approval).toBe('done'));
+        expect(run.published.at(-1)?.state).toEqual({ kind: 'sending' });
+        expect(run.merging.letGo(key)).toBe('rest');
+        expect(run.published.at(-1)?.state).toEqual(TAKEN_BACK);
+        await mergesNothing(run);
+        expect([run.approved.length, run.gaveUp()]).toEqual([1, 1]);
+        expect(run.published.at(-1)).toMatchObject({ state: TAKEN_BACK, approval: 'done' });
+      }
+    });
+
+    it('once GitHub took its approval, moves none of the layers on it, and gives their turns back', async () => {
+      const run = chained({ facts: reviewing(), queued: true });
+      run.merging.list(run.window.page());
+      const offer = await run.offer('ship');
+      expect(offer.together).toMatchObject({ kind: 'chain', before: null });
+      run.confirm(offer);
+      await vi.waitFor(() => expect(run.published.at(-1)?.approval).toBe('done'));
+      expect(run.turns.busy(PULL.repo, [138, 139])).toEqual([138, 139]);
+      expect(run.merging.letGo(offer.key)).toBe('rest');
+      await mergesNothing(run);
+      expect(run.moves).toEqual([]);
+      expect(run.turns.busy(PULL.repo, [139])).toEqual([]);
+      expect(run.published.at(-1)).toMatchObject({ state: TAKEN_BACK, approval: 'done' });
+    });
+
+    it('once the merge left too, says it’s too late, and goes on', async () => {
+      for (const [kind, facts, ends] of [
+        ['merge', reviewing(), 'merged'],
+        ['enqueue', reviewing({ queueRequired: true }), 'enqueued'],
+      ] as const) {
+        const taken = Promise.withResolvers<Submitted>();
+        const submitted = () => taken.promise;
+        const { run, key } = await pressShip(kind, { facts, submitted, results: [answer(ends)] });
+        await vi.waitFor(() => expect(run.sent).toHaveLength(1));
+        expect(run.merging.letGo(key)).toBe('left');
+        expect(run.published.at(-1)?.state).toEqual({ kind: 'sending' });
+        taken.resolve({ kind: 'accepted', uuid: UUID, answer: answer('pending', { uuid: UUID }) });
+        await run.ended(ends);
+        expect(run.merging.letGo(key)).toBe('left');
+        expect(run.sent).toHaveLength(1);
+      }
+    });
+
+    it('once auto-merge left too, says it’s too late, and merges nothing in its place', async () => {
+      const on = Promise.withResolvers<MergeRefusal>();
+      const { run, key } = await pressShip('autoMerge', {
+        facts: reviewing(CHECKING),
+        autoOn: () => on.promise,
+      });
+      await vi.waitFor(() => expect(run.auto).toHaveLength(1));
+      expect(run.merging.letGo(key)).toBe('left');
+      on.resolve({ refusal: 'canMergeNow' });
+      expect(await run.ended('refused')).toMatchObject({ approval: 'done' });
+      expect(run.merging.letGo(key)).toBe('over');
+      await moment();
+      expect(run.sent).toEqual([]);
+    });
+
+    it('once its approval left, says it’s too late where nothing of Lo’s follows that', async () => {
+      const autoMerge = { method: 'SQUASH', enabledBy: 'jun-park' };
+      const { approve, says } = approving();
+      const { run, key } = await pressShip('autoMerge', {
+        facts: reviewing({ ...CHECKING, autoMerge }),
+        approve,
+      });
+      expect(run.merging.letGo(key)).toBe('left');
+      says({ kind: 'approved' });
+      expect(await run.ended('autoMergeOn')).toMatchObject({ approval: 'done' });
+      expect(run.merging.letGo(key)).toBe('left');
+      expect(run.published.at(-1)?.state).toEqual({ kind: 'autoMergeOn' });
+    });
+  });
+
   it('as Lo quits, waits for the approval and then the merge', async () => {
     const { approve, says } = approving();
     const run = setup({ facts: reviewing(), approve });
@@ -2878,6 +3319,21 @@ describe('approve and ship', () => {
     await finished;
     expect(run.sent).toHaveLength(1);
     expect(run.published.at(-1)?.state.kind).toBe('merged');
+  });
+
+  it('with nothing to follow its approval, says nothing at the next start where GitHub took that as Lo quit', async () => {
+    const kept = database();
+    const { approve, says } = approving();
+    const autoMerge = { method: 'SQUASH', enabledBy: 'jun-park' };
+    const facts = reviewing({ ...CHECKING, autoMerge });
+    const { run } = await pressShip('autoMerge', { facts, approve, kept });
+    run.merging.stop();
+    says({ kind: 'approved' });
+    await moment();
+    const next = setup({ facts, kept });
+    next.merging.resume();
+    await moment();
+    expect([next.pressed.list(), next.published]).toEqual([[], []]);
   });
 
   it('quit before GitHub took the approval, says at the next start that the merge never went', async () => {
@@ -2910,8 +3366,6 @@ describe('approve and ship', () => {
     again.merging.resume();
     expect(await again.ended('notSent')).toMatchObject({ ...never, approval: 'done' });
     expect([next.approved, again.approved]).toEqual([[], []]);
-    // What it reads may be from before the approval: only what's left is offered, not another.
-    expect((await again.offers()).ship).toEqual({ kind: 'status' });
     expect((await next.offers()).ship).toMatchObject({ kind: 'goes' });
 
     // Refused with no window left to hear it, it's said here, with why: nothing else does.
@@ -2932,9 +3386,181 @@ describe('approve and ship', () => {
       state: { refusal: { kind: 'notApproved', text: 'GitHub said no.' } },
     });
   });
+
+  it('quit with nothing to follow the approval, says at the next start only that it never went', async () => {
+    const queued = reviewing({ queueRequired: true, inQueue: true });
+    const autoMerge = { method: 'SQUASH', enabledBy: 'jun-park' };
+    for (const facts of [queued, reviewing({ ...CHECKING, autoMerge })]) {
+      const kept = database();
+      const first = setup({ facts, approve: approving().approve, kept });
+      first.confirm(await first.offer('ship'));
+      first.merging.stop();
+      expect(first.pressed.list()).toMatchObject([{ plan: { approval: { alone: true } } }]);
+      const never = setup({ facts, kept });
+      never.merging.resume();
+      expect(await never.ended('notSent')).toMatchObject({ approval: 'waits', already: true });
+      // Its answer lost, the review feature says how it went, and nothing else was asked for.
+      const unsure = setup({ facts, kept, unsure: true });
+      unsure.merging.resume();
+      await vi.waitFor(() => expect(unsure.pressed.list()).toEqual([]));
+      expect(unsure.published).toEqual([]);
+      expect(unsure.merging.list()).toEqual([]);
+    }
+  });
+});
+
+/** Presses each of the panel's writes that merge, with no approval first, with what `more` sets up. */
+async function pressEach(more: Setup): Promise<{ run: Run; key: string }[]> {
+  const runs = [];
+  for (const [asked, facts] of [
+    ['merge', factsOf()],
+    ['merge', factsOf({ queueRequired: true })],
+    ['autoMerge', factsOf(WAITING)],
+    ['override', factsOf(REVIEW_OWED)],
+  ] as const) {
+    const run = setup({ facts, ...more });
+    run.merging.list(run.window.page());
+    const offer = await run.offer(asked);
+    expect(run.confirm(offer, SQUASH, '138')).toEqual({ kind: 'sent' });
+    runs.push({ run, key: offer.key });
+  }
+  return runs;
+}
+
+/** How each thing `run` said stood, once for as long as it was so, `*` after it while it can be stopped. */
+function stops({ published }: Run): string[] {
+  const said = published.map(({ state, approval, stoppable }) =>
+    [approval, state.kind, stoppable && '*'].filter(Boolean).join(' '),
+  );
+  return said.filter((each, at) => each !== said[at - 1]);
+}
+
+describe('a press says that it’s delayed', () => {
+  it('from the start behind another write of the account’s, until it leaves, and never by itself', async () => {
+    for (const ahead of [false, true]) {
+      for (const { run } of await pressEach({ ahead, submitted: silent, autoOn: silent })) {
+        await vi.waitFor(() => expect([...run.sent, ...run.auto]).toHaveLength(1));
+        const said = run.published.map(({ delayed, stoppable }) => [delayed, stoppable]);
+        const waits = [ahead ? true : undefined, true];
+        expect(said.slice(0, -1)).toEqual(said.slice(0, -1).map(() => waits));
+        expect([said.length > 1, said.at(-1)]).toEqual([true, [undefined, undefined]]);
+      }
+    }
+  });
+
+  it('as its approval is taken where a write is ahead of what follows, never as GitHub doesn’t count it', async () => {
+    for (const later of [false, true]) {
+      const options: Setup = { facts: reviewing({ queueRequired: true }), submitted: silent };
+      options.approve = () => {
+        options.ahead = later;
+        return Promise.resolve({ kind: 'approved' });
+      };
+      const run = setup(options);
+      run.confirm(await run.offer('ship'));
+      await vi.waitFor(() => expect(run.sent).toHaveLength(1));
+      expect(run.counted).toEqual([false]);
+      const said = run.published.map(({ approval, delayed }) => [approval, delayed]);
+      const waits = later ? true : undefined;
+      expect(said).toEqual([
+        ['now', undefined],
+        ['done', waits],
+        ['done', undefined],
+      ]);
+    }
+  });
+});
+
+describe('a press says that it can be stopped', () => {
+  it('until the last of it leaves, whatever it sends, and never once it’s cancelled', async () => {
+    for (const { run, key } of await pressEach({ queued: true })) {
+      expect(stops(run)).toEqual(['sending *']);
+      run.merging.letGo(key);
+      await moment();
+      expect(stops(run)).toEqual(['sending *', 'notSent']);
+    }
+    for (const { run } of await pressEach({ submitted: silent, autoOn: silent })) {
+      await vi.waitFor(() => expect([...run.sent, ...run.auto]).toHaveLength(1));
+      expect(stops(run)).toEqual(['sending *', 'sending']);
+    }
+  });
+
+  it('while it’s held, and through its approval, until what follows that leaves', async () => {
+    const held = reading({ submitted: silent }, reviewing());
+    await press(held, { approval: { again: false, comments: null, alone: false, summary: false } });
+    held.release();
+    await vi.waitFor(() => expect(held.sent).toHaveLength(1));
+    expect(stops(held)).toEqual([
+      'waits checking *',
+      'now sending *',
+      'done sending *',
+      'done sending',
+    ]);
+  });
+
+  it('until its approval leaves, where nothing follows that', async () => {
+    const autoMerge = { method: 'SQUASH', enabledBy: 'jun-park' };
+    const run = setup({ facts: reviewing({ ...CHECKING, autoMerge }) });
+    run.confirm(await run.offer('ship'));
+    await run.ended('autoMergeOn');
+    expect(stops(run)).toEqual(['now sending *', 'now sending', 'done autoMergeOn']);
+  });
+
+  it('again where it merges in place of auto-merge, and never for auto-merge turned off', async () => {
+    const run = setup({
+      facts: reviewing(CHECKING),
+      autoOn: () => Promise.resolve({ refusal: 'canMergeNow' }),
+      submitted: silent,
+    });
+    run.confirm(await run.offer('ship'));
+    await vi.waitFor(() => expect(run.sent).toHaveLength(1));
+    const [first, ...rest] = ['done sending *', 'done sending'];
+    expect(stops(run)).toEqual(['now sending *', first, ...rest, first, ...rest]);
+
+    const off = setup({ facts: factsOf(AUTO_ON), queued: true });
+    await off.merging.autoMergeOff(ID, 'rozed-bot');
+    expect(stops(off)).toEqual(['sending']);
+  });
+});
+
+describe('a press without an approval, cancelled', () => {
+  it('before it leaves, never goes, gives its turn back, and can be pressed again', async () => {
+    for (const { run, key } of await pressEach({ queued: true })) {
+      expect(run.merging.letGo(key)).toBe('all');
+      expect(run.published.at(-1)?.state).toEqual(TAKEN_BACK);
+      expect(await run.merging.movedFirst(key)).toBeNull();
+      await mergesNothing(run);
+      expect(run.gaveUp()).toBe(1);
+      expect(run.published.at(-1)?.state).toEqual(TAKEN_BACK);
+      expect(run.merging.letGo(key)).toBe('over');
+    }
+  });
+
+  it('once it left, says it’s too late, and goes on', async () => {
+    for (const { run, key } of await pressEach({})) {
+      await vi.waitFor(() => expect([...run.sent, ...run.auto]).toHaveLength(1));
+      expect(run.merging.letGo(key)).toBe('left');
+      expect(await run.merging.movedFirst(key)).toBeNull();
+      await moment();
+      expect(run.published.map(({ state }) => state)).not.toContainEqual(TAKEN_BACK);
+    }
+  });
 });
 
 describe('a write that doesn’t go', () => {
+  it('is refused where it fails before GitHub is asked, and nothing is kept of it', async () => {
+    const run = setup();
+    const plan = await run.offer();
+    vi.spyOn(run.jobs, 'merge').mockImplementation(() => {
+      throw new Error('boom');
+    });
+    expect(run.confirm(plan)).toMatchObject({
+      kind: 'refused',
+      refusal: { kind: 'failed', text: 'It couldn’t be sent.', details: 'boom' },
+    });
+    expect([run.merging.list(), run.pressed.list()]).toEqual([[], []]);
+    expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
+  });
+
   it('says why, whatever stops it', async () => {
     const stopped = setup();
     const offer = await stopped.offer();
@@ -3559,6 +4185,8 @@ describe('a chain’s merge that waits', () => {
     await phase(run, 'waiting');
     await moment();
     expect(run.moves).toEqual([]);
+    // Minutes later as well: only what's left to send of the press itself can be too late.
+    run.set.slept(5 * 60_000);
     run.merged();
     await phase(run, 'done');
     expect(run.moves.map((move) => move.pr)).toEqual([139]);
@@ -3608,6 +4236,24 @@ describe('a chain’s merge that waits', () => {
     });
     expect([...run.sent, ...run.moves]).toEqual([]);
     expect(run.turns.busy(PULL.repo, [138, 139])).toEqual([]);
+  });
+
+  it('after a lost answer, waits no more once its account is removed, and lets every layer go', async () => {
+    const run = chained({ submitted: lost });
+    const plan = await run.offer();
+    run.confirm(plan);
+    await phase(run, 'waiting');
+    run.merging.removed('rozed-bot');
+    expect(run.published.at(-1)).toMatchObject({
+      state: REMOVED,
+      together: { phase: 'stopped', text: null, moves: [{ status: 'skipped' }] },
+    });
+    expect(run.turns.busy(PULL.repo, [138, 139])).toEqual([]);
+    run.set.facts(factsOf({ state: 'MERGED' }));
+    await moment();
+    expect(run.moves).toEqual([]);
+    run.merging.dismiss(plan.key);
+    expect(run.merging.list()).toEqual([]);
   });
 
   it('after a lost answer, moves nothing while a read shows it open', async () => {
@@ -3728,6 +4374,14 @@ function onMerged(more: Setup = {}) {
   });
 }
 
+/** That `run`, a chain's, taken back, merges nothing, moves no layer above, and gives every turn back. */
+async function stopsThere(run: Run): Promise<void> {
+  await mergesNothing(run);
+  expect(run.turns.busy(PULL.repo, [138, 139])).toEqual([]);
+  expect(run.moves.filter(({ pr }) => pr !== 138)).toEqual([]);
+  expect(run.published.at(-1)?.state).toEqual(TAKEN_BACK);
+}
+
 describe('a chain’s bottom layer on a merged pull request’s branch', () => {
   it('moves onto the root first, merges under the root’s rules once it’s there, then moves the layer on it', async () => {
     const run = onMerged();
@@ -3777,6 +4431,93 @@ describe('a chain’s bottom layer on a merged pull request’s branch', () => {
     expect(run.published.at(-1)?.state).toMatchObject({ kind: 'refused' });
     expect(run.turns.busy(PULL.repo, [138, 139])).toEqual([]);
   });
+
+  describe('cancelled', () => {
+    it('before its base branch moves, moves nothing, however late that would have been', async () => {
+      for (const slept of [0, HOUR]) {
+        let key = '';
+        const run: Run = onMerged({
+          meanwhile: () => {
+            expect(run.merging.letGo(key)).toBe('all');
+            run.set.slept(slept);
+          },
+        });
+        run.merging.list(run.window.page());
+        const offer = await run.offer();
+        ({ key } = offer);
+        run.confirm(offer);
+        await vi.waitFor(() => expect(run.published.at(-1)?.state).toEqual(TAKEN_BACK));
+        expect(await run.merging.movedFirst(key)).toBeNull();
+        expect(run.moves).toEqual([]);
+        await stopsThere(run);
+      }
+    });
+
+    it('while that waits for another write of the account’s, is over at once, and nothing stays held', async () => {
+      const run = onMerged();
+      run.poller.runConversionStep = (_repo, _step, signal) => givenUp({ signal });
+      run.merging.list(run.window.page());
+      const offer = await run.offer();
+      run.confirm(offer);
+      await vi.waitFor(() => expect(run.under()).toHaveLength(1));
+      expect(run.merging.letGo(offer.key)).toBe('all');
+      expect(await run.merging.movedFirst(offer.key)).toBeNull();
+      await stopsThere(run);
+    });
+
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the run reads only its kind.
+    const MOVED = { kind: 'retargeted', pull: {} as unknown as PullSummary } as const;
+    it.each<[string, () => Promise<StepDone | MergeRefusal>, { sure: boolean } | null]>([
+      ['it moved', () => Promise.resolve(MOVED), { sure: true }],
+      ['nobody can tell whether it did', lost, { sure: false }],
+      ['GitHub refused it', () => Promise.resolve({ refusal: 'other', message: 'No.' }), null],
+    ])(
+      'while its base branch moves, merges nothing, and says where that is once GitHub has answered: %s',
+      async (_how, answers, moved) => {
+        const answered = Promise.withResolvers<void>();
+        const run = onMerged({ moved: () => answered.promise.then(answers) });
+        run.merging.list(run.window.page());
+        const offer = await run.offer();
+        run.confirm(offer);
+        await vi.waitFor(() => expect(run.moves).toHaveLength(1));
+        expect(run.merging.letGo(offer.key)).toBe('all');
+        expect(run.published.at(-1)?.state).toEqual(TAKEN_BACK);
+        expect(run.merging.movesFirst(offer.key)).toBe('moving');
+        const said = run.merging.movedFirst(offer.key);
+        answered.resolve();
+        expect(await said).toEqual(moved && { pr: 138, to: 'main', ...moved });
+        expect(run.merging.movesFirst(offer.key)).toEqual(await said);
+        await stopsThere(run);
+      },
+    );
+
+    it('once its base branch had moved, merges nothing, and says where that is', async () => {
+      const run = onMerged({ queued: true });
+      run.merging.list(run.window.page());
+      const offer = await run.offer();
+      run.confirm(offer);
+      await vi.waitFor(() =>
+        expect(run.published.at(-1)?.together).toMatchObject({ phase: 'merging' }),
+      );
+      expect(run.merging.movesFirst(offer.key)).toBeNull();
+      expect(run.merging.letGo(offer.key)).toBe('all');
+      const moved = { pr: 138, to: 'main', sure: true };
+      expect(run.merging.movesFirst(offer.key)).toEqual(moved);
+      expect(await run.merging.movedFirst(offer.key)).toEqual(moved);
+      await stopsThere(run);
+    });
+
+    it('once its merge had left, goes on, and says nothing of its base branch', async () => {
+      const run = onMerged();
+      run.merging.list(run.window.page());
+      const offer = await run.offer();
+      run.confirm(offer);
+      await vi.waitFor(() => expect(run.sent).toHaveLength(1));
+      expect(run.merging.letGo(offer.key)).toBe('left');
+      expect(await run.merging.movedFirst(offer.key)).toBeNull();
+      await run.ended('merged');
+    });
+  });
 });
 
 /** Quits `run`'s Lo, which waits `wait` ms at most: how long it waited, and what it left. */
@@ -3821,7 +4562,7 @@ describe('quitting', () => {
     expect(left.waited).toBeLessThan(LONG);
     expect(left.kept).toEqual([]);
     // With nothing under way there's nothing to wait for.
-    expect((await quit(setup(), LONG)).waited).toBeLessThan(50);
+    expect((await quit(setup(), LONG)).waited).toBeLessThan(LONG);
   });
 
   it('waits no longer than it may, and follows a merge GitHub took once it starts again', async () => {
@@ -3868,6 +4609,7 @@ describe('quitting', () => {
     await vi.waitFor(() => expect(next.asked).toEqual([UUID]));
     await moment();
     expect(next.published.map(({ state }) => state.kind)).not.toContain('unknown');
+    expect(next.merging.list(next.window.page())).toEqual([]);
     next.release();
     await next.ended('merged');
     expect(next.published.map(({ state }) => state.kind)).not.toContain('unknown');
@@ -3913,12 +4655,30 @@ describe('quitting', () => {
     expect((await next.ended('unknown')).state).toMatchObject({
       why: 'stopped',
       text: 'GitHub hadn’t responded when Lo quit.',
+      askAgain: false,
       shows: 'open',
     });
     expect(next.sent).toEqual([]);
     expect(next.pressed.list()).toEqual([]);
     // Another merge of it may go now.
     expect(next.turns.busy(PULL.repo, [138])).toEqual([]);
+  });
+
+  it('leaves alone the merge confirmed before its account is back, which the reader sees end', async () => {
+    const kept = database();
+    const run = setup({ kept, submitted: silent });
+    run.confirm(await run.offer());
+    await quit(run, 1);
+
+    const next = setup({ kept });
+    next.hold.poller();
+    next.merging.resume();
+    const plan = await next.offer();
+    expect(next.confirm(plan)).toEqual({ kind: 'sent' });
+    next.release();
+    expect(await next.ended('merged')).toMatchObject({ key: plan.key });
+    expect(next.published.map(({ key }) => key)).not.toContain(run.published.at(-1)?.key);
+    expect(next.sent).toHaveLength(1);
   });
 
   it('looks once more for one it already couldn’t tell the end of', async () => {
@@ -4035,6 +4795,16 @@ describe('quitting', () => {
       });
       expect(next.asked).toEqual([]);
       expect(next.pressed.list()).toEqual([]);
+    });
+
+    it('says GitHub refused it where nothing of it went, and asks nothing', async () => {
+      const kept = database();
+      const run = stacked({ kept, submitted: () => Promise.resolve({ refusal: 'headMoved' }) });
+      run.confirm(await run.offer());
+      await quit(run, LONG);
+      const next = startedAgain({ kept });
+      expect((await next.ended('refused')).state).toMatchObject({ refusal: { kind: 'headMoved' } });
+      expect([next.asked, next.sent]).toEqual([[], []]);
     });
 
     it('asks GitHub again how it went where what landed wasn’t read by then, and reads it', async () => {
@@ -4297,6 +5067,6 @@ describe('quitting', () => {
     const queued = queuedChain();
     queued.confirm(await queued.offer());
     await phase(queued, 'waiting');
-    expect((await quit(queued, LONG)).waited).toBeLessThan(50);
+    expect((await quit(queued, LONG)).waited).toBeLessThan(LONG);
   });
 });

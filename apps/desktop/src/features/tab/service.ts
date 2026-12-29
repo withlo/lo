@@ -59,6 +59,11 @@ export interface PullTabInfo {
    * until the newer push is loaded.
    */
   readonly shown: string | undefined;
+  /**
+   * Whether Lo has nothing of it to show yet, having looked, as the first time it's opened: which
+   * head it's at is what GitHub has been asked. Nothing once GitHub has said.
+   */
+  readonly fresh?: boolean | undefined;
   /** GitHub's newest head, as far as the tab knows: the head on screen, or a newer push. */
   readonly latest: string | undefined;
   /** The base branch's commit GitHub compares that head with, once it has said since Lo started. */
@@ -232,8 +237,17 @@ export interface TabService {
    * be sent names the account the window showed as it was asked.
    */
   begin(id: string, login: string): () => void;
-  /** Runs `send`, which sends as `login` from tab `id`, or view `id`, as {@link TabService.begin} does. */
-  sending<T>(id: string, login: string, send: () => T | Promise<T>): Promise<T>;
+  /**
+   * Runs `send`, which sends as `login` from tab `id`, or view `id`, as {@link TabService.begin} does.
+   * `waits` gives the number of the pull request whose review it is while that waits for a comment
+   * before it goes: what keeps the account from being switched says so.
+   */
+  sending<T>(
+    id: string,
+    login: string,
+    send: () => T | Promise<T>,
+    waits?: () => number | undefined,
+  ): Promise<T>;
   /**
    * Calls `refresher` each time the reader asks to read what a tab shows from GitHub again, with
    * the tab's id, or a pull request's tab's view on screen's, and the middle views on screen, until

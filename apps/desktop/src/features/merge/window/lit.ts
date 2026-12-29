@@ -7,13 +7,13 @@
 // and says why. A press names all the panel said, so one made while Lo is reading goes only for that.
 // Nothing here draws or reads a store.
 
-import { UPLOADING } from '../../review/contract.ts';
 import type { Asked, MergeState, Method, Offering, PlanKind, Shown } from '../contract.ts';
 import { listOf, typedUnder } from './bypass.ts';
-import { approving, merges, type Sent } from './standing.ts';
+import { isDoing, type Sent } from './standing.ts';
 import type { Panel } from './store.ts';
 import {
   APPROVING,
+  canCheck,
   cantAutoMerge,
   cantMerge,
   cantOverride,
@@ -77,8 +77,11 @@ export interface PanelNow {
   readonly checking: boolean;
   /** Why nothing is sent from the view now, whatever its status says. */
   readonly off: string | undefined;
-  /** Whether a comment that goes with your approval waits for a file in it to upload. */
-  readonly uploading: boolean;
+  /**
+   * Why your approval can't go now, for a comment that goes with it: it waits for a file to upload, or
+   * Lo looks whether it was sent.
+   */
+  readonly held: string | undefined;
   /** Why this revision can't merge: "Showing r3. r5 is newest". */
   readonly old: string | undefined;
 }
@@ -167,7 +170,7 @@ function cantHold(offering: Offering, asked: Asked): string | undefined {
 
 /** Why what's `asked` can't go now, whatever main offers. */
 function cantGo(
-  { state, number, who, off, uploading, old }: PanelNow,
+  { state, number, who, off, held, old }: PanelNow,
   asked: Asked,
 ): string | undefined {
   const cant = {
@@ -177,7 +180,7 @@ function cantGo(
     ship: cantShip,
   }[asked];
   const why = cant(state, number, who) ?? off ?? old;
-  return why ?? (asked === 'ship' && uploading ? UPLOADING : undefined);
+  return why ?? (asked === 'ship' ? held : undefined);
 }
 
 /** Whether what's `asked` can go now, or is still being read, or why not. */
@@ -221,7 +224,7 @@ export function isTrying({ place }: MergeState, { trying }: Pick<Panel, 'trying'
  */
 export function litOf(now: PanelNow): Lit | undefined {
   const { state, number, who, head, panel, sent, checking } = now;
-  if (sent?.needs && sent.job.state.kind === 'unknown' && sent.job.state.shows !== 'open') {
+  if (sent?.needs && canCheck(sent.job.state) && sent.job.state.shows !== 'open') {
     return {
       does: 'check',
       label: CHECK_AGAIN,
@@ -229,7 +232,7 @@ export function litOf(now: PanelNow): Lit | undefined {
       press: undefined,
     };
   }
-  const going = sent?.going === true && (merges(sent.job) || approving(sent.job));
+  const going = sent?.going === true && isDoing(sent.job);
   if (panel.sending === undefined && going) return undefined;
   const asked = askedOf(state, panel);
   if (asked === 'merge' && state.verdict !== 'ready') {

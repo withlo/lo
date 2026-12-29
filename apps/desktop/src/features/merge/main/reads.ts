@@ -1,7 +1,7 @@
 // Each view's merge status, in main: what decides whether its pull request can merge, read through
 // the account's poller, which keeps it, once the view has been on screen, and followed as the
-// poller reads it again, as the threads are. The poller reads again only for the pull request on
-// screen, so a view off screen keeps its last status, and where it sits isn't worked out again.
+// poller reads it again, as the threads are. The poller reads again for the pull request on screen,
+// and for one off screen once it changed: where that one sits isn't worked out again until it's back.
 // Each read is mapped with the head on screen (the newer side of what the view compares), the
 // method remembered for the repository, and, where the base branch's rules require the head up to
 // date, whether the local copy's head holds the base branch's tip, which stays unknown until the
@@ -24,6 +24,7 @@ import {
 import { requiresUpToDate, type Local } from '@lo/review';
 
 import { githubCause, type Cause } from '../../../ipc/cause.ts';
+import type { Submissions } from '../../review/service.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
 import type { MergeStatusView, MergeView, Method, Off, Offers } from '../contract.ts';
 import { explained, type Asker } from './causes.ts';
@@ -56,8 +57,8 @@ export interface MergeReadsOptions<P extends MergePoller> {
    * lacks it: nothing when it can't tell, as before the copy is there.
    */
   readonly holds: (id: string, tip: string, head: string) => Promise<boolean | undefined>;
-  /** Whether GitHub took an approval of the head by `login` that this read may be from before of. */
-  readonly given: (login: string, pull: PullRef, read: Cached<MergeFacts>) => boolean;
+  /** The verdict of `login`'s on the head that GitHub took and this read may be from before of. */
+  readonly verdict: Submissions['verdict'];
   /** Where each pull request sits, worked out as its status is read, and said again as it changes. */
   readonly placing: Pick<Placing, 'known' | 'again'>;
   /**
@@ -176,8 +177,8 @@ export class MergeReads<P extends MergePoller> {
 
   /**
    * Follows view `id` as it is now: a new pull request or account starts it afresh, and once it's
-   * on screen with the head GitHub gave, its read is asked for. A closed view is let go. A view
-   * already read is mapped again, as its head on screen or local copy may have moved.
+   * on screen, its read is asked for. A closed view is let go. A view already read is mapped again,
+   * as its head on screen or local copy may have moved.
    */
   follow(id: string): void {
     if (this.#stopped) return;
@@ -210,12 +211,10 @@ export class MergeReads<P extends MergePoller> {
     }
     if (followed.facts) this.#map(followed, info);
     else this.#send(followed);
-    // Read for the first time once it's on screen at the head GitHub gave: a pull request GitHub
-    // never answered for has nothing to read.
+    // Read for the first time once it's on screen, before GitHub says which head it's at.
     if (
       login !== undefined &&
       !followed.started &&
-      info.shown !== undefined &&
       this.#options.onScreen() === id &&
       this.#now() >= followed.retryAt
     ) {
@@ -467,10 +466,14 @@ export class MergeReads<P extends MergePoller> {
     if (info && this.#options.onScreen() === followed.id) this.#map(followed, info);
   }
 
-  /** Maps what was read into the view's status, with what the window and the local copy say. */
+  /**
+   * Maps what was read into the view's status, with what the window and the local copy say: once
+   * there's a head on screen to say it of.
+   */
   #map(followed: Followed<P>, info: PullTabInfo): void {
     const { facts: cached, poller } = followed;
-    if (!cached || !poller) return;
+    const headOnScreen = this.#options.headOnScreen(followed.id);
+    if (!cached || !poller || headOnScreen === undefined) return;
     const facts = cached.value;
     const open = facts.pullRequest.state === 'OPEN';
     const seen = this.#options.onScreen() === followed.id;
@@ -480,15 +483,17 @@ export class MergeReads<P extends MergePoller> {
     // A chain's bottom layer that moves onto the root first merges under the root's rules, so whether
     // it can, and why not, are theirs too.
     const rules = typeof place?.onto === 'function' ? place.onto(facts) : facts;
+    const verdict = this.#options.verdict(poller.login, followed.pull, cached);
     const local: Local = {
-      headOnScreen: this.#options.headOnScreen(followed.id) ?? '',
+      headOnScreen,
       preferredMethod: this.#options.method(followed.pull.repo),
       headContainsBase: this.#holds(followed, info, rules),
-      approved: this.#options.given(poller.login, followed.pull, cached),
+      approved: verdict === 'APPROVE',
     };
     const state = stateOf({
       facts: rules,
       local,
+      verdict,
       readAt: cached.fetchedAt,
       stale: followed.failedAgain,
       stall: followed.stall,

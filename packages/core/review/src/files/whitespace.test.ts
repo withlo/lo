@@ -73,3 +73,8 @@ test('whitespace inside a line is ignored too', () => {
   const head = 'let x = a + b;\n';
   expect(withoutWhitespaceChanges(old, head)).toBe(head);
 });
+
+test('a change of more lines than a call takes arguments keeps them all', () => {
+  const old = 'gone\n'.repeat(130_000);
+  expect(withoutWhitespaceChanges(old, '') === old).toBe(true);
+});

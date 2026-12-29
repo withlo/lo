@@ -163,6 +163,34 @@ describe('closing a tab', () => {
     tabs.close('gone');
     expect(heard).toEqual([]);
   });
+
+  it('closes several in one change, to be reopened one by one, each where it was', () => {
+    const { tabs, heard } = three();
+    tabs.open({ kind: 'settings' });
+    tabs.select({ id: 't2' });
+    heard.length = 0;
+    // One that isn't open is passed over.
+    tabs.close('t4', 'gone', 't1', 't2');
+    expect(heard.map(names)).toEqual([['*lo#1']]);
+    tabs.reopen();
+    expect(names(tabs.list())).toEqual(['*bat#7', 'lo#1']);
+    tabs.reopen();
+    expect(names(tabs.list())).toEqual(['*fd#2212', 'bat#7', 'lo#1']);
+    tabs.reopen();
+    expect(names(tabs.list())).toEqual(['fd#2212', 'bat#7', 'lo#1', '*settings']);
+  });
+
+  it('closes several and shows the one shown last of those left, or Recent with none', () => {
+    const { tabs, heard } = three();
+    tabs.open({ kind: 'settings' });
+    tabs.select({ id: 't2' });
+    tabs.select({ id: 't4' });
+    heard.length = 0;
+    tabs.close('t4', 't2');
+    expect(heard.map(names)).toEqual([['fd#2212', '*lo#1']]);
+    tabs.close('t1', 't3');
+    expect(tabs.list()).toEqual({ tabs: [RECENT], active: 'recent', closed: true });
+  });
 });
 
 describe('reopening a closed tab', () => {
@@ -473,6 +501,34 @@ describe('what a list said of a pull request opened from it', () => {
     tabs.open(fd);
     tabs.open(below, as, listed);
     expect(tabs.list().tabs[0]).toMatchObject({ layer: 2211, ...now });
+  });
+
+  it('shows as the stack’s keys come to a layer never shown, and not once anything’s been said of it', () => {
+    const { tabs } = tabsOn(database());
+    tabs.open(fd, as, listed);
+    const above = { title: 'Honor jemalloc in tests', state: 'draft' } as const;
+    expect(tabs.layer('t1', 2213, above)).toBe('t1:2213');
+    expect(tabs.list().tabs[0]).toMatchObject({ layer: 2213, ...above });
+    // Back at the first, and up again: each has what it had.
+    tabs.layer('t1:2213', 2212, above);
+    expect(tabs.list().tabs[0]).toMatchObject(listed);
+    const now = { title: 'Honor jemalloc in tests', state: 'open' } as const;
+    tabs.describe('t1:2213', now);
+    tabs.layer('t1', 2213, above);
+    expect(tabs.list().tabs[0]).toMatchObject({ layer: 2213, ...now });
+    // With nothing known of it, its title comes from GitHub.
+    tabs.layer('t1', 2214);
+    expect(tabs.list().tabs[0]).not.toHaveProperty('title');
+  });
+
+  it('gives way to GitHub’s answer though that’s what Lo had saved', () => {
+    const { tabs } = tabsOn(database());
+    tabs.open(fd, as, listed);
+    const merged = { title: 'Honor jemalloc requests', state: 'merged' } as const;
+    tabs.describe('t1', { ...merged, saved: true });
+    expect(tabs.list().tabs[0]).toMatchObject(listed);
+    tabs.describe('t1', merged);
+    expect(tabs.list().tabs[0]).toMatchObject(merged);
   });
 
   it('is nothing for one opened by a link alone, which shows what Lo saved, then what GitHub says', () => {

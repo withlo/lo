@@ -747,9 +747,18 @@ export type Went = Extract<Confirmed, { kind: 'sent' | 'refused' }>;
  * Why Lo can't tell how a merge ended: its answer was lost (`noAnswer`); GitHub no longer answers
  * about it (`lost`); it was still running when Lo stopped asking (`stillPending`); Lo was stopping
  * (`stopped`); GitHub answered a state Lo doesn't know (`status`); or the approval that goes first may
- * not have been taken (`approval`), so nothing after it was sent.
+ * not have been taken (`approval`), so nothing after it was sent; or the account that sent it was
+ * `removed`, so nothing can find out any more.
  */
-export const unsure = z.enum(['noAnswer', 'lost', 'stillPending', 'stopped', 'status', 'approval']);
+export const unsure = z.enum([
+  'noAnswer',
+  'lost',
+  'stillPending',
+  'stopped',
+  'status',
+  'approval',
+  'removed',
+]);
 export type Unsure = z.output<typeof unsure>;
 
 /**
@@ -881,6 +890,17 @@ export const job = z.strictObject({
    * goes, and `state` is the approval's.
    */
   approval: z.enum(['waits', 'now', 'done', 'failed', 'unknown']).optional(),
+  /**
+   * Something of the press hasn't left yet, which {@link contract} `letGo` still stops: all of it, or
+   * what follows an approval. Main alone knows when each part leaves.
+   */
+  stoppable: z.literal(true).optional(),
+  /**
+   * That waits in line for another write of the account's: until it has left, a queue entry, or
+   * auto-merge, isn't said to be so. Known as it gets in line, and never said later: what's been said
+   * to be so is only taken back by a refusal.
+   */
+  delayed: z.literal(true).optional(),
 });
 export type JobView = z.output<typeof job>;
 
@@ -910,6 +930,32 @@ export const watchedOver = z.strictObject({ owner: text, repo: text, number });
 export type WatchedOver = z.output<typeof watchedOver>;
 
 const byKey = z.strictObject({ key: planKey });
+
+/**
+ * How much of a press the reader took back never goes: `all` of it; the `rest`, what follows an
+ * approval that had left by then; or nothing, as what it sends last had `left` too, or as it was
+ * `over`, in a way that needs no taking back.
+ */
+export type LetGo = 'all' | 'rest' | 'left' | 'over';
+
+/**
+ * The pull request whose base branch a press moved onto `to` before the reader took it back, which
+ * stays: Lo can't tell whether it did where that isn't `sure`.
+ */
+export interface Moved {
+  pr: number;
+  to: string;
+  sure: boolean;
+}
+
+/**
+ * A press the reader took back, `went` as {@link LetGo} says, and what of it stays: `moving` while
+ * GitHub hasn't answered that.
+ */
+export interface TakenBack {
+  went: LetGo;
+  moved: Moved | 'moving' | null;
+}
 
 export const contract = defineContract('merge', {
   requests: {
@@ -977,8 +1023,13 @@ export const contract = defineContract('merge', {
       }),
       reply: reply<Extract<Confirmed, { kind: 'held' | 'refused' }>>(),
     },
-    /** Takes back the held press named `key`, which then never goes: nothing once it's sent. */
-    letGo: { input: byKey, reply: reply<void>() },
+    /**
+     * Takes back the press named `key`: none of it that hasn't left goes. Replies at once how much that
+     * was, and what of it stays.
+     */
+    letGo: { input: byKey, reply: reply<TakenBack>() },
+    /** What stays of the press named `key`, taken back, once GitHub has answered a move on its way. */
+    moved: { input: byKey, reply: reply<Moved | null>() },
     /**
      * The squash commit's title and message typed for view `id`'s pull request and not merged with yet,
      * as they were last kept, or nothing.

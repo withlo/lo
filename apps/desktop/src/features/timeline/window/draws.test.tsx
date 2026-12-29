@@ -143,6 +143,7 @@ const VIEW: TimelineView = {
 function line(thread: string, resolved: boolean): ReviewLine {
   return {
     thread,
+    comment: `${thread}.1`,
     path: 'src/net/retry.ts',
     where: 'line 41',
     words: 'Should this back off?',
@@ -169,7 +170,6 @@ function say(...resolved: string[]): void {
       ['R2', linesOf('T2', 8)],
     ]),
     replies: new Map(),
-    ordered: true,
   };
   said.threads = threads;
   for (const listener of said.hears) listener();

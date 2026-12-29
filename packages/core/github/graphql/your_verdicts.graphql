@@ -1,0 +1,22 @@
+# The signed-in user's latest approvals and requests for changes on a pull request, dismissed ones
+# among them, oldest first. Whether an approval still stands is what they say from it on, however many
+# comments the user made since.
+query YourVerdicts($owner: String!, $name: String!, $number: Int!, $login: String!) {
+  rateLimit {
+    cost
+    limit
+    remaining
+    used
+    resetAt
+  }
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviews(author: $login, last: 20, states: [APPROVED, CHANGES_REQUESTED, DISMISSED]) {
+        nodes {
+          id
+          state
+        }
+      }
+    }
+  }
+}

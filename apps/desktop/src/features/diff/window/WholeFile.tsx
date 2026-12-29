@@ -45,6 +45,7 @@ import { shownPath, tooLargeReason } from './files.ts';
 import { usePage } from './page.ts';
 import { placesFor } from './places.ts';
 import { loaderOf, useSnapshot } from './tabs.ts';
+import { threader } from './threads.ts';
 import {
   changedIn,
   type Content,
@@ -57,6 +58,7 @@ import {
   readWhole,
   setWholeDrawn,
   WHOLE_VIEW,
+  openedAt,
   wholeFrom,
   wholeNow,
   wholePlace,
@@ -275,6 +277,7 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
           openMenu(target, { x, y });
         },
         find: findKey,
+        threadAt: (line) => threader()?.on?.(tab.id, { file: id, side: version, line }),
         // For a type hover, while the file is on screen.
         rested: (at) => {
           if (latest.current.shown || at === undefined) restedIn(tab.id, 'file', at);
@@ -333,10 +336,14 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
         return;
       }
       answered.set(tab.id, open.ask.count);
-      if (open.ask.at) {
-        made.reveal(open.ask.at);
+      // Asked for by its line in another revision, it's where that is in this one.
+      const now = lines ? openedAt(open, lines) : open;
+      if (now !== open) opened.set(tab.id, now);
+      const { at } = now.ask;
+      if (at) {
+        made.reveal(at);
         // In the code's place beside a reading view, as a link or a follow brought it.
-        if (besideNow()) made.land(open.ask.at);
+        if (besideNow()) made.land(at);
       }
       if (open.ask.focus || focusIsFree(scope.current)) made.focus();
       return;

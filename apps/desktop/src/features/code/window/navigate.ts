@@ -9,6 +9,7 @@ import { KEY_EVENT, type HeaderTarget, type LineTarget, type Side } from '@lo/ui
 import type { Anchor, HintMark, PeekCode, PeekFrame, PeekParts, Place } from '@lo/ui/code';
 import { createStore } from 'zustand/vanilla';
 
+import { refuse } from '../../../window/commands/notices.tsx';
 import { returnToMiddle } from '../../../window/commands/registry.ts';
 import {
   codeViews,
@@ -48,7 +49,6 @@ import {
   textsFrom,
 } from './answers.ts';
 import { port } from './main.ts';
-import { say } from './said.ts';
 import { servers } from './servers.ts';
 import { offerOnce, statuses } from './status.ts';
 
@@ -120,6 +120,11 @@ function ask(target: LineTarget | HeaderTarget): Asked | undefined {
     file: { ...file, commit },
     input: { view: tab, key: commit, path: file.path, line: at.line, column: at.column ?? 0 },
   };
+}
+
+/** Says `why` a key did nothing in view `tab`, while it's still on screen. */
+function say(tab: string, why: string): void {
+  if (activeTab()?.id === tab) refuse(why);
 }
 
 /** What each kind of question asked last, by tab, to cancel as the next is asked. */
@@ -354,6 +359,7 @@ export function goToAnswer(open: OpenPeek | string = peekOnScreen()): void {
   const answer = open.found.answers[open.shown];
   // One outside the repository has nowhere to go.
   if (!answer || isOutside(answer)) return;
+  const code = open.codes.get(open.shown);
   closePeek(open);
   showPlace(
     open.tab,
@@ -361,6 +367,8 @@ export function goToAnswer(open: OpenPeek | string = peekOnScreen()): void {
     answer.line,
     { from: answer.line, to: answer.line },
     answer.side,
+    'go',
+    { commit: open.commit, around: code && { from: code.first, lines: code.lines } },
   );
 }
 
@@ -378,8 +386,8 @@ export interface ListedReferences {
   readonly moves: number;
   /** The one last gone to, if any. */
   readonly current: number | undefined;
-  /** Lines read for references that came without theirs, by their places in the list. */
-  readonly texts: ReadonlyMap<number, string>;
+  /** The lines read around references that came without theirs, by their places in the list. */
+  readonly texts: ReadonlyMap<number, Lines>;
   /** How the right panel stood as the references came, which `Esc` puts back. */
   readonly before: RightKept | undefined;
   readonly revision: string | undefined;
@@ -402,7 +410,7 @@ async function readTexts(tab: string, found: ListedReferences['found'], signal: 
     const read = await Promise.all(
       batch.map(async (index) => {
         const answer = answers[index];
-        if (!answer) return new Map<number, string>();
+        if (!answer) return new Map<number, Lines>();
         const lines = await port().snippet(
           { view: tab, key: now.commit, path: answer.path, line: answer.line },
           { signal },
@@ -493,7 +501,12 @@ export function goToReference(tab: string, index: number): void {
   const answer = list?.found.answers[index];
   if (!list || !answer) return;
   listed.set(tab, { ...list, focused: index, current: index });
-  showPlace(tab, answer.path, answer.line, undefined, answer.side);
+  const lines = answer.lines ?? list.texts.get(index);
+  const around = lines && { from: lines.from, lines: lines.text };
+  showPlace(tab, answer.path, answer.line, undefined, answer.side, 'go', {
+    commit: list.commit,
+    around,
+  });
 }
 
 /** `⏎` in the references panel: the reference the keyboard is on. */

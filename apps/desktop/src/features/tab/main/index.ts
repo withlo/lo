@@ -228,15 +228,15 @@ export default defineFeature(contract, {
       place: (id, part) => tabsOf(context).place(id, part),
       keepPlace: (id, part, place) => tabsOf(context).keepPlace(id, part, place),
       begin: (id, login) => sending().begin(id, login),
-      sending: (id, login, send) => sending().sending(id, login, send),
+      sending: (...asked) => sending().sending(...asked),
       onRefresh: (refresher, shows) => refreshes.listen(refresher, shows),
     }),
   ],
   handlers: {
     list: (_input, context) => told(tabsOf(context).whole()),
     open: (opening, context) => tabsOf(context).open(opening),
-    close({ id }, context) {
-      tabsOf(context).close(id);
+    close({ ids = [] }, context) {
+      tabsOf(context).close(...ids);
     },
     reopen(_input, context) {
       tabsOf(context).reopen();
@@ -244,7 +244,7 @@ export default defineFeature(contract, {
     select(choice, context) {
       tabsOf(context).select(choice);
     },
-    layer: ({ id, number }, context) => tabsOf(context).layer(id, number),
+    layer: ({ id, number, heading }, context) => tabsOf(context).layer(id, number, heading),
     move: (input, context) =>
       'to' in input
         ? tabsOf(context).move(input.id, input.to, input.strip)
@@ -374,6 +374,7 @@ export default defineFeature(contract, {
       tabs: {
         subject: subjectOf,
         names: (id, also) => list.names(id, also),
+        waiting: (repos) => sending().waiting(repos),
         // The tabs first, all in one write: one that can't be made changes none of them.
         actAs(poller, names) {
           list.actAs(poller.login, names);

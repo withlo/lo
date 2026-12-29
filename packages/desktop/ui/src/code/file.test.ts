@@ -116,6 +116,17 @@ function cursorAt(shown: FileView) {
   return shown.keyState().target;
 }
 
+/** The thread a caller has on line 4. */
+const threadAt = (line: number) => (line === 4 ? 't1' : undefined);
+
+test('a key on a line its caller has a thread on acts on that thread too', () => {
+  const shown = open({ ...events(), threadAt });
+  shown.reveal(onLine(4));
+  expect(cursorAt(shown)).toMatchObject({ kind: 'line', at: at(4), thread: 't1' });
+  shown.reveal(onLine(5));
+  expect(cursorAt(shown)).not.toHaveProperty('thread');
+});
+
 /** Each scroll asked of `element`, which jsdom, laying nothing out, never scrolls. */
 function scrolled(element: HTMLElement): number[] {
   const sets: number[] = [];
@@ -389,6 +400,24 @@ describe('keys', () => {
     vim().keys('l');
     // The `d` went: `l` moved alone, where `dl` would have been refused.
     expect(cursorAt(shown)).toEqual({ kind: 'line', at: { ...at(10), column: 1 } });
+  });
+
+  test.each([
+    ['normal', ['[', ']', 'd', 'g', 'y', 'z']],
+    ['visual', ['[', ']', 'g', 'z']],
+  ] as const)('its Vim waits after the keys that start a command, in %s mode', (mode, waiting) => {
+    const shown = open();
+    const waits = ['[', ']', 'd', 'g', 'y', 'z'].filter((key) => {
+      shown.reveal(onLine(10));
+      if (mode === 'visual') vim().keys('v');
+      expect(shown.keyState()).toMatchObject({ mode, pending: false });
+      vim().keys(key);
+      const { pending } = shown.keyState();
+      shown.clearPending();
+      vim().keys('<Esc>');
+      return pending;
+    });
+    expect(waits).toEqual(waiting);
   });
 
   test('in visual mode, the target is the lines selected', () => {

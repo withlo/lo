@@ -6,8 +6,9 @@
 
 import { runControl, type Target } from '@lo/ui/commands';
 
-import { focusedTarget } from '../../../window/commands/bar.ts';
+import { focusedTarget, runFromBar } from '../../../window/commands/bar.ts';
 import { focusMiddle, registry } from '../../../window/commands/registry.ts';
+import { goToUnresolved, unresolvedIn } from '../../comments/window/shared.ts';
 import { activeTab, namedIn, pullOf, withoutBidi, type PullTab } from '../../tab/window/shared.ts';
 import type { MergeState } from '../contract.ts';
 import { main } from './main.ts';
@@ -328,18 +329,22 @@ export function leaveCommit(): void {
   (list ?? panel)?.focus({ preventScroll: true });
 }
 
-/** Whether the pull request on screen has an unresolved thread to go to, or why not. */
+/**
+ * Whether the pull request on screen has an unresolved thread to go to, or why not. One that has to be
+ * resolved before a merge is among what blocks it, and the rest among the pull request's threads.
+ */
 export function hasConversation(): true | string {
   const open = opened();
   if (!open) return PANEL_FIRST;
-  return open.state.blockers.some((blocker) => blocker.kind === 'conversations')
-    ? true
-    : 'No unresolved threads';
+  if (open.state.blockers.some((blocker) => blocker.kind === 'conversations')) return true;
+  const left = unresolvedIn(open.id);
+  if (left === undefined) return 'Threads aren’t loaded yet';
+  return left > 0 || 'No unresolved threads';
 }
 
 /**
  * Closes the panel and, once it's gone and focus is back where it was, goes to the next unresolved
- * thread in the middle view.
+ * thread, from the diff's cursor where the diff is on screen.
  */
 export function nextConversation(): void {
   const open = opened();
@@ -353,7 +358,12 @@ export function nextConversation(): void {
       return;
     }
     focusMiddle();
-    registry().run('diff.nextThread', focusedTarget());
+    const tab = activeTab();
+    if (tab?.kind !== 'pull' || tab.id !== open.id) return;
+    goToUnresolved(tab, () => {
+      const ran = runFromBar(registry(), 'diff.nextThread', focusedTarget());
+      return ran === true && focusedTarget().kind === 'header';
+    });
   };
   requestAnimationFrame(go);
 }

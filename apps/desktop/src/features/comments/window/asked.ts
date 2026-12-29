@@ -1,8 +1,9 @@
 // The changes the reader asked of a view's review threads, or of their comments on the pull request
 // itself: a resolve, an unresolve or a delete. From the press each shows as done, laid over main's
 // threads wherever they're drawn or counted, until those show it. One that didn't go is lifted, and
-// they show what's on GitHub. In the window's memory only, until the view's tab closes. Plain
-// functions, tested alone.
+// they show what's on GitHub. So does a comment whose delete Lo still looks for once it has looked
+// and not found it gone, but a review goes without it. In the window's memory only, until the view's
+// tab closes. Plain functions, tested alone.
 
 import type { ThreadView } from '@lo/ui/code';
 
@@ -21,8 +22,8 @@ export interface Act extends ActRow {
   readonly at?: ThreadView['at'] | undefined;
   /** The pending review main had sent as it was asked, which counts the comment a delete is of. */
   readonly countedIn?: ReviewView | undefined;
-  /** Why it was refused, as its card says it, and whether asking `again` could do any good. */
-  readonly refused?: { readonly why: string; readonly again: boolean } | undefined;
+  /** Who it was asked as, whom its card may name in why it was refused. */
+  readonly as?: string | undefined;
 }
 
 /**
@@ -48,6 +49,11 @@ export function underWay<Asked extends ActRow>(
   return act !== undefined && UNDER_WAY.has(act.stands);
 }
 
+/** Whether the comment `act` deletes is on its card again, while Lo looks whether GitHub did. */
+export function isBack(act: Pick<Act, 'back' | 'stands' | 'done'> | undefined): boolean {
+  return act?.back === true && act.stands === 'checking' && act.done !== true;
+}
+
 /** Whether `thread` shows what `act` asked of it: so does one that's gone. */
 export function showsDone(act: ActRow, thread: ThreadRow | undefined): boolean {
   if (thread === undefined) return true;
@@ -67,11 +73,19 @@ function changed(row: ThreadRow, act: Act): ThreadRow[] {
   return [{ ...row, resolved, viewerCanResolve: !resolved, viewerCanUnresolve: resolved }];
 }
 
-/** `rows` with each change of `acts` under way that they don't show done: `rows` themselves with none. */
-export function changedWith(rows: ThreadRow[], acts: ReadonlyMap<string, Act>): ThreadRow[] {
+/**
+ * `rows` with each change of `acts` under way that they don't show done: `rows` themselves with none.
+ * A comment that's back on its card ({@link isBack}) is there, but as what goes with a review has it,
+ * `goes`.
+ */
+export function changedWith(
+  rows: ThreadRow[],
+  acts: ReadonlyMap<string, Act>,
+  goes = false,
+): ThreadRow[] {
   const undone = (row: ThreadRow): Act | undefined => {
     const act = acts.get(row.id);
-    return underWay(act) && !showsDone(act, row) ? act : undefined;
+    return underWay(act) && !showsDone(act, row) && (goes || !isBack(act)) ? act : undefined;
   };
   if (acts.size === 0 || !rows.some(undone)) return rows;
   return rows.flatMap((row) => {

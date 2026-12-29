@@ -11,11 +11,12 @@
 // placeholder whose upload isn't under way, as after Lo restarts, which is taken out.
 // Main says once a view whether its account can write to the repository, which uploads need,
 // without holding up anything else. Where it can't, or GitHub takes no uploads with Lo's sign-in
-// and gh has none, "Attach" is off in the view's boxes, nothing dropped goes in, and an image's
-// `https` address pasted or dropped goes in as an image; files dropped before it said go in, and
-// out again before they're sent. As a box's tab closes, its files go on into its draft, and the box
-// the draft opens in next takes those still on their way; where another tab changed the draft since,
-// a toast says a file isn't in it. Nothing is uploaded again by itself.
+// and gh has none, "Attach" is off in the view's boxes, with why as its tooltip, nothing dropped goes
+// in, and the box then says why, and an image's `https` address pasted or dropped goes in as an
+// image; files dropped before it said go in, and out again before they're sent. As a box's tab
+// closes, its files go on into its draft, and the box the draft opens in next takes those still on
+// their way; where another tab changed the draft since, a toast says a file isn't in it. Nothing is
+// uploaded again by itself.
 
 import { ATTACHMENT_KINDS, type AttachmentRefusal, type Metadata } from '@lo/github';
 import { bytes, clock } from '@lo/ui';
@@ -446,13 +447,11 @@ export function keepUploadsOf(kept: ReadonlySet<string>): void {
   for (const [key, { view }] of checks) if (!kept.has(view)) checks.delete(key);
 }
 
-/** What a box says while its view's boxes take no uploads, which `login` writes as. */
-export function offNote(off: UploadsOff, login = 'This account'): BoxNote {
-  const text =
-    off.kind === 'cantWrite'
-      ? `${login} can’t attach files in ${off.repo}`
-      : 'Sign in to GitHub CLI to attach files';
-  return { key: 'uploads-off', tone: 'info', text };
+/** Why a view's boxes take no uploads, as `login` writes in them. */
+function offText(off: UploadsOff, login = 'This account'): string {
+  return off.kind === 'cantWrite'
+    ? `${login} can’t attach files in ${off.repo}`
+    : 'Sign in to GitHub CLI to attach files';
 }
 
 /** Why view `view`'s boxes can't attach files now, if they can't. */
@@ -461,7 +460,7 @@ export function whyNoAttach(view: string): string | undefined {
   if (pull?.acting?.kind !== 'account') return 'Sign in to attach files';
   if (runOf(view)) return IN_A_LAYER;
   const off = uploadsOff(view);
-  if (off !== undefined) return offNote(off, pull.acting.login).text;
+  if (off !== undefined) return offText(off, pull.acting.login);
   return sendsOff(pull);
 }
 
@@ -642,7 +641,7 @@ export function refusedNote(
       return { title: couldntAttach(name), text: refusalSays(refusal.refusal) };
     case 'cantWrite':
     case 'needsGh':
-      return { text: offNote(refusal, login).text };
+      return { text: offText(refusal, login) };
     case 'paused':
       return {
         title: couldntAttach(name),
@@ -688,8 +687,7 @@ export function attachFiles(box: Attachable, files: readonly File[]): void {
   attaching.said = [];
   const why = whyNoAttach(box.view);
   if (why !== undefined) {
-    if (uploadsOff(box.view) === undefined) attaching.say('upload-why', why);
-    else attaching.changed();
+    attaching.say('upload-why', why);
     return;
   }
   // Refused by name or size alone: nothing of them is read.
@@ -796,6 +794,7 @@ async function attachOne(file: File, attachment: Attachment): Promise<void> {
   // An upload before it found the view takes none: the box says so, and this one isn't sent.
   if (uploadsOff(attachment.among.box.view) !== undefined) {
     attachment.among.remove(attachment);
+    attachment.among.say('upload-why', whyNoAttach(attachment.among.box.view) ?? '');
     return;
   }
   if (prepared.kind === 'refused') {
@@ -861,6 +860,7 @@ async function attachOne(file: File, attachment: Attachment): Promise<void> {
       if ((refusal.kind === 'cantWrite' || refusal.kind === 'needsGh') && !isLeft(among)) {
         among.remove(attachment);
         if (login !== undefined) setOff(among.box.view, login, refusal);
+        among.say('upload-why', text);
         return;
       }
       failed(text, title);

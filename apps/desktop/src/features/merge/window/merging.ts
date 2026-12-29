@@ -8,17 +8,12 @@
 // the pull request's header says it while it's on screen, and a toast while it isn't. The window never
 // sends a merge itself. How a merge pressed before Lo last quit ended is said the same way as Lo starts.
 
-import {
-  announce,
-  NOTICE_TIME,
-  notify,
-  refuse,
-  withdraw,
-} from '../../../window/commands/notices.tsx';
+import { announce, NOTICE_TIME, notify, refuse } from '../../../window/commands/notices.tsx';
 import { client } from '../../../window/ipc.ts';
-import { pendingIn, reviewUploading } from '../../comments/window/shared.ts';
-import { SUBMIT_THERE } from '../../review/contract.ts';
+import { pendingIn, reviewNow, reviewUploading } from '../../comments/window/shared.ts';
+import { changesIn, howComments, SUBMIT_THERE, UPLOADING } from '../../review/contract.ts';
 import {
+  headLoading,
   headOnScreen,
   revisionLabel,
   revisionsOf,
@@ -61,10 +56,10 @@ import {
 } from './lit.ts';
 import { main } from './main.ts';
 import { headerSays, noteEnd, seen, sentOf } from './sent.ts';
-import { approving } from './standing.ts';
+import { workingOf } from './standing.ts';
 import { jobOf, merging, panels, placementIn, pullKey, statuses } from './store.ts';
+import { cancel } from './takeback.ts';
 import {
-  APPROVING,
   cantAutoMerge,
   detailsOf,
   doneLine,
@@ -91,6 +86,15 @@ export function oldWhy(tab: PullTab, state: MergeState): string | undefined {
   return `Showing ${label(newer.from) ?? 'an older revision'}. ${newest === undefined ? 'A newer one is on GitHub' : `${newest} is newest`}`;
 }
 
+/** Why an approval from view `view` can't go now, for a comment that goes with it. */
+function heldIn(view: string): string | undefined {
+  if (reviewUploading(view)) return UPLOADING;
+  const { checked } = reviewNow(view);
+  return checked.size === 0
+    ? undefined
+    : howComments('checking', checked.size, changesIn(checked.values()));
+}
+
 /** What `tab`'s merge panel shows of `state`, for its main button and `a`. */
 function nowIn(tab: PullTab, state: MergeState): PanelNow {
   const sent = sentOf(tab);
@@ -104,7 +108,7 @@ function nowIn(tab: PullTab, state: MergeState): PanelNow {
     sent,
     checking: sent !== undefined && checking(sent.job.key),
     off: sendsOff(pull),
-    uploading: reviewUploading(tab.id),
+    held: heldIn(tab.id),
     old: oldWhy(tab, state),
   };
 }
@@ -182,20 +186,13 @@ function failedTitle({ kind, approval }: PressShown, number: number): string {
 /** The views whose panel was left by `Esc` while its press was with main, which may be holding it. */
 const leaving = new Set<string>();
 
-/** Has main let go of the press it holds under `key`: nothing, once that's sent. */
-function letGo(key: string): void {
-  main()
-    .letGo({ key })
-    .catch((error: unknown) => console.error('Lo couldn’t take the merge back:', error));
-}
-
 /**
- * Takes back what was pressed in `tab`'s merge panel, if it's held until Lo has read what it takes, as
- * `Esc` and Cancel do. Sent, it's too late, and the header says it's merging.
+ * Takes back what was pressed in `tab`'s merge panel, as `Esc` and Cancel do, while main says something
+ * of it can still be stopped, or as main has it to answer ({@link cancel}).
  */
 export function takeBack(tab: PullTab): void {
-  const sent = sentOf(tab);
-  if (sent?.held) letGo(sent.job.key);
+  const job = jobOf(tab);
+  if (job?.stoppable) cancel({ ...job, approves: job.approval !== undefined });
   else if (panels.get(tab.id).sending !== undefined) leaving.add(tab.id);
 }
 
@@ -237,16 +234,32 @@ async function send(tab: PullTab, press: Press, closes: boolean): Promise<void> 
   const changed = (note: string) => {
     if (press.asked === 'ship') startShip(id, number);
     else if (!panels.get(id).open) openPanel(id, number);
+    // On your approval, the panel says why it can't go itself, for as long as that's so.
+    const view = press.asked === 'ship' ? statuses.getState().views.get(id) : undefined;
+    const lit = view?.kind === 'known' ? goesNow(nowIn(tab, view.state), 'ship') : undefined;
+    const said = lit?.kind === 'off' && withoutBidi(lit.why) === note;
     // Asked again, a merge past the rules has its number typed again.
     panels.update(id, (now) => ({
       ...now,
-      note,
+      note: said ? undefined : note,
       bypass: now.bypass && { ...now.bypass, typed: '' },
     }));
   };
   leaving.delete(id);
   // Main holds it while anything it takes is still being read, whose commits those are too.
   const holds = press.key === undefined || press.shown.commits === 'reading';
+  const { kind, approval } = press.shown;
+  /** Takes the press back, main having it as `key`, where the reader left the panel by then. */
+  const cancelled = (key: string | undefined) => {
+    if (!leaving.delete(id) || key === undefined) return;
+    cancel({
+      key,
+      kind,
+      number,
+      already: approval?.alone === true,
+      approves: approval !== undefined,
+    });
+  };
   panels.update(id, (now) => ({
     ...now,
     sending: holds ? 'hold' : 'confirm',
@@ -257,11 +270,12 @@ async function send(tab: PullTab, press: Press, closes: boolean): Promise<void> 
     const answer = await ask(id, press);
     switch (answer.kind) {
       case 'sent':
+        cancelled(press.key);
         if (closes) closePanel(id);
         return;
       case 'held': {
         const { key } = answer;
-        if (leaving.delete(id)) letGo(key);
+        cancelled(key);
         if (closes) panels.update(id, (now) => (now.open ? { ...now, held: key } : now));
         // `jobs` says it's held, or gone already, which can come after the answer.
         await untilSaid(() => jobsByKey(key) !== undefined).heard;
@@ -312,26 +326,6 @@ export function canAutoMerge(): true | string {
   const now = goesNow(nowIn(tab, state), 'autoMerge');
   if (now.kind === 'ready') return true;
   return now.kind === 'busy' ? now.working : withoutBidi(now.why);
-}
-
-/** What a merge Lo sent is doing while it's at work, as the reason the controls it holds are dimmed. */
-function workingOf(job: JobView): string {
-  if (approving(job)) return APPROVING;
-  switch (job.kind) {
-    case 'merge':
-    case 'override':
-      return 'Merging…';
-    case 'enqueue':
-      return 'Adding…';
-    case 'autoMerge':
-    case 'whenReady':
-      return 'Turning on…';
-    case 'autoMergeOff':
-      return 'Turning off…';
-    default:
-      job.kind satisfies never;
-      return 'Merging…';
-  }
 }
 
 /**
@@ -583,7 +577,8 @@ export function newerThan(id: string, state: MergeState): Newer | undefined {
   // Main knows it of any revision on screen, as one compared with another.
   const { merge } = state.offers;
   if (merge.kind === 'old') return { from: merge.shown, to: merge.newest };
-  const newest = pullOf(id)?.newer;
+  // One the reader loaded, while the diff on screen still draws the one before, among them.
+  const newest = pullOf(id)?.newer ?? headLoading(id);
   const on = headOnScreen(id);
   return on && newest && newest !== on ? { from: on, to: newest } : undefined;
 }
@@ -635,14 +630,19 @@ const said = new Map<string, string>();
 export function heardJob(job: JobView, quiet = false): void {
   const jobs = new Map(merging.getState().jobs);
   const pull = pullKey(job.owner, job.repo, job.number);
-  noteEnd(job, jobs.get(pull));
+  const was = jobs.get(pull);
+  noteEnd(job, was);
   jobs.set(pull, job);
   merging.setState({ jobs });
   const tab = activeTab();
   // The panel it was pressed in closes as it's sent, as any press's does.
   if (tab && panels.get(tab.id).held === job.key && went(job)) closePanel(tab.id);
-  // The reader knows: the header says so for as long as a toast would.
-  if (takenBack(job)) setTimeout(() => seen(job.key), NOTICE_TIME);
+  if (takenBack(job)) {
+    // It had said why it didn't go, and that's over. Else the reader knows: the header says it was
+    // taken back for as long as a toast would.
+    if (was?.key === job.key && was.state.kind === 'notSent') seen(job.key);
+    else setTimeout(() => seen(job.key), NOTICE_TIME);
+  }
   const line = doneLine(job) ?? outcomeTitle(job) ?? silentTitle(job);
   // Under way again, as once it's checked again, how it ends then is said too.
   if (line === undefined) said.delete(job.key);
@@ -706,10 +706,7 @@ function say(job: JobView, line: string): void {
     details: state.kind === 'refused' ? detailsOf(state.refusal) : undefined,
     action: submitThere(job) ?? {
       label: `Open #${job.number}`,
-      onClick: () => {
-        withdraw(title, why);
-        openPull(job, job.number);
-      },
+      onClick: () => openPull(job, job.number),
     },
   });
 }

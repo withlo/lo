@@ -17,7 +17,7 @@ import {
 } from 'react';
 import { useStore } from 'zustand';
 
-import { fail, saidBy } from '../../../window/commands/notices.tsx';
+import { announce, fail, saidBy } from '../../../window/commands/notices.tsx';
 import { imageSizes, useServedMedia } from '../../../window/images.ts';
 import { defineSlot } from '../../../window/slots.tsx';
 import {
@@ -42,6 +42,7 @@ import {
   layout,
   panelDrawn,
   setSides,
+  setTight,
   SHEET,
   sizeInView as sizeInViewOf,
   viewFocus,
@@ -51,6 +52,7 @@ import { main } from './main.ts';
 import {
   bringView,
   choosingOf,
+  focusView,
   INSTEAD,
   keptRight,
   middleIds,
@@ -67,6 +69,7 @@ import {
   type ViewKind,
 } from './panels.ts';
 import { Placeholder, waitedFor } from './Placeholder.tsx';
+import { asksForDiff as sayAsked, onAsksForDiff as hearAsked } from './asks.ts';
 import {
   activeOf,
   firstOnScreen,
@@ -253,11 +256,34 @@ export function showMiddle(tab: string, id: string): boolean {
 }
 
 /**
+ * Goes to middle view `id` in pull request's tab `tab`, the one on screen, as its key and its segment
+ * of the header's switch do: on screen already, it has the tab stay on it and takes focus, wherever
+ * that is; otherwise it comes into sight as {@link showMiddle} says, and alone there, it takes focus
+ * as it's drawn, from a panel too.
+ */
+export function goToMiddle(tab: string, id: string): void {
+  const shown = viewsShown(tab);
+  const there = shown.includes(id);
+  if (!there && shown.length === 1) focusNowhere();
+  showMiddle(tab, id);
+  if (there && !focusView(id) && shown.length === 1) focusNowhere();
+}
+
+/**
  * Whether middle view `id` is on screen in pull request's tab `tab` only until the tab has chosen
  * whether to stay on it: nothing on screen says it's the view's meanwhile.
  */
 function isChoosing(tab: string, id: string): boolean {
   return openedOn(tab) === id && choosingOf(id)?.now(tab) === true;
+}
+
+/**
+ * Whether pull request's tab `tab` hasn't chosen yet whether to stay on the middle view it opened on,
+ * so it may show another at any moment.
+ */
+export function stillChoosing(tab: string): boolean {
+  const opened = openedOn(tab);
+  return opened !== undefined && isChoosing(tab, opened);
 }
 
 /**
@@ -272,9 +298,32 @@ export function bringBeside(id: string): void {
 /** The middle views on screen in each pull request's tab, as it last drew them, left to right. */
 const onScreen = makeTabState<readonly string[]>(() => []);
 
+/** The same, from the moment each tab starts to draw them. */
+const drawing = makeTabState<readonly string[]>(() => []);
+
+/** What hears of the middle views a tab draws. */
+const viewers = new Set<(tab: string, ids: readonly string[]) => void>();
+
+/** Notes that tab `tab` is drawing middle views `ids`, before anything in them or beside them is. */
+export function drawsViews(tab: string, ids: readonly string[]): void {
+  if (drawing.get(tab).join('\n') !== ids.join('\n')) drawing.set(tab, ids);
+}
+
 /** Says the middle views tab `tab` draws on screen now, left to right, as it draws them. */
 export function setViewsShown(tab: string, ids: readonly string[]): void {
-  if (onScreen.get(tab).join('\n') !== ids.join('\n')) onScreen.set(tab, ids);
+  drawsViews(tab, ids);
+  if (onScreen.get(tab).join('\n') === ids.join('\n')) return;
+  onScreen.set(tab, ids);
+  for (const listener of viewers) listener(tab, ids);
+}
+
+/**
+ * Calls `listener` as a pull request's tab on screen draws its first middle views, and others from
+ * then on, with the tab's id and theirs, left to right. Returns a function that stops it.
+ */
+export function onViewsShown(listener: (tab: string, ids: readonly string[]) => void): () => void {
+  viewers.add(listener);
+  return () => viewers.delete(listener);
 }
 
 /**
@@ -283,6 +332,14 @@ export function setViewsShown(tab: string, ids: readonly string[]): void {
  */
 export function viewsShown(tab: string): readonly string[] {
   return onScreen.get(tab);
+}
+
+/**
+ * The same, but for what's drawn as they change: those on screen once that is, not those it takes the
+ * place of. {@link onViewsShown} says when it changes for what's drawn already.
+ */
+export function viewsDrawn(tab: string): readonly string[] {
+  return drawing.get(tab);
 }
 
 /**
@@ -360,6 +417,24 @@ export function sidesKept(): number | undefined {
 }
 
 /**
+ * How a diff is laid out where two sides are tight, as the window's layout keeps it for every one:
+ * inline, until the reader asks for side by side there. Re-renders as it changes.
+ */
+export function useTight(): 'split' | 'inline' {
+  return useStore(layout, (saved) => (saved.tight ? 'split' : 'inline'));
+}
+
+/** How a diff is laid out where two sides are tight, as the window's layout keeps it now. */
+export function tightNow(): 'split' | 'inline' {
+  return layout.getState().tight ? 'split' : 'inline';
+}
+
+/** Keeps how a diff is laid out where two sides are tight, for every one, across restarts. */
+export function keepTight(next: 'split' | 'inline'): void {
+  setTight(next === 'split');
+}
+
+/**
  * Has the keys that size what has focus (`>`, `<`, `=`) move an edge inside a middle view while
  * focus is in it, as the one between a side-by-side diff's sides. Returns a function that stops it.
  */
@@ -420,14 +495,15 @@ function pullOnScreen(): PullTab | string {
 }
 
 /**
- * The handler of a command that shows the middle view `id` in the pull request's tab on screen, as
- * its segment of the header's switch does: an option of a choice, checked while it's on screen.
+ * The handler of a command that goes to the middle view `id` in the pull request's tab on screen, as
+ * its segment of the header's switch does ({@link goToMiddle}): an option of a choice, checked while
+ * it's on screen.
  */
 export function showingMiddle(id: string): Handler<NoTarget> {
   return {
     run() {
       const tab = pullOnScreen();
-      if (typeof tab !== 'string') showMiddle(tab.id, id);
+      if (typeof tab !== 'string') goToMiddle(tab.id, id);
     },
     enabled() {
       const tab = pullOnScreen();
@@ -464,6 +540,13 @@ export function useMiddle(tab: string): {
  * a stack's layers does. A view here draws nothing when it doesn't apply.
  */
 export const over = defineSlot<{ tab: PullTab }>('tab.over');
+
+/**
+ * Over the whole of a pull request's tab's middle, whichever of its views are on screen, and drawn
+ * on as they change: what's there for a moment, as a comment box is until the diff shows where it
+ * goes. A view here places itself, and draws nothing when it doesn't apply.
+ */
+export const floating = defineSlot<{ tab: PullTab }>('tab.floating');
 
 /** What the header's toggle for the right panel shows of a view in it, and what it's called. */
 export interface RightToggle {
@@ -718,6 +801,22 @@ export function onRefresh(takes: TakesRefresh): () => void {
   return hearRefreshes(takes);
 }
 
+/**
+ * The reader asks pull request's tab `tab` for another diff than the one on screen, now: said as
+ * they press for it, before main hears of it.
+ */
+export function asksForDiff(tab: string): void {
+  sayAsked(tab);
+}
+
+/**
+ * Calls `listener` with the tab each time the reader {@link asksForDiff asks one for another diff}.
+ * Returns a function that stops it.
+ */
+export function onAsksForDiff(listener: (tab: string) => void): () => void {
+  return hearAsked(listener);
+}
+
 /** A pull request's tab's local copy, as main last said, read once. */
 export function localCopyOf(tab: string): LocalState | undefined {
   return pullsStore.getState().locals.get(tab);
@@ -798,6 +897,18 @@ export async function openOnGithub(url: string): Promise<void> {
     console.error("Lo couldn't open a page on GitHub:", error);
     fail('Couldn’t open GitHub’s page', saidBy(error));
   }
+}
+
+/** Copies `text`, a link or a branch's name as `what` says, and says so, or that it couldn't. */
+export async function copy(text: string, what: 'link' | 'branch name'): Promise<void> {
+  try {
+    await main().copy({ text });
+  } catch (error) {
+    console.error(`Lo couldn't copy the ${what}:`, error);
+    fail(`Couldn’t copy the ${what}`, saidBy(error));
+    return;
+  }
+  announce(`Copied ${what}`);
 }
 
 /** Opens pull request `number` of `repo`, as owner/repo, on GitHub ({@link openOnGithub}). */

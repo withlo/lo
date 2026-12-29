@@ -3,7 +3,7 @@
 // on screen, as beside lines once its popover has closed: the dot on its thread's mark, its name
 // saying what failed, while the card says it; and one toast for all those alike, whose "Show thread"
 // shows the card and asks nothing of GitHub again. Wherever its card is on screen, in a popover or
-// the flow, the card says it alone.
+// the flow, the card says it alone. One that ended with no window to hear it, the next to open says.
 
 import type { ThreadView } from '@lo/ui/code';
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
@@ -11,34 +11,54 @@ import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } fro
 import type * as Notices from '../../../window/commands/notices.tsx';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type * as Threads from './threads.ts';
-import type { ActRow, ReviewView, ThreadCommentRow, ThreadRow } from '../contract.ts';
+import {
+  actKey,
+  type ActOutcome,
+  type ActRow,
+  type ReviewView,
+  type ThreadCommentRow,
+  type ThreadRow,
+  type UnsaidAct,
+} from '../contract.ts';
+import type { Writing } from './fromrow.ts';
 import {
   actNote,
+  cancelDelete,
   closeAct,
+  commentThere,
   confirmDelete,
+  deleteAsking,
   edit,
   followFailures,
   leaveActs,
   markFailures,
+  pageOf,
   remove,
   reply,
   resolveThread,
+  sayUnsaidActs,
   takeActs,
   takeEarlyActs,
   threadFor,
   threw,
   type ThreadKeyTarget,
   whyNotOn,
+  wantedOnPull,
 } from './acts.ts';
 import { acting, underWay } from './asked.ts';
 import { sentId } from './outbox.ts';
-import { held, takeReview, takeThreads } from './threads.ts';
+import { held, layPosting, takeReview, takeThreads } from './threads.ts';
 
 const said = vi.hoisted(() => ({
   toasts: [] as { title: string; body: string; more: Parameters<typeof Notices.notify>[2] }[],
   told: [] as string[],
   shown: [] as string[],
-  inPanel: [] as string[],
+  /** Whether what says where a thread is has come. */
+  placeable: true,
+  /** What main answers as an edit is started. */
+  editing: { kind: 'done' } as ActOutcome,
+  /** What's asked for on threads' rows, by the thread. */
+  fromRow: [] as { id: string; writing: Writing }[],
   resolves: 0,
   screen: 'v0' as string | undefined,
   resolve: (() => Promise.resolve({ kind: 'done' })) as () => Promise<unknown>,
@@ -48,6 +68,8 @@ const said = vi.hoisted(() => ({
    * and what's in them.
    */
   opened: [] as { place: unknown; diff: boolean; home: unknown; draft: unknown }[],
+  /** Where a new comment was asked for, and how it's sent. */
+  commented: [] as [unknown, string][],
   /** Whether the diff is drawn, whether it's on screen, and whether it shows T1. */
   drawn: true,
   diffShown: false,
@@ -73,6 +95,12 @@ const said = vi.hoisted(() => ({
   login: 'rozed-bot',
   /** What's on screen's repo. */
   repo: 'e2e',
+  /** The changes no window has said the end of, as main gives them until one says it has. */
+  unsaid: [] as UnsaidAct[],
+  /** What was asked to open again, which opens as view `v9`. */
+  again: [] as unknown[],
+  /** Who hears that another tab comes on screen, or what its diff is. */
+  fronts: new Set<() => void>(),
 }));
 
 vi.mock('../../../window/commands/notices.tsx', async (original) => ({
@@ -90,7 +118,15 @@ vi.mock('./threads.ts', async (original) => ({
   shownAt: () => (said.placed ? { file: 'a', side: 'new', line: 2 } : undefined),
 }));
 vi.mock('./Said.tsx', () => ({ tell: (text: string) => said.told.push(text) }));
-vi.mock('./panel.ts', () => ({ showThread: (_tab: unknown, id: string) => said.inPanel.push(id) }));
+vi.mock('./panel.ts', () => ({
+  canEnter: () => said.placeable,
+  enterThread: (tab: { id: string }, id: string) => said.shown.push(`${tab.id} ${id}`),
+  comparisonFor: ({ writtenOn }: ThreadRow) =>
+    writtenOn === null ? { why: 'Gone' } : { head: writtenOn, label: 'r1' },
+}));
+vi.mock('./fromrow.ts', () => ({
+  writeFromRow: (_tab: unknown, id: string, writing: Writing) => said.fromRow.push({ id, writing }),
+}));
 vi.mock('./main.ts', () => ({
   main: () => ({
     resolve: () => {
@@ -98,7 +134,18 @@ vi.mock('./main.ts', () => ({
       return said.resolve();
     },
     remove: () => said.remove(),
-    editing: () => Promise.resolve({ kind: 'editing' }),
+    editing: () => Promise.resolve(said.editing),
+    unsaidActs: () => Promise.resolve([...said.unsaid]),
+    saidActs({ acts }: { acts: { pull: { number: number }; node: string }[] }) {
+      const isSaid = ({ pull, act }: UnsaidAct) =>
+        acts.some(({ node, pull: { number } }) => number === pull.number && node === actKey(act));
+      said.unsaid = said.unsaid.filter((each) => !isSaid(each));
+      return Promise.resolve();
+    },
+    openAgain(asked: unknown) {
+      said.again.push(asked);
+      return Promise.resolve('v9');
+    },
   }),
   commentsJobs: () => ({ excerpts: ({ bodies }: { bodies: string[] }) => Promise.resolve(bodies) }),
 }));
@@ -106,13 +153,24 @@ vi.mock('../../../window/inputs.ts', () => ({ inputsSoFar: () => said.inputs }))
 vi.mock('./boxes.ts', () => ({
   canWrite: () => true,
   claimBriefly: () => {},
+  comment: (_tab: unknown, target: unknown, how: string) => said.commented.push([target, how]),
+  commentOnBlock: (_tab: unknown, target: unknown, how: string) =>
+    said.commented.push([target, `${how} on block`]),
   IN_DIFF: { kind: 'diff' },
+  placeBeside: (_view: string, { path, line }: ThreadRow, commit: string) => ({
+    path,
+    line,
+    commit,
+  }),
   dropStartedEdit: (_view: string, place: unknown, as: string) => {
     said.dropped.push(place);
     said.droppedAs.push(as);
   },
   hasBox: () => said.hadDraft,
-  homeInBlock: () => (said.writesInBlock ? { kind: 'block' } : undefined),
+  homeInBlock: () =>
+    said.writesInBlock
+      ? { kind: 'block', block: { at: { side: 'old', from: 7, to: 7 } } }
+      : undefined,
   knowPull: () => {},
   loginOf: () => said.login,
   noDiff: () => 'Go to the diff first',
@@ -133,19 +191,22 @@ vi.mock('./boxes.ts', () => ({
   waitsForFile: () => false,
 }));
 vi.mock('../../diff/window/shared.ts', () => ({
+  boxesChanged: () => {},
   writingDiff: () =>
     said.drawn
       ? { claimThread: () => () => {}, openThread: () => true, hasFocus: () => said.diffFocused }
       : undefined,
   diffOnScreen: () => said.diffShown,
-  goToThread: (view: string, thread: string, how = 'go') => {
-    said.shown.push(`${view} ${thread}${how === 'go' ? '' : ` ${how}`}`);
-    return true;
+  codeOnScreen: () => said.diffShown,
+  showDiff: () => true,
+  onDiffState(_view: string, listener: () => void) {
+    said.fronts.add(listener);
+    return () => said.fronts.delete(listener);
   },
 }));
 vi.mock('../../overview/window/shared.ts', () => ({
   writingBlockAsked: (_tab: string, _thread: string, elsewhere: boolean) =>
-    said.inBlock && !(elsewhere && said.diffFocused) ? {} : undefined,
+    said.inBlock && !(elsewhere && said.diffFocused) ? { block: { file: 'x0' } } : undefined,
 }));
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
@@ -155,6 +216,15 @@ vi.mock('../../tab/window/shared.ts', async (original) => ({
       : { kind: 'pull', id: said.screen, owner: 'rozed-dev', repo: said.repo, number: 94 },
   namedIn: () => ({ owner: 'rozed-dev', repo: 'e2e', number: 94 }),
   showTabOf: () => Promise.resolve(),
+  showInstead(id: string) {
+    said.shown.push(`${id} timeline`);
+    return true;
+  },
+  tabHolding: (id: string) => (id === 'v0' ? { kind: 'pull' } : undefined),
+  onActiveTab(listener: () => void) {
+    said.fronts.add(listener);
+    return () => said.fronts.delete(listener);
+  },
 }));
 
 const VIEW = 'v0';
@@ -240,7 +310,10 @@ beforeEach(() => {
     toasts: [],
     told: [],
     shown: [],
-    inPanel: [],
+    placeable: true,
+    editing: { kind: 'done' },
+    fromRow: [],
+    commented: [],
     resolves: 0,
     screen: VIEW,
     resolve: () => Promise.resolve({ kind: 'done' }),
@@ -260,7 +333,10 @@ beforeEach(() => {
     droppedAs: [],
     login: 'rozed-bot',
     repo: 'e2e',
+    unsaid: [],
+    again: [],
   });
+  said.fronts.clear();
   leaveActs(VIEW);
 });
 
@@ -577,6 +653,101 @@ describe('a reply or an edit asked for on a code block', () => {
   });
 });
 
+describe('an act on a thread’s row, in the threads panel or the timeline', () => {
+  const inList = { kind: 'thread', thread: 'T1', row: true } as const;
+
+  test('writes in the diff, whatever a block has pinned', async () => {
+    mainHas(row({ writtenOn: 'c1' }));
+    said.inBlock = true;
+    said.writesInBlock = true;
+    reply(TAB, inList);
+    await edit(TAB, inList);
+    commentThere(TAB, inList, 'now');
+    expect(said.opened).toEqual([]);
+    expect(said.fromRow.map(({ id, writing }) => [id, writing.place(), writing.how])).toEqual([
+      ['T1', { kind: 'reply', thread: 'T1' }, 'review'],
+      ['T1', { kind: 'edit', thread: 'T1', comment: 'C1' }, 'review'],
+      // On the revision whose diff will show the thread, until it does.
+      ['T1', { path: 'src/backoff.ts', line: 2, commit: 'c1' }, 'now'],
+    ]);
+    // An edit is from the comment as it is, once main has started its draft.
+    const { text, start } = said.fromRow[1]!.writing;
+    expect(text).toBe('Fixture C: Is doubling enough?');
+    expect(await start?.()).toBeUndefined();
+    said.editing = { kind: 'refused', refusal: { kind: 'gone' } };
+    expect(await start?.()).toBe('That comment was deleted elsewhere');
+    expect(said.refused).toHaveLength(1);
+  });
+
+  test('that can’t be made says why and goes nowhere', async () => {
+    mainHas(row({ viewerCanReply: false, comments: [comment({ author: 'mira-chen' })] }));
+    reply(TAB, inList);
+    await edit(TAB, inList);
+    remove(TAB, inList);
+    expect(said.refused).toHaveLength(3);
+    // On a commit GitHub no longer has, with none on screen.
+    commentThere(TAB, inList, 'review');
+    expect(said.refused.at(-1)).toBe('Go to the diff first');
+    expect(said.fromRow).toEqual([]);
+  });
+
+  test('asks about a delete where the reader is, of that thread, saying which comment goes', () => {
+    const theirs = comment({ id: 'C2', author: 'mira-chen', viewerCanDelete: false });
+    mainHas(row(), row({ id: 'T2', comments: [theirs, comment({ id: 'C3' })] }));
+    // The diff has its cursor on the first, whose card is on screen.
+    said.diffShown = true;
+    said.diffFocused = true;
+    said.placed = true;
+    remove(TAB, { ...inList, thread: 'T2' });
+    expect(deleteAsking()).toMatchObject({
+      thread: 'T2',
+      comment: 'C3',
+      which: 'It’s your reply in mira-chen’s thread on backoff.ts, line 2.',
+    });
+    expect(said.fromRow).toEqual([]);
+    // Its card shows which it is.
+    remove(TAB, { kind: 'thread', thread: 'T2' });
+    expect(deleteAsking()?.which).toBeUndefined();
+    cancelDelete();
+  });
+});
+
+test('another comment on a thread’s line goes where the thread is asked from', () => {
+  const thread = { kind: 'thread', thread: 'T1' } as const;
+  said.diffShown = true;
+  said.placed = true;
+  commentThere(TAB, thread, 'review');
+  // From its popover on a code block, that block's line.
+  said.inBlock = true;
+  said.writesInBlock = true;
+  commentThere(TAB, thread, 'review');
+  expect(said.commented).toEqual([
+    [{ kind: 'line', at: { file: 'a', side: 'new', line: 2 } }, 'review'],
+    [{ kind: 'line', at: { file: 'x0', side: 'old', line: 7 } }, 'review on block'],
+  ]);
+  said.inBlock = false;
+  said.placed = false;
+  commentThere(TAB, thread, 'review');
+  expect(said.refused).toEqual(['This thread isn’t in this diff']);
+});
+
+/** T1's page, with its comment `id` named, if one is. */
+function page(id?: string) {
+  return pageOf(VIEW, { kind: 'thread', thread: 'T1', comment: id });
+}
+
+test('a thread’s page is its first comment’s, or the one named, once GitHub has it', () => {
+  const second = comment({
+    id: 'C2',
+    url: 'https://github.com/rozed-dev/e2e/pull/94#discussion_r2',
+  });
+  const going = comment({ id: sentId('s1'), sent: 's1', url: '' });
+  mainHas(row({ comments: [comment(), second, going] }));
+  expect(page()).toEqual({ url: comment().url });
+  expect(page('C2')).toEqual({ url: second.url });
+  expect(page(sentId('s1'))).toEqual({ why: 'Sending…' });
+});
+
 describe('a comment’s own menu', () => {
   test('dims Edit and Delete on a comment that isn’t yours, or is gone, with why, and not on yours', () => {
     const theirs = comment({ id: 'C2', author: 'mira-chen', viewerCanUpdate: false });
@@ -586,7 +757,22 @@ describe('a comment’s own menu', () => {
     expect(whyNotOn(VIEW, onT1('C2'), 'edit')).toMatch(/\byours\b/);
     expect(whyNotOn(VIEW, onT1('C2'), 'delete')).toMatch(/\byours\b/);
     expect(whyNotOn(VIEW, onT1('C9'), 'delete')).toMatch(/\bdeleted\b/);
-    // Naming no comment, its key acts on your newest, which it finds as it runs.
+    // Naming no comment, its key acts on your newest.
+    expect(whyNotOn(VIEW, onT1(), 'edit')).toBeUndefined();
+  });
+
+  test('dims them on a thread with none of yours, unless one of yours may not have been read', () => {
+    const [second, third] = ['C2', 'C3'].map((id) => comment({ id, author: 'mira-chen' }));
+    mainHas(row({ comments: [second!] }));
+    expect(whyNotOn(VIEW, onT1(), 'edit')).toBe('This comment isn’t yours');
+    const thread = row({ comments: [second!, third!] });
+    mainHas(thread);
+    expect(whyNotOn(VIEW, onT1(), 'edit')).toBe('None of these comments are yours');
+    expect(whyNotOn(VIEW, onT1(), 'delete')).toBe('None of these comments are yours');
+    const view = { id: VIEW, threads: [thread], compared: null, problem: null };
+    takeThreads({ ...view, status: 'ready', missing: 1 });
+    expect(whyNotOn(VIEW, onT1(), 'edit')).toBeUndefined();
+    takeThreads({ ...view, status: 'loading', missing: 0 });
     expect(whyNotOn(VIEW, onT1(), 'edit')).toBeUndefined();
   });
 
@@ -720,6 +906,17 @@ describe('a change shows as done from the press', () => {
     expect(said.refused).toHaveLength(2);
   });
 
+  test('a resolve in a thread your review is on its way with waits for it, saying so', async () => {
+    const mine = comment({ state: 'PENDING', review: 'PRR_1' });
+    mainHas(row({ comments: [mine], viewerCanResolve: false }));
+    await resolveThread(TAB, shownT1()!);
+    layPosting(VIEW, { id: 'PRR_1', stands: 'going' });
+    onTestFinished(() => layPosting(VIEW, undefined));
+    await resolveThread(TAB, shownT1()!);
+    expect(said.refused).toEqual(['Submit your review to resolve this thread', 'Submitting…']);
+    expect(said.resolves).toBe(0);
+  });
+
   test('taken before main’s threads have it, it shows until they’re read again, whatever they say then', async () => {
     await resolveThread(TAB, row());
     mainSays(resolving('sending'));
@@ -786,6 +983,94 @@ describe('a change shows as done from the press', () => {
     mainSays();
     expect(shownT1()).toEqual(RESOLVED);
     expect(said.told).toEqual(['Resolved thread', 'Resolved thread']);
+  });
+});
+
+describe('a delete Lo looks for', () => {
+  /** Main says of the delete of T1's comment that it's looked for. */
+  const looked = { thread: 'T1', comment: 'C1', change: 'delete', stands: 'checking' } as const;
+
+  beforeEach(async () => {
+    said.remove = () => Promise.resolve({ kind: 'lost' });
+    await deleteIn('T1', 'C1');
+    mainSays(looked);
+    said.told = [];
+  });
+
+  test('has its comment back once a look found it, says so, and lets nothing else be asked of it', () => {
+    expect(shownT1()).toBeUndefined();
+    mainSays({ ...looked, back: true });
+    expect(shownT1()).toEqual(row());
+    expect(said.told).toEqual(['Delete not confirmed yet']);
+    for (const change of ['edit', 'delete'] as const) {
+      expect(whyNotOn(VIEW, onT1('C1'), change)).toBe('Deleting…');
+    }
+    // Said once, however often main says it.
+    mainSays({ ...looked, back: true });
+    expect(said.told).toHaveLength(1);
+  });
+
+  test('that went after all takes the comment again, and says so', () => {
+    mainSays({ ...looked, back: true });
+    mainSays();
+    expect(shownT1()).toBeUndefined();
+    expect(said.told).toEqual(['Delete not confirmed yet', 'Deleted comment']);
+    mainHas();
+    expect(acting.get(VIEW).size).toBe(0);
+  });
+
+  test.each([
+    ['says so in a toast, with its card off screen', undefined, 1],
+    ['says nothing where the review that waited for it does', 'C1', 0],
+    ['says so where that didn’t go for another', 'C2', 1],
+  ])('that didn’t go %s', (_, without, says) => {
+    if (without !== undefined) layPosting(VIEW, { id: 'R1', stands: 'left', without: [without] });
+    onTestFinished(() => layPosting(VIEW, undefined));
+    const drawn = clocked();
+    mainSays({ ...looked, back: true });
+    mainSays({ ...looked, stands: 'notDone' });
+    drawn();
+    expect(shownT1()).toEqual(row());
+    expect(toasts()).toHaveLength(says);
+    // Its card says it whichever.
+    expect(failedOn()).toBe('couldn’t delete the comment');
+  });
+});
+
+/** Main says how the delete of T1's comment stands. */
+function deleteStands(stands: ActRow['stands']): void {
+  mainSays({ thread: 'T1', comment: 'C1', change: 'delete', stands });
+}
+
+describe('a delete that a review didn’t go for, said by the review', () => {
+  beforeEach(async () => {
+    said.remove = () => Promise.resolve({ kind: 'lost' });
+    await deleteIn('T1', 'C1');
+    deleteStands('checking');
+    layPosting(VIEW, { id: 'R1', stands: 'left', without: ['C1'] });
+    return () => layPosting(VIEW, undefined);
+  });
+
+  test('says it itself once it’s asked again, and refused again, with its card off screen', async () => {
+    const drawn = clocked();
+    deleteStands('notDone');
+    drawn();
+    expect(toasts()).toEqual([]);
+    said.remove = () => Promise.resolve(REFUSED);
+    await deleteIn('T1', 'C1');
+    drawn();
+    expect(toasts()).toEqual(['Couldn’t delete the comment: GitHub refused it.']);
+  });
+
+  test('says it itself once Lo looks again', () => {
+    const drawn = clocked();
+    deleteStands('unknown');
+    drawn();
+    expect(toasts()).toEqual([]);
+    deleteStands('checking');
+    deleteStands('unknown');
+    drawn();
+    expect(toasts()).toHaveLength(1);
   });
 });
 
@@ -860,14 +1145,19 @@ describe('what main’s acts said of a change before its answer, coming after it
     await going;
     expect(underWay(acting.get(VIEW).get('IC_1'))).toBe(false);
     drawn();
-    // The timeline isn't on screen, with the comment's note, and there's no thread to show.
+    // The timeline isn't on screen, with the comment's note.
     expect(said.toasts).toMatchObject([
       {
         title: 'Couldn’t delete the comment',
         body: 'GitHub refused it.',
-        more: { action: undefined },
+        more: { action: { label: 'Show comment' } },
       },
     ]);
+    said.inputs = 3;
+    said.toasts[0]!.more?.action?.onClick();
+    await Promise.resolve();
+    expect(said.shown).toEqual([`${VIEW} timeline`]);
+    expect(wantedOnPull.get(VIEW)).toEqual({ comment: 'IC_1', inputs: 3 });
     said.toasts = [];
     going = deleteOnPull();
     main.answer(REFUSED);
@@ -1014,6 +1304,155 @@ describe('a change GitHub refused', () => {
     said.resolve = () => Promise.resolve({ kind: 'refused', refusal });
     await resolveThread(TAB, row());
     expect(actNote(acting.get(VIEW).get('T1'), row(), false)?.again).toBeUndefined();
+  });
+});
+
+/** `act`, a change no window heard the end of, on `number` of `repo`, with the `view` that shows it. */
+function left(
+  act: Partial<ActRow>,
+  { view = null, repo = 'playground', number = 7 }: Partial<Left> = {},
+): UnsaidAct {
+  return {
+    pull: { kind: 'pull', owner: 'rozed-dev', repo, number },
+    as: 'rozed-bot',
+    view,
+    act: { thread: 'T1', comment: null, change: 'resolve', stands: 'notDone', ...act },
+  };
+}
+
+/** Where a change no window heard the end of was asked. */
+interface Left {
+  view: string | null;
+  repo: string;
+  number: number;
+}
+
+/** Has the window ask for what's `unsaid`, and say it. */
+async function saysLeft(...unsaid: UnsaidAct[]): Promise<void> {
+  said.unsaid = unsaid;
+  sayUnsaidActs();
+  await new Promise((resolve) => setTimeout(resolve));
+}
+
+describe('changes that ended with no window to hear them', () => {
+  const quit = { refusal: { kind: 'quit' } } as const;
+
+  test('are each said once, those alike in one toast, with why and which pull request', async () => {
+    await saysLeft(
+      left(quit),
+      left({ ...quit, thread: 'T2' }),
+      left({ ...quit, thread: 'T3' }, { number: 8 }),
+      left({ thread: null, comment: 'IC_1', change: 'delete', stands: 'unknown' }),
+    );
+    expect(toasts()).toEqual([
+      'Couldn’t resolve 2 threads on rozed-dev/playground#7: They weren’t sent before Lo quit.',
+      'Couldn’t resolve the thread on rozed-dev/playground#8: It wasn’t sent before Lo quit.',
+      'Delete not confirmed on rozed-dev/playground#7: GitHub didn’t respond.',
+    ]);
+    expect(said.toasts.map(({ more }) => [more?.tone, more?.action?.label])).toEqual([
+      ['danger', 'Show thread'],
+      ['danger', 'Show thread'],
+      ['warning', 'Open #7'],
+    ]);
+    said.toasts = [];
+    await saysLeft();
+    expect(toasts()).toEqual([]);
+  });
+
+  test('Lo looked for say how the thread is now, with a way to ask again; those it couldn’t, to look again', async () => {
+    const earlier = { earlier: true } as const;
+    const taken = { ...earlier, stands: 'notShown' } as const;
+    await saysLeft(
+      left(taken),
+      left({ ...taken, thread: 'T2' }),
+      left({ ...taken, thread: 'T3', change: 'unresolve' }),
+      left({ ...earlier, comment: 'C1', change: 'delete' }, { number: 8 }),
+      left({ ...earlier, stands: 'unknown' }, { number: 9 }),
+    );
+    expect(toasts()).toEqual([
+      '2 resolves not confirmed on rozed-dev/playground#7: The threads aren’t resolved now.',
+      'Unresolve not confirmed on rozed-dev/playground#7: The thread is resolved now.',
+      'Couldn’t delete the comment on rozed-dev/playground#8: GitHub hadn’t answered before Lo quit.',
+      'Resolve not confirmed on rozed-dev/playground#9: GitHub hadn’t answered before Lo quit.',
+    ]);
+    const note = (act: Partial<ActRow>) => actNote(left(act).act, row(), false);
+    expect(note(taken)).toEqual({
+      title: 'Resolve not confirmed',
+      text: 'The thread isn’t resolved now.',
+      again: 'try',
+    });
+    expect(note({ ...earlier, stands: 'unknown' })?.again).toBe('check');
+  });
+
+  test('are said in no toast once their note on the card is closed', async () => {
+    const [here, there] = [left(quit, { view: VIEW, repo: 'e2e', number: 94 }), left(quit)];
+    said.unsaid = [here, there];
+    mainSays({ ...resolving('notDone'), ...quit });
+    closeAct(VIEW, here.act);
+    await saysLeft(...said.unsaid);
+    expect(toasts()).toEqual([
+      'Couldn’t resolve the thread on rozed-dev/playground#7: It wasn’t sent before Lo quit.',
+    ]);
+  });
+
+  test('refused until a time that’s past say the limit was reached, and name no time', async () => {
+    const [past, later] = [Date.now() - 1, Date.now() + 60_000];
+    await saysLeft(
+      left({ refusal: { kind: 'paused', until: past } }),
+      left({ refusal: { kind: 'paused', until: later } }, { number: 8 }),
+    );
+    expect(said.toasts[0]?.body).toBe('GitHub’s rate limit was reached.');
+    expect(said.toasts[1]?.body).toMatch(/^GitHub’s rate limit resets at /);
+  });
+
+  test('show their thread once what says where it is has come, unless the reader has moved on', async () => {
+    for (const moves of [false, true]) {
+      await saysLeft(left(quit));
+      said.toasts[0]!.more?.action?.onClick();
+      await new Promise((resolve) => setTimeout(resolve));
+      expect(said.again).toEqual([
+        {
+          pull: { kind: 'pull', owner: 'rozed-dev', repo: 'playground', number: 7 },
+          as: 'rozed-bot',
+        },
+      ]);
+      expect(said.shown).toEqual([]);
+      said.placeable = false;
+      said.screen = 'v9';
+      for (const front of said.fronts) front();
+      await Promise.resolve();
+      expect(said.shown).toEqual([]);
+      if (moves) said.inputs += 1;
+      said.placeable = true;
+      for (const front of said.fronts) front();
+      await Promise.resolve();
+      expect(said.shown).toEqual(moves ? [] : ['v9 T1']);
+      expect(said.fronts.size).toBe(0);
+      Object.assign(said, { toasts: [], again: [], shown: [], screen: VIEW });
+    }
+  });
+
+  test('on a pull request that’s open, are said on the card, and in a toast only where nothing says it yet', async () => {
+    const here = { view: VIEW, repo: 'e2e', number: 94 };
+    mainSays({ ...resolving('notDone'), ...quit });
+    expect(actNote(acting.get(VIEW).get('T1'), row(), false)).toEqual({
+      title: 'Couldn’t resolve the thread',
+      text: 'It wasn’t sent before Lo quit.',
+      again: 'try',
+    });
+    await saysLeft(left(quit, here));
+    expect(toasts()).toEqual(['Couldn’t resolve the thread: It wasn’t sent before Lo quit.']);
+    said.toasts[0]!.more?.action?.onClick();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect([said.shown, said.again]).toEqual([[`${VIEW} T1`], []]);
+    // Its toast shows still, or its card is on screen.
+    await saysLeft(left(quit, here));
+    expect(toasts()).toEqual(['Couldn’t resolve the thread: It wasn’t sent before Lo quit.']);
+    said.toasts = [];
+    card();
+    await saysLeft(left(quit, here));
+    expect(toasts()).toEqual([]);
   });
 });
 

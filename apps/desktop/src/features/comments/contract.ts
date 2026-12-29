@@ -67,6 +67,9 @@ export interface KeptBodies {
   posts: RenderedPost[];
 }
 
+/** How long posts are waited for before they're drawn as they are, in milliseconds. */
+export const READY_WITHIN = 100;
+
 /**
  * The most characters of a post's Markdown sent: four times GitHub's limit for a body, which counts
  * characters as code points, and more than `@lo/markdown` reads of it.
@@ -112,6 +115,19 @@ export const BODY_LIMIT = 262_144;
  */
 const sendId = z.uuid();
 
+/** What starts the ID a comment is drawn under until GitHub's is known: none of GitHub's has a `:`. */
+const SENT = 'sent:';
+
+/** The ID the comment of send `send`, and the thread it starts, are drawn under until GitHub's. */
+export function sentId(send: string): string {
+  return `${SENT}${send}`;
+}
+
+/** Whether `id`, a thread's, a comment's or a pending review's, is one GitHub hasn't given yet. */
+export function isGoing(id: string): boolean {
+  return id.startsWith(SENT);
+}
+
 /**
  * A comment in a review thread, as `@lo/review`'s `ThreadComment` has it, with `null` for what
  * GitHub didn't give, and its author's kind of account (`__typename`), which says whether it has an
@@ -133,7 +149,11 @@ export const threadComment = z.strictObject({
 });
 export type ThreadCommentRow = z.output<typeof threadComment>;
 
-/** A review thread, as `@lo/review`'s `Thread` has it, with `null` for what GitHub didn't give. */
+/**
+ * A review thread, as `@lo/review`'s `Thread` has it, with `null` for what GitHub didn't give. One on
+ * a removed line, whose base branch changed as Lo sent it (`baseMoved`), may be on another line than
+ * it was written on.
+ */
 export const reviewThread = z.strictObject({
   id: nodeId,
   path: z.string().min(1).max(4096),
@@ -152,6 +172,7 @@ export const reviewThread = z.strictObject({
   viewerCanReply: z.boolean(),
   viewerCanResolve: z.boolean(),
   viewerCanUnresolve: z.boolean(),
+  baseMoved: z.boolean().optional(),
 });
 export type ThreadRow = z.output<typeof reviewThread>;
 
@@ -188,6 +209,11 @@ export const threadsView = z.strictObject({
   compared: compared.nullable(),
   problem: z.string().max(4096).nullable(),
   stall: cause.optional(),
+  /**
+   * They take the place of the first ones GitHub gave, which were from before something: what they
+   * add was there as the reader came, so none of it is new.
+   */
+  amends: z.boolean().optional(),
 });
 export type ThreadsView = z.output<typeof threadsView>;
 
@@ -394,18 +420,28 @@ export const sending = z.enum([
 export type Sending = z.output<typeof sending>;
 
 /**
+ * What a comment that was pressed to go goes in: your pending review, or nothing (`alone`), as an
+ * edit does, or one posted at once.
+ */
+export const goesIn = z.enum(['review', 'alone']);
+export type GoesIn = z.output<typeof goesIn>;
+
+/**
  * A comment box's draft: where it is, its text, when it was last saved, whether it was saved before
  * Lo started, and how sending it stands, with the text sent while it may be on GitHub, and when, by
  * GitHub's clock, once Lo knows how far it is from this computer's. A comment's on its way, or
  * looked for, has `send`, which names that send. An edit's has `base`, the comment's text on GitHub
- * when the edit started. One written on an overview's code block has `home`, the block. One on the
- * diff's old side has `old`, what its lines are numbered in.
+ * when the edit started, and a suggestion's never pressed to go, the block it started from. One
+ * written on an overview's code block has `home`, the block. One on the diff's old side has `old`,
+ * what its lines are numbered in. One pressed to go has `pressed`, what it was to go in, until GitHub
+ * has it: if it isn't on its way, it didn't go, or Lo can't tell.
  */
 export const draftRow = z.strictObject({
   place: draftPlace,
   text: z.string().max(BODY_LIMIT),
   savedAt: z.number().int().nonnegative(),
   restored: z.boolean(),
+  pressed: goesIn.optional(),
   sending: sending.nullable(),
   sent: z.string().max(BODY_LIMIT).nullable(),
   sentAt: z.number().int().nonnegative().nullable(),
@@ -424,8 +460,8 @@ const moves = z.number().int().nonnegative().optional();
  * just moved, `from` a place `to` another: to a newer push, where their lines are now that the diff
  * starts elsewhere, or after the draft another name of the repository has at `from`. Its box goes
  * with it, open or not, with all it holds.
- * `moves` counts the drafts that had gone to another place by then, since Lo started, for a send to
- * say what the window had heard of.
+ * `moves` counts the drafts that had gone to another place by then, since Lo started, for a send, a
+ * save or a discard to say what the window had heard of.
  */
 export const draftsView = z.strictObject({
   id: tabId,
@@ -500,7 +536,8 @@ export type SendRefusal =
  * and, for a line thread GitHub put on a newer push that couldn't be taken back from it
  * (`landedOn`), that push's head when GitHub named it, and, for a comment on the pull request
  * itself, the comment GitHub made, by its node ID (`comment`); `refused`, the draft kept; or
- * `lost`, when GitHub's answer was lost, and Lo checks whether it posted, as its draft says.
+ * `lost`, when GitHub's answer was lost, and Lo checks whether it posted, as its draft says, with
+ * the `thread` it may have left on a newer push.
  */
 export type SendOutcome =
   | {
@@ -512,7 +549,7 @@ export type SendOutcome =
       comment?: string | undefined;
     }
   | { kind: 'refused'; refusal: SendRefusal }
-  | { kind: 'lost' };
+  | { kind: 'lost'; thread?: string | undefined };
 
 /**
  * The most bytes a file attached to a comment may hold: GitHub's limit for a video, the largest it
@@ -586,23 +623,45 @@ export type UploadProgressRow = z.output<typeof uploadProgress>;
  * - `cantResolve`: GitHub doesn't let you resolve the thread, or unresolve it (`resolved` false);
  * - `changed`: the comment was edited on GitHub since the edit started, or since the delete was
  *   asked;
+ * - `posted`: the comment was in your pending review as its delete was asked, and has been posted with
+ *   it since;
+ * - `replied`: it has a reply its delete's question didn't know of, which said the thread goes with it;
+ * - `alone`: it's its thread's only comment by now, so that would go with it, which the question didn't
+ *   say;
  * - `gone`: the thread or the comment is gone from GitHub;
  * - `busy`: it's being sent, or Lo is still looking whether it went;
  * - `noBase`: the edit's draft lost the text it started from, so it can only be discarded;
+ * - `quit`: Lo quit before it could be sent, as one started again says of a resolve, an unresolve or
+ *   a delete;
  * - `paused`, `signIn`, `run` and `github`, as for a comment.
  */
-export type ActRefusal =
-  | { kind: 'theirs'; author: string | null }
-  | { kind: 'notAllowed'; reasons: string[] }
-  | { kind: 'cantResolve'; resolved: boolean }
-  | { kind: 'changed' }
-  | { kind: 'gone' }
-  | { kind: 'busy' }
-  | { kind: 'noBase' }
-  | { kind: 'paused'; until: number }
-  | { kind: 'signIn' }
-  | { kind: 'run' }
-  | { kind: 'github'; message: string };
+const actRefusal = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('theirs'), author: z.string().nullable() }),
+  z.strictObject({ kind: z.literal('notAllowed'), reasons: z.array(z.string()) }),
+  z.strictObject({ kind: z.literal('cantResolve'), resolved: z.boolean() }),
+  z.strictObject({ kind: z.literal('changed') }),
+  z.strictObject({ kind: z.literal('posted') }),
+  z.strictObject({ kind: z.literal('replied') }),
+  z.strictObject({ kind: z.literal('alone') }),
+  z.strictObject({ kind: z.literal('gone') }),
+  z.strictObject({ kind: z.literal('busy') }),
+  z.strictObject({ kind: z.literal('noBase') }),
+  z.strictObject({ kind: z.literal('quit') }),
+  z.strictObject({ kind: z.literal('paused'), until: z.number() }),
+  z.strictObject({ kind: z.literal('signIn') }),
+  z.strictObject({ kind: z.literal('run') }),
+  z.strictObject({ kind: z.literal('github'), message: z.string() }),
+]);
+export type ActRefusal = z.output<typeof actRefusal>;
+
+/** Why what was pressed before Lo last quit didn't go: a change to a thread or comment, or a review. */
+export const QUIT = 'It wasn’t sent before Lo quit';
+
+/** What the button says that shows the comment that wasn't sent, where it was written. */
+export const SHOW_COMMENT = 'Show comment';
+
+/** What of a comment GitHub hasn't answered for: the comment itself, an edit of it, or its delete. */
+export type Unsettled = 'comment' | 'edit' | 'delete';
 
 /**
  * Whether main gave `refusal` at once, before it said anything of what was asked on `drafts` or
@@ -629,7 +688,11 @@ export function refusedAtOnce(refusal: SendRefusal | ActRefusal): boolean {
     case 'notAllowed':
     case 'cantResolve':
     case 'changed':
+    case 'posted':
+    case 'replied':
+    case 'alone':
     case 'gone':
+    case 'quit':
     case 'github':
       return false;
     default:
@@ -657,15 +720,28 @@ export type Change = z.output<typeof change>;
  * request itself when there's no `thread`, stands, from when it's asked until Lo knows it's done:
  * `waiting` for the answer to the last write to its pull request; `sending`; `checking`, after
  * GitHub's answer was lost, whether it went; `notDone`, when Lo found it didn't; `unknown`, when Lo
- * couldn't tell.
+ * couldn't read whether it did. One refused, whoever asked hears of from the answer, and it goes;
+ * where they had gone by then, as Lo quit or its window closed, it's `notDone` too, with why
+ * (`refusal`). One sent before Lo last quit, which ended the wait for its answer (`earlier`), may
+ * have gone and been taken back since: where its thread doesn't show it now, it's `notShown`. A
+ * comment to delete that GitHub still had as Lo looked, or couldn't say it hadn't, is `back` on its
+ * card while it's `checking`.
  */
 export const actRow = z.strictObject({
   thread: nodeId.nullable(),
   comment: nodeId.nullable(),
   change,
-  stands: z.enum(['waiting', 'sending', 'checking', 'notDone', 'unknown']),
+  stands: z.enum(['waiting', 'sending', 'checking', 'notDone', 'notShown', 'unknown']),
+  refusal: actRefusal.optional(),
+  earlier: z.boolean().optional(),
+  back: z.boolean().optional(),
 });
 export type ActRow = z.output<typeof actRow>;
+
+/** What a change is known by: its thread, or the comment on the pull request itself it's to. */
+export function actKey({ thread, comment }: Pick<ActRow, 'thread' | 'comment'>): string {
+  return thread ?? comment ?? '';
+}
 
 /**
  * How the changes a view's account asked of its pull request stand, sent each time they change:
@@ -699,13 +775,6 @@ export const deleteAsked = z.strictObject({
 export type DeleteAsked = z.output<typeof deleteAsked>;
 
 /**
- * What a comment that was pressed to go, and waits for a file in it to upload, goes in: your pending
- * review, which waits for it too, or nothing (`alone`), as an edit does.
- */
-export const draftWaits = z.enum(['review', 'alone']);
-export type DraftWaits = z.output<typeof draftWaits>;
-
-/**
  * A comment, or an edit, that didn't go, as its window went while it waited for a file in it to
  * upload: whose draft it is (`as`), on which pull request, and where.
  */
@@ -713,6 +782,18 @@ export interface UnsaidComment {
   pull: PullOpening;
   as: string;
   place: DraftPlaceRow;
+}
+
+/**
+ * A resolve, an unresolve or a delete that didn't go, or that Lo can't tell of, and that no window
+ * heard the end of: whose it is (`as`), on which pull request, and how it stands, `act`, with the
+ * `view` that shows its pull request as that account, if one's open.
+ */
+export interface UnsaidAct {
+  pull: PullOpening;
+  as: string;
+  view: string | null;
+  act: ActRow;
 }
 
 export const contract = defineContract('comments', {
@@ -768,10 +849,16 @@ export const contract = defineContract('comments', {
      * when it's given, is the code block the box was written on, or none; otherwise the draft keeps
      * the one it has. A comment on the diff's old side says `on`, what numbers its lines: the view
      * may start elsewhere by now, and its draft goes to its lines there. `waits` says the comment was
-     * pressed to go, and waits for a file in it to upload (`unsaid`). A view whose tab has closed
-     * keeps it too: what was typed last can come as the tab goes, unless another view has written it
-     * since. Fails as `missing` for no such view, and as `refused` for that, or for an account it
-     * never acted as.
+     * pressed to go, and waits for a file in it to upload (`unsaid`): the review it goes in waits for
+     * it too. `pressed` says what it was just pressed to go in, or, taken back, nothing (`null`);
+     * otherwise the draft keeps what main has of that. `lost` says what one just discarded and brought
+     * back went in, where nobody could tell whether it was sent: Lo looks for it again.
+     * `moves` is what the view's drafts last said, as the window heard them: a draft that has gone to
+     * another place since is kept there. `base` is the text the box started from, a suggestion's block
+     * or the comment an edit is of: a draft that's still that as Lo starts goes, since nobody wrote
+     * it, unless it was pressed. A view whose tab has closed keeps it too: what was typed last can come
+     * as the tab goes, unless another view has written it since. Fails as `missing` for no such view,
+     * and as `refused` for that, or for an account it never acted as.
      */
     draft: {
       input: z.strictObject({
@@ -781,16 +868,21 @@ export const contract = defineContract('comments', {
         text: z.string().max(BODY_LIMIT),
         home: draftHome.nullable().optional(),
         on: numbered.optional(),
-        waits: draftWaits.optional(),
+        waits: goesIn.optional(),
+        pressed: goesIn.nullable().optional(),
+        lost: goesIn.optional(),
+        moves,
+        base: z.string().max(BODY_LIMIT).optional(),
       }),
       reply: reply<void>(),
     },
     /**
      * Removes the draft at `place` on view `id`'s pull request, as "Discard" does: the one of the
-     * account that wrote it, `as`.
+     * account that wrote it, `as`. `moves` is what the view's drafts last said, as the window heard
+     * them: one that has gone to another place since goes from there.
      */
     discard: {
-      input: z.strictObject({ id: tabId, as: account, place: draftPlace }),
+      input: z.strictObject({ id: tabId, as: account, place: draftPlace, moves }),
       reply: reply<void>(),
     },
     /**
@@ -811,6 +903,23 @@ export const contract = defineContract('comments', {
      * draft like any other from then on.
      */
     unsaid: { input: z.undefined(), reply: reply<UnsaidComment[]>() },
+    /**
+     * The changes to threads and comments that didn't go, or that Lo can't tell of, and that no
+     * window has said: a window asks as it opens, as `undone` says there's one, and after each toast,
+     * which says those alike. `acts` says first how each view's changes stand, for a window that has
+     * just opened.
+     */
+    unsaidActs: { input: z.undefined(), reply: reply<UnsaidAct[]>() },
+    /**
+     * A toast, or its card, says each of `acts` now, `node` being its thread, or the comment on the
+     * pull request itself: `unsaidActs` has it no more.
+     */
+    saidActs: {
+      input: z.strictObject({
+        acts: z.array(z.strictObject({ pull: pullOpening, as: account, node: nodeId })),
+      }),
+      reply: reply<void>(),
+    },
     /**
      * Which comments GitHub takes on the file at `path` (at `previous` in the base, when the pull
      * request renames it), as view `id` shows it, its lines numbered as `on` says, from the local
@@ -838,9 +947,10 @@ export const contract = defineContract('comments', {
      * as the draft until GitHub takes it. One write to a pull request goes at a time: this one waits
      * for the last one's answer. Never sent again by itself. `moves` is what the view's drafts last
      * said: one whose draft has gone from `place` since is sent from where it is. `on` is what numbers
-     * its lines on the old side, as `draft` has it. `send` names this send, for the comment GitHub
-     * makes of it to be told by. This and the other writes below are refused as `account`, and nothing
-     * is sent, once the view acts as another account than `as`.
+     * its lines on the old side, as `draft` has it. `goes` is what it goes in, as the window has it at
+     * the press. `send` names this send, for the comment GitHub makes of it to be told by. This and
+     * the other writes below are refused as `account`, and nothing is sent, once the view acts as
+     * another account than `as`.
      */
     send: {
       input: z.strictObject({
@@ -851,6 +961,7 @@ export const contract = defineContract('comments', {
         how: z.enum(['review', 'now']),
         moves,
         on: numbered.optional(),
+        goes: goesIn,
         send: sendId,
       }),
       reply: reply<SendOutcome>(),
@@ -966,6 +1077,8 @@ export const contract = defineContract('comments', {
     uploads: uploadProgress,
     /** How the changes asked of a view's pull request stand, each time they change. */
     acts: actsView,
+    /** A change to a thread or a comment ended with nobody there to hear how: see `unsaidActs`. */
+    undone: z.strictObject({}),
     /** A bot's picture changed from the one drawn, once GitHub was asked about it. */
     bots: botPicture,
     /** How big an image in a post is, as main measured it, each time main reads or fetches one. */

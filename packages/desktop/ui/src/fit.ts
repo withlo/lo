@@ -212,6 +212,24 @@ export function fitWidths(saved: Layout, width: number, sizes: Sizes): Fitted {
 /** The narrowest a side of a side-by-side diff is drawn, `lo-side-min-w`, in CSS pixels. */
 export const SIDE_MIN = 240;
 
+/**
+ * The room a side needs for about 45 characters of code beside its line numbers, `lo-side-w`, in CSS
+ * pixels: with less, a diff is drawn inline, unless its reader has it side by side there too.
+ */
+export const SIDE_ROOM = 450;
+
+/**
+ * How much room a diff has for two sides: `full`, `tight`, where code would wrap every few words, or
+ * `none`, under twice the narrowest a side is drawn.
+ */
+export type SideRoom = 'full' | 'tight' | 'none';
+
+/** The room a diff `width` wide has for two sides. */
+export function sideRoom(width: number): SideRoom {
+  if (width >= 2 * SIDE_ROOM) return 'full';
+  return width >= 2 * SIDE_MIN ? 'tight' : 'none';
+}
+
 /** How a side-by-side diff shares its width between its sides. */
 export interface FittedSides {
   /** The old side's width; the new side takes the rest. */

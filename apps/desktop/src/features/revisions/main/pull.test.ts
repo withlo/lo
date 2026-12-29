@@ -314,7 +314,6 @@ describe('RevisionsTab', { timeout: 60_000 }, () => {
       pending: null,
       waitingFor: null,
       settled: true,
-      nothingNewSince: null,
       problem: null,
     });
     // The first push, then the force-push that rebased it onto the moved base.
@@ -370,6 +369,11 @@ describe('RevisionsTab', { timeout: 60_000 }, () => {
       conflicted: 0,
       uncertain: false,
     });
+    // The first push as replayed is no commit's, and the base it's compared with is one.
+    expect(view.start).toBeUndefined();
+    made.tab.compare(null, APP_PULL.firstHead);
+    const whole = await made.settled((sent) => sent.comparison?.to === APP_PULL.firstHead);
+    expect(whole.start).toBe(APP_PULL.firstBase);
   });
 
   it('opens on what changed since the reader last looked here, and draws nothing before', async () => {
@@ -543,7 +547,7 @@ describe('RevisionsTab', { timeout: 60_000 }, () => {
       const made = revisionsTab({ repo: await e2eClone(), history: await e2eHistory(), kept });
       made.marks.setLastSeen(LOGIN, PULL, APP_PULL.head, Date.now() - 60_000);
       made.tab.update(e2eInfo());
-      const view = await made.settled((sent) => sent.nothingNewSince !== null);
+      const view = await made.settled((sent) => sent.status === 'ready');
       expect(view.comparison).toEqual({ from: null, to: APP_PULL.head });
       expect(made.tab.onScreen()).toEqual({ kind: 'head' });
     }
@@ -560,8 +564,8 @@ describe('RevisionsTab', { timeout: 60_000 }, () => {
     made.marks.setLastSeen(LOGIN, PULL, APP_PULL.firstHead, Date.now() - 60_000);
     const opened = { ...e2eInfo(FIRST), shown: APP_PULL.firstHead, latest: APP_PULL.firstHead };
     made.tab.update({ ...opened, provisional: true, saved: true });
-    const before = await made.settled((sent) => sent.nothingNewSince !== null);
-    expect(before.nothingNewSince).toBe(APP_PULL.firstHead);
+    const before = await made.settled((sent) => sent.status === 'ready');
+    expect(before.comparison).toEqual({ from: null, to: APP_PULL.firstHead });
 
     // GitHub says there's a newer push: the head on screen stays, until the reader loads it.
     made.tab.update({ ...opened, latest: APP_PULL.head });
@@ -579,7 +583,6 @@ describe('RevisionsTab', { timeout: 60_000 }, () => {
     expect((await comparing(APP_PULL.firstBase)).old.head).toBe(APP_PULL.firstHead);
     expect(made.sent.at(-1)).toMatchObject({
       comparison: { from: APP_PULL.firstHead, to: APP_PULL.head },
-      nothingNewSince: null,
     });
     // Once it has the base too, what the base changed is left out.
     made.tab.update(e2eInfo());
@@ -702,15 +705,12 @@ describe('RevisionsTab', { timeout: 60_000 }, () => {
     expect(made.sent.at(-1)?.offered).toBe(null);
   });
 
-  it('shows the whole pull request when a marker is on the head on screen, with nothing new since it', async () => {
+  it('shows the whole pull request when a marker is on the head on screen', async () => {
     const made = revisionsTab({ repo: await e2eClone(), history: await e2eHistory() });
     made.marks.setLastSeen(LOGIN, PULL, APP_PULL.head, Date.now() - 60_000);
     made.tab.update(e2eInfo());
     const view = await made.settled((sent) => sent.status === 'ready');
-    expect(view).toMatchObject({
-      comparison: { from: null, to: APP_PULL.head },
-      nothingNewSince: APP_PULL.head,
-    });
+    expect(view.comparison).toEqual({ from: null, to: APP_PULL.head });
     expect(made.tab.onScreen()).toEqual({ kind: 'head' });
   });
 

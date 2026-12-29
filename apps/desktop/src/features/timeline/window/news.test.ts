@@ -196,6 +196,7 @@ describe('newsOf', () => {
 function line(thread: string): ReviewLine {
   return {
     thread,
+    comment: `${thread}.1`,
     path: 'src/a.ts',
     where: 'line 5',
     words: 'Nit.',
@@ -222,7 +223,6 @@ function threads(
       ['r1', [line('t1')]],
     ]),
     replies: new Map(Object.entries(replies)),
-    ordered: true,
   };
 }
 
@@ -260,6 +260,9 @@ describe('repliesCame', () => {
   it('is none of what GitHub had left out, and gives as they’re read again', () => {
     const partly = threads({ t1: [], t2: [] }, 'partly');
     expect(repliesCame(rows, partly, threads({ t1: [a], t2: [] }), none, ME).size).toBe(0);
+    // Nor of what puts right the first threads it gave.
+    const right = { ...threads({ t1: [a], t2: [] }), amends: true };
+    expect(repliesCame(rows, threads({ t1: [], t2: [] }), right, none, ME).size).toBe(0);
     // While it still leaves something out, one that comes is new.
     const still = threads({ t1: [a], t2: [] }, 'partly');
     expect(idsOf(repliesCame(rows, partly, still, none, ME))).toEqual([['r1/t1', ['a']]]);

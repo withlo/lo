@@ -11,7 +11,7 @@ import { useChangedFiles, useLocalCopy, useTabState, type Files } from '../../ta
 import type { Changed, TreePath, TreeState } from '../contract.ts';
 import { mode as modeSetting } from '../settings.ts';
 import { countsChanged, countWith, type FileCounter } from './counts.ts';
-import { foldersOf, panelOrder, type Mode } from './model.ts';
+import { foldersOf, namesInOrder, panelOrder, pathsInOrder, type Mode } from './model.ts';
 import { keyOf, pathOfKey } from './paths.ts';
 import {
   choices,
@@ -22,9 +22,12 @@ import {
   picked,
   reveal,
   shown,
-  states,
+  stateHere,
+  useStateHere,
   type Held,
 } from './store.ts';
+
+const NO_CHANGES: readonly Changed[] = [];
 
 /** The order of each tab's changed files, kept until its changes or its mode change. */
 const orders = new Map<
@@ -33,7 +36,7 @@ const orders = new Map<
 >();
 
 function orderOf(tab: string, state: TreeState | undefined, mode: Mode): readonly string[] {
-  const changes = state?.changes ?? [];
+  const changes = state?.changes ?? NO_CHANGES;
   const kept = orders.get(tab);
   if (kept && kept.changes === changes && kept.mode === mode) return kept.order;
   const order = panelOrder(changes, mode);
@@ -47,22 +50,14 @@ function orderOf(tab: string, state: TreeState | undefined, mode: Mode): readonl
  * bytes in hex.
  */
 export function fileOrder(tab: string): readonly string[] {
-  return orderOf(tab, states.get(tab), settingNow(modeSetting));
+  return orderOf(tab, stateHere(tab), settingNow(modeSetting));
 }
 
 /** {@link fileOrder}, re-rendering when it changes. */
 export function useFileOrder(tab: string): readonly string[] {
-  const state = useTabState(states, tab);
+  const state = useStateHere(tab);
   const mode = useSetting(modeSetting);
   return orderOf(tab, state, mode);
-}
-
-/**
- * Whether the files `tab`'s pull request changes are known, which {@link useFileOrder} orders,
- * re-rendering when they are.
- */
-export function useFilesListed(tab: string): boolean {
-  return useTabState(states, tab, (state) => (state?.changes ?? null) !== null);
 }
 
 /** How the panel orders the changed files: the tree's order, or review order. */
@@ -88,6 +83,22 @@ export function orderModeOf(): OrderMode {
  */
 export function orderIn(changes: readonly Changed[], mode: OrderMode): readonly string[] {
   return panelOrder(changes, mode);
+}
+
+/**
+ * `paths` in the order the panel lists changed files of those names in, in `mode`, told by the names
+ * alone: for what's drawn before a pull request's files are known, and stays as they change.
+ */
+export function orderByName(paths: readonly string[], mode: OrderMode): readonly string[] {
+  return namesInOrder(paths, mode);
+}
+
+/**
+ * `paths` in the order the panel lists `tab`'s changed files in: by their names alone until those are
+ * known, and a file that isn't one of them stays where its name puts it.
+ */
+export function orderFor(tab: string, paths: readonly string[]): readonly string[] {
+  return pathsInOrder(paths, fileOrder(tab), orderModeOf());
 }
 
 /**
@@ -143,7 +154,7 @@ export function pathOf(tab: string, key: string): TreePath {
   if (!key.startsWith('\0#') && !key.startsWith('\0~')) return pathOfKey(key);
   const row = shown.get(tab)?.rows.find((each) => each.key === key);
   if (row !== undefined && row.kind !== 'group') return row.path;
-  const change = states.get(tab)?.changes?.find((each) => keyOf(each.path) === key);
+  const change = stateHere(tab)?.changes?.find((each) => keyOf(each.path) === key);
   return change?.path ?? picked.get(tab).get(key) ?? pathOfKey(key);
 }
 
@@ -162,8 +173,8 @@ export function followFile(tab: string, file: string | undefined): void {
 }
 
 /**
- * Says whether `tab`'s diff holds the view it drew, while the next is on its way: the tree holds
- * the rows it drew, taking no input, until the diff draws the next, and shows its own then.
+ * Says whether `tab`'s diff holds the view it drew, while the next is on its way: the tree goes on
+ * with the files it listed, until the diff draws the next, and lists its own then.
  */
 export function holdTree(tab: string, holding: boolean): void {
   if (diffHeld.get(tab) !== holding) diffHeld.set(tab, holding);
@@ -203,9 +214,9 @@ export function goToTree(tab: string): void {
 /**
  * Shows a file the tree asks for, by key, in `tab`: the diff scrolls to a changed one, the
  * whole-file view opens any. `path` is the file's whole path, as main sent it, which a key made of
- * a long path's digest doesn't hold.
+ * a long path's digest doesn't hold. Focus goes to the file's code where it `enters` it.
  */
-export type ShowFile = (tab: string, file: string, path: TreePath) => void;
+export type ShowFile = (tab: string, file: string, path: TreePath, enters: boolean) => void;
 
 /** The views that show files: the diff, and the whole-file view. */
 export type FileView = 'diff' | 'whole';
@@ -233,11 +244,11 @@ export function canShow(view: FileView): boolean {
   return (showers.get(view)?.length ?? 0) > 0;
 }
 
-/** Shows `file` in `view`, if a view can: returns whether one did. */
-export function showFile(view: FileView, tab: string, file: string): boolean {
+/** Shows `file` in `view`, if a view can, going to its code if it `enters` it: returns whether one did. */
+export function showFile(view: FileView, tab: string, file: string, enters = false): boolean {
   const show = showers.get(view)?.at(-1);
   if (!show) return false;
-  show(tab, file, pathOf(tab, file));
+  show(tab, file, pathOf(tab, file), enters);
   return true;
 }
 

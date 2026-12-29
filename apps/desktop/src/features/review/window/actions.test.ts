@@ -6,34 +6,51 @@
 // after its answer, and changes nothing then. The dialog opens with what the window has, and the
 // summary main keeps takes its place, or goes before what was typed by then.
 
+import { listen, Registry } from '@lo/ui/commands';
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 
 import { NOTICE_TIME, notices } from '../../../window/commands/notices.tsx';
 import { inputsSoFar } from '../../../window/inputs.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
+import { goOnWriting } from '../../../window/writing.ts';
 import type { PendingReviewRow } from '../../comments/contract.ts';
 import type * as CommentsShared from '../../comments/window/shared.ts';
 import type * as MergeShared from '../../merge/window/shared.ts';
+import type { Ship } from '../../merge/window/shared.ts';
+import { showsRevision } from '../../revisions/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
-import type { KeptReview, ReviewEventRow, Submission } from '../contract.ts';
+import type {
+  KeptReview,
+  ReviewEventRow,
+  Submission,
+  SubmitOutcome,
+  SubmitRefusal,
+} from '../contract.ts';
 import {
   approvable,
   checkAgain,
   closeDialog,
+  followDialog,
   handingFrom,
   heard,
+  isHeld,
+  leave,
   leaveAccount,
   leaveDialog,
   leaveSummary,
   leaveWindow,
   leftScreen,
   named,
+  openAgain,
   openDialog,
   readKept,
   runPrimary,
   sayUnsaid,
+  shipIsOver,
+  showsShip,
   showRevision,
+  showsMissing,
   stepNow,
   stepVerdict,
   subjectOf,
@@ -42,18 +59,13 @@ import {
   summariesIn,
   summaryBox,
   typed,
+  writeIn,
 } from './actions.ts';
-import {
-  kepts,
-  pendingNow,
-  pendings,
-  reviewStore,
-  sents,
-  submitting,
-  takeReview,
-} from './store.ts';
+import { readReviewsListed, sentReview, settleReview } from './shared.ts';
+import { kepts, pendings, reviewStore, sents, submitting } from './store.ts';
 
 const HEAD = 'a'.repeat(40);
+const OLDER = 'b'.repeat(40);
 const TAB: PullTab = { id: 'v0', kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 94 };
 
 /** The tabs open, and the one on screen. */
@@ -82,21 +94,50 @@ const written = vi.hoisted(() => ({
   /** A comment sent waits for a file in it to upload. */
   uploading: false,
   threads: [] as unknown[],
+  /** The comments Lo looks for, which a review pressed waits for. */
+  checked: new Map<string, string>(),
+  /** The comments that can be shown, to send again, and those that were. */
+  unsent: [] as string[],
+  shown: [] as string[],
+  /** A box has focus. */
+  typing: false,
+  /** What the threads and their count were told of the pending review submitted, in turn. */
+  posted: [] as ({ readonly stands: string } | undefined)[],
 }));
 vi.mock('../../comments/window/shared.ts', async (original) => ({
   ...(await original<typeof CommentsShared>()),
-  threadsOf: () => written.threads,
+  reviewNow: () => ({
+    threads: written.threads,
+    checked: written.checked,
+    left: { unsent: 0, unconfirmed: 0, unsaved: 0, unsure: 0 },
+  }),
+  showing: (_view: string, ids: readonly string[]) => {
+    const id = ids.find((each) => written.unsent.includes(each));
+    return id === undefined ? undefined : () => written.shown.push(id);
+  },
+  typingIn: () => written.typing,
   endUploads: (box: unknown) => written.ended.push(box),
   leaveUploads: (box: unknown) => written.moved.push({ left: box }),
   takeUploads: (box: unknown) => written.moved.push({ taken: box }),
   leavingFrom: () => written.leaving,
   reviewUploading: () => written.uploading,
+  submitPending: (_view: string, now: { stands: string } | undefined) => written.posted.push(now),
 }));
 
 /** The approvals a merge follows that the merge status says: what of, by repository, number and head. */
-const merges = vi.hoisted(() => ({ says: [] as unknown[] }));
+const merges = vi.hoisted(() => ({
+  says: [] as unknown[],
+  /** The approve and merge on its way from each view, and the views it was stopped on. */
+  ships: new Map<string, Ship>(),
+  stopped: [] as string[],
+  /** Your verdict, as the merge status has it. */
+  read: undefined as MergeShared.VerdictRead | undefined,
+}));
 vi.mock('../../merge/window/shared.ts', async (original) => ({
   ...(await original<typeof MergeShared>()),
+  shipIn: (id: string) => merges.ships.get(id),
+  yourVerdict: () => merges.read,
+  stopShip: (id: string) => merges.stopped.push(id),
   saysApproval: (repo: string, number: number, head: string | undefined) =>
     merges.says.includes(`${repo}#${number} at ${head ?? 'any'}`),
 }));
@@ -139,6 +180,9 @@ const sent = () =>
 const drafts = () =>
   bridge.calls.filter(([channel]) => channel === 'review.draft').map(([, input]) => input);
 
+/** The reviews main was asked to take back. */
+const takesBack = () => bridge.calls.filter(([channel]) => channel === 'review.takeBack');
+
 /** The pages opened in the browser. */
 const opened = () => bridge.calls.filter(([channel]) => channel === 'tab.openExternal');
 
@@ -154,7 +198,14 @@ function standing(state: Submission['state']): Submission {
 /** What main says as it answers a review submitted with `event`: on its way, then done. */
 function said(event: ReviewEventRow): void {
   heard(standing('sending'));
-  heard({ ...standing(null), submitted: { event, on: HEAD } });
+  heard({ ...standing(null), submitted: { event, on: HEAD, id: 'PRR_1' } });
+}
+
+/** Lets main refuse the review pressed, and say it had been on its way, and is no more. */
+async function mainRefuses(): Promise<void> {
+  await answered();
+  heard(standing('sending'));
+  heard(standing(null));
 }
 
 const dialog = () => reviewStore.getState().dialog;
@@ -166,13 +217,22 @@ beforeEach(() => {
   written.moved.length = 0;
   written.leaving = undefined;
   written.threads = [];
+  written.checked = new Map();
+  written.unsent = [];
+  written.shown = [];
+  written.typing = false;
+  written.posted = [];
   tabs.open = [TAB];
   tabs.active = TAB;
   merges.says = [];
+  merges.ships.clear();
+  merges.stopped = [];
+  merges.read = undefined;
   view.now = {};
   answers['review.submit'] = (input) => ({
     kind: 'submitted',
     event: Reflect.get(Object(input), 'event') as unknown,
+    id: 'PRR_1',
   });
   answers['review.check'] = () => true;
   answers['review.dialog'] = () => NOTHING;
@@ -237,6 +297,17 @@ describe('a push that comes on screen behind the dialog', () => {
     said('APPROVE');
   });
 
+  test('nor is it what’s approved while it loads, though the tab is on it: the diff draws the one before', async () => {
+    onTestFinished(showsRevision('v0', HEAD, null));
+    view.now = { shown: PUSHED };
+    open('APPROVE');
+    expect(subjectOf('v0')?.on).toBe(HEAD);
+    submit();
+    await answered();
+    expect(sent()).toMatchObject([{ event: 'APPROVE', on: HEAD }]);
+    said('APPROVE');
+  });
+
   test('nor once the dialog, opened before Lo knew a revision, has named one', async () => {
     view.now = { shown: null };
     open('APPROVE');
@@ -262,6 +333,51 @@ describe('a push that comes on screen behind the dialog', () => {
     shows?.();
     await answered();
     expect(subjectOf('v0')?.on).toBe(PUSHED);
+  });
+
+  test('isn’t until the diff draws it, though main has it, and never where the diff goes first', async () => {
+    answers['tab.reload'] = () => PUSHED;
+    answers['revisions.compare'] = () => undefined;
+    const before = showsRevision('v0', HEAD, null);
+    open('APPROVE');
+    view.now = { shown: PUSHED };
+    showRevision('v0', PUSHED);
+    await answered();
+    expect(subjectOf('v0')?.on).toBe(HEAD);
+    before();
+    await answered();
+    expect(subjectOf('v0')?.on).toBe(HEAD);
+    const again = showsRevision('v0', HEAD, null);
+    showRevision('v0', PUSHED);
+    await answered();
+    const next = showsRevision('v0', PUSHED, null);
+    again();
+    onTestFinished(next);
+    await answered();
+    expect(subjectOf('v0')?.on).toBe(PUSHED);
+  });
+
+  test('isn’t in a dialog opened since another asked for it', async () => {
+    const shows: ((head: string) => void)[] = [];
+    const fails: ((error: Error) => void)[] = [];
+    answers['tab.reload'] = () =>
+      new Promise<string>((resolve, reject) => {
+        shows.push(resolve);
+        fails.push(reject);
+      });
+    for (const answer of [
+      () => shows.at(-1)?.(PUSHED),
+      () => fails.at(-1)?.(new Error('GitHub hasn’t given it yet.')),
+    ]) {
+      open('APPROVE');
+      showRevision('v0', PUSHED);
+      closeDialog();
+      open('APPROVE');
+      answer();
+      await answered();
+      expect(dialog()).toMatchObject({ on: HEAD });
+      expect(dialog()?.unshown).toBeUndefined();
+    }
   });
 
   test('is the one main shows, where there’s been another push since the reader asked', async () => {
@@ -341,7 +457,7 @@ describe('a pending comment the dialog hadn’t shown', () => {
     });
     heard(standing('sending'));
     heard(standing(null));
-    answers['review.submit'] = () => ({ kind: 'submitted', event: 'APPROVE' });
+    answers['review.submit'] = () => ({ kind: 'submitted', event: 'APPROVE', id: 'PRR_1' });
     submit();
     await answered();
     // The three its threads don't have yet are counted, and not said to be listed.
@@ -441,6 +557,61 @@ describe('a review pressed before Lo has read what goes with it', () => {
   });
 });
 
+describe('approving a revision you already approved', () => {
+  const WHY = 'You already approved this revision';
+  /** What the header would say of it: that you approved it. */
+  const stands = { event: 'APPROVE', on: HEAD, stage: 'done' };
+
+  test('sends nothing, and the dialog stays to say why, until a summary is written', async () => {
+    merges.read = { yours: { event: 'APPROVE', on: HEAD }, readAt: 0 };
+    open('APPROVE', '');
+    runPrimary();
+    expect([stepNow()?.off, dialog()?.tried]).toEqual([WHY, true]);
+    expect([sent(), sents.get('v0'), toasts()]).toEqual([[], undefined, []]);
+    typed('Still good.');
+    runPrimary();
+    await answered();
+    expect(sent()).toMatchObject([{ event: 'APPROVE', body: 'Still good.' }]);
+    said('APPROVE');
+  });
+
+  test('that only main knows of comes back to say why, and the header says you approved it', async () => {
+    answers['review.submit'] = () => ({ kind: 'refused', refusal: { kind: 'approved' } });
+    pendings.set('v0', { kind: 'loading' });
+    open('APPROVE', '');
+    submit();
+    expect(dialog()).toBeUndefined();
+    // A push comes on screen meanwhile.
+    view.now = { shown: OLDER };
+    await mainRefuses();
+    expect(subjectOf('v0')?.on).toBe(HEAD);
+    expect(sents.get('v0')).toMatchObject(stands);
+    expect([dialog()?.event, dialog()?.tried, stepNow()?.off]).toEqual(['APPROVE', true, WHY]);
+    expect(stepNow()?.problem).toBeUndefined();
+    expect(toasts()).toEqual([]);
+  });
+
+  test('is never said as a failure to a reader who has gone on to something else', async () => {
+    const other: PullTab = { ...TAB, id: 'v1', number: 95 };
+    const goes: [() => void, string][] = [
+      [() => window.dispatchEvent(new Event('pointerdown')), WHY],
+      [() => (written.typing = true), WHY],
+      [() => (tabs.active = other), 'You already approved #94'],
+    ];
+    for (const [onward, says] of goes) {
+      answers['review.submit'] = () => ({ kind: 'refused', refusal: { kind: 'approved' } });
+      open('APPROVE', '');
+      submit();
+      onward();
+      await mainRefuses();
+      expect(sents.get('v0')).toMatchObject(stands);
+      expect([dialog(), toasts().at(-1)]).toEqual([undefined, says]);
+      sents.set('v0', undefined);
+      vi.advanceTimersByTime(NOTICE_TIME * 2);
+    }
+  });
+});
+
 describe('a press heard once the dialog shows more than it did', () => {
   test('does nothing where the button has come to do something else', () => {
     open('APPROVE');
@@ -478,13 +649,13 @@ describe('a press heard once the dialog shows more than it did', () => {
 
   test('takes the pending review by the name GitHub gave it since, which nothing counts then', async () => {
     const review = { kind: 'pending' as const, commit: HEAD, comments: 1 };
-    takeReview({ id: 'v0', review: { ...review, id: 'sent:s1' } });
+    pendings.set('v0', { ...review, id: 'sent:s1' });
     open('APPROVE');
     const asked = stepNow();
-    takeReview({ id: 'v0', review: { ...review, id: 'PRR_1' }, sent: ['s1'] });
+    pendings.set('v0', { ...review, id: 'PRR_1' });
     runPrimary(asked);
     expect(sents.get('v0')).toMatchObject({ stage: 'going', pending: 'PRR_1' });
-    expect(pendingNow('v0')).toEqual({ kind: 'none' });
+    expect(written.posted).toEqual([{ id: 'PRR_1', stands: 'going' }]);
     await answered();
     said('APPROVE');
   });
@@ -518,7 +689,7 @@ describe('a review pressed in a window that has closed', () => {
     heard(standing(null));
     expect(sents.get('v0')).toBeUndefined();
     heard({ ...standing('sending'), review });
-    heard({ ...standing(null), submitted: review });
+    heard({ ...standing(null), submitted: { ...review, id: 'PRR_1' } });
     expect(sents.get('v0')).toMatchObject({ ...review, stage: 'done' });
   });
 
@@ -646,25 +817,26 @@ test('its tab closed since, the review still goes, and a toast says how it went'
 });
 
 test('a review found or submitted elsewhere says so in the header, and in a toast away from it', () => {
-  heard({ ...standing(null), submitted: { event: 'APPROVE', on: HEAD } });
+  heard({ ...standing(null), submitted: { event: 'APPROVE', on: HEAD, id: 'PRR_7' } });
   expect(sents.get('v0')).toMatchObject({ event: 'APPROVE', on: HEAD, stage: 'done' });
   expect(toasts()).not.toContain('Approved #94');
   // Another repository's pull request with its number isn't this one.
   tabs.active = { ...TAB, id: 'v2', repo: 'other' };
-  heard({ ...standing(null), submitted: { event: 'APPROVE', on: 'b'.repeat(40) } });
+  heard({ ...standing(null), submitted: { event: 'APPROVE', on: 'b'.repeat(40), id: 'PRR_8' } });
   expect(toasts()).toContain('Approved #94');
 });
 
 test('an approval the merge status says has no toast of its own, and any other review has', () => {
   tabs.active = undefined;
-  const approved = { ...standing(null), submitted: { event: 'APPROVE', on: HEAD } } as const;
+  const submitted = { event: 'APPROVE', on: HEAD, id: 'PRR_7' } as const;
+  const approved = { ...standing(null), submitted };
   merges.says = [`rozed-dev/e2e#94 at ${HEAD}`];
   heard(approved);
-  heard({ ...approved, submitted: { event: 'APPROVE', on: 'b'.repeat(40) } });
+  heard({ ...approved, submitted: { ...submitted, on: 'b'.repeat(40) } });
   expect(toasts()).toEqual(['Approved #94']);
   // Once what followed it ended, a later review of that revision is said, whatever came of it.
   merges.says = [];
-  heard({ ...approved, submitted: { event: 'REQUEST_CHANGES', on: HEAD } });
+  heard({ ...approved, submitted: { ...submitted, event: 'REQUEST_CHANGES' } });
   expect(toasts()).toContain('Requested changes on #94');
 });
 
@@ -787,53 +959,594 @@ test('while GitHub asks Lo to hold off nothing goes, and once it’s over the re
   said('APPROVE');
 });
 
-test('the pending review goes from the counts at the press, and is back if the review doesn’t go', async () => {
-  const pending: PendingReviewRow = { kind: 'pending', id: 'PRR_1', commit: HEAD, comments: 2 };
-  pendings.set('v0', pending);
+/** Your pending review on view `v0`, as main says it. */
+const PENDING: PendingReviewRow = { kind: 'pending', id: 'PRR_1', commit: HEAD, comments: 2 };
+
+test('the pending review’s comments go with the review from the press, and are back if it doesn’t go', async () => {
+  pendings.set('v0', PENDING);
   answers['review.submit'] = () => ({
     kind: 'refused',
     refusal: { kind: 'github', message: 'Unprocessable.' },
   });
   open('COMMENT');
-  expect(subjectOf('v0')?.pending).toEqual(pending);
+  expect(subjectOf('v0')?.pending).toEqual(PENDING);
   submit();
-  expect(pendingNow('v0')).toEqual({ kind: 'none' });
+  expect(written.posted).toEqual([{ id: 'PRR_1', stands: 'going' }]);
   await answered();
-  expect(pendingNow('v0')).toEqual(pending);
+  expect(written.posted.at(-1)).toBeUndefined();
   heard(standing('sending'));
   heard(standing(null));
-  answers['review.submit'] = () => ({ kind: 'submitted', event: 'COMMENT' });
+
+  answers['review.submit'] = () => ({ kind: 'submitted', event: 'COMMENT', id: 'PRR_1' });
   open('COMMENT');
+  written.posted = [];
   submit();
   await answered();
-  // Until main has read that it's gone.
-  expect(pendingNow('v0')).toEqual({ kind: 'none' });
+  said('COMMENT');
+  expect(written.posted.at(-1)).toEqual({ id: 'PRR_1', stands: 'taken', made: 'PRR_1' });
+  expect(written.posted).not.toContain(undefined);
+});
+
+/** How the pending review submitted has stood, as the threads and their count were told, in turn. */
+const stood = () => [...new Set(written.posted.map((now) => now?.stands))];
+
+test('its answer lost, the pending review stays gone while Lo looks, and once it’s found, and is back once it isn’t', async () => {
+  pendings.set('v0', PENDING);
+  answers['review.submit'] = () => ({ kind: 'lost' });
+  open('COMMENT');
+  submit();
+  heard(standing('sending'));
+  heard(standing('checking'));
+  await answered();
+  heard({ ...standing(null), submitted: { event: 'COMMENT', on: HEAD, id: 'PRR_1' } });
+  expect(stood()).toEqual(['going', 'checking', 'taken']);
+
+  open('COMMENT');
+  written.posted = [];
+  submit();
+  heard(standing('sending'));
+  heard(standing('checking'));
+  await answered();
+  // Nobody knows whether it went, until Lo looks again.
+  heard(standing('unknown'));
+  heard(standing('checking'));
+  expect(stood()).toEqual(['going', 'checking', 'unknown']);
+  expect(written.posted.at(-1)).toEqual({ id: 'PRR_1', stands: 'checking' });
+  heard(standing('notSubmitted'));
+  expect(written.posted.at(-1)).toBeUndefined();
+});
+
+/** What the dialog's main button says at work, or nothing where it isn't on an approve and merge. */
+function works() {
+  const step = stepNow();
+  return step?.ship && [step.working, step.busy, step.takes, step.sends];
+}
+
+describe('an approve and merge on its way', () => {
+  const PRESSED = 'b'.repeat(40);
+
+  /** It stands on view `v0` as `at` says, whether or not it's `stoppable`, as `key`. */
+  function ships(at: Ship['at'], stoppable = true, key = 'S1'): void {
+    const working = at === 'approving' ? 'Approving…' : 'Merging…';
+    merges.ships.set('v0', { key, head: PRESSED, at, stoppable, working, says: working });
+  }
+
+  test('is what the dialog opens on, as it was pressed, and nothing in that changes or goes', () => {
+    for (const at of ['held', 'approving', 'merging'] as const) {
+      ships(at);
+      openDialog(TAB, 'COMMENT');
+      expect(dialog()).toMatchObject({ event: 'APPROVE', on: PRESSED, ship: 'S1' });
+      const working = at === 'approving' ? 'Approving…' : 'Merging…';
+      expect(works()).toEqual([working, true, false, undefined]);
+      stepVerdict(1);
+      expect(dialog()?.event).toBe('APPROVE');
+      submit();
+      runPrimary();
+      expect(sent()).toEqual([]);
+      closeDialog();
+    }
+  });
+
+  test('stops as the dialog is left with its button while it can be, and never as it’s left another way', () => {
+    ships('approving');
+    openDialog(TAB, 'APPROVE');
+    closeDialog();
+    expect(merges.stopped).toEqual([]);
+    openDialog(TAB, 'APPROVE');
+    leave();
+    expect(merges.stopped).toEqual(['v0']);
+    // Its approval on its way still, there's nothing left to stop: the button says Close.
+    sents.set('v0', { event: 'APPROVE', on: PRESSED, pending: undefined, stage: 'going' });
+    submitting.set('v0', 'sending');
+    ships('approving', false);
+    openDialog(TAB, 'APPROVE');
+    leave();
+    expect(dialog()).toBeUndefined();
+    expect([merges.stopped, takesBack(), toasts()]).toEqual([['v0'], [], []]);
+  });
+
+  test('has the dialog opened on it stay past GitHub’s answer to the approval, until all of it is over', async () => {
+    sents.set('v0', { event: 'APPROVE', on: PRESSED, pending: undefined, stage: 'going' });
+    submitting.set('v0', 'sending');
+    ships('approving');
+    open('APPROVE', '');
+    heard({ ...standing(null), submitted: { event: 'APPROVE', on: PRESSED, id: 'PRR_1' } });
+    expect(works()).toBeDefined();
+    ships('merging', false);
+    expect([shipIsOver(), works()]).toEqual([false, expect.anything()]);
+    // Another pressed since is another's.
+    ships('merging', false, 'S2');
+    expect(works()).toBeUndefined();
+    ships('over', false, 'S2');
+    expect(shipIsOver()).toBe(false);
+    ships('over', false);
+    expect(shipIsOver()).toBe(true);
+    closeDialog();
+    expect(shipIsOver()).toBe(false);
+    await answered();
+  });
+
+  test('whose approval didn’t go, leaves the dialog on it a review to change and press again', () => {
+    ships('approving');
+    open('COMMENT');
+    expect([dialog()?.event, isHeld(dialog()!)]).toEqual(['APPROVE', true]);
+    ships('unapproved', false);
+    expect([shipIsOver(), works(), isHeld(dialog()!)]).toEqual([false, undefined, false]);
+    expect(stepNow()).toMatchObject({ label: 'Approve', busy: false, takes: true });
+    stepVerdict(1);
+    expect(dialog()?.event).not.toBe('APPROVE');
+  });
+
+  test('refused beside a review on its way, leaves that one the dialog’s, whose Cancel takes it back', async () => {
+    sents.set('v0', { event: 'APPROVE', on: HEAD, pending: undefined, stage: 'going' });
+    submitting.set('v0', 'sending');
+    ships('unapproved', false);
+    answers['review.takeBack'] = () => true;
+    openDialog(TAB, 'APPROVE');
+    expect([works(), isHeld(dialog()!)]).toEqual([undefined, true]);
+    leave();
+    await answered();
+    expect([merges.stopped, takesBack().length]).toEqual([[], 1]);
+  });
+
+  test('is only what the dialog says once it opened on it: opened as the merge has left, it’s for another review', () => {
+    ships('merging', false);
+    open('COMMENT');
+    expect(works()).toBeUndefined();
+    expect(stepNow()).toMatchObject({ label: 'Comment', busy: false, takes: true });
+    leave();
+    expect(merges.stopped).toEqual([]);
+    // One it could hear of only once it was open it stays on, until that's over.
+    openDialog(TAB, 'COMMENT');
+    ships('merging');
+    expect(works()).toBeDefined();
+    showsShip('v0', 'S1');
+    ships('merging', false);
+    expect([works() === undefined, dialog()?.event]).toEqual([false, 'COMMENT']);
+    ships('over', false);
+    expect(shipIsOver()).toBe(true);
+    closeDialog();
+    // One that ended unapproved is said by the review.
+    ships('unapproved', false);
+    openDialog(TAB, 'APPROVE');
+    expect(works()).toBeUndefined();
+  });
+});
+
+describe('a review that waits for a comment in it', () => {
+  let answer = Promise.withResolvers<SubmitOutcome>();
+
+  /** Approves, and main says the review waits. */
+  function waits(): void {
+    answer = Promise.withResolvers();
+    answers['review.submit'] = () => answer.promise;
+    answers['review.takeBack'] = () => true;
+    pendings.set('v0', PENDING);
+    open('APPROVE');
+    submit();
+    heard(standing('sending'));
+    heard(standing('waiting'));
+  }
+
+  /** The dialog is left with Cancel, and main has the review taken back. */
+  async function leaves(): Promise<void> {
+    openDialog(TAB, 'APPROVE');
+    leave();
+    heard(standing(null));
+    answer.resolve({ kind: 'takenBack' });
+    await answered();
+  }
+
+  test('has its comments pending meanwhile, and nothing drawn as submitted, and goes once main says', async () => {
+    waits();
+    expect(sents.get('v0')).toMatchObject({ event: 'APPROVE', stage: 'going' });
+    expect(sentReview(sents.get('v0'), 'waiting')).toBeUndefined();
+    heard(standing('sending'));
+    expect(sentReview(sents.get('v0'), 'sending')).toMatchObject({ state: 'sending' });
+    answer.resolve({ kind: 'submitted', event: 'APPROVE', id: 'PRR_1' });
+    await answered();
+    heard({ ...standing(null), submitted: { event: 'APPROVE', on: HEAD, id: 'PRR_1' } });
+    expect(stood()).toEqual(['going', 'waiting', 'taken']);
+    expect(sents.get('v0')).toMatchObject({ stage: 'done' });
+    expect(takesBack()).toEqual([]);
+  });
+
+  test('opened again, its dialog is as it was pressed, and only leaving it takes the review back', async () => {
+    waits();
+    view.now = { shown: 'b'.repeat(40) };
+    openDialog(TAB, 'COMMENT');
+    expect(dialog()).toMatchObject({ event: 'APPROVE', on: HEAD, text: 'Ship it.' });
+    expect(stepNow()).toMatchObject({ busy: true, takes: false });
+    // A click outside, or another tab, leaves it be.
+    closeDialog();
+    expect(submitting.get('v0')).toBe('waiting');
+    openDialog(TAB, 'APPROVE');
+    leave();
+    expect(dialog()).toBeUndefined();
+    expect(takesBack()).toEqual([['review.takeBack', { id: 'v0' }]]);
+    // The header says it waits until main has it taken back.
+    expect([sents.get('v0')?.stage, submitting.get('v0')]).toEqual(['going', 'waiting']);
+    expect(toasts()).toEqual([]);
+    heard(standing(null));
+    answer.resolve({ kind: 'takenBack' });
+    await answered();
+    expect([sents.get('v0'), submitting.get('v0')]).toEqual([undefined, null]);
+    expect(written.posted.at(-1)).toBeUndefined();
+    expect(toasts()).toEqual(['Cancelled your approval']);
+    // Its summary stays, for the next.
+    openDialog(TAB, 'APPROVE');
+    expect(dialog()?.text).toBe('Ship it.');
+    leave();
+    expect(takesBack()).toHaveLength(1);
+  });
+
+  test('says so from the press, before main does, and to a dialog opened again at once', async () => {
+    written.checked = new Map([['C_1', 'comment']]);
+    const review = Promise.withResolvers<SubmitOutcome>();
+    answers['review.submit'] = () => review.promise;
+    pendings.set('v0', PENDING);
+    open('APPROVE');
+    expect(stepNow()).toMatchObject({ takes: true, busy: false, off: undefined });
+    submit();
+    expect(submitting.get('v0')).toBe('waiting');
+    expect(stood()).not.toContain('going');
+    openDialog(TAB, 'COMMENT');
+    expect(stepNow()).toMatchObject({ label: 'Approve', busy: true, takes: false });
+    leave();
+    expect(takesBack()).toHaveLength(1);
+    // Main says it waits only then, and that it's over.
+    heard(standing('waiting'));
+    heard(standing(null));
+    review.resolve({ kind: 'takenBack' });
+    await answered();
+    expect([sents.get('v0'), submitting.get('v0')]).toEqual([undefined, null]);
+  });
+
+  test('taken back before main has it, as a comment sent just before goes first, never goes, and what was typed is saved', async () => {
+    written.checked = new Map([['C_1', 'comment']]);
+    const before = Promise.withResolvers<undefined>();
+    written.leaving = before.promise;
+    pendings.set('v0', PENDING);
+    open('APPROVE', 'Ship it, once green.');
+    submit();
+    expect(drafts()).toEqual([]);
+    openDialog(TAB, 'APPROVE');
+    leave();
+    expect(drafts()).toEqual([{ id: 'v0', as: 'rozed-bot', text: 'Ship it, once green.' }]);
+    expect([sents.get('v0'), submitting.get('v0')]).toEqual([undefined, null]);
+    expect(toasts()).toEqual(['Cancelled your approval']);
+    before.resolve(undefined);
+    await answered();
+    expect([sent(), takesBack()]).toEqual([[], []]);
+    // The next goes to main, which then takes that back.
+    written.leaving = undefined;
+    waits();
+    await leaves();
+    expect(takesBack()).toHaveLength(1);
+  });
+
+  test.each<[string, () => Promise<SubmitOutcome>]>([
+    ['once asking main failed', () => Promise.reject(new Error('Main is gone.'))],
+    [
+      'once main refused it at once',
+      () => Promise.resolve({ kind: 'refused', refusal: { kind: 'uploading' } }),
+    ],
+  ])('waits no more, as far as the window says, %s', async (_, submits) => {
+    written.checked = new Map([['C_1', 'comment']]);
+    answers['review.submit'] = submits;
+    pendings.set('v0', PENDING);
+    open('APPROVE');
+    submit();
+    await answered();
+    expect(submitting.get('v0')).toBeNull();
+    expect(sents.get('v0')).toMatchObject({ stage: 'failed' });
+  });
+
+  test('is taken back once the comment is found too, for as long as its dialog says it’s on its way', async () => {
+    waits();
+    openDialog(TAB, 'APPROVE');
+    heard(standing('sending'));
+    expect(stepNow()).toMatchObject({ busy: true, problem: undefined });
+    await leaves();
+    expect(takesBack()).toHaveLength(1);
+    expect([sents.get('v0'), submitting.get('v0')]).toEqual([undefined, null]);
+    expect(toasts()).toEqual(['Cancelled your approval']);
+  });
+
+  test('can’t be taken back once its answer is lost, before that comes here too', async () => {
+    waits();
+    openDialog(TAB, 'APPROVE');
+    heard(standing('checking'));
+    leave();
+    expect(takesBack()).toEqual([]);
+    answer.resolve({ kind: 'lost' });
+    await answered();
+    expect(sents.get('v0')).toMatchObject({ stage: 'lost' });
+    expect(toasts()).toEqual([]);
+  });
+
+  test('that had left as it’s taken back goes on in the header, and a toast says so', async () => {
+    waits();
+    answers['review.takeBack'] = () => false;
+    openDialog(TAB, 'APPROVE');
+    leave();
+    // Main had it on its way by then.
+    const review = { event: 'APPROVE', on: HEAD } as const;
+    heard({ ...standing('sending'), review });
+    await answered();
+    expect(notices()[0]).toMatchObject({
+      title: 'Couldn’t cancel the approval of #94',
+      body: 'It had already gone.',
+    });
+    expect([sents.get('v0')?.stage, submitting.get('v0')]).toEqual(['going', 'sending']);
+    heard({ ...standing(null), submitted: { ...review, id: 'PRR_1' } });
+    answer.resolve({ kind: 'submitted', event: 'APPROVE', id: 'PRR_1' });
+    await answered();
+    expect(sents.get('v0')).toMatchObject({ event: 'APPROVE', stage: 'done' });
+    expect(summaryBox('v0').state.text).toBe('');
+  });
+
+  test('taken back with no answer from main says that it may still go, and why', async () => {
+    waits();
+    answers['review.takeBack'] = () => {
+      throw new Error('Main is gone.');
+    };
+    openDialog(TAB, 'APPROVE');
+    leave();
+    await answered();
+    expect(notices()[0]).toMatchObject({
+      title: 'Couldn’t cancel the approval of #94',
+      body: 'It may still go.',
+      details: 'Main is gone.',
+    });
+    expect(sents.get('v0')?.stage).toBe('going');
+    heard(standing(null));
+    answer.resolve({ kind: 'takenBack' });
+    await answered();
+  });
+
+  test('that didn’t go as it’s taken back says why, and nothing of having gone', async () => {
+    waits();
+    openDialog(TAB, 'APPROVE');
+    const taken = Promise.withResolvers<boolean>();
+    answers['review.takeBack'] = () => taken.promise;
+    window.dispatchEvent(new Event('pointerdown'));
+    leave();
+    heard(standing(null));
+    answer.resolve({ kind: 'refused', refusal: { kind: 'late' } });
+    await answered();
+    taken.resolve(false);
+    await answered();
+    expect(sents.get('v0')).toMatchObject({ stage: 'failed', refusal: { kind: 'late' } });
+    expect(toasts()).toEqual([]);
+  });
+
+  test('isn’t hidden by the answer to the one before it, coming late', async () => {
+    const first = Promise.withResolvers<SubmitOutcome>();
+    answers['review.submit'] = () => first.promise;
+    open('COMMENT', 'First.');
+    submit();
+    heard(standing('sending'));
+    heard({ ...standing(null), submitted: { event: 'COMMENT', on: HEAD, id: 'PRR_0' } });
+    waits();
+    first.resolve({ kind: 'submitted', event: 'COMMENT', id: 'PRR_0' });
+    await answered();
+    expect(sents.get('v0')).toMatchObject({ event: 'APPROVE', stage: 'going' });
+    expect(submitting.get('v0')).toBe('waiting');
+    await leaves();
+    expect(takesBack()).toHaveLength(1);
+  });
+
+  test('pressed in another window after one pressed here waits in this one’s header, whenever that one is answered', async () => {
+    const first = Promise.withResolvers<SubmitOutcome>();
+    answers['review.submit'] = () => first.promise;
+    open('COMMENT', 'First.');
+    submit();
+    heard(standing('sending'));
+    heard({ ...standing(null), submitted: { event: 'COMMENT', on: HEAD, id: 'PRR_0' } });
+    heard({ ...standing('waiting'), review: { event: 'APPROVE', on: HEAD } });
+    first.resolve({ kind: 'submitted', event: 'COMMENT', id: 'PRR_0' });
+    await answered();
+    expect(sents.get('v0')).toMatchObject({ event: 'APPROVE', stage: 'going' });
+    expect(submitting.get('v0')).toBe('waiting');
+    heard(standing(null));
+  });
+
+  const UNSENT: SubmitRefusal = { kind: 'comments', why: 'unsent', comments: ['PRRC_1'] };
+  const toast = ['Couldn’t approve #94'];
+  test.each([
+    ['comes back in its dialog where the comment wasn’t sent', 'unsent', 'APPROVE', []],
+    ['and where its edit wasn’t saved', 'unsaved', 'APPROVE', []],
+    ['and where the reader had deleted it', 'undeleted', 'APPROVE', []],
+    ['and where nobody can tell', 'unconfirmed', 'APPROVE', []],
+    ['says it in a toast to a reader who has gone on', 'unsent', undefined, toast, 'clicks'],
+    ['and to one who types in a box', 'unsent', undefined, toast, 'types'],
+    ['and to one on another tab', 'unsent', undefined, toast, 'leaves'],
+    ['stays closed where the reader deleted the comment', 'deleted', undefined, []],
+    ['stays closed where they changed it', 'changed', undefined, []],
+  ] as const)('%s', async (_, why, event, says, does?: 'clicks' | 'types' | 'leaves') => {
+    const refusal: SubmitRefusal = { kind: 'comments', why, comments: ['PRRC_1'] };
+    written.unsent = ['PRRC_1'];
+    inputsSoFar();
+    waits();
+    if (does === 'clicks') window.dispatchEvent(new Event('pointerdown'));
+    written.typing = does === 'types';
+    if (does === 'leaves') tabs.active = { ...TAB, id: 'v1', number: 95 };
+    heard(standing(null));
+    // Nor is it said to have gone meanwhile.
+    expect(submitting.get('v0')).toBe('waiting');
+    answer.resolve({ kind: 'refused', refusal });
+    await answered();
+    expect(submitting.get('v0')).toBeNull();
+    expect(sents.get('v0')).toMatchObject({ stage: 'failed', refusal });
+    expect(dialog()?.event).toBe(event);
+    expect(dialog()?.back).toBe(event && true);
+    expect(stepNow()?.takes).toBe(event && true);
+    expect(toasts()).toEqual(says);
+    // The toast's button shows the comment, and lets the toast go.
+    notices()[0]?.action?.onClick();
+    expect(written.shown).toEqual(says.length > 0 ? ['PRRC_1'] : []);
+    expect(toasts()).toEqual([]);
+  });
+
+  test('says so in the dialog alone, where the reader has opened that again', async () => {
+    written.unsent = ['PRRC_1'];
+    waits();
+    window.dispatchEvent(new Event('pointerdown'));
+    openDialog(TAB, 'COMMENT');
+    heard(standing(null));
+    answer.resolve({ kind: 'refused', refusal: UNSENT });
+    await answered();
+    expect(stepNow()).toMatchObject({ takes: true, problem: { missing: ['PRRC_1'] } });
+    expect(toasts()).toEqual([]);
+  });
+
+  test('its toast opens the review again once the comment was sent, or discarded', async () => {
+    waits();
+    window.dispatchEvent(new Event('pointerdown'));
+    heard(standing(null));
+    answer.resolve({ kind: 'refused', refusal: UNSENT });
+    await answered();
+    expect(notices()[0]?.action?.label).toBe('Show comment');
+    notices()[0]?.action?.onClick();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(toasts()).toEqual([]);
+    expect(dialog()).toMatchObject({ view: 'v0', event: 'APPROVE' });
+  });
+
+  test('that came back shows the comment in its dialog’s place, while there’s one left to show', () => {
+    written.unsent = ['PRRC_2'];
+    open('APPROVE');
+    expect(showsMissing('v0', ['PRRC_1'])).toBeUndefined();
+    showsMissing('v0', ['PRRC_1', 'PRRC_2'])?.();
+    expect(dialog()).toBeUndefined();
+    expect(written.shown).toEqual(['PRRC_2']);
+  });
+
+  test('says nothing more once its account is removed', async () => {
+    waits();
+    heard(standing(null));
+    answer.resolve({ kind: 'takenBack' });
+    await answered();
+    expect(sents.get('v0')).toBeUndefined();
+    expect(toasts()).toEqual([]);
+  });
+
+  test('pressed in another window waits in this one’s header too, and is over as main says', () => {
+    const review = { event: 'REQUEST_CHANGES', on: HEAD } as const;
+    heard({ ...standing('waiting'), review });
+    expect(sents.get('v0')).toMatchObject({ ...review, stage: 'going', followed: true });
+    openDialog(TAB, 'APPROVE');
+    expect(dialog()?.event).toBe('REQUEST_CHANGES');
+    closeDialog();
+    heard(standing(null));
+    expect(sents.get('v0')).toBeUndefined();
+  });
+});
+
+/** A thread of your pending review, its comment there a reply where `reply`. */
+function waiting(reply: boolean): unknown {
+  const mine = { id: 'C_1', author: 'rozed-bot', body: 'Why two?', state: 'PENDING' };
+  const theirs = { ...mine, id: 'C_0', author: 'mira-chen', state: 'SUBMITTED' };
+  return { subject: 'FILE', path: 'src/a.ts', comments: reply ? [theirs, mine] : [mine] };
+}
+
+test('the timeline has what was submitted from the press, until it shows it, or five minutes after GitHub took it', async () => {
+  pendings.set('v0', PENDING);
+  open('APPROVE', 'Ship it.');
+  const at = Date.now();
+  submit();
+  const wrote = { text: 'Ship it.', comments: 2, wentAt: at };
+  expect(sents.get('v0')).toMatchObject({ stage: 'going', wrote });
+  await answered();
+  expect(sents.get('v0')).toMatchObject({ stage: 'done', id: 'PRR_1', wrote });
+  settleReview('v0', at - 1);
+  expect(sents.get('v0')?.wrote).toEqual(wrote);
+  vi.advanceTimersByTime(5 * 60_000);
+  // The header goes on saying it.
+  expect(sents.get('v0')).toMatchObject({ stage: 'done', wrote: undefined });
+  said('APPROVE');
+});
+
+test('the timeline has the ID of the pending review submitted, where GitHub had named that', async () => {
+  for (const [id, pending] of [
+    ['PRR_1', 'PRR_1'],
+    ['sent:3', undefined],
+  ]) {
+    pendings.set('v0', { ...PENDING, id: id! });
+    open('APPROVE', 'Ship it.');
+    submit();
+    const review = sentReview(sents.get('v0'), null);
+    expect(review).toMatchObject({ text: 'Ship it.', comments: 2, state: 'sending' });
+    expect(review?.pending).toBe(pending);
+    await answered();
+    said('APPROVE');
+  }
+  expect(sentReview(sents.get('v0'), null)).toMatchObject({ state: 'sent', id: 'PRR_1' });
+});
+
+test('the timeline has the reviews it had at the press, to tell GitHub’s copy of this one by', async () => {
+  let had = new Set(['PRR_0']);
+  readReviewsListed(() => had);
+  onTestFinished(() => readReviewsListed(() => undefined));
+  open('APPROVE');
+  submit();
+  had = new Set(['PRR_0', 'PRR_1']);
+  await answered();
+  expect(sentReview(sents.get('v0'), null)?.listed).toEqual(new Set(['PRR_0']));
+  said('APPROVE');
+});
+
+test('a review GitHub’s timeline never lists, only replies with no summary, isn’t drawn there', async () => {
+  pendings.set('v0', PENDING);
+  written.threads = [waiting(true)];
+  open('COMMENT', '');
+  submit();
+  expect(sents.get('v0')).toMatchObject({ stage: 'going', wrote: undefined });
+  await answered();
+  said('COMMENT');
+  // One that starts a thread is.
+  written.threads = [waiting(true), waiting(false)];
+  pendings.set('v0', PENDING);
+  open('COMMENT', '');
+  submit();
+  expect(sents.get('v0')?.wrote).toMatchObject({ text: '', comments: 2 });
+  await answered();
   said('COMMENT');
 });
 
-test('a pending review whose first comment is on its way goes with the review by either ID, and is back as GitHub names it', async () => {
-  let answer!: (outcome: unknown) => void;
-  answers['review.submit'] = () =>
-    new Promise((resolve) => {
-      answer = resolve;
-    });
-  takeReview({
-    id: 'v0',
-    review: { kind: 'pending', id: 'sent:s1', commit: HEAD, comments: 1 },
+test('a review submitted elsewhere says nothing of what was pressed here', async () => {
+  answers['review.submit'] = () => ({
+    kind: 'refused',
+    refusal: { kind: 'github', message: 'Unprocessable.' },
   });
-  open('COMMENT');
+  open('APPROVE', 'Ship it.');
   submit();
   await answered();
-  expect(pendingNow('v0')).toEqual({ kind: 'none' });
-  // GitHub made it as that comment got there, before the review did.
-  const review: PendingReviewRow = { kind: 'pending', id: 'PRR_1', commit: HEAD, comments: 1 };
-  takeReview({ id: 'v0', review, sent: ['s1'] });
-  expect(pendingNow('v0')).toEqual({ kind: 'none' });
-  answer({ kind: 'refused', refusal: { kind: 'github', message: 'Unprocessable.' } });
-  await answered();
-  expect(pendingNow('v0')).toEqual(review);
   heard(standing('sending'));
   heard(standing(null));
+  heard({ ...standing(null), submitted: { event: 'COMMENT', on: HEAD, id: 'PRR_7' } });
+  expect(sents.get('v0')).toMatchObject({ event: 'COMMENT', stage: 'done', wrote: undefined });
 });
 
 test('the dialog opens with the summary main keeps, untouched, or before what was typed by then', async () => {
@@ -1035,7 +1748,7 @@ test('a lost answer heard away from its header is said in a toast as its tab clo
   vi.advanceTimersByTime(60_000);
   submitting.set('v0', null);
   await lose();
-  heard({ ...standing(null), submitted: { event: 'APPROVE', on: HEAD } });
+  heard({ ...standing(null), submitted: { event: 'APPROVE', on: HEAD, id: 'PRR_1' } });
   tabs.open = [];
   leaveSummary('v0');
   expect(toasts()).toEqual(['Approved #94']);
@@ -1088,6 +1801,8 @@ test('a refusal that comes before what main said of the review on its way stays,
   expect(stepNow()).toMatchObject(refused);
   heard(standing('sending'));
   expect(stepNow()).toMatchObject(refused);
+  heard(standing('waiting'));
+  expect(stepNow()).toMatchObject(refused);
   heard(standing(null));
   expect(stepNow()).toMatchObject(refused);
   // It says so until the next review goes, whatever's typed: nothing under it moves.
@@ -1108,4 +1823,45 @@ test('a refusal main gives at once, having said nothing, holds nothing', async (
   await answered();
   heard(standing('sending'));
   expect(submitting.get('v0')).toBe('sending');
+});
+
+test('the dialog open as the window crashed opens again as it was, what’s typed meanwhile after its summary', async () => {
+  const stops = [
+    listen(window, new Registry({ system: 'mac', commands: [] })),
+    followDialog(),
+    () => sessionStorage.clear(),
+  ];
+  onTestFinished(() => {
+    for (const stop of stops) stop();
+  });
+  answers['review.dialog'] = () => keeps('Ship');
+  openDialog(TAB, 'APPROVE', { on: OLDER });
+  // The next page: nothing of the last one's, but what it noted.
+  goOnWriting();
+  reviewStore.setState({ dialog: undefined });
+  stops.push(followDialog());
+  for (const key of ' it') {
+    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+    document.body.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+  }
+  openAgain({ ...TAB, id: 'v1' });
+  expect(dialog()).toBeUndefined();
+  // It waits for the summary main keeps.
+  readKept('v0');
+  openAgain(TAB);
+  expect(dialog()).toBeUndefined();
+  await answered();
+  expect(dialog()).toMatchObject({ event: 'APPROVE', on: OLDER, text: 'Ship', again: true });
+  const box = {
+    text: dialog()!.text,
+    replace: (_from: number, _to: number, text: string) => void (box.text = text),
+    focus: vi.fn<() => void>(),
+  };
+  writeIn('v0', box);
+  expect(box.text).toBe('Ship it');
+  expect(box.focus).toHaveBeenCalled();
+  // Closed, there's none for the page after.
+  closeDialog();
+  expect(sessionStorage.getItem('lo.writing')).toBe('{}');
 });

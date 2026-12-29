@@ -20,6 +20,7 @@ import {
   type NoteTarget,
   type ThreadTarget,
 } from '../commands/index.ts';
+import { keepClearOfLines } from '../clear.ts';
 import { NEW_SLOT, REPLY_SLOT } from '../edits.ts';
 import { land } from '../motion.ts';
 import type {
@@ -31,6 +32,7 @@ import type {
   NotesView,
   NoteView,
   OnFile,
+  PinnedLeft,
   Place,
   PopoverContent,
   PopoverView,
@@ -44,7 +46,7 @@ import type {
 import { bubbleOf, rangeTone, Tones } from './bubbles.ts';
 import { CommentBox } from './comments.ts';
 import type { HeaderThreads } from './decorations.ts';
-import { endSelection } from './keys.ts';
+import { nextInHand } from './hand.ts';
 import { besideMarker, type LaneBubble } from './lanes.ts';
 import type { Popover, PopHost, PopLines, PopRoom } from './popover.ts';
 import {
@@ -55,6 +57,7 @@ import {
   rangeUnder,
   sameRange,
 } from './ranges.ts';
+import { endWords, wordsIn } from './single.ts';
 import { commentIn, rangeNamed } from './threads.ts';
 import { editSlot, HeaderWidget, SpacerWidget } from './widgets.ts';
 
@@ -334,6 +337,8 @@ export interface BesideHost {
   readonly nonce: string;
   /** The view's overview notes, which open in the popover too, where it has them. */
   readonly notes?: NotesHost | undefined;
+  /** What a key on line `at`, or on a header, acts on, where the popover's keys take those too. */
+  spot?(at: At): LineTarget | HeaderTarget;
   /**
    * The view's popover, made as it's first needed, for `pop` to place and fill: one of its own, or
    * its handle on one it shares with the views in its scroll.
@@ -367,6 +372,10 @@ export interface BesideHost {
   hasLines(pane: Pane, file: number): boolean;
   /** Whether `at`'s file draws its line, rather than something in its lines' place. */
   drawsLine(at: At): boolean;
+  /** Whether file `file` shows none of its lines, and none are coming: closed, or too large. */
+  hides?(file: number): boolean;
+  /** Goes into file `file`, which `hides` its lines: it opens, or they load. */
+  enter?(file: number): void;
   /** The document line of `at` in `pane`. */
   docLine(pane: Pane, at: At): number;
   /** The file line at document line `line` of `pane`, or the header's place (line 0). */
@@ -433,7 +442,12 @@ export class Beside {
   #shownAt: PopPlace | undefined;
   /** Whether it was pinned there as that was last said. */
   #shownPinned = false;
-  /** While its comment box's lines change, that the reader's cursor is elsewhere, and stays there. */
+  /** The number of the popover last pinned. */
+  #lastPin = 0;
+  /**
+   * While its comment box's lines change, or it's opened as it was, that the reader's cursor stays
+   * where it is.
+   */
   #cursorStays = false;
   /** Counts the popovers asked to open once a jump's scroll is done, so only the latest opens. */
   #popping = 0;
@@ -511,6 +525,15 @@ export class Beside {
   /** Closes the popover, the comment box in it first, keeping its draft. */
   close(): void {
     this.#pop?.close();
+  }
+
+  /**
+   * The view changes layout: a pinned popover stays, with what's written in it and focus as they
+   * are, for `place` to put by its lines where they're drawn next. A preview goes: its mark isn't
+   * under the pointer any more.
+   */
+  relaying(): void {
+    if (this.#pop?.pinned === false) this.#pop.close();
   }
 
   /** The line of the popover's comment box, if one is open. */
@@ -599,11 +622,10 @@ export class Beside {
 
   /**
    * The marks of file `file`'s drafts in `pane`: by the document line each ends on, those there,
-   * each with its words, and whether the popover at its line is open; and the brackets of those on
-   * more than one line, muted. Beside lines, every draft's; between lines, where boxes have
-   * handles, those of the boxes open on lines. The bracket of a box open on lines has handles at
-   * its ends, where the host says so: the popover's, beside lines, and each one's between them. One whose end is dragged draws where the drag has it. A
-   * file's own are in its header.
+   * each with its words, and whether its box is open there, in the popover or under its line; and the
+   * brackets of those on more than one line, muted. The bracket of a box open on lines has handles
+   * at its ends, where the host says so, without which one open between lines has no mark: its box is
+   * there. One whose end is dragged draws where the drag has it. A file's own are in its header.
    */
   #draftsIn(
     pane: Pane,
@@ -631,19 +653,17 @@ export class Beside {
         picked.place.line,
       );
     for (const draft of this.#drafts) {
-      if (!beside && (host.handles !== true || draft.shown !== true)) continue;
+      if (!this.#marks(draft)) continue;
       const found = this.#draftAt(draft);
       if (!found || found.end.file !== file || found.end.line === 0) continue;
-      if (!beside && found.thread !== undefined) continue;
       const key = found.key ?? '';
       const dragged = this.#dragged?.key === key ? this.#dragged : undefined;
       const at = dragged ? draggedAt(dragged) : found;
-      // Between lines its box is open under its line.
-      const open = !beside || this.#shownAt?.key === this.#popKey(found.end);
+      const open = beside ? this.#shownAt?.key === this.#popKey(found.end) : draft.shown === true;
       const range = at.from && host.laneRange(pane, file, at.from, at.end);
       if (range) ranges.push({ ...range, key, tone: 'muted' });
       // The popover's box beside lines, and each one open between them, has handles.
-      const handled = host.handles === true && (beside ? key === pickedKey : true);
+      const handled = host.handles === true && (beside ? key === pickedKey : open);
       if (handled && range) {
         const moving = dragged && dragged.end !== dragged.anchor ? dragged.end : undefined;
         const first = Math.min(at.from!.line, at.end.line);
@@ -663,6 +683,12 @@ export class Beside {
       bubbles.set(line, [...(bubbles.get(line) ?? []), mark]);
     }
     return { bubbles, ranges, handles, size: bubbles.size + ranges.length };
+  }
+
+  /** Whether draft `draft` has a mark: between lines, a box open under its line needs one to drag. */
+  #marks({ shown }: DraftMark): boolean {
+    const { handles } = this.#host;
+    return this.#host.mode() === 'beside' || shown !== true || handles === true;
   }
 
   /**
@@ -686,16 +712,63 @@ export class Beside {
   }
 
   /**
-   * File `file`'s own threads, which its header's bubble draws beside lines, with a draft on the
-   * file, whose bubble it is where the file has no thread of its own.
+   * File `file`'s own threads, which its header's bubble draws, with the drafts it shows, whose bubble
+   * it is where the file has no thread of its own (`headerDrafts`).
    */
   headerThreads(file: number): HeaderThreads | undefined {
     const threads = this.#host.threadsIn(file)?.get('new:0') ?? [];
-    const at: PopPlace = { file, side: 'new', line: 0, key: waitKey(file, 'new:0') };
-    const draft = markedDraft(threads, this.#draftsAt(at));
-    if (threads.length === 0 && !draft) return undefined;
+    const { own, within } = this.headerDrafts(file);
+    const [thread] = threads;
+    const drafts = [...(thread ? own.filter(({ shown }) => shown !== true) : own), ...within];
+    const [first] = drafts;
+    if (!thread && !first) return undefined;
+    const draft = first && { words: this.#wordsOf(first), count: drafts.length };
+    if (this.#host.mode() !== 'beside') {
+      const open = thread ? this.#host.threadOpen(thread.id) : false;
+      return { threads, open, beside: false, draft };
+    }
     const open = this.#shownAt?.file === file && this.#shownAt.line === 0;
-    return { threads: listed(threads), open, beside: true, draft };
+    // The popover has the file's own drafts, and none on its lines.
+    const popped = first === undefined || !within.includes(first);
+    return { threads: listed(threads), open, beside: popped, draft };
+  }
+
+  /**
+   * The drafts file `file`'s header has the mark of: its `own`, on the file or in its threads, between
+   * lines those whose box is closed; and `within`, where the file shows none of its lines, those on
+   * them or in their threads whose box is closed, first to last.
+   */
+  headerDrafts(file: number): {
+    readonly own: readonly DraftMark[];
+    readonly within: readonly DraftMark[];
+  } {
+    const at: PopPlace = { file, side: 'new', line: 0, key: waitKey(file, 'new:0') };
+    const beside = this.#host.mode() === 'beside';
+    const own = this.#draftsAt(at).filter((draft) => beside || draft.shown !== true);
+    if (this.#host.hides?.(file) !== true) return { own, within: [] };
+    const within = this.#drafts.flatMap((draft) => {
+      const end = draft.shown === true ? undefined : this.#draftAt(draft)?.end;
+      return end?.file === file && end.line > 0 ? [{ draft, line: end.line }] : [];
+    });
+    within.sort((a, b) => a.line - b.line);
+    return { own, within: within.map(({ draft }) => draft) };
+  }
+
+  /** The lines draft `draft` is on, in words: its own, or its thread's. */
+  #wordsOf(draft: DraftMark): string {
+    const id = threadOf(draft);
+    if (id === '') return draft.words;
+    const place = this.#popOf(id);
+    const thread = place && this.#threadsAt(place)?.find((each) => each.id === id);
+    return thread?.mark?.words.lines ?? '';
+  }
+
+  /** The lines drafts end on, in their files, but for those in threads. */
+  draftEnds(): At[] {
+    return this.#drafts.flatMap((draft) => {
+      const at = this.#draftAt(draft);
+      return at && at.thread === undefined && at.end.line > 0 ? [at.end] : [];
+    });
   }
 
   /**
@@ -779,14 +852,28 @@ export class Beside {
     return pop.at?.key === at.key;
   }
 
+  /** The thread whose popover is pinned, the first in it, and where the reader is there. */
+  reading(): PinnedLeft | undefined {
+    const [thread] = this.pinned();
+    return thread === undefined ? undefined : { thread, ...this.#popover().reading() };
+  }
+
+  /** Has a popover pinned in another view, as `reading` said, pinned here, with nothing moving. */
+  goOn({ thread, ...reading }: PinnedLeft): void {
+    const at = this.#host.mode() === 'beside' ? this.#popOf(thread) : undefined;
+    if (!at || !this.#popLines(at)) return;
+    const pop = this.#pin(at, false, true);
+    if (pop.at?.key === at.key) pop.goOn(reading);
+  }
+
   /**
    * Pins the popover at `at`, unless not `scroll`ed with the least scroll that shows it whole, and
-   * hands it back.
+   * hands it back. `still`, it comes with no move.
    */
-  #pin(at: PopPlace, scroll = true): Popover<PopPlace> {
+  #pin(at: PopPlace, scroll = true, still = false): Popover<PopPlace> {
     if (scroll) this.#settleScroll();
     const pop = this.#popover();
-    pop.pin(at, scroll);
+    pop.pin(at, scroll, still);
     return pop;
   }
 
@@ -807,22 +894,49 @@ export class Beside {
     return this.#pop?.pinned ?? false;
   }
 
+  /**
+   * The number of the popover pinned with threads in it, if there's one: none while a comment box is
+   * open in it, which is what the reader has in hand then, and goes on with the popover around it.
+   */
+  pinning(): number | undefined {
+    if (this.#box && this.#box.at.key === this.#pop?.at?.key) return undefined;
+    return this.pinned().length > 0 ? this.#lastPin : undefined;
+  }
+
+  /** The same of one pinned with the overview's notes in it. */
+  notesPinned(): number | undefined {
+    return this.#pop?.pinned === true && this.#pop.at?.notes === true ? this.#lastPin : undefined;
+  }
+
+  /** Goes back to the popover pinned, in sight, with focus in it. Says whether one is. */
+  backToPinned(): boolean {
+    if (!this.#pop?.pinned) return false;
+    this.#settleScroll();
+    this.#pop.bring(this.pinned()[0] ?? '');
+    this.#pop.focus();
+    return true;
+  }
+
   /** Whether thread `id` can be seen in the popover pinned with it; nothing while none is. */
   threadInSight(id: string): boolean | undefined {
     return this.pinned().includes(id) ? this.#pop?.shows(id) : undefined;
   }
 
-  /** Brings thread `id` back in sight in the popover pinned with it. Says whether one is. */
-  bringThread(id: string): boolean {
-    if (!this.pinned().includes(id)) return false;
+  /**
+   * Brings thread `id` back in sight in the popover pinned with it, and says whether that moved it;
+   * nothing while none is.
+   */
+  bringThread(id: string): boolean | undefined {
+    if (!this.pinned().includes(id)) return undefined;
     this.#settleScroll();
-    this.#pop?.bring(id);
-    return true;
+    return this.#pop?.bring(id);
   }
 
   closePopover(): boolean {
-    if (!this.#pop?.open) return false;
-    this.#pop.close();
+    const pop = this.#pop;
+    if (!pop?.open) return false;
+    if (wordsIn(pop.dom)) endWords(pop.dom);
+    else pop.close();
     return true;
   }
 
@@ -864,6 +978,7 @@ export class Beside {
         const note = inside?.closest<HTMLElement>('[data-note-key]')?.dataset.noteKey;
         return host.notes?.target(at, note);
       },
+      on: (at) => host.spot?.(at),
       holds: (at) => this.#box?.at.key === at.key && !this.#box.sent,
       release: (at) => {
         if (this.#box?.at.key === at.key) this.#releaseBox();
@@ -915,19 +1030,16 @@ export class Beside {
     this.#drafts = drafts;
     // The same marks, as each time a draft is saved while it's typed: nothing to draw again.
     if (sameDrafts(was, drafts)) return;
-    const beside = this.#host.mode() === 'beside';
     const files = new Set<number>();
     const heads = new Set<number>();
     for (const each of [...was, ...drafts]) {
-      // Between lines, only a box open on lines has a mark, where it has handles, and no file's
-      // own draft.
-      if (!beside && (this.#host.handles !== true || each.shown !== true)) continue;
-      const at = this.#draftAt(each);
-      if (!at || (!beside && at.end.line === 0)) continue;
+      const at = this.#marks(each) ? this.#draftAt(each) : undefined;
+      if (!at) continue;
       files.add(at.end.file);
-      if (at.end.line === 0) heads.add(at.end.file);
+      if (at.end.line === 0 || this.#host.hides?.(at.end.file) === true) heads.add(at.end.file);
     }
-    // A file's own draft's bubble is in its header, which draws the same height with or without.
+    // A file's own draft's bubble is in its header, which draws the same height with or without, and
+    // so is one on its lines while none of them show.
     this.#host.marksChanged(files, heads);
     // What the popover is called names the draft in it.
     if (this.#pop?.open) this.#pop.refresh();
@@ -939,24 +1051,44 @@ export class Beside {
   }
 
   openDraft(at: Place | { readonly thread: string }): boolean {
-    let place: At | undefined;
-    if ('thread' in at) place = this.#popOf(at.thread);
-    else {
-      const file = this.#host.fileOf(at.file);
-      if (file !== undefined) place = { file, ...placeOf(at) };
+    const draft = this.#draftFor(at);
+    if (!draft) return false;
+    // One on a line of a file closed, or too large, opens there: the file opens first.
+    const { file, line } = this.#draftAt(draft)!.end;
+    if (line > 0 && this.#host.hides?.(file) === true) this.#host.enter?.(file);
+    draft.open();
+    return true;
+  }
+
+  /** The draft whose mark is at `at`: a line's, a file's header's (line 0), or its thread's. */
+  #draftFor(at: Place | { readonly thread: string }): DraftMark | undefined {
+    if ('thread' in at) {
+      const place = this.#popOf(at.thread);
+      return place && this.draftOn(place);
     }
-    const draft = place && this.draftOn(place);
-    draft?.open();
-    return draft !== undefined;
+    const file = this.#host.fileOf(at.file);
+    if (file === undefined) return undefined;
+    if (at.line > 0) return this.draftOn({ file, ...placeOf(at) });
+    const { own, within } = this.headerDrafts(file);
+    return own.find((each) => each.shown !== true) ?? within[0] ?? own[0];
   }
 
   /**
-   * Beside lines, the draft whose mark is on line `at`, its own or the dot on its thread's: one
-   * whose box is closed, one in a thread the popover there shows first, else one open there, whose
-   * box it focuses.
+   * Whether `⏎` on line `at`, or a click on its mark, opens a draft: beside lines one on a line with
+   * no `thread`, whose popover has the draft too; between lines one whose box is closed, whatever is
+   * on its line.
+   */
+  opensDraft(at: At, thread: string | undefined): boolean {
+    const draft = this.draftOn(at);
+    if (!draft || thread === undefined) return draft !== undefined;
+    return this.#host.mode() === 'between' && draft.shown !== true;
+  }
+
+  /**
+   * The draft whose mark is on line `at`, its own or the dot on its thread's: one whose box is closed,
+   * one in a thread its popover shows first, else one open there, whose box it focuses.
    */
   draftOn(at: At): DraftMark | undefined {
-    if (this.#host.mode() !== 'beside') return undefined;
     const drafts = this.#draftsAt({ ...at, key: this.#popKey(at) });
     return drafts.find((each) => each.shown !== true) ?? drafts[0];
   }
@@ -1026,15 +1158,15 @@ export class Beside {
 
   /**
    * The document lines of `pane` the threads of the popover at `at` are on, first to last, from the
-   * first line of the longest range: a file's header, for its own.
+   * first line of the longest range: a file's header, for its own, whether or not it draws its lines.
    */
   #poppedSpan(pane: Pane, at: PopPlace): { from: number; to: number } | undefined {
     const host = this.#host;
-    if (!host.hasLines(pane, at.file)) return undefined;
     if (at.line === 0) {
       const header = host.docLine(pane, at);
       return { from: header, to: header };
     }
+    if (!host.hasLines(pane, at.file)) return undefined;
     let span: { from: number; to: number } | undefined;
     if (at.notes) {
       for (const note of this.#notesAt(at)) {
@@ -1113,6 +1245,7 @@ export class Beside {
     host.marksChanged(files, heads);
     host.relight();
     const moved = !(wasPinned && was?.key === at?.key);
+    if (this.#shownPinned && moved) this.#lastPin = nextInHand();
     if (at && this.#shownPinned && moved && !this.#cursorStays) this.#cursorOnto(at);
   }
 
@@ -1141,8 +1274,11 @@ export class Beside {
     // One holding a comment box being written stays: only the box closing closes it.
     const holds = open !== undefined && this.#box?.at.key === open.key && !this.#box.sent;
     if (open && this.#pop?.pinned && !this.#onPopLines(open, pane, line)) {
-      if (!holds || (this.#box?.box.taken === true && this.#host.cursorCovered()))
+      if (!holds || (this.#box?.box.taken === true && this.#host.cursorCovered())) {
+        // The reader goes with the cursor, as by `e` in the popover, not back to the line it left.
+        if (this.#pop.hasFocus()) this.#host.viewOf(pane).focus();
         this.#pop.close();
+      }
     }
     const key = at.line === 0 ? 'new:0' : `${at.side}:${at.line}`;
     const ending = this.#host.threadsIn(at.file)?.get(key);
@@ -1439,6 +1575,7 @@ export class Beside {
       move: (moved, to) => host.moveBox?.(moved, to) ?? false,
       lines: (to) => on.lines?.(to),
     });
+    if (written === undefined) keepClearOfLines(box.dom, host.root);
     const popBox: PopBox = {
       box,
       key,
@@ -1451,15 +1588,23 @@ export class Beside {
       sent: false,
     };
     this.#box = popBox;
-    // The lines `v` selected are the box's now, where the reader opened it.
-    if (focus && !kept) endSelection(host.viewOf(host.activePane()));
     // Its line stays shown while the box is open, as a thread's does: one that's folded away, as
     // a draft's can be, comes out of its fold, the line staying where it is.
     host.showLine(place);
     // Opened by the reader, the pane scrolls the least that shows it whole; opened for them, as
-    // one opened as it was, nothing on screen moves.
-    if (pop.pinned && pop.at?.key === at.key) pop.refresh();
-    else this.#pin(at, focus && !kept);
+    // one opened as it was, nothing on screen moves, and that one is just there, the cursor where
+    // they have it.
+    if (pop.pinned && pop.at?.key === at.key) {
+      pop.refresh();
+      if (kept) pop.still();
+    } else {
+      this.#cursorStays = kept !== undefined;
+      try {
+        this.#pin(at, focus && !kept, kept !== undefined);
+      } finally {
+        this.#cursorStays = false;
+      }
+    }
     if (this.#box !== popBox || pop.at?.key !== at.key || !box.dom.isConnected) {
       if (this.#box === popBox) this.#box = undefined;
       box.destroy();

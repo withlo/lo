@@ -5,8 +5,10 @@ import {
   foldersOf,
   model,
   NO_CHOICES,
+  namesInOrder,
   panelOrder,
   parentRow,
+  pathsInOrder,
   type Row,
   type Viewed,
 } from './model.ts';
@@ -310,6 +312,50 @@ describe('panelOrder', () => {
     expect(model(E2E, new Map(), none, NO_CHOICES).order).toEqual(
       panelOrder(E2E.changes ?? [], 'tree'),
     );
+  });
+});
+
+describe('namesInOrder', () => {
+  it('is the tree’s order of any files, whichever else change', () => {
+    const order = panelOrder(E2E.changes ?? [], 'tree');
+    expect(namesInOrder(order.toReversed(), 'tree')).toEqual(order);
+    const some = ['src/parser.ts', 'pnpm-lock.yaml', 'src/text/wrap.ts'];
+    expect(namesInOrder(some, 'tree')).toEqual(order.filter((path) => some.includes(path)));
+    // One the pull request doesn't change any more is where it would be.
+    expect(namesInOrder([...some, 'src/gone.ts'], 'tree')).toEqual([
+      'src/text/wrap.ts',
+      'src/gone.ts',
+      'src/parser.ts',
+      'pnpm-lock.yaml',
+    ]);
+  });
+
+  it('is review order’s, as far as their names say', () => {
+    expect(
+      namesInOrder(
+        ['a.json', 'pnpm-lock.yaml', 'src/b.test.ts', 'src/a.test.ts', 'src/b.ts'],
+        'review',
+      ),
+    ).toEqual(['src/b.ts', 'src/b.test.ts', 'src/a.test.ts', 'a.json', 'pnpm-lock.yaml']);
+  });
+});
+
+describe('pathsInOrder', () => {
+  it('is the panel’s order, with a file it doesn’t list after the one before it by name', () => {
+    const paths = ['src/gone.ts', 'src/a.ts', 'b.ts', 'gone.ts', 'old/gone.ts', 'also.ts'];
+    const named = ['old/gone.ts', 'src/a.ts', 'src/gone.ts', 'also.ts', 'b.ts', 'gone.ts'];
+    // None is known yet.
+    expect(pathsInOrder(paths, [], 'tree')).toEqual(named);
+    expect(pathsInOrder(paths, ['src/a.ts', 'src/z.ts', 'also.ts', 'b.ts'], 'tree')).toEqual(named);
+    // As the panel has them in another order than their names say, as for a file marked generated.
+    expect(pathsInOrder(paths, ['b.ts', 'also.ts', 'src/a.ts'], 'review')).toEqual([
+      'b.ts',
+      'gone.ts',
+      'old/gone.ts',
+      'also.ts',
+      'src/a.ts',
+      'src/gone.ts',
+    ]);
   });
 });
 

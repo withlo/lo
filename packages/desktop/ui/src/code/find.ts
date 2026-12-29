@@ -16,7 +16,7 @@ import {
 } from '@codemirror/view';
 import type { FileDiff } from '@lo/diff';
 
-import { FIND_ROOM, Finder, fold, inPieces, type Missed, type Part, type Sought } from '../find.ts';
+import { barRoom, Finder, fold, inPieces, type Missed, type Part, type Sought } from '../find.ts';
 import type { FindKey } from './api.ts';
 import { lineStarts } from './highlight.ts';
 import { type InlineLines, inlineLines, inlineText } from './inline.ts';
@@ -53,9 +53,12 @@ export function highlightMatches(view: EditorView, sought: Sought | undefined, a
   view.dispatch({ effects: setFinding.of({ sought, at }) });
 }
 
-/** The room the find bar takes over the top of the code while `view` has something highlighted. */
-export function findRoom(view: EditorView): number {
-  return view.state.field(finding).sought === undefined ? 0 : FIND_ROOM;
+/**
+ * The room the find bar takes over the top of a pane `width` px wide while `view`, which is in it,
+ * has something highlighted.
+ */
+export function findRoom(view: EditorView, width: number): number {
+  return view.state.field(finding).sought === undefined ? 0 : barRoom(width);
 }
 
 /** Where each editor's own keys that search, `/`, `n` and `N` with Vim keys off, are heard. */
@@ -281,6 +284,8 @@ export interface DiffHost {
   missed(): Missed;
   /** Where the reader is: line 0 for a file's header, and column -1 for before all of a line. */
   reader(): DiffPlace;
+  /** Keeps where the reader is, and what's on screen: what it returns goes back to it. */
+  keep(): () => void;
   /** Puts the cursor there, and brings the line on screen. */
   go(at: DiffPlace): void;
   /** Highlights the matches of `sought`, if any, `at` as the one the reader is at. */
@@ -309,6 +314,8 @@ export function diffFinder(host: DiffHost): Finder {
         const at = place.line === 0 ? -1 : (partOf(file)?.at(place) ?? -1);
         return { part: file, at };
       },
+      follow: (place) => () => place,
+      keep: () => host.keep(),
       draw(marks) {
         const on = marks?.current;
         const place = on && partOf(on.part)?.placeAt(on.at);
@@ -337,12 +344,20 @@ function piecesOf(doc: Text): Pick<Part, 'pieces' | 'text'> {
 }
 
 /**
- * Finds text in `view`, whose one document is all there is: the reader is at `here`, and `go` takes
- * them to a match.
+ * Finds text in `view`, whose one document is all there is: the reader is at `here`, `go` takes them
+ * to a match, and `keep` keeps where they are, for what it returns to go back to.
  */
 export function docFinder(
   view: EditorView,
-  { here, go }: { readonly here: () => number; readonly go: (pos: number) => void },
+  {
+    here,
+    go,
+    keep,
+  }: {
+    readonly here: () => number;
+    readonly go: (pos: number) => void;
+    readonly keep: () => () => void;
+  },
 ): Finder {
   let made: { readonly of: Text; readonly part: Part } | undefined;
   return new Finder({
@@ -354,6 +369,8 @@ export function docFinder(
     },
     missed: () => [],
     here: () => ({ part: 0, at: here() }),
+    follow: (place) => () => place,
+    keep,
     draw: (marks) => highlightMatches(view, marks?.sought, marks?.current?.at),
     go: ({ at }) => go(at),
     open: () => {},

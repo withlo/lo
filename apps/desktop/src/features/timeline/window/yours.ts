@@ -18,11 +18,18 @@ export const SENT = 'Sending…';
 /** Why one just edited can't be changed yet: its edit is on its way. */
 export const SAVING = 'Saving…';
 
+/** Why one can't be changed whose delete Lo looks for, as GitHub's answer to it was lost. */
+export const DELETING = 'Deleting…';
+
 /**
- * The comment on the pull request `row` is, to edit or delete, or why it isn't one Lo changes.
+ * The comment on the pull request `row` is, to make `change` to, or why it isn't one Lo changes.
  * `hidden` says it's a hidden comment the reader hasn't shown, which they see first.
  */
-export function commentIn(row: Row, hidden: boolean): PullComment | string {
+export function commentIn(
+  row: Row,
+  hidden: boolean,
+  change: 'edit' | 'delete' = 'edit',
+): PullComment | string {
   switch (row.kind) {
     case 'comment':
       if (hidden) return 'Show this comment first';
@@ -34,11 +41,9 @@ export function commentIn(row: Row, hidden: boolean): PullComment | string {
         viewerCanDelete: row.canDelete,
       };
     case 'description':
-      return 'Edit the description on GitHub';
+      return change === 'edit' ? 'Edit the description on GitHub' : 'Descriptions can’t be deleted';
     case 'review':
-      return 'Edit a review on GitHub';
-    case 'thread':
-      return 'Change a thread’s comments in the diff';
+      return change === 'edit' ? 'Edit a review on GitHub' : 'Submitted reviews can’t be deleted';
     case 'sent':
       return SENT;
     case 'push':
@@ -46,6 +51,7 @@ export function commentIn(row: Row, hidden: boolean): PullComment | string {
     case 'checks':
     case 'event':
     case 'older':
+    case 'thread':
     case 'moreThreads':
     case 'unread':
       return 'This event isn’t a comment';
@@ -57,7 +63,7 @@ export function commentIn(row: Row, hidden: boolean): PullComment | string {
 
 /**
  * The comment `row` is, which `login` can make `change` to, or why not: it isn't a comment, it's
- * someone else's, GitHub doesn't let them, or an edit of it is on its way.
+ * someone else's, GitHub doesn't let them, or an edit of it, or its delete, is on its way.
  */
 export function changeTarget(
   row: Row,
@@ -65,11 +71,12 @@ export function changeTarget(
   login: string | undefined,
   change: 'edit' | 'delete',
 ): PullComment | string {
-  const comment = commentIn(row, hidden);
+  const comment = commentIn(row, hidden, change);
   if (typeof comment === 'string') return comment;
   const why = whyNotChange(comment, login, change);
   if (why !== undefined) return why;
-  return row.kind === 'comment' && row.going !== undefined ? SAVING : comment;
+  if (row.kind !== 'comment' || row.going === undefined) return comment;
+  return row.going.edit === true ? SAVING : DELETING;
 }
 
 /**

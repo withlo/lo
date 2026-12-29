@@ -1,10 +1,11 @@
 /**
  * A pull request's overview, as GitHub's REST API serves it: the ref `refs/lo/pr/<n>` it's pushed
  * to, watched with an ETag; the commit the ref holds, with who wrote it and when; and that commit's
- * files, as they are, by their IDs. The commit's tree is {@link repoTree}'s. With them, which pull
- * requests in a repository have an overview, as a stack's tree marks its layers; the refs a base
- * repository keeps copies of forks' overviews on; a stack's overview's refs; any other ref Lo reads
- * the same way, such as the repository's definitions'; and the overview workflow's file.
+ * files, as they are, by their IDs, or one by its path in the commit, before the commit's tree has
+ * named its ID. The tree is {@link repoTree}'s. With them, which pull requests in a repository have
+ * an overview, as a stack's tree marks its layers; the refs a base repository keeps copies of forks'
+ * overviews on; a stack's overview's refs; any other ref Lo reads the same way, such as the
+ * repository's definitions'; and the overview workflow's file.
  */
 
 import type { Conditional, GithubClient } from './client.ts';
@@ -331,6 +332,33 @@ export async function blobBytes(
     throw unexpected(`GitHub answered a blob's bytes with ${response.status}`);
   }
   return response.body;
+}
+
+/** The REST path of the file at `path` in commit `sha` of `repo`. */
+export function filePath(repo: RepoRef, sha: string, path: string): string {
+  const named = path.split('/').map(encodeURIComponent).join('/');
+  return `/repos/${repo.owner}/${repo.name}/contents/${named}?ref=${objectId(sha)}`;
+}
+
+/**
+ * The bytes of the file at `path` in commit `sha` of `repo`, for asking before the commit's tree
+ * has named the file's ID: whoever keeps them checks them against that. `undefined` for what GitHub
+ * gives no bytes of: a folder, a submodule, or a file over 1 MB, so nothing large comes unasked.
+ */
+export async function fileBytes(
+  client: GithubClient,
+  repo: RepoRef,
+  sha: string,
+  path: string,
+): Promise<Uint8Array | undefined> {
+  return client.get(filePath(repo, sha, path), (json) => {
+    // A folder's answer is the list of what's in it.
+    if (Array.isArray(json)) return undefined;
+    const file = new Fields(json, 'file');
+    if (file.maybeText('encoding') !== 'base64') return undefined;
+    // GitHub breaks it into lines.
+    return base64Decode(file.text('content').replaceAll(/\s/g, ''));
+  });
 }
 
 /** The most of the overview workflow's file Lo reads, in bytes: far more than it has. */

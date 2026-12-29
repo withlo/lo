@@ -1,10 +1,21 @@
+// @vitest-environment jsdom
 // The threads a review left comments in, as the timeline lists them under it: which of its words a
-// line has, and what it says came of the thread.
+// line has, where it says the thread is, and what it says came of it.
 
-import { expect, it } from 'vitest';
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { beforeAll, expect, it, onTestFinished } from 'vitest';
 
+import { installBridge } from '../../../window/test/bridge.ts';
+import { setViewsShown } from '../../tab/window/shared.ts';
 import type { ThreadCommentRow, ThreadRow } from '../contract.ts';
-import { reviewLines } from './reviews.ts';
+import { refOf } from './marks.ts';
+import { reviewLines, useReviewThreads } from './reviews.ts';
+import { held, listed, placedIn } from './threads.ts';
+
+beforeAll(() => {
+  Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
+});
 
 const HEAD = 'h'.repeat(40);
 const FIRST = 'f'.repeat(40);
@@ -50,8 +61,10 @@ function thread(id: string, overrides: Partial<ThreadRow> = {}): ThreadRow {
 }
 
 const OPTIONS = {
-  order: ['src/b.ts', 'src/a.ts'],
-  label: (head: string) => (head === FIRST ? 'r1' : head === HEAD ? 'r2' : undefined),
+  order: (paths: readonly string[]) =>
+    ['src/b.ts', 'src/a.ts', 'src/c.ts'].filter((path) => paths.includes(path)),
+  on: (row: ThreadRow) =>
+    refOf(row, (head) => (head === FIRST ? 'r1' : head === HEAD ? 'r2' : undefined)),
   excerpt: (markdown: string) => markdown,
 };
 
@@ -116,4 +129,57 @@ it('counts what came once someone else answered, not what its author went on to 
     { thread: 'alone', own: 2, replies: 0, last: undefined },
     { thread: 'answered', own: 3, replies: 2, last: 'mira-chen' },
   ]);
+});
+
+it('orders each review’s files by themselves, so another’s threads move none of its lines', () => {
+  const given: (readonly string[])[] = [];
+  const order = (paths: readonly string[]) => {
+    given.push(paths);
+    return OPTIONS.order(paths);
+  };
+  const rows = [
+    thread('one'),
+    thread('two', { path: 'src/c.ts', comments: [comment('two', { review: 'R2' })] }),
+    thread('three', { path: 'src/b.ts', line: 9 }),
+    thread('four', { line: 9 }),
+  ];
+  const lines = reviewLines(rows, { ...OPTIONS, order });
+  expect(given).toEqual([['src/a.ts', 'src/b.ts'], ['src/c.ts']]);
+  expect(lines.get('R1')?.map((line) => line.thread)).toEqual(['three', 'one', 'four']);
+});
+
+/** Where each thread of review R1's is, as the timeline of view `view` says it. */
+function Where({ view }: { view: string }) {
+  const lines = useReviewThreads(view).lines.get('R1') ?? [];
+  return lines.map(({ thread: id, where }) => `${id} ${where}`).join(', ');
+}
+
+it('says a thread’s lines as the diff beside it numbers them, and as GitHub does without one', () => {
+  installBridge({ 'revisions.list': () => undefined });
+  const moved = { writtenOn: FIRST, currentOn: HEAD };
+  listed.set('view', {
+    id: 'view',
+    status: 'ready',
+    threads: [
+      thread('one', { ...moved, line: 4, originalLine: 9 }),
+      thread('many', { ...moved, startLine: 6, line: 7, originalStartLine: 2, originalLine: 3 }),
+    ],
+    missing: 0,
+    compared: null,
+    problem: null,
+  });
+  const files = [{ id: 'd0', key: 'src/a.ts', path: 'src/a.ts', old: 'src/a.ts', since: false }];
+  held.set('view', { threads: listed.get('view') });
+  placedIn('view', { at: FIRST, comparison: null, compareFrom: null, start: null, files });
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  onTestFinished(() => {
+    act(() => root.unmount());
+    host.remove();
+  });
+  setViewsShown('view', ['timeline.view']);
+  act(() => root.render(createElement(Where, { view: 'view' })));
+  expect(host.textContent).toBe('one line 4, many lines 6–7');
+  act(() => setViewsShown('view', ['timeline.view', 'diff.view']));
+  expect(host.textContent).toBe('many lines 2–3, one line 9');
 });

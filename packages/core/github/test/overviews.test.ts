@@ -12,6 +12,7 @@ import { GithubError } from '../src/errors.ts';
 import {
   blobBytes,
   commitSummary,
+  fileBytes,
   keptOverviewRef,
   keptStackOverviewRef,
   matchingRefsPath,
@@ -398,6 +399,33 @@ describe('a blob', () => {
 
   test("is asked for only by an object's ID", async () => {
     await expect(blobBytes(signedIn(fetch), E2E, 'HEAD')).rejects.toThrow("isn't an object's ID");
+  });
+
+  test('comes by its path in a commit too, as the bytes the tree’s ID names', async () => {
+    const fetch = replayFetch('rest_overview_e2e');
+    const { commit, artifact } = E2E_OVERVIEW;
+    const bytes = await fileBytes(signedIn(fetch), E2E, commit, 'artifact.md');
+    expect(bytes && blobId(bytes)).toBe(artifact);
+  });
+
+  test('is nothing where GitHub gives no bytes by a path: past 1 MB, or a folder', async () => {
+    const answers: Record<string, unknown> = {
+      'large%20one.md': { type: 'file', size: 2 ** 21, encoding: 'none', content: '' },
+      figures: [{ type: 'file', name: 'a.svg' }],
+    };
+    const asked: string[] = [];
+    const client = signedIn(async (input) => {
+      const { pathname, search } = new URL(new Request(input).url);
+      asked.push(`${pathname}${search}`);
+      return Response.json(answers[pathname.split('/').at(-1) ?? '']);
+    });
+    const { commit } = E2E_OVERVIEW;
+    expect(await fileBytes(client, E2E, commit, 'large one.md')).toBeUndefined();
+    expect(await fileBytes(client, E2E, commit, 'figures')).toBeUndefined();
+    expect(asked).toEqual([
+      `/repos/rozed-dev/e2e/contents/large%20one.md?ref=${commit}`,
+      `/repos/rozed-dev/e2e/contents/figures?ref=${commit}`,
+    ]);
   });
 });
 

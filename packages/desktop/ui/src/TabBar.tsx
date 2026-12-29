@@ -157,11 +157,12 @@ const tab = cva(
 const LABEL = 'give-up flex min-w-0 flex-1 items-center gap-6';
 
 /**
- * What a pull request's tab gives up, measured, a step at a time, once its title would be cut to
- * fewer than a few words: its stack's count, its number, which goes only where it has a title, and
- * its repository. So what's left at the narrowest is its mark, first in the tab, and its title.
+ * What a pull request's tab gives up, measured, a step at a time: its stack's count and then its
+ * repository, once its title would be cut to fewer than a few words, and last its number, only once
+ * the title would keep hardly a letter (`least`), and only where it has one. The number is what
+ * tells two tabs of one repository apart, so the narrowest tab keeps it, after its mark.
  */
-const LABEL_STEPS = ['stack', 'number', 'repo'] as const;
+const LABEL_STEPS = ['stack', 'repo', 'number'] as const;
 
 /** The attribute the strip's row has, its tabs and what's at its end, for finding focus in it. */
 export const STRIP_ATTRIBUTE = 'data-lo-strip';
@@ -172,7 +173,8 @@ export const STRIP_ATTRIBUTE = 'data-lo-strip';
  * ever sits under it. While the button shows, on the tab on screen or one under the pointer, the
  * title fades out under it, which takes no more room from it: a tab reads the same whether it's on
  * screen or not, and nothing moves as the pointer comes. A pull request's title (`least`) keeps
- * room for a few words, for which the tab gives up what's before it.
+ * room for a few words, for which the tab gives up its stack's count and its repository, then for a
+ * few letters, for which it gives up its number.
  */
 const tail = cva('flex-1', {
   variants: {
@@ -1012,12 +1014,12 @@ function isRefreshing(item: Tab): boolean {
 
 /**
  * What a tab says: a pull request's state, place, stack and title, or the name of one of Lo's own.
- * As a pull request's tab narrows, its title is cut short first, then its repository's name, each
- * to a few letters; then its stack's count goes, its number, and last its repository, from sight,
- * not from the tab's name, so what's left says what the pull request is about. One with no title yet
- * keeps its number instead. Its mark, the state's ball or the spinner in its place, always comes
- * first. The marks, the state's ball and the stack's count, are named in a tooltip and to a screen
- * reader, and what's cut short or gone from a tab that isn't drawn `whole` is in its title's.
+ * As a pull request's tab narrows, its title is cut short first, then its repository's name; then
+ * its stack's count goes, its repository, and last its number, from sight, not from the tab's name,
+ * so what's left says which pull request it is. One with no title yet always keeps its number. Its
+ * mark, the state's ball or the spinner in its place, always comes first. The marks, the state's
+ * ball and the stack's count, are named in a tooltip and to a screen reader, and what's cut short or
+ * gone from a tab that isn't drawn `whole` is in its title's and its number's.
  */
 function TabLabel({
   tab: item,
@@ -1059,12 +1061,15 @@ function TabLabel({
             data-gives="repo"
             className="max-w-1/2 min-w-cut shrink truncate text-fg-muted"
           >{`${item.repo} `}</span>
-          <span
-            data-gives={item.title === undefined ? undefined : 'number'}
-            className="lo-num flex-none text-fg-muted"
-          >
-            #{item.number}
-          </span>
+          {/* At the narrowest, the close button covers all that's left of the title. */}
+          <Tooltip label={whole ? null : labelOf(item)}>
+            <span
+              data-gives={item.title === undefined ? undefined : 'number'}
+              className="lo-num flex-none text-fg-muted"
+            >
+              #{item.number}
+            </span>
+          </Tooltip>
           {item.stack !== undefined && <StackCount layers={item.stack} />}
           {isLoading(item) ? (
             <span className={`${tail({ fade })} flex items-center`}>
@@ -1074,7 +1079,9 @@ function TabLabel({
             <span className={title} />
           ) : (
             <Tooltip label={labelOf(item)} cut={whole}>
-              <span className={words}>{item.title}</span>
+              <span data-shrinks="repo" className={words}>
+                {item.title}
+              </span>
             </Tooltip>
           )}
         </>

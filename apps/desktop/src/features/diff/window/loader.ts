@@ -5,7 +5,8 @@
 // as they come, from where the reader is outward. A new head on screen starts again. When the local
 // copy replaces GitHub's diff, each file is swapped in place as its diff arrives, unless the files
 // themselves changed, in which case the view is drawn anew; so are files that come to show from
-// where the reader left off. Nothing here touches the DOM: the view hears through a sink.
+// where the reader left off. What was drawn before stays, with all it had, for the view on screen
+// until the next takes its place. Nothing here touches the DOM: the view hears through a sink.
 
 import { splitLines, type FileDiff, type MovedBlock } from '@lo/diff';
 import { bytes } from '@lo/ui';
@@ -49,6 +50,8 @@ export interface LoaderWork {
   ): Promise<{ old?: Uint32Array | undefined; new?: Uint32Array | undefined }[]>;
   /** The order the left panel lists these changed files in, by key, to load them in. */
   order(changes: readonly Changed[]): readonly string[];
+  /** Whether a comment is being written in the diff, on screen or not. */
+  writing(): boolean;
   log(message: string, error: unknown): void;
 }
 
@@ -111,6 +114,8 @@ export interface Ready {
   readonly comparison: string | null;
   /** The commit a stack's layer is compared with, when it's that. */
   readonly compareFrom: string | null;
+  /** The files that show from where the reader left off, as {@link Listed} names them. */
+  readonly since: string | null;
   /**
    * Where its files' changes start, whose lines their older side's are, once the local copy has
    * said, as with those of its files that take the place of GitHub's: none for GitHub's.
@@ -138,8 +143,8 @@ export interface Snapshot {
   readonly state: DiffState | undefined;
   readonly ready: Ready | undefined;
   /**
-   * What was ready before the loader started on what's next, until that's ready: the view drawn of
-   * it stays, held, meanwhile. {@link Loader.heldCopy} draws it again.
+   * What was ready before the loader started on what's next, until that's drawn: the view drawn of
+   * it stays, held, meanwhile, on {@link Loader.held}.
    */
   readonly held: Ready | undefined;
   /** How many of the files that show their lines have them, of how many. */
@@ -160,9 +165,14 @@ const FIRST: Most = { files: 12, bytes: 512 * 1024 };
 const IN_FLIGHT = 6;
 /** The most text one batch highlights. */
 const HIGHLIGHT_BYTES = 2 * 1024 * 1024;
-/** How long a file's diff may take in a batch, and once it's asked for on its own. */
+/** How long a file's diff may take in a batch, and in one with a file the reader loaded. */
 const BUDGET = 1000;
 const LOADED_BUDGET = 5000;
+/**
+ * How long, at most, a diff that takes the place of one on screen waits for the colors of its first
+ * files, in milliseconds.
+ */
+export const COLORS_LATE = 500;
 
 /** What's behind Details when a read came back with nothing for a file. */
 const NO_ANSWER = 'No answer came for it.';
@@ -234,12 +244,11 @@ function followsOn(run: Run, next: Listed): boolean {
   );
 }
 
-/** What was ready before the loader started on what's next, and what it had worked out of it. */
+/** What was ready before the loader started on what's next. */
 interface Before {
   readonly ready: Ready;
-  readonly shown: ReadonlyMap<string, Shown>;
-  readonly failed: ReadonlyMap<string, ReadFailure>;
-  readonly moves: readonly Moved[];
+  /** A loader of its own, which has what was worked out of it and loads the rest ({@link Loader.held}). */
+  readonly copy: Loader;
 }
 
 /**
@@ -255,6 +264,8 @@ export class Loader {
   #run: Run | undefined;
   #ready: Ready | undefined;
   #before: Before | undefined;
+  /** On a loader of what was, whether some of its files are still to load ({@link Loader.#goOn}). */
+  #unfinished = false;
   /** What's been worked out of each file at the head on screen, by id. */
   readonly #shown = new Map<string, Shown>();
   /** Files whose lines couldn't be read, and why. */
@@ -266,6 +277,13 @@ export class Loader {
   /** Whether the view has said whether to show whitespace, which loading waits for. */
   #whitespaceKnown = false;
   #sink: Sink | undefined;
+  /**
+   * The files kept out that the reader loaded, by id, in it or in what was: they load in every diff
+   * after it too.
+   */
+  #asked = new Set<string>();
+  /** On a loader of what was, that of what's next. */
+  #after: Loader | undefined;
   /** Which files the reader comes to, as the view is next drawn: see {@link comesTo}. */
   #comesTo: ComesTo = () => [];
   readonly #listeners = new Set<() => void>();
@@ -283,20 +301,60 @@ export class Loader {
   }
 
   /**
-   * What was ready before the loader started on what's next, as a loader of its own that loads
-   * nothing and has what was worked out of it: for its view, drawn again and held while the next
-   * loads, as when its tab comes back on screen meanwhile. Nothing once the next is ready.
+   * What was ready before the loader started on what's next, as a loader of its own that has what was
+   * worked out of it: for its view, which stays on screen, held, until the next takes its place, and
+   * is drawn again of it as its tab comes back on screen meanwhile. That can take as long as a
+   * comment written there does, so it loads what the reader asks for, and what was still on its way,
+   * once the next has its first files. Nothing once the next is drawn, or is ready with no view
+   * drawn of what was.
    */
-  heldCopy(): Loader | undefined {
-    const before = this.#before;
-    if (!before) return undefined;
+  held(): Loader | undefined {
+    return this.#before?.copy;
+  }
+
+  /** A loader of `ready`, what's drawn now, that has all this one worked out. */
+  #copyOf(ready: Ready): Loader {
     const copy = new Loader(this.#work, this.ids);
-    copy.#ready = before.ready;
-    for (const [id, shown] of before.shown) copy.#shown.set(id, shown);
-    for (const [id, failure] of before.failed) copy.#failed.set(id, failure);
-    copy.#moves = before.moves;
+    const run = this.#run;
+    copy.#state = this.#state;
+    copy.#ready = ready;
+    copy.#run = runOf(ready, ready.entries, ready, new Set(run?.shown));
+    // GitHub's files, with others of the local copy's about to take their place, are all in.
+    copy.#unfinished = run !== undefined && this.#drawing(run);
+    copy.#whitespace = this.#whitespace;
+    for (const [id, shown] of this.#shown) copy.#shown.set(id, shown);
+    for (const [id, failure] of this.#failed) copy.#failed.set(id, failure);
+    copy.#asked = this.#asked;
+    copy.#after = this;
+    copy.#moves = this.#moves;
     copy.#changed();
     return copy;
+  }
+
+  /** Has a loader of what was load what was still on its way, unless it's at it already. */
+  #goOn(): void {
+    const run = this.#run;
+    if (!run || !this.#unfinished) return;
+    this.#unfinished = false;
+    if (!run.entries.some((entry) => this.#left(run, entry))) return;
+    this.#load(run).catch((error: unknown) => {
+      if (!run.stopped) this.#work.log('Lo couldn’t load the diff on screen:', error);
+    });
+  }
+
+  /** Has it stop, until it goes on again, for as long as the next's first files are on their way. */
+  #pause(): void {
+    const run = this.#run;
+    if (!run) return;
+    run.controller.abort();
+    this.#run = runOf(run, run.entries, run, run.shown);
+    this.#unfinished ||= run.entries.some((entry) => this.#left(run, entry));
+  }
+
+  /** Lets go of what was, once its view has given way to the next, or there's none. */
+  #letGo(): void {
+    this.#before?.copy.stop();
+    this.#before = undefined;
   }
 
   /** What there is to draw now. The same object until something changes. */
@@ -327,6 +385,17 @@ export class Loader {
     return this.#failed.get(id);
   }
 
+  /**
+   * Whether file `id`'s lines are on their way: it shows them, and they're neither in nor known not
+   * to come.
+   */
+  awaits(id: string): boolean {
+    const run = this.#run;
+    const entry = run?.entries.find((each) => each.id === id);
+    if (!run || !entry || !wants(run, entry)) return false;
+    return !this.#shown.has(id) && !this.#failed.has(id);
+  }
+
   /** The moves, once found. */
   moves(): readonly Moved[] {
     return this.#moves;
@@ -351,6 +420,10 @@ export class Loader {
    */
   attach(sink: Sink): () => void {
     this.#sink = sink;
+    if (this.#before && this.#ready) {
+      this.#letGo();
+      this.#changed();
+    }
     return () => {
       if (this.#sink === sink) this.#sink = undefined;
     };
@@ -358,12 +431,14 @@ export class Loader {
 
   /** Takes what main says of the diff. */
   take(state: DiffState): void {
-    this.#state = state;
     // With no files listed yet, whatever was is another diff's: main starts a head's again when its
     // changes start elsewhere than they did.
     const listed = listedIn(state);
     if (!listed || !this.#run || !followsOn(this.#run, listed)) this.#reset();
+    this.#state = state;
     this.#startIfDue();
+    // With none of the next's files listed yet, nothing of it waits for these.
+    if (this.#before && !this.#run) this.#before.copy.#goOn();
     this.#changed();
   }
 
@@ -422,18 +497,35 @@ export class Loader {
     });
   }
 
-  /** Loads a file kept out, as `za` asks: its texts, then its diff, given to the view. */
+  /** Whether it has file `id`, too large to load unless it's asked for. */
+  #keepsOut(id: string): boolean {
+    const entry = this.#run?.entries.find((each) => each.id === id);
+    return entry?.versions.start === 'large';
+  }
+
+  /** Whether the reader loaded file `id`, which was kept out as a large one is. */
+  loaded(id: string): boolean {
+    return this.#asked.has(id);
+  }
+
+  /**
+   * Loads a file kept out, as `za` asks: its texts, then its diff, given to the view. Asked for in
+   * what was, what's next loads its own too.
+   */
   load(id: string): void {
     const run = this.#run;
     const entry = run?.entries.find((each) => each.id === id);
+    const after = this.#after;
+    if (after && after.#keepsOut(id)) after.load(id);
     if (!run || !entry) {
       this.#sink?.failed(id, { details: 'The diff on screen has no such file.' });
       return;
     }
     this.#failed.delete(id);
+    this.#asked.add(id);
     // A new list of the same files, which stops this run, loads it still.
     run.shown.add(id);
-    void this.#batch(run, [entry], LOADED_BUDGET, true)
+    void this.#batch(run, [entry], true)
       .then(async () => {
         if (run.stopped) return;
         if (!this.#has(run, entry)) {
@@ -459,23 +551,19 @@ export class Loader {
   stop(): void {
     this.#run?.controller.abort();
     this.#run = undefined;
+    this.#letGo();
     this.#sink = undefined;
     this.#listeners.clear();
   }
 
   #reset(): void {
     this.#run?.controller.abort();
-    this.#run = undefined;
-    // What was ready is kept until what's next is, for its view to stay; what was kept of an
+    // What was ready is kept until what's next is drawn, for its view to stay; what was kept of an
     // earlier one that never gave way stays.
-    if (this.#ready) {
-      this.#before = {
-        ready: this.#ready,
-        shown: new Map(this.#shown),
-        failed: new Map(this.#failed),
-        moves: this.#moves,
-      };
+    if (this.#ready && !this.#before) {
+      this.#before = { ready: this.#ready, copy: this.#copyOf(this.#ready) };
     }
+    this.#run = undefined;
     this.#ready = undefined;
     this.#shown.clear();
     this.#failed.clear();
@@ -491,6 +579,7 @@ export class Loader {
     const { at, comparison, compareFrom, from } = listed;
     const previous = this.#run;
     previous?.controller.abort();
+    if (this.#before) this.#before.copy.#pause();
     const all = files.map((versions, place) => {
       const key = keyOf(versions);
       return { place, versions, key, id: this.ids.of(key) };
@@ -526,12 +615,21 @@ export class Loader {
         if (was && !sameSides(was.versions, versions)) this.#shown.delete(id);
       }
     }
+    for (const { id, versions } of entries) {
+      if (versions.start === 'large' && this.loaded(id)) shown.add(id);
+    }
     const run = runOf(listed, entries, listing, shown);
     this.#run = run;
     this.#failed.clear();
     if (inPlace) {
-      this.#ready = { ...ready, start: listed.start, from, entries, ...listing };
-      this.#before = undefined;
+      this.#ready = {
+        ...ready,
+        start: listed.start,
+        since: listed.since,
+        from,
+        entries,
+        ...listing,
+      };
     }
     void this.#load(run).catch((error: unknown) => {
       if (!run.stopped) this.#work.log('Lo couldn’t load the diff:', error);
@@ -549,7 +647,7 @@ export class Loader {
     this.#findsMoves = true;
     const order = this.#ordered(run.entries);
     const places = new Map(order.map(({ id }, place) => [id, place]));
-    const left = order.filter((entry) => wants(run, entry) && !this.#settled(run, entry));
+    const left = order.filter((entry) => this.#left(run, entry));
     let colors: Promise<void> | undefined;
     const drawn = this.#drawing(run);
     if (!drawn) {
@@ -559,10 +657,18 @@ export class Loader {
       if (run.stopped) return;
       await this.#moved(run);
       if (run.stopped) return;
+      if (this.#showsBefore()) {
+        // What's on screen goes on meanwhile, and its code would lose its colors for a moment, and
+        // its italics, which can take a wrapped line another row.
+        colors = this.#highlight(run);
+        await Promise.race([colors, new Promise((late) => setTimeout(late, COLORS_LATE))]);
+        if (run.stopped) return;
+      }
       this.#ready = {
         at: run.at,
         comparison: run.comparison,
         compareFrom: run.compareFrom,
+        since: run.since,
         start: run.start,
         first: run.start,
         from: run.from,
@@ -570,11 +676,15 @@ export class Loader {
         partial: run.partial,
         uncompared: run.uncompared,
       };
-      this.#before = undefined;
+      // The view on screen, drawn of what was, may stay a while yet, as for a comment written in it,
+      // and so may one off screen by now.
+      const before = this.#before;
+      if (before && this.#showsBefore()) before.copy.#goOn();
+      else this.#letGo();
       this.#findsMoves = left.length > 0;
       this.#changed();
-      if (left.length === 0) return this.#highlight(run);
-      colors = this.#highlight(run);
+      colors ??= this.#highlight(run);
+      if (left.length === 0) return colors;
     }
     const going = new Set<Promise<void>>();
     while (left.length > 0) {
@@ -595,6 +705,16 @@ export class Loader {
     await colors;
     // Those that came without, as after a highlighter failed at one before them, once more.
     if (!run.stopped) await this.#highlight(run);
+  }
+
+  /**
+   * Whether the view of what was ready before is on screen still, or one off it by now has a comment
+   * being written.
+   */
+  #showsBefore(): boolean {
+    const before = this.#before;
+    if (!before) return false;
+    return Boolean(this.#sink ?? before.copy.#sink) || this.#work.writing();
   }
 
   /**
@@ -624,7 +744,7 @@ export class Loader {
   async #some(run: Run, batch: readonly Entry[], highlight: boolean): Promise<void> {
     if (batch.length === 0) return;
     try {
-      await this.#batch(run, batch, BUDGET, highlight);
+      await this.#batch(run, batch, highlight);
     } catch (error) {
       await this.#oneByOne(run, batch, error);
     }
@@ -653,7 +773,7 @@ export class Loader {
         continue;
       }
       try {
-        await this.#batch(run, [entry], BUDGET, true);
+        await this.#batch(run, [entry], true);
       } catch (alone) {
         if (!run.stopped) this.#fail(run, entry, failureOf(alone));
       }
@@ -693,13 +813,13 @@ export class Loader {
     );
   }
 
+  /** How long the diff of each of `jobs` may take. */
+  #budget(jobs: readonly { readonly entry: Entry }[]): number {
+    return jobs.some(({ entry }) => this.loaded(entry.id)) ? LOADED_BUDGET : BUDGET;
+  }
+
   /** Asks for a batch's texts, then diffs and highlights them, and keeps and gives what came. */
-  async #batch(
-    run: Run,
-    batch: readonly Entry[],
-    budget: number,
-    highlight: boolean,
-  ): Promise<void> {
+  async #batch(run: Run, batch: readonly Entry[], highlight: boolean): Promise<void> {
     const texts = await this.#texts(run, batch);
     if (run.stopped) return;
     const jobs: Job[] = [];
@@ -732,7 +852,7 @@ export class Loader {
     for (const part of byReach(jobs)) {
       if (run.stopped) return;
       const results = await this.#work.files(
-        { files: part.map(({ job }) => job), whitespace, highlight, budget },
+        { files: part.map(({ job }) => job), whitespace, highlight, budget: this.#budget(part) },
         run.controller.signal,
       );
       if (run.stopped) return;
@@ -895,7 +1015,12 @@ export class Loader {
       });
       if (jobs.length === 0) continue;
       const results = await this.#work.files(
-        { files: jobs.map(({ job }) => job), whitespace, highlight: false, budget: BUDGET },
+        {
+          files: jobs.map(({ job }) => job),
+          whitespace,
+          highlight: false,
+          budget: this.#budget(jobs),
+        },
         run.controller.signal,
       );
       if (run.stopped || this.#whitespace !== whitespace) return;
@@ -936,6 +1061,11 @@ export class Loader {
   #settled(run: Run, entry: Entry): boolean {
     if (!this.#has(run, entry)) return false;
     return run.from === 'github' || this.#shown.get(entry.id)?.whitespace === this.#whitespace;
+  }
+
+  /** Whether `run` has `entry` still to load, for a view that shows its lines. */
+  #left(run: Run, entry: Entry): boolean {
+    return wants(run, entry) && !this.#settled(run, entry) && !this.#failed.has(entry.id);
   }
 
   #changed(): void {

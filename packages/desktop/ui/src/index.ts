@@ -17,9 +17,10 @@ export {
   type ContextMenuProps,
 } from './ContextMenu.tsx';
 export { HintButton, type HintButtonProps } from './HintButton.tsx';
-export { HintRow, type HintRowProps } from './HintRow.tsx';
+export { HintRow, type HintRowProps, useHintsSqueezed } from './HintRow.tsx';
 export { Key, keyAria, type KeyAria, type KeyProps } from './Key.tsx';
 export { keyCap } from './keyCap.ts';
+export { keepToastsClear } from './clear.ts';
 export {
   Toast,
   ToastRegion,
@@ -121,6 +122,7 @@ export {
 export { Button, type ButtonProps } from './Button.tsx';
 export { CommandButton, type CommandButtonProps } from './CommandButton.tsx';
 export { Input, type InputProps } from './Input.tsx';
+export { SearchField, type SearchFieldProps } from './SearchField.tsx';
 export { Meter, type MeterProps } from './Meter.tsx';
 export { about, ago, agoAlone, bytes, clock, duration } from './formats.ts';
 export {
@@ -221,6 +223,7 @@ export {
   LOADING_SLOW_MS,
   loadingIn,
   Skeletons,
+  useSlow,
   type LoadingProps,
   type SkeletonsProps,
 } from './Loading.tsx';
@@ -239,7 +242,14 @@ export {
   whenSettled,
   type Motion,
 } from './motion.ts';
-export { reveal, scrollPane, type RevealBlock, type RevealOptions } from './reveal.ts';
+export {
+  pageList,
+  reveal,
+  scrollPane,
+  type Paging,
+  type RevealBlock,
+  type RevealOptions,
+} from './reveal.ts';
 export { isSelected } from './selection.ts';
 export { bringBack } from './sight.ts';
 export { keepEnd, scrollWithEnd } from './ends.ts';
@@ -262,6 +272,7 @@ export {
   type SetupItemProps,
   type SetupListProps,
 } from './Setup.tsx';
+export { ControlsIn } from './ControlsIn.tsx';
 export { useControl } from './useControl.ts';
 export { Switch, type SwitchProps } from './Switch.tsx';
 export { Tag, type TagTone } from './Tag.tsx';
@@ -284,6 +295,7 @@ export {
   type FileTreeFolder,
   type FileTreeGroup,
   type FileTreePanelProps,
+  type FileTreePlace,
   type FileTreeProps,
   type FileTreeRow,
   type FileTreeViewed,

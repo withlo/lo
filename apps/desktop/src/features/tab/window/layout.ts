@@ -7,11 +7,10 @@
 // so do the keys that size what has focus, which draw the edge as pressed while they're held. What
 // the row has no room for at its minimum is put away, the threads panel first, then the left panel,
 // then the view without focus, but never what was asked for last before the others, and comes back
-// as soon as there's room. A panel asked for, put back by Reset layout, or back as its key or button
-// closes the other, fades in as it arrives; one back as the window widens, or as a drag closes the
-// other, is just there. The layout keeps the old side's share of a side-by-side diff's width too,
-// for every one: the diff draws its own sides, and a view with an edge inside it, as that diff has
-// between its sides, has the keys that size what has focus move it (`sizeInView`).
+// as soon as there's room. The layout keeps the old side's share of a side-by-side diff's width too,
+// for every one, and whether a diff is side by side where two sides are tight: the diff draws its own
+// sides, and a view with an edge inside it, as that diff has between its sides, has the keys that
+// size what has focus move it (`sizeInView`).
 
 import {
   fit,
@@ -241,35 +240,13 @@ export function drawable(edge: Edge): true | string {
   return drawn[edge] !== undefined || !drawn.cramped[edge] || 'Widen the window first';
 }
 
-/** The panels that fade in as they're next drawn: asked for, or put back by Reset layout. */
-const arriving = new Set<Edge>();
-
-/** Makes `change`, and has each panel it draws that wasn't drawn fade in as it arrives. */
-function arrive(change: () => void): void {
-  const before = drawnRow();
-  change();
-  const after = drawnRow();
-  for (const edge of EDGES) {
-    if (before[edge] === undefined && after[edge] !== undefined) arriving.add(edge);
-  }
-  // One that isn't drawn by then after all doesn't fade in later, as the window widens.
-  if (arriving.size > 0) requestAnimationFrame(() => arriving.clear());
-}
-
-/** Whether panel `edge` fades in as it's drawn now, which it does once after it's asked for. */
-export function arrives(edge: Edge): boolean {
-  return arriving.delete(edge);
-}
-
 /**
  * Asks for panel `edge`, as its key or its button does: it opens, or if it's open but put away,
  * it's drawn, and the other gives way.
  */
 export function askPanel(edge: Edge): void {
-  arrive(() => {
-    row.setState({ asked: edge });
-    setPanel(edge, { open: true });
-  });
+  row.setState({ asked: edge });
+  setPanel(edge, { open: true });
 }
 
 /**
@@ -287,12 +264,11 @@ export function closePanel(edge: Edge): void {
 
 /**
  * Opens or closes panel `edge`, as its key or its button does: one drawn closes, and one that
- * isn't is asked for. Says which it did. The other panel, put away for this one, fades in as it
- * comes back.
+ * isn't is asked for. Says which it did.
  */
 export function togglePanel(edge: Edge): 'opened' | 'closed' {
   if (panelDrawn(edge)) {
-    arrive(() => closePanel(edge));
+    closePanel(edge);
     return 'closed';
   }
   askPanel(edge);
@@ -337,6 +313,14 @@ export function setSides(share: number | undefined): void {
   setShare('sides', share);
 }
 
+/** Has every diff be side by side where two sides are tight too, or inline there, as at first. */
+export function setTight(sides: boolean): void {
+  const next: WindowLayout = { ...layout.getState() };
+  if (sides) next.tight = true;
+  else delete next.tight;
+  layout.setState(next, true);
+}
+
 /**
  * An edge inside a middle view, as the one a side-by-side diff has between its sides: where focus
  * is in that view, and nothing round the view has an edge to move, the keys that size what has
@@ -378,26 +362,19 @@ function inView(): { edge: ViewEdge; width: number; min: number; max: number } |
   return undefined;
 }
 
-/**
- * Asks for the code beside a reading view, as `o` does: drawn, and what has no room gives way.
- * What a panel put away for it gives back as it closes fades in.
- */
+/** Asks for the code beside a reading view, as `o` does: drawn, and what has no room gives way. */
 export function askBeside(): void {
-  arrive(() => {
-    row.setState({ asked: 'beside' });
-    layout.setState({ beside: true });
-  });
+  row.setState({ asked: 'beside' });
+  layout.setState({ beside: true });
 }
 
 /**
  * Takes the code from beside a reading view, as `o` does again: one view, and a panel put away for
- * the two fades in as it comes back.
+ * the two comes back.
  */
 export function closeBeside(): void {
-  arrive(() => {
-    if (row.getState().asked === 'beside') row.setState({ asked: undefined });
-    layout.setState({ beside: false });
-  });
+  if (row.getState().asked === 'beside') row.setState({ asked: undefined });
+  layout.setState({ beside: false });
 }
 
 /**
@@ -466,13 +443,21 @@ function sized(): Sized | undefined {
 }
 
 /**
- * Whether what has focus can be widened (1) or narrowed (-1) by a key, or `''` where nothing has
- * an edge or it's at its limit, as a dimmed label says.
+ * Whether what has focus can be widened (1) or narrowed (-1) by a key, or why not. A key held down
+ * stops at the limit with nothing to say, as a drag does.
  */
-export function steppable(step: 1 | -1): true | '' {
+export function steppable(step: 1 | -1): true | string {
   const edge = sized();
-  if (!edge) return '';
-  return (step * edge.by === 1 ? edge.width < edge.max : edge.width > edge.min) || '';
+  if (!edge) return unsized();
+  if (step * edge.by === 1 ? edge.width < edge.max : edge.width > edge.min) return true;
+  const { event } = window;
+  if (event instanceof KeyboardEvent && event.repeat) return '';
+  return step === 1 ? 'As wide as it goes' : 'As narrow as it goes';
+}
+
+/** Why the keys size nothing: what has focus has no edge, or one is being dragged, which shows. */
+function unsized(): string {
+  return resizing(document) ? '' : 'Nothing here to resize';
 }
 
 /** Widens (1) or narrows (-1) what has focus by a key's step, within its limits. */
@@ -483,13 +468,16 @@ export function stepWidth(step: 1 | -1): void {
   sizeTo(edge, width);
 }
 
-/** Whether what has focus has a width of its own to put back, or `''` where it doesn't. */
-export function resettable(): true | '' {
+/** Whether what has focus has a width of its own to put back, or why not. */
+export function resettable(): true | string {
   const edge = sized();
-  if (!edge) return '';
-  if (typeof edge.edge === 'object') return edge.edge.resettable() || '';
+  if (!edge) return unsized();
   const saved = layout.getState();
-  return (edge.edge === 'views' ? saved.reading : saved[edge.edge].width) !== undefined || '';
+  const own =
+    typeof edge.edge === 'object'
+      ? edge.edge.resettable()
+      : (edge.edge === 'views' ? saved.reading : saved[edge.edge].width) !== undefined;
+  return own || 'Already its default width';
 }
 
 /** Puts what has focus back to its default width. */
@@ -519,22 +507,21 @@ export function firstLayout(): boolean {
     now.threads.width === undefined &&
     now.beside === FIRST_LAYOUT.beside &&
     now.reading === undefined &&
-    now.sides === undefined
+    now.sides === undefined &&
+    now.tight === undefined
   );
 }
 
 /**
  * Puts the layout back as it first was, as Reset layout does: focus in a panel that closes goes
- * back to the middle view, and one that opens fades in.
+ * back to the middle view.
  */
 export function resetLayout(): void {
-  arrive(() => {
-    for (const edge of EDGES) {
-      if (!FIRST_LAYOUT[edge].open) closePanel(edge);
-    }
-    row.setState({ asked: undefined });
-    layout.setState(FIRST_LAYOUT, true);
-  });
+  for (const edge of EDGES) {
+    if (!FIRST_LAYOUT[edge].open) closePanel(edge);
+  }
+  row.setState({ asked: undefined });
+  layout.setState(FIRST_LAYOUT, true);
 }
 
 /** The layout as main last had it, as JSON, so what main sent isn't sent back. */

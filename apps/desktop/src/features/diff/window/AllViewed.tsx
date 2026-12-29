@@ -8,8 +8,8 @@
 import { Glyphs, HintButton, HintRow, Swap, useControl } from '@lo/ui';
 import { useLayoutEffect, useMemo, useRef } from 'react';
 
-import { useYourVerdict } from '../../merge/window/shared.ts';
-import { headOnScreen, useViewedMarks, viewedCountIn } from '../../revisions/window/shared.ts';
+import { useApproved } from '../../review/window/shared.ts';
+import { useViewedMarks, viewedCountIn } from '../../revisions/window/shared.ts';
 import { usePull, type PullTab } from '../../tab/window/shared.ts';
 import type { FileVersions } from '../contract.ts';
 
@@ -71,8 +71,7 @@ export function AllViewed({
 function Line({ tab, says }: { tab: PullTab; says: string }) {
   // Read for its changes: whether each command can run follows the pull request and the account.
   usePull(tab.id);
-  const yours = useYourVerdict(tab.id)?.yours;
-  const approved = yours?.event === 'APPROVE' && yours.on === headOnScreen(tab.id)?.toLowerCase();
+  const approved = useApproved(tab.id);
   return (
     <HintRow
       className="h-diffnote-h items-center gap-16 border-t border-border-subtle px-16 text-small"
@@ -84,7 +83,12 @@ function Line({ tab, says }: { tab: PullTab; says: string }) {
         <Glyphs text={says} />
       </span>
       <span className="flex flex-none items-center gap-2">
-        {!approved && <Next command="review.approve" />}
+        {approved !== true && (
+          // Only its room, until Lo knows.
+          <span className={approved === undefined ? 'invisible contents' : 'contents'}>
+            <Next command="review.approve" />
+          </span>
+        )}
         <Next command="review.submit" drop="drop2" />
         <Next command="merge.panel" drop="drop1" />
       </span>

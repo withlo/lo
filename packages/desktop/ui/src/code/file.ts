@@ -51,6 +51,7 @@ import { codeEditor } from './editor.ts';
 import { docFinder, findRoom, hearFind } from './find.ts';
 import { type FileTokens, highlighting, lineStarts, tokensChanged } from './highlight.ts';
 import { columnAt, type HintAt, hintRanges, hintsOf, sameHintList } from './hints.ts';
+import { keepsFocus } from './keepfocus.ts';
 import { LAND_AT, LAND_ROOM, landLine } from './landing.ts';
 import {
   addCodeEditor,
@@ -65,11 +66,12 @@ import {
   vimMode,
   vimOn,
   vimPending,
+  plainSelects,
 } from './keys.ts';
 import { marking, marksChanged } from './marks.ts';
 import { PeekBlock, PeekWidget, peekShownAt } from './peek.ts';
 import { heldByScreenKey } from './screen.ts';
-import { lineInSight, lineOn } from './sight.ts';
+import { cursorBox, lineInSight, lineOn, movesLine } from './sight.ts';
 import { watchRests, type Word, wordAnchor, wordUnder } from './words.ts';
 
 /** Opens a whole-file view of `init`'s file in `parent`, which tells `on` what happens in it. */
@@ -164,6 +166,7 @@ class WholeFile implements FileView {
             EditorView.scrollHandler.of((editor, range) => this.#scrollOwn(editor, range)),
           ),
           codeEditor(init.nonce, () => this.#tell()),
+          keepsFocus(),
           EditorView.contentAttributes.of({ 'aria-label': init.path }),
           lineNumbers({ formatNumber: (line) => (count === 0 ? '' : String(line)) }),
           marking((doc, first, last) => this.#marks(doc, first, last)),
@@ -206,6 +209,15 @@ class WholeFile implements FileView {
       go: (pos) => {
         const line = view.state.doc.lineAt(pos);
         this.#goTo(line.number, pos - line.from);
+      },
+      keep: () => {
+        const { from } = view.state.selection.main;
+        const line = view.state.doc.lineAt(from);
+        const top = this.viewport();
+        return () => {
+          this.#goTo(line.number, from - line.from);
+          this.scrollTo(top);
+        };
       },
     });
     this.#stops.push(
@@ -352,7 +364,7 @@ class WholeFile implements FileView {
     if (
       top !== undefined &&
       bottom !== undefined &&
-      top >= screen + findRoom(view) - 1 &&
+      top >= screen + findRoom(view, this.dom.clientWidth) - 1 &&
       bottom + under <= screen + height + 1
     ) {
       return;
@@ -419,6 +431,9 @@ class WholeFile implements FileView {
 
   scrollTo({ line, offset }: FileViewport): void {
     this.#showAt(this.#docLine(line), -offset);
+    // It's there at once, as the editor measures now, so what the reader does before the next frame
+    // starts from there.
+    if (this.#showing()) this.#view.lineBlockAtHeight(0);
   }
 
   /** Scrolls the box, and nothing around it, to put line `number` `down` pixels under its top. */
@@ -616,6 +631,7 @@ class WholeFile implements FileView {
       target,
       away: this.#away(),
       plain: !vimOn(),
+      selects: plainSelects(view),
     };
   }
 
@@ -629,10 +645,16 @@ class WholeFile implements FileView {
     if (lineInSight(view, from, this.dom.getBoundingClientRect())) return undefined;
     return {
       line: () => {
-        this.#showAt(number, this.dom.clientHeight * LAND_AT);
+        const down = this.dom.clientHeight * LAND_AT;
+        const moved = movesLine(view, from, () => this.#showAt(number, down));
         landLine(view, number);
+        return moved;
       },
     };
+  }
+
+  atCursor(): DOMRect | undefined {
+    return cursorBox(this.#view);
   }
 
   passKeys(keys: readonly string[]): void {
@@ -664,7 +686,9 @@ class WholeFile implements FileView {
   /** What a key or a click on document line `line` acts on: the line, or the header. */
   #targetAt(line: number, column?: number): LineTarget | HeaderTarget {
     const spot = this.#spot(line, column);
-    return spot.kind === 'line' ? { kind: 'line', at: spot.at } : spot;
+    if (spot.kind !== 'line') return spot;
+    const thread = this.#on.threadAt?.(line);
+    return { kind: 'line', at: spot.at, ...(thread !== undefined && { thread }) };
   }
 
   // Events -----------------------------------------------------------------------------------

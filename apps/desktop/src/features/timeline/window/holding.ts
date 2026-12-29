@@ -3,14 +3,17 @@
 // until they ask for it, or it moves nothing there any more (`place.ts`). A timeline goes on screen
 // at once while it isn't on screen, when it's the first the reader sees or fills in the newest page
 // they see, and while what the reader's own write changed is still to come: a comment they posted
-// from the box at its end, or one of theirs they edited or deleted, which shows as it comes, for a
-// minute at most. Plain functions, tested alone.
+// from the box at its end, one of theirs they edited or deleted, or a review they submitted, which
+// shows as it comes, for a minute at most. Plain functions, tested alone.
 
 import type { PullWrite } from '../../comments/window/shared.ts';
 import type { Timeline, TimelineView } from '../contract.ts';
 
 /** How long Lo waits for what the reader's own write changed, in milliseconds. */
 export const CLAIM_FOR = 60_000;
+
+/** A write of the reader's that GitHub took: to the pull request itself, or a review, by its ID. */
+export type Write = PullWrite | { readonly kind: 'reviewed'; readonly review: string };
 
 /**
  * A write of the reader's whose change the timeline shows at once, until `until`. For a comment
@@ -19,7 +22,7 @@ export const CLAIM_FOR = 60_000;
  * known.
  */
 export interface Claim {
-  readonly write: PullWrite;
+  readonly write: Write;
   readonly until: number;
   readonly had: number;
   readonly after?: string | undefined;
@@ -93,6 +96,10 @@ export function shows(timeline: Timeline, claim: Claim): boolean {
       );
     case 'deleted':
       return !comments(timeline).some((comment) => comment.id === write.comment);
+    case 'reviewed':
+      return timeline.items.some(
+        ({ item }) => item.kind === 'review' && item.review.id === write.review,
+      );
     default:
       write satisfies never;
       return true;
@@ -102,8 +109,8 @@ export function shows(timeline: Timeline, claim: Claim): boolean {
 /**
  * Whether `next`, what main sent of a view's timeline, goes on screen at once, whatever it moves
  * there: when the timeline isn't on screen, when there are no rows shown yet, or none to show, when
- * what's shown is the newest page while the rest is read, and while one of `claims`, the reader's
- * own writes, is still to come at `now`.
+ * what's shown is the newest page while the rest is read, or the first answer, which `next` amends,
+ * and while one of `claims`, the reader's own writes, is still to come at `now`.
  */
 export function atOnce(
   next: TimelineView,
@@ -113,7 +120,7 @@ export function atOnce(
   now: number,
 ): boolean {
   if (!onScreen) return true;
-  if (!shown?.timeline || !next.timeline || shown.status === 'loading') return true;
+  if (!shown?.timeline || !next.timeline || shown.status === 'loading' || next.amends) return true;
   return claims.some((claim) => claim.until > now);
 }
 

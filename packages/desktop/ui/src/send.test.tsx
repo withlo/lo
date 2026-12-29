@@ -50,6 +50,8 @@ const merge = (
 );
 
 const popup = () => document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+/** The button that leaves it. */
+const leaves = () => popup().querySelector<HTMLElement>('[data-lo-leave]')!;
 /** The main button: the last in its foot. */
 const main = () => [...popup().querySelectorAll('button')].at(-1)!;
 /** What it says, and whether it's at work. */
@@ -212,6 +214,29 @@ it('takes a key typed as soon as it’s there, and a click where nothing was cli
   clock.mockRestore();
 });
 
+it('takes a key where it opened by itself only once it’s been there a moment', async () => {
+  const clock = vi.spyOn(Event.prototype, 'timeStamp', 'get').mockReturnValue(1_000);
+  render(
+    <Dialog
+      open
+      onOpenChange={leave}
+      unasked
+      title="Couldn’t merge #264"
+      action={{ label: 'Merge #264', onRun: run }}
+    />,
+  );
+  await settle();
+  for (const ms of [10, 340]) {
+    clock.mockReturnValue(1_000 + ms);
+    send();
+  }
+  expect(run).not.toHaveBeenCalled();
+  clock.mockReturnValue(1_360);
+  send();
+  expect(run).toHaveBeenCalledTimes(1);
+  clock.mockRestore();
+});
+
 it('leaves every press to an action that keeps them, for what was on screen as each was made', async () => {
   const ran = vi.fn<(which: string) => void>();
   const refused = vi.fn<() => void>();
@@ -278,7 +303,6 @@ it('takes a press made while the dialog was closed for nothing it showed before'
 it('says `Close` beside an action that only looks, and which way it was left', async () => {
   const host = render(merge());
   await settle();
-  const leaves = () => popup().querySelector<HTMLElement>('[data-lo-leave]')!;
   expect(leaves().textContent).toBe('CancelEsc');
   rerender(host, merge({ label: 'Check again', looks: true }));
   expect(leaves().textContent).toBe('CloseEsc');
@@ -424,6 +448,38 @@ it('puts its main button where a control wider than it was clicked, and never pa
   Reflect.deleteProperty(document.documentElement, 'clientWidth');
 });
 
+/** What a screen reader hears of `button`. */
+function spoken(button: HTMLElement): string {
+  const all = button.cloneNode(true);
+  if (!(all instanceof HTMLElement)) return '';
+  for (const hidden of all.querySelectorAll('[aria-hidden="true"]')) hidden.remove();
+  return all.textContent;
+}
+
+it('hung from the header, leaves by the word it’s given, with room for the longer one', async () => {
+  const hung = (word: 'Cancel' | 'Close' | undefined, busy = true) => (
+    <Dialog
+      open
+      onOpenChange={leave}
+      over={document.body}
+      title="Submit review"
+      leaves={word}
+      action={{ label: 'Approve', onRun: run, busy }}
+    />
+  );
+  const host = render(hung(undefined));
+  await settle();
+  expect(spoken(leaves())).toBe('Cancel');
+  rerender(host, hung('Close'));
+  expect(spoken(leaves())).toBe('Close');
+  // Cancel's room is kept, so nothing beside it moves.
+  expect(leaves().textContent).toBe('CloseCancelEsc');
+  rerender(host, hung('Cancel'));
+  expect(leaves().textContent).toBe('CancelEsc');
+  click(leaves());
+  expect(leave.mock.calls).toEqual([[false, 'leave']]);
+});
+
 it('has its keys in the scope it’s given, and with nothing to send only Close', async () => {
   render(
     <Dialog
@@ -436,9 +492,8 @@ it('has its keys in the scope it’s given, and with nothing to send only Close'
   );
   await settle();
   expect(popup().getAttribute('data-lo-scope')).toBe('merge');
-  expect([...popup().querySelectorAll('button')].map((each) => each.textContent)).toEqual([
-    'CloseEsc',
-  ]);
+  expect(popup().querySelectorAll('button')).toHaveLength(1);
+  expect(spoken(main())).toBe('Close');
   send();
   expect(leave).not.toHaveBeenCalled();
   click(main());

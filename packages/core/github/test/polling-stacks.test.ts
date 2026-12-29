@@ -179,6 +179,25 @@ test('what’s found so far shows before the rest is, and only the whole is kept
   expect(kept()).toHaveLength(1);
 });
 
+test('a repository’s rules are read again when they’re due after a restart, whatever was checked since', async () => {
+  const due: number[] = [];
+  const t = await Polling.start('rules_due', recorded(), {
+    readNeighbours: async (client, repo, ask) => {
+      if (ask.readRules) due.push(t.now() / 60);
+      // A branch more is checked each time, as that of a layer opened since.
+      return { ...(await readSeeds(client, repo, ask)), rules: ask.rules ?? noTrunkRules() };
+    },
+  });
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(29 * 60);
+  expect(due).toEqual([0]);
+  await t.restart();
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(40 * 60);
+  expect(due).toHaveLength(2);
+  expect(due.at(-1)).toBeLessThan(33);
+});
+
 test('the stack on screen is found ahead of what nobody waits on, up to who holds its commits', async () => {
   const held = Promise.withResolvers<() => void>();
   const t = await Polling.start('stack_priority', recorded(), {
@@ -298,9 +317,9 @@ test('finding stacks takes so much of an hour’s points at most, a repository�
   const others = ['one', 'two'].map((name) => new PullRef('rozed-dev', name, 1));
   for (const other of others) void t.poller.watch(other);
   await t.runUntil(3840);
-  const taken = [...rooms.values()].flatMap((each) => each.slice(-1));
   expect(rooms.get('one')?.[0]).toBe(500);
-  expect(Math.min(...taken)).toBeLessThan(500);
+  // The playground took five hundred of the account's thousand, and the first of these two hundred.
+  expect(rooms.get('two')?.[0]).toBe(300);
   // Closed and opened again, a repository has no more than it had.
   const [first] = others;
   if (!first) throw new Error('there are two');

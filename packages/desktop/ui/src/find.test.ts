@@ -40,6 +40,10 @@ function open(
     };
   };
   const view = { here, parts: texts.map(partOf) };
+  const follow = ({ part, at }: FindPlace) => {
+    const of = view.parts[part];
+    return () => ({ part: view.parts.indexOf(of), at });
+  };
   const draw = vi.fn<FindSource['draw']>();
   const finder = new Finder({
     parts: () => view.parts.length,
@@ -49,6 +53,13 @@ function open(
       return count === 0 ? [] : [{ what: 'reading', count }];
     },
     here: () => view.here,
+    follow,
+    keep() {
+      const was = follow(view.here);
+      return () => {
+        view.here = was();
+      };
+    },
     draw,
     go: (place) => {
       view.here = place;
@@ -70,9 +81,13 @@ function open(
       read.clear();
       return each;
     },
-    /** The view shows `text` in part `part` now, or in one more before it. */
+    /**
+     * The view shows `text` in part `part` now, or in one more before it, the reader where they were.
+     */
     show: (part: number, text: string, how: 'instead' | 'before' = 'instead') => {
+      const was = follow(view.here);
       view.parts.splice(part, how === 'instead' ? 1 : 0, partOf(text));
+      if (how === 'before') view.here = was();
       finder.changed();
     },
   };
@@ -122,6 +137,48 @@ describe('a search', () => {
     view.here = { part: 0, at: 8 };
     finder.find('one');
     expect(at()).toBe(8);
+  });
+
+  it('goes back to where it began as soon as nothing matches, and to the match again a letter fewer', () => {
+    const { finder, at } = openOne('one two one two one', 4);
+    finder.find('one');
+    expect([at(), finder.went]).toEqual([8, true]);
+    finder.find('onet');
+    expect([at(), finder.found, finder.went]).toEqual([4, found(0, 0), false]);
+    finder.find('one');
+    expect([at(), finder.went]).toEqual([8, true]);
+    // After a step, that's still where the reader was before it all, and the match the step's.
+    finder.step(1);
+    expect(at()).toBe(16);
+    finder.find('onet');
+    expect(at()).toBe(4);
+    finder.find('one');
+    expect(at()).toBe(16);
+    // With no text either, and the next search starts there.
+    finder.find('');
+    expect([at(), finder.found, finder.went]).toEqual([4, undefined, false]);
+    finder.find('one');
+    expect(at()).toBe(8);
+  });
+
+  it('leaves the reader where they went since, though nothing matches', () => {
+    const { finder, view, at } = openOne('one two one two one');
+    finder.find('two');
+    view.here = { part: 0, at: 9 };
+    finder.find('twos');
+    expect(at()).toBe(9);
+    finder.find('two');
+    expect(at()).toBe(12);
+  });
+
+  it('goes back with every match collapsed, and while some of the view is on its way', () => {
+    const { finder, view, show } = open(['-a|ab', undefined]);
+    finder.find('a');
+    expect(view.here.at).toBe(1);
+    finder.find('ab');
+    expect([view.here.at, finder.found]).toEqual([0, found(0, 0, 1, READING)]);
+    show(1, 'ab');
+    expect([view.here, finder.found]).toEqual([{ part: 1, at: 0 }, found(1, 1, 1)]);
   });
 
   it('goes round the end, and says where the reader is among the matches', () => {
@@ -216,9 +273,26 @@ describe('a view that changes', () => {
     const { finder, view, read, show } = open(['a-a', 'a']);
     finder.find('a');
     read();
-    view.here = { part: 1, at: 0 };
     show(0, 'aa', 'before');
     expect([view.here, finder.found, read()]).toEqual([{ part: 1, at: 0 }, found(5, 3), ['aa']]);
+  });
+
+  it('still searches from where the reader was, and takes them back there, with more above them', () => {
+    const { finder, view, show } = open(['--', '-a-ab'], { part: 1, at: 0 });
+    finder.find('a');
+    expect(view.here).toEqual({ part: 1, at: 1 });
+    show(0, 'ab', 'before');
+    finder.find('ab');
+    expect(view.here).toEqual({ part: 2, at: 3 });
+    show(0, 'ab', 'before');
+    finder.find('abc');
+    expect([view.here, finder.went]).toEqual([{ part: 3, at: 0 }, false]);
+    show(0, 'ab', 'before');
+    finder.find('ab');
+    expect(view.here).toEqual({ part: 4, at: 3 });
+    show(0, 'ab', 'before');
+    finder.find('');
+    expect([view.here, finder.went]).toEqual([{ part: 5, at: 0 }, false]);
   });
 
   it('takes the reader to the first match as it comes, where there was none', () => {

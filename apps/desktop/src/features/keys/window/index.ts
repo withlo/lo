@@ -1,7 +1,7 @@
-import { handlers, type Entry } from '@lo/ui/commands';
+import { handlers, onCommandsChanged, type Entry } from '@lo/ui/commands';
 import { createElement } from 'react';
 
-import { barItems, focusedTarget, onMenuStale, runFromBar } from '../../../window/commands/bar.ts';
+import { barItems, focusedTarget, runFromBar } from '../../../window/commands/bar.ts';
 import { applyKeymapFile, keymapOpenable, keymapState } from '../../../window/commands/keymap.ts';
 import { currentMenu, openMenuAtFocus } from '../../../window/commands/menus.tsx';
 import { notify, refuse } from '../../../window/commands/notices.tsx';
@@ -49,15 +49,14 @@ function syncMenu(menu: Client<typeof contract>): () => void {
     queued = true;
     queueMicrotask(send);
   };
-  registry().subscribe(soon);
   registry().onRun(soon);
-  onMenuStale(soon);
-  // Back and Forward dim where the tab's history has nowhere to go, and where the cursor is counts:
-  // it moves with a key or a click, so the menu looks again after each.
-  registry().history.subscribe(soon);
+  // As the keys change, too, and the tab's history.
+  onCommandsChanged(soon);
   onSettingsChange(soon);
   window.addEventListener('focusin', soon);
   window.addEventListener('focusout', soon);
+  // Back and Forward dim where the history has nowhere to go from where the cursor is, which moves
+  // with a key or a click.
   window.addEventListener('keyup', soon, true);
   window.addEventListener('pointerup', soon, true);
   // A click's handlers run after `pointerup`: as it bubbles out of the page, they have.
@@ -142,19 +141,19 @@ export default {
     // With focus already where the middle view puts it, and nothing there to close, `Esc` has
     // nowhere to go: it does nothing and says nothing, and the palette leaves it out.
     escape: { run: escapeToMiddle, enabled: () => canEscape(askedFrom()) || '' },
-    // With nowhere to go, Back and Forward are dimmed, which says it all: their keys do nothing,
-    // and say nothing. A place that's gone, or that's where the cursor is, isn't somewhere to go.
+    // A place that's gone, or that's where the cursor is, isn't somewhere to go. Only their keys say
+    // so (`why`): in every right-click menu, and most of the time dimmed, the label says it all.
     back: {
       run() {
         cameBack(registry().history.back(here()));
       },
-      enabled: () => registry().history.canBack(here()) || '',
+      enabled: () => registry().history.canBack(here()) || 'Nowhere to go back to',
     },
     forward: {
       run() {
         cameBack(registry().history.forward(here()));
       },
-      enabled: () => registry().history.canForward(here()) || '',
+      enabled: () => registry().history.canForward(here()) || 'Nowhere to go forward to',
     },
     // A file Lo won't open says why when asked, as any command that can't run does.
     openKeymap: { run: openKeymap, enabled: keymapOpenable },

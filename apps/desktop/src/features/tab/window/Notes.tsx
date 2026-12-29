@@ -31,6 +31,7 @@ import {
   type EmptyAction,
   type HeaderConnection,
 } from '@lo/ui';
+import { LEAVES_OPEN } from '@lo/ui/code';
 import { NO_TARGET } from '@lo/ui/commands';
 import {
   useCallback,
@@ -78,6 +79,7 @@ import {
   type BannerDo,
   type BannerSpec,
 } from './banners.ts';
+import { asksForDiff } from './asks.ts';
 import { answerLocalCopies } from './localCopy.ts';
 import { main } from './main.ts';
 import { dismissedNewer, useSaysNewer } from './newer.ts';
@@ -124,6 +126,7 @@ export function run(id: string, action: BannerDo): Promise<boolean> {
         return Promise.resolve();
       }
       case 'reload':
+        asksForDiff(id);
         return main().reload({ id });
       case 'whole':
         return main().showWhole({ id });
@@ -134,7 +137,7 @@ export function run(id: string, action: BannerDo): Promise<boolean> {
         else registry().run('accounts.addAccount', NO_TARGET);
         return Promise.resolve();
       case 'close':
-        return main().close({ id });
+        return main().close({ ids: [id] });
       case 'link':
         return main().openExternal({ url: action.url });
       case 'clearCache':
@@ -677,7 +680,7 @@ export function Banners({ tab, view }: { tab: PullTab; view: PullView | undefine
     );
   return (
     <>
-      <div ref={row} className="flex flex-none flex-col" data-lo-banners>
+      <div ref={row} className="flex flex-none flex-col" data-lo-banners {...{ [LEAVES_OPEN]: '' }}>
         <Collapse open={entry !== undefined}>
           <BannerPlaceProvider value={place}>
             <Swap id={entry?.id ?? 'none'}>{body}</Swap>

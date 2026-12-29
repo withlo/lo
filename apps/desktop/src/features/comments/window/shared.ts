@@ -1,12 +1,14 @@
 // What the comments share with other features' window code: a post's text, as threads and the
-// timeline draw it, from GitHub's rendering of it once main has read that; a comment box's
-// preview and attached files, for a box outside the diff, such as the submit dialog's summary; and
-// writing on a pull request itself, for its timeline: the box at the timeline's end, editing and
-// deleting your comments there, and what your own writes there changed, which the timeline shows
-// at once; the thread a review's first comment is in, for Show in diff; choosing Vim keys and how
-// threads show in code, for the welcome; and the comment on a file a refused line offers, for a
-// key that would take its `⏎`.
+// timeline draw it, from GitHub's rendering of it once main has read that; a comment box's preview
+// and attached files, for a box outside the diff, such as the submit dialog's summary; and writing
+// on a pull request itself, for its timeline: the box at the timeline's end, editing and deleting
+// your comments there, and what your own writes there changed, which the timeline shows at once;
+// the threads its reviews left comments in, as the timeline lists them, and what's asked of one
+// there: showing it in the diff, replying, resolving, and editing or deleting your comment in it;
+// choosing Vim keys and how threads show in code, for the welcome; and the comment on a file a
+// refused line offers, for a key that would take its `⏎`.
 
+import type { CommentGoing } from '@lo/ui';
 import { createElement, type ReactNode, useMemo } from 'react';
 
 import { choiceOf } from '../../settings/window/shared.ts';
@@ -18,14 +20,18 @@ import {
   useUploads as uploadsOf,
 } from './Attached.tsx';
 import type { BoxUploads } from './Attached.tsx';
-import { acting, underWay } from './asked.ts';
+import { acting, isBack, underWay } from './asked.ts';
 import {
+  aheadBoxes,
   aheadOfRows,
   boxFocused,
   boxOpen,
   leavingFrom as leaving,
+  missed,
+  showDraft,
   takeBack as takeBackBox,
   takeOffer,
+  unsentAmong,
 } from './boxes.ts';
 import { boxKeys as keysOf, type BoxKey } from './boxkeys.ts';
 import {
@@ -36,9 +42,24 @@ import {
   removeOnPull,
 } from './conversation.ts';
 import type { PostRef } from './bodies.ts';
-import { atWork, resolveThread as resolveIt } from './acts.ts';
+import {
+  atWork,
+  edit,
+  remove,
+  reply,
+  resolveThread as resolveIt,
+  showActed,
+  type ThreadKeyTarget,
+  whyNotOn,
+} from './acts.ts';
 import { main } from './main.ts';
-import { enterThread, threadIn } from './panel.ts';
+import type { RefOf } from './marks.ts';
+import {
+  enterThread,
+  goToUnresolved as goToNextUnresolved,
+  threadIn,
+  unresolvedOf,
+} from './panel.ts';
 import { type ReviewThreads, useReviewThreads as reviewThreadsOf } from './reviews.ts';
 import { Post as PostText, type PostProps, type PostPull } from './Post.tsx';
 import { Preview as PreviewText, type PreviewProps } from './Preview.tsx';
@@ -66,27 +87,31 @@ import {
 import { chooseVimKeys as chooseVim } from './vim.ts';
 import { onPull, type OnPull, type OnScreen, readOnScreenWith, settleOnPull } from './onpull.ts';
 import type { ReviewView, ThreadRow } from '../contract.ts';
-import { isReviewNamed, outbox, reviewWaits } from './outbox.ts';
+import { isGoing, outbox, reviewWaits } from './outbox.ts';
 import { readyPosts as ready } from './store.ts';
-import { held, onReview, pendingOf, threadOfReview } from './threads.ts';
+import { posting, type Submitted, waitsSince } from './posting.ts';
+import { goesNow, type ReviewNow } from './reviewing.ts';
+import { held, layPosting, onReview, pendingOf, threadOfReview, useRefsIn } from './threads.ts';
 import { onPullWrite, type PullWrite } from './written.ts';
 
 export type { PostRef } from './bodies.ts';
 export type { BoxKey } from './boxkeys.ts';
 export type { PullComment } from './conversation.ts';
+export type { RefOf } from './marks.ts';
 export type { PostProps, PostPull } from './Post.tsx';
 export type { PreviewProps } from './Preview.tsx';
 export type { Attachable, Saved } from './uploads.ts';
 export type { BoxUploads } from './Attached.tsx';
 export type { PullBoxProps, PullEditProps, PullNoteProps } from './TimelineBox.tsx';
 export type { PullWrite } from './written.ts';
+export type { ReviewNow } from './reviewing.ts';
 export type { Reply, ReviewLine, ReviewThreads } from './reviews.ts';
 export type { OnPull, SentBefore } from './onpull.ts';
 
 /**
- * The review thread review `review`'s first comment is in, by the review's ID, in pull request's
- * tab `tab`, among the threads main has sent. None while the threads aren't read, or when none of
- * their comments came with it.
+ * The review thread review `review`'s first comment is in, by the review's ID, or the one it was
+ * counted under until GitHub gave it its own, in pull request's tab `tab`, among the threads main has
+ * sent. None while the threads aren't read, or when none of their comments came with it.
  */
 export function firstThreadOf(tab: string, review: string): string | undefined {
   return threadOfReview(held.get(tab).threads?.threads ?? [], review);
@@ -111,9 +136,27 @@ export function rereadThreads(view: string): Promise<void> {
 /**
  * Shows thread `thread` of tab `tab` in the diff, as following a link to code does: a jump, with
  * focus in the code, in the diff of the revision it's on where the one on screen doesn't show it.
+ * From a list beside the code, focus `stays` there, as it does in the threads panel.
  */
-export function goToThread(tab: PullTab, thread: string): void {
-  enterThread(tab, thread);
+export function goToThread(tab: PullTab, thread: string, stays?: boolean): void {
+  enterThread(tab, thread, stays);
+}
+
+/**
+ * How many of view `view`'s threads aren't resolved, yours not yet sent among them: none known until
+ * they're read.
+ */
+export function unresolvedIn(view: string): number | undefined {
+  return unresolvedOf(held.get(view).threads);
+}
+
+/**
+ * Goes to the next unresolved thread of tab `tab`'s, whatever the threads panel lists: as `next` has
+ * `]t` do from the diff on screen, saying whether it may be waiting at a file's header for its lines,
+ * or from another view, to the first.
+ */
+export function goToUnresolved(tab: PullTab, next: () => boolean): void {
+  goToNextUnresolved(tab, next);
 }
 
 /**
@@ -129,6 +172,47 @@ export async function resolveThread(
   const row = threadIn(held.get(tab.id).threads, thread);
   if (typeof row === 'string' || row.resolved === resolved) return;
   await resolveIt(tab, row);
+}
+
+/** Thread `thread`'s row in the timeline, as an act takes it, with the `comment` its words are of. */
+function rowOf(thread: string, comment?: string): ThreadKeyTarget {
+  return { kind: 'thread', thread, row: true, comment };
+}
+
+/**
+ * Opens a reply box in thread `thread` of tab `tab`, as `r` on it does anywhere, in the diff, which
+ * shows the thread first. Says why in a notice when it can't.
+ */
+export function replyInThread(tab: PullTab, thread: string): void {
+  reply(tab, rowOf(thread));
+}
+
+/**
+ * Opens a box that edits your comment `comment` in thread `thread` of tab `tab`, as `i` does, in the
+ * diff, which shows the thread first.
+ */
+export function editInThread(tab: PullTab, thread: string, comment: string): Promise<void> {
+  return edit(tab, rowOf(thread), comment);
+}
+
+/** Asks before deleting your comment `comment` in thread `thread`, and deletes it, as `dd` does. */
+export function deleteInThread(tab: PullTab, thread: string, comment: string): void {
+  remove(tab, rowOf(thread), comment);
+}
+
+/**
+ * Why `change` can't be made now to comment `comment` in thread `thread` of view `view`: it isn't
+ * yours, it's gone, or, for a delete, what was asked of the thread is still at work. Nothing when it
+ * can.
+ */
+export function whyNotChangeIn(
+  view: string,
+  thread: string,
+  comment: string,
+  change: 'edit' | 'delete',
+): string | undefined {
+  const busy = change === 'delete' ? whyNotNow(view, thread) : undefined;
+  return busy ?? whyNotOn(view, rowOf(thread, comment), change);
 }
 
 /**
@@ -156,11 +240,45 @@ export function threadsOf(view: string): readonly ThreadRow[] {
 const NO_THREADS: readonly ThreadRow[] = [];
 
 /**
- * The node IDs of `login`'s pending comments in view `view`'s threads, as {@link useThreads} has
- * them: what goes with a review submitted from what's on screen.
+ * What each of view `view`'s threads is on, as the threads panel says it: its lines as the diff on
+ * screen numbers them, and otherwise as GitHub does. Again as that changes.
+ */
+export function useThreadRefs(view: string): RefOf {
+  return useRefsIn(view);
+}
+
+/**
+ * The node IDs of `login`'s pending comments in view `view`'s threads: what goes with a review
+ * submitted from what's on screen ({@link reviewNow}).
  */
 export function pendingIn(view: string, login: string): string[] {
-  return pendingOf(threadsOf(view), login);
+  return pendingOf(reviewNow(view).threads, login);
+}
+
+/** What goes with a review submitted from view `view` now. */
+export function reviewNow(view: string): ReviewNow {
+  return goesNow(threadsOf(view), acting.get(view), outbox.get(view), missed.get(view));
+}
+
+/** {@link reviewNow}, again as it changes. */
+export function useReviewNow(view: string): ReviewNow {
+  const rows = useThreads(view);
+  const acts = useTabState(acting, view);
+  const going = useTabState(outbox, view);
+  const left = useTabState(missed, view);
+  return useMemo(() => goesNow(rows, acts, going, left), [rows, acts, going, left]);
+}
+
+/**
+ * What shows the first of view `view`'s comments `ids`, by the IDs a review showed them by, that the
+ * review didn't go for: its box, open again with its text, or its card, as where its delete didn't
+ * go. Nothing where there's none left, as once each was sent again, or discarded.
+ */
+export function showing(view: string, ids: readonly string[]): (() => void) | undefined {
+  const box = unsentAmong(view, ids);
+  if (box) return () => showDraft(box);
+  const row = threadsOf(view).find(({ comments }) => comments.some(({ id }) => ids.includes(id)));
+  return row && (() => showActed(view, row.id));
 }
 
 /**
@@ -172,11 +290,17 @@ export function onPendingReview(listener: (review: ReviewView) => void): () => v
 }
 
 /**
- * Whether the pending review main sent as `view` is the one counted under `id` until GitHub named
- * it, while the comment that started it was on its way.
+ * Your pending review on view `view`, which you submitted, stands as `sent`: the comments it had at
+ * the press are posted from then on, and it's counted no more, unless nobody knows whether it went.
+ * With nothing, it didn't: its comments are pending again, as they are on GitHub.
  */
-export function isPendingNamed(view: ReviewView, id: string): boolean {
-  return isReviewNamed(view, id);
+export function submitPending(view: string, sent: Submitted | undefined): void {
+  layPosting(view, sent);
+}
+
+/** Whether `id` is what a pending review is counted under until GitHub names it. */
+export function isUnnamed(id: string): boolean {
+  return isGoing(id);
 }
 
 /**
@@ -189,10 +313,11 @@ export function leavingFrom(view: string): Promise<unknown> | undefined {
 
 /**
  * Whether the reader has a comment box open in view `view`, in its diff or under a code block, which
- * another revision on screen would shut. The box at the timeline's end doesn't count.
+ * another revision on screen would shut, or written in ahead of the diff, which would then have no
+ * place to go. The box at the timeline's end doesn't count.
  */
 export function writingIn(view: string): boolean {
-  return boxOpen(view);
+  return boxOpen(view) || aheadBoxes.get(view) !== undefined;
 }
 
 /** Whether focus is in a comment box of view `view`, its text or a button of it. */
@@ -409,19 +534,30 @@ export function useSentOnPull(view: string): readonly OnPull[] {
   return useTabState(onPull, view);
 }
 
-const NONE_DELETED: ReadonlySet<string> = new Set();
+/**
+ * When the review submitted from view `view` was, by this computer's clock, while it waits for a
+ * comment in it: what's sent since goes after it.
+ */
+export function useReviewWaits(view: string): number | undefined {
+  return useTabState(posting, view, waitsSince);
+}
+
+const NONE_DELETED: ReadonlyMap<string, undefined> = new Map();
 
 /**
  * The reader's comments on view `view`'s pull request itself that they deleted, by their node IDs,
  * from the press: gone from its timeline, unless GitHub refuses one, or it isn't known that it went.
+ * One that a look found still there while Lo looks for its delete isn't gone: how that stands is what
+ * its card says.
  */
-export function useDeletedOnPull(view: string): ReadonlySet<string> {
+export function useDeletedOnPull(view: string): ReadonlyMap<string, CommentGoing | undefined> {
   const acts = useTabState(acting, view);
   return useMemo(() => {
-    const gone = [...acts.values()].flatMap((act) =>
-      act.thread === null && act.comment !== null && underWay(act) ? [act.comment] : [],
-    );
-    return gone.length === 0 ? NONE_DELETED : new Set(gone);
+    const deleted = [...acts.values()].flatMap((act): [string, CommentGoing | undefined][] => {
+      if (act.thread !== null || act.comment === null || !underWay(act)) return [];
+      return [[act.comment, isBack(act) ? { since: act.since, checking: true } : undefined]];
+    });
+    return deleted.length === 0 ? NONE_DELETED : new Map(deleted);
   }, [acts]);
 }
 

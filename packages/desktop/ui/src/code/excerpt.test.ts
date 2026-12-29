@@ -766,6 +766,22 @@ describe('threads and comment boxes', () => {
     expect(asked).toEqual(['draw here', 'update here collapsed', 'destroy here']);
   });
 
+  test('its lines are all it draws until a thread or a comment box is between them', () => {
+    const shown = open();
+    const { render } = plain();
+    expect(shown.linesOnly()).toBe(true);
+    shown.setThreads([thread('here', 6), thread('out', 19)], render);
+    expect(shown.linesOnly()).toBe(false);
+    // Beside its lines, one takes no room there.
+    shown.setThreadsMode('beside');
+    expect(shown.linesOnly()).toBe(true);
+    shown.setThreadsMode('between');
+    shown.setThreads([thread('out', 19)], render);
+    expect(shown.linesOnly()).toBe(true);
+    shown.compose(at(9), '', composerEvents());
+    expect(shown.linesOnly()).toBe(false);
+  });
+
   test('threads on its code, however they show, are said not to be in a search of the page', () => {
     const shown = open(events(), { threads: 'beside' });
     const { render } = plain();
@@ -856,6 +872,23 @@ describe('threads and comment boxes', () => {
     // New lines 9 to 11, all three.
     expect(picked()).toEqual(added.slice(8, 11));
   });
+
+  test.each(['between', 'beside'] as const)(
+    'a box %s the lines ends what’s selected in them',
+    (threads) => {
+      const shown = open(events(), { threads });
+      shown.setThreads([], plain().render, { popover: popped().render });
+      shown.reveal({ kind: 'line', at: at(9) });
+      shown.focus();
+      // The block's own: the box is an editor among its lines.
+      const code = editor();
+      vim().keys('V', 'j');
+      expect(code.state.selection.main.empty).toBe(false);
+      shown.compose({ file: 'a', side: 'new', from: 9, to: 10 }, '', composerEvents());
+      expect(document.querySelectorAll('.lo-diffcomposer')).toHaveLength(1);
+      expect(code.state.selection.main.empty).toBe(true);
+    },
+  );
 
   test('a box on a thread’s line is a reply, whose line isn’t picked', async () => {
     const shown = open();
@@ -1463,6 +1496,12 @@ describe('threads beside lines', () => {
     expect(host.querySelector('.lo-bubble[data-draft]')).toBeNull();
     expect(excerpt.openDraft({ thread: 't0' })).toBe(true);
     expect(opened).toHaveBeenCalledTimes(2);
+    // Between lines, by the mark itself, and by `⏎` on the line.
+    excerpt.setThreadsMode('between');
+    const mark = host.querySelector<HTMLElement>('.lo-threadlane .lo-bubble[data-draft]');
+    expect(mark?.dataset.command).toBe('comments.openDraft');
+    excerpt.reveal({ kind: 'line', at: { file: 'a0', side: 'new', line: 6 } });
+    expect(excerpt.keyState().target).toMatchObject({ thread: 't0', draft: true });
   });
 
   test('one taken down with focus in its code, its popover never made, hands focus to the scroll around it', async () => {
