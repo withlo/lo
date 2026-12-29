@@ -4248,11 +4248,11 @@ class View implements DiffView {
   }
 
   /**
-   * What `⌘C` takes of what's selected in `pane`, and a yank of Vim's: the code alone, cut where the selection starts and
-   * ends, and with collapsed lines at either end whole, as they show. A file's header is no code, nor
-   * is a line that isn't loaded, so each goes whole, its line break too. Where there's nothing but
-   * headers, or nothing selected, there's no `text`, and the editor copies the headers' paths, or
-   * the cursor's line.
+   * What `⌘C`, or a yank of Vim's, takes of what's selected in `pane`: the code alone, cut where the
+   * selection starts and ends, and with collapsed lines at either end whole, as they show. A file's
+   * header is no code, nor is a line that isn't loaded, so each goes whole, its line break too. Where
+   * there's nothing but headers, or nothing selected, there's no `text`, and on `⌘C` the editor
+   * copies the headers' paths, or the cursor's line.
    */
   #copied(
     pane: Pane,
