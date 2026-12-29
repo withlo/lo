@@ -124,6 +124,7 @@ const popover: RenderPopover = (host, shown) => {
   const pane = document.createElement('div');
   pane.setAttribute('data-thread-pop', '');
   pane.className = 'thread-pop';
+  pane.tabIndex = -1;
   const list = document.createElement('div');
   pane.append(list);
   const slot = document.createElement('div');
