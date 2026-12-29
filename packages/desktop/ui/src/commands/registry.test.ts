@@ -26,31 +26,31 @@ function setup(
   const refused: [string, string][] = [];
   /** Each command asked for, and then, where it only brought back what it acts on, that. */
   const asked: string[] = [];
-  let time = 0;
+  /** The keys that were no sequence, and where. */
+  const none: string[] = [];
   const registry = new Registry({
     system: options.system ?? 'mac',
     commands: options.commands ?? testCommands(ran),
     ...(options.here ? { here: options.here } : {}),
-    now: () => time,
     onError: (error, command) => errors.push([error, command?.id ?? 'view']),
     onRefused: (reason, id) => refused.push([reason, id]),
+    onNoSequence: (strokes, where) =>
+      none.push(`${keyLabels(strokes, 'mac').join('')} in ${where}`),
     onAsked: ({ id }) => asked.push(id),
     onBroughtBack: ({ id }) => asked.push(`${id} brought back`),
   });
-  /** Presses each key, written in Lo's notation, at `where`, 10 ms apart. */
+  /** Presses each key, written in Lo's notation, at `where`. */
   const press = (keys: readonly string[], where: KeyPlace, repeat = false) =>
     keys.map((text) => {
-      time += 10;
       const strokes = systemStrokes(parseKeys(text), registry.system);
       return registry.handle({ strokes, repeat, composing: false }, where).kind;
     });
   /** Presses one key read as each of `strokes`, as `eventStrokes` reads a layout's keys. */
   const pressRead = (strokes: readonly string[], where: KeyPlace) => {
-    time += 10;
     const read = strokes.map((text) => systemStrokes(parseKeys(text), registry.system)[0]!);
     return registry.handle({ strokes: read, repeat: false, composing: false }, where).kind;
   };
-  return { registry, ran, errors, refused, asked, press, pressRead };
+  return { registry, ran, errors, refused, none, asked, press, pressRead };
 }
 
 describe('a target out of sight', () => {
@@ -515,13 +515,20 @@ describe('keys', () => {
       ).toEqual([['broken', 'view']]);
     });
 
-    test('a key held anywhere else is dropped after a second', () => {
-      const { registry, ran, press } = setup();
+    test('a key held anywhere else waits as long, and the next never runs alone', () => {
+      const { registry, ran, none, press } = setup();
       press(['z'], scope('tree'));
-      vi.advanceTimersByTime(1000);
+      vi.advanceTimersByTime(60_000);
+      expect(registry.isPending()).toBe(true);
+      expect(press(['R'], scope('tree'))).toEqual(['stop']);
+      expect(ran.map(([id]) => id)).toEqual(['tree.openAll']);
+      press(['z'], scope('tree'));
+      vi.advanceTimersByTime(60_000);
+      // `e` marks a file viewed there.
+      expect(press(['e'], scope('tree'))).toEqual(['stop']);
+      expect(ran).toHaveLength(1);
+      expect(none).toEqual(['ze in tree']);
       expect(registry.isPending()).toBe(false);
-      expect(press(['R'], scope('tree'))).toEqual(['pass']);
-      expect(ran).toEqual([]);
     });
   });
 

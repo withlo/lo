@@ -28,6 +28,8 @@ menu: Go, Review, Comments, Code, View, Merge, Tabs and App. Each command's ID i
 | Go to other side       | `⇥`               | In `diff`; in code views, only in normal mode                                                                | `diff.otherSide`         |
 | Next line              | `j`               | Vim's own key, in code views                                                                                 | `diff.down`              |
 | Previous line          | `k`               | Vim's own key, in code views                                                                                 | `diff.up`                |
+| Go to top              | `g g`             | Vim's own key, in code views                                                                                 | `diff.top`               |
+| Go to bottom           | `G`               | Vim's own key, in code views                                                                                 | `diff.bottom`            |
 | Select lines           | `v`               | Vim's own key, in code views                                                                                 | `diff.select`            |
 | Find…                  | `/`               | Vim's own key, in code views                                                                                 | `diff.search`            |
 | Next match             | `n`               | Vim's own key, in code views                                                                                 | `diff.nextMatch`         |
@@ -467,17 +469,16 @@ chords too, and they run no command there but one that edits that field itself: 
 `Shift+End` on Linux. A read-only field, and a code view's own text, edit nothing, so Lo's keys run
 there.
 
-A key that starts one of Lo's sequences waits for the rest. In a code view it waits however long it
-takes, as Vim's own `y` and `g` do, and a key that doesn't go on with it goes to the code view after
-it, so with Vim keys on `y w` still yanks a word. Anywhere else it waits up to 1 s, and if the rest
-doesn't come it's dropped, and the next key counts on its own. A chord Lo runs drops the waiting
-key, as do `Esc`, focus leaving, a click, by the pointer or as VoiceOver and Voice Control click,
-and a tab switch. A key typed with focus nowhere in particular, rather than on a button or another
+A key that starts one of Lo's sequences waits for the rest, however long it takes, as Vim's own `y`
+and `g` do. A key that doesn't go on with it runs nothing: both are dropped, and the status bar says
+where they'd work, as `] f` works in the diff, or that they're no shortcut. In a code view with Vim
+keys on, both go to Vim instead, so `y w` still yanks a word. A chord Lo runs drops the waiting key,
+as do `Esc`, focus leaving, a click, by the pointer or as VoiceOver and Voice Control click, and a
+tab switch. A key typed with focus nowhere in particular, rather than on a button or another
 control, as while a pull request's tab is still loading, isn't dropped when Lo gives a view focus:
-it goes on there, if one of the view's sequences starts with it, still for up to 1 s, and in a code
-view a key that doesn't go on with it goes to the code view after it, as if both were typed there,
-so `g g` still goes to the top. The status bar shows the keys waiting, after any count, as Vim shows
-a command it's waiting on the rest of.
+it goes on there, if one of the view's sequences starts with it, as if it were typed there. The
+status bar shows the keys waiting, after any count, as Vim shows a command it's waiting on the rest
+of.
 
 `Tab` doesn't move focus out of a scope; only dialogs and forms keep the browser's `Tab`.
 

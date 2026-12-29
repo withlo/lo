@@ -10,7 +10,7 @@ import {
   Bindings,
   declaredBindings,
   matchAny,
-  SEQUENCE_TIMEOUT,
+  startsWith,
   type Binding,
   type Focus,
   type Pending,
@@ -35,10 +35,6 @@ export interface RegistryOptions {
   readonly commands: readonly Command[];
   /** Where the tab is now: the place a `jump` command records before it runs. */
   readonly here?: () => Entry | undefined;
-  /** How long a held key waits for the rest of its sequence outside a code view, in ms. */
-  readonly timeout?: number;
-  /** A clock in ms, for timing sequences. */
-  readonly now?: () => number;
   /**
    * A handler threw or rejected, or a code view did, with no command to blame. Without it, the
    * error is logged.
@@ -49,6 +45,15 @@ export interface RegistryOptions {
    * on its target now. So the person who asked is told, rather than nothing happening.
    */
   readonly onRefused?: (reason: string, id: string) => void;
+  /**
+   * `strokes`, keys pressed one after another in `scope`, inside the scopes `within`, are no sequence
+   * there, so nothing ran.
+   */
+  readonly onNoSequence?: (
+    strokes: readonly Stroke[],
+    scope: string,
+    within: readonly string[],
+  ) => void;
   /** `run` was asked for a command, before anything comes of it. */
   readonly onAsked?: (command: Command) => void;
   /** `run` only brought back what a command acts on, which was out of sight. */
@@ -99,10 +104,9 @@ export class Registry {
   private readonly off = new Set<string>();
   private readonly byId = new Map<string, Command>();
   private readonly here: (() => Entry | undefined) | undefined;
-  private readonly timeout: number;
-  private readonly now: () => number;
   private readonly onError: (error: unknown, command: Command | undefined) => void;
   private readonly onRefused: ((reason: string, id: string) => void) | undefined;
+  private readonly onNoSequence: RegistryOptions['onNoSequence'];
   private readonly onAsked: ((command: Command) => void) | undefined;
   private readonly onBroughtBack: ((command: Command) => void) | undefined;
   private readonly listeners = new Set<() => void>();
@@ -114,15 +118,12 @@ export class Registry {
   private live: readonly Binding[] = [];
   private bindings: Bindings;
   private pending: Pending | undefined;
-  /** The scope's source the pending keys were typed in. */
-  private holder: ScopeSource | undefined;
   /** Whether the pending keys were typed with focus nowhere in particular. */
   private nowhere = false;
   /** Tells that the pending keys are the reader's input, should they be dropped before they end. */
   private unheard: (() => void) | undefined;
   /** The code view the last key was pressed in, whose Vim a tab switch leaves. */
   private active: KeySource | undefined;
-  private timer: ReturnType<typeof setTimeout> | undefined;
   /** The keys held, as the status bar shows them, and who's told when they change. */
   private held = '';
   private readonly heldListeners = new Set<() => void>();
@@ -136,14 +137,13 @@ export class Registry {
       this.byId.set(command.id, command);
     }
     this.here = options.here;
-    this.timeout = options.timeout ?? SEQUENCE_TIMEOUT;
-    this.now = options.now ?? (() => performance.now());
     this.onError =
       options.onError ??
       ((error, command) => {
         console.error(`${command ? command.id : 'A code view'} failed:`, error);
       });
     this.onRefused = options.onRefused;
+    this.onNoSequence = options.onNoSequence;
     this.onAsked = options.onAsked;
     this.onBroughtBack = options.onBroughtBack;
     this.bindings = this.rebuild();
@@ -188,6 +188,14 @@ export class Registry {
     return this.live
       .filter((binding) => binding.command.id === id)
       .map((binding) => binding.strokes);
+  }
+
+  /** The commands `strokes` run now, wherever each works. */
+  boundTo(strokes: readonly Stroke[]): readonly Command[] {
+    return this.live
+      .filter((binding) => binding.strokes.length === strokes.length)
+      .filter((binding) => startsWith(binding.strokes, strokes))
+      .map((binding) => binding.command);
   }
 
   /** What code views' Vim takes: Lo's motions under their current keys, and the keymap's `vim` lines. */
@@ -413,7 +421,6 @@ export class Registry {
    * sequence is pending, and otherwise only as the sequence ends, run, broken or dropped.
    */
   handle(press: KeyPress, place: KeyPlace, heard: () => void = () => {}): Handled {
-    const time = this.now();
     const { source } = place.scope;
     this.active = isKeySource(source) ? source : undefined;
     let broken = false;
@@ -434,14 +441,8 @@ export class Registry {
       if (this.pending) this.unheard = heard;
       else heard();
     };
-    let seen = focus();
-    let step = matchAny(this.bindings, this.pending, { ...press, time }, seen);
-    if (step?.outcome.kind === 'replay') {
-      this.replay(step.outcome.strokes, this.carriedTo(place, seen, time));
-      // Vim has the held keys now, and may be in the middle of a command.
-      seen = focus();
-      step = matchAny(this.bindings, undefined, { ...press, time }, seen);
-    }
+    const seen = focus();
+    const step = matchAny(this.bindings, this.pending, press, seen);
     if (!step) {
       tell();
       return broken ? STOP : PASS;
@@ -449,20 +450,16 @@ export class Registry {
     this.pending = step.pending;
     this.tellHeld(seen.view?.count);
     const { outcome } = step;
+    // Its Vim has the held keys before this one, which the listener lets through to it.
+    if (outcome.kind === 'replay') this.replay(outcome.strokes, place.scope.source);
     tell();
     switch (outcome.kind) {
       case 'hold':
-        this.holder = place.scope.source;
         this.nowhere = place.nowhere === true;
-        // In a code view held keys wait for the next however long it takes, as Vim's own do.
-        if (isKeySource(source)) this.disarm();
-        else this.arm();
         return STOP;
       case 'stop':
-        this.settle();
         return STOP;
       case 'run': {
-        this.settle();
         // The key is Lo's whatever happens next: it never falls through to the widget. A scope
         // that can't say what it acts on gives nothing, which a command that needs more refuses.
         let target: Target = NO_TARGET;
@@ -479,16 +476,15 @@ export class Registry {
         return STOP;
       }
       case 'arrow':
-        this.settle();
         return outcome;
+      case 'none':
+        this.onNoSequence?.(outcome.strokes, place.scope.name, scopesOver(place.scope));
+        return STOP;
       case 'pass':
       case 'replay':
-        // A second replay can't happen: nothing was pending the second time.
-        this.settle();
         return broken ? STOP : PASS;
       default:
         outcome satisfies never;
-        this.settle();
         return PASS;
     }
   }
@@ -501,9 +497,6 @@ export class Registry {
     const unheard = this.unheard;
     this.unheard = undefined;
     this.pending = undefined;
-    this.holder = undefined;
-    this.nowhere = false;
-    this.disarm();
     this.tellHeld();
     unheard?.();
   }
@@ -625,56 +618,16 @@ export class Registry {
   }
 
   /**
-   * Hands held keys back to the code view they were typed in, or to `carried`, the one keys typed
-   * with focus nowhere in particular went on in, and forgets them.
+   * Hands held keys back to `view`, the code view they were typed in, or that keys typed with focus
+   * nowhere in particular went on in, as if they'd been typed there.
    */
-  private replay(strokes: readonly Stroke[], carried?: KeySource): void {
-    const view = isKeySource(this.holder) ? this.holder : carried;
-    this.drop();
-    if (!view) return;
+  private replay(strokes: readonly Stroke[], view: ScopeSource | undefined): void {
+    if (!isKeySource(view)) return;
     try {
       view.passKeys(strokes.map(vimKey));
     } catch (error) {
       this.onError(error, undefined);
     }
-  }
-
-  /**
-   * The code view at `place` that keys typed with focus nowhere in particular go to when the key
-   * pressed there at `time` doesn't go on with them, as if they'd been typed there: typed there,
-   * they'd have been held, and gone to its Vim as the sequence broke. Only where Vim takes keys as
-   * commands, so never as text in insert mode, and not once their wait has run out, which drops
-   * them wherever they are.
-   */
-  private carriedTo(place: KeyPlace, seen: Focus, time: number): KeySource | undefined {
-    const { pending } = this;
-    const { source } = place.scope;
-    if (!this.nowhere || !pending || !isKeySource(source)) return undefined;
-    if (seen.view === undefined || seen.view.mode === 'insert') return undefined;
-    // Keys held outside a code view wait a second wherever they go on, as `match` has it.
-    return time - pending.at < this.timeout ? source : undefined;
-  }
-
-  /** After the timeout, held keys outside a code view are dropped. */
-  private arm(): void {
-    this.disarm();
-    this.timer = setTimeout(() => {
-      this.timer = undefined;
-      if (this.pending) this.replay(this.pending.strokes);
-    }, this.timeout);
-  }
-
-  private disarm(): void {
-    if (this.timer !== undefined) clearTimeout(this.timer);
-    this.timer = undefined;
-  }
-
-  /** Forgets the holder and the timer once nothing is pending. */
-  private settle(): void {
-    if (this.pending) return;
-    this.holder = undefined;
-    this.nowhere = false;
-    this.disarm();
   }
 
   /**
@@ -724,7 +677,7 @@ export class Registry {
     const applied = applyKeymap(defaults, this.keymap.lines, this.byId, this.system);
     this.live = applied.bindings.filter((binding) => !this.off.has(binding.command.id));
     this.errors = [...this.keymap.errors, ...applied.errors].toSorted((a, b) => a.line - b.line);
-    return new Bindings(this.system, this.live, this.timeout);
+    return new Bindings(this.system, this.live);
   }
 }
 
