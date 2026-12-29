@@ -1023,6 +1023,16 @@ test('another comparison takes nothing on, so what’s in hand holds it back, un
   const { view } = drawnFor(TAB.id)!;
   expect(view.selected()).toBeUndefined();
   expect(view.left().files.get(fileAt(1))).toMatchObject({ closed: false });
+  // So it is where a comment being written has it go on where they were.
+  await commentOn(0, 12);
+  type('Here too');
+  selects(21, 23);
+  act(() => asksForDiff(TAB.id));
+  act(() => mainAt(R4, FILES));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, note: undefined });
+  expect(boxes(host)).toMatchObject([{ text: 'Here too' }]);
+  expect(drawnFor(TAB.id)!.view.selected()).toBeUndefined();
 });
 
 test('a large file the reader loaded is loaded in the push too, and in the next, though they’ve gone on', async () => {

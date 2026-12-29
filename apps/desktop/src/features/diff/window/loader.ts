@@ -282,6 +282,8 @@ export class Loader {
    * after it too.
    */
   #asked = new Set<string>();
+  /** On a loader of what was, that of what's next. */
+  #after: Loader | undefined;
   /** Which files the reader comes to, as the view is next drawn: see {@link comesTo}. */
   #comesTo: ComesTo = () => [];
   readonly #listeners = new Set<() => void>();
@@ -323,6 +325,7 @@ export class Loader {
     for (const [id, shown] of this.#shown) copy.#shown.set(id, shown);
     for (const [id, failure] of this.#failed) copy.#failed.set(id, failure);
     copy.#asked = this.#asked;
+    copy.#after = this;
     copy.#moves = this.#moves;
     copy.#changed();
     return copy;
@@ -494,15 +497,26 @@ export class Loader {
     });
   }
 
+  /** Whether it has file `id`, too large to load unless it's asked for. */
+  #keepsOut(id: string): boolean {
+    const entry = this.#run?.entries.find((each) => each.id === id);
+    return entry?.versions.start === 'large';
+  }
+
   /** Whether the reader loaded file `id`, which was kept out as a large one is. */
   loaded(id: string): boolean {
     return this.#asked.has(id);
   }
 
-  /** Loads a file kept out, as `za` asks: its texts, then its diff, given to the view. */
+  /**
+   * Loads a file kept out, as `za` asks: its texts, then its diff, given to the view. Asked for in
+   * what was, what's next loads its own too.
+   */
   load(id: string): void {
     const run = this.#run;
     const entry = run?.entries.find((each) => each.id === id);
+    const after = this.#after;
+    if (after && after.#keepsOut(id)) after.load(id);
     if (!run || !entry) {
       this.#sink?.failed(id, { details: 'The diff on screen has no such file.' });
       return;

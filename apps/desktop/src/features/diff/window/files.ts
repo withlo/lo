@@ -224,15 +224,9 @@ export function skipOf(start: Start): 'binary' | 'empty' | 'large' | undefined {
 
 /**
  * A file as the view is given it, with its viewed mark. One that shows its lines is on its way
- * until they're in; a large one has them once it's been loaded, and is on its way too while they're
- * `awaited`, as the reader loaded it in the diff before. A viewed one starts closed.
+ * until they're in; a large one has them once it's been loaded. A viewed one starts closed.
  */
-export function diffFileOf(
-  entry: Entry,
-  shown: Shown | undefined,
-  mark?: Mark,
-  awaited = false,
-): DiffFile {
+export function diffFileOf(entry: Entry, shown: Shown | undefined, mark?: Mark): DiffFile {
   const { versions } = entry;
   const file: DiffFile = {
     id: entry.id,
@@ -248,7 +242,7 @@ export function diffFileOf(
   if (versions.previous) file.previousPath = shownPath(versions.previous.text);
   if (startWith(versions, mark) === 'collapsed') file.collapsed = true;
   const skip = skipOf(versions.start);
-  if (skip === 'binary' || skip === 'empty' || (skip && !shown && !awaited)) {
+  if (skip === 'binary' || skip === 'empty' || (skip && !shown)) {
     file.skip = skip;
     return file;
   }

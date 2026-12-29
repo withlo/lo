@@ -998,18 +998,15 @@ describe('a diff that goes on while the loader is on the next', () => {
     events?.load('d1');
     await frames();
     expect(told).toEqual(['lines d1 local shown']);
-    expect(loads).not.toHaveBeenCalled();
+    expect(loads).toHaveBeenCalledExactlyOnceWith('d1');
     const last = drawing!;
-    for (const [closes, does] of [
-      [false, ['fold toggle']],
-      [true, []],
-    ] as const) {
-      if (closes) closed.add('d1');
+    // Open in it as it was, or closed.
+    for (const isClosed of [false, true]) {
+      if (isClosed) closed.add('d1');
       const left = last.left();
-      told.length = 0;
       drawing = drawReady(loader, undefined, { at: NEXT, left });
-      // As `za` on it does.
-      expect(told).toEqual(does);
+      expect(drawing.shownAs('d1')).toBeDefined();
+      expect(closed.has('d1')).toBe(isClosed);
       drawing.stop();
     }
     last.stop();
@@ -1217,6 +1214,12 @@ describe('viewed files', () => {
       drawing.stop();
       drawing = drawReady(loader);
     }
+    // Marked viewed, it's closed there as any is.
+    drawnFor(TAB.id)?.viewedHere('d1', true, undefined);
+    const left = drawing.left();
+    drawing.stop();
+    drawing = drawReady(loader, undefined, { marks: marksOf([['src/b.ts', 'viewed']]), left });
+    expect([...closed]).toEqual(['d1']);
   });
 
   it('go to the next view as they are: closed by its mark, open once cleared, and opened again', async () => {

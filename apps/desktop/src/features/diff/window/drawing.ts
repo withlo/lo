@@ -380,13 +380,17 @@ export function draw(options: DrawOptions): Drawing {
     return header;
   };
   /**
-   * Files the reader marked viewed, or cleared, here, and large ones they loaded: how they show is
-   * theirs to say now, so a mark that changes again, as when GitHub didn't take it, or a new list of
-   * the files doesn't open or close them.
+   * Files the reader marked viewed, or cleared, here: how they show is theirs to say now, so a
+   * mark that changes again, as when GitHub didn't take it, doesn't open or close them.
    */
-  const own = new Set(entries.flatMap(({ id }) => (loader.loaded(id) ? [id] : [])));
+  const own = new Set<string>();
+  /** `entry` as it starts out: a large file the reader loaded, as any that shows its lines. */
+  const asLoaded = (entry: Entry): Entry =>
+    entry.versions.start === 'large' && loader.loaded(entry.id)
+      ? { ...entry, versions: { ...entry.versions, start: 'shown' } }
+      : entry;
   const files = entries.map((entry) =>
-    diffFileOf(entry, loader.shown(entry.id), markOf(entry), loader.awaits(entry.id)),
+    diffFileOf(asLoaded(entry), loader.shown(entry.id), markOf(entry)),
   );
   const order = files.map(({ id }) => id);
   const drawn = new Map<string, Drawn>(
@@ -683,7 +687,7 @@ export function draw(options: DrawOptions): Drawing {
       }
       if (out) {
         drawn.set(id, 'shown');
-        own.add(id);
+        pending.delete(id);
       }
       taken.push(id);
       lines += size;
@@ -1191,16 +1195,16 @@ export function draw(options: DrawOptions): Drawing {
         // A header at a time, as a new list can change every file's.
         pacer.run(() => steady(() => sayHeader(entry.id)));
       }
-      const skip = skipOf(entry.versions.start);
-      const comes = skip === 'large' && loader.loaded(entry.id);
-      if (skip && !comes && awaited.delete(entry.id)) {
+      const { versions } = asLoaded(entry);
+      const skip = skipOf(versions.start);
+      if (skip && awaited.delete(entry.id)) {
         // As the local copy has it, none of its lines are to show after all.
         steady(() => view.setSkip(entry.id, skip));
         drawn.set(entry.id, undrawn(skip));
         linesCame(tab.id);
       }
       if (own.has(entry.id)) continue;
-      const start = startWith(entry.versions, mark);
+      const start = startWith(versions, mark);
       const now = drawn.get(entry.id);
       const change = now === undefined ? undefined : changeFor(now, start);
       if (change) pending.set(entry.id, { change, start });
@@ -1214,13 +1218,6 @@ export function draw(options: DrawOptions): Drawing {
   if (options.left) view.goOn(options.left);
   const last = threader()?.lastStop?.(tab.id);
   if (last !== undefined) view.walkFrom(last);
-  // One the reader loaded in the view before since this one's files were listed is kept out here: it
-  // loads as `za` on it does, unless they closed it.
-  for (const { id } of entries) {
-    const closed = options.left?.files.get(id)?.closed === true;
-    if (drawn.get(id) !== 'out' || !loader.loaded(id) || closed) continue;
-    view.fold({ kind: 'header', file: id, side: 'new' }, 'toggle');
-  }
   made = true;
   return {
     view,
