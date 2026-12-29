@@ -35,7 +35,7 @@ import { currentMenu, useMenuTarget } from '../../../window/commands/menus.tsx';
 import { overlay } from '../../../window/commands/overlays.tsx';
 import { registry, useKeys } from '../../../window/commands/registry.ts';
 import { useSignedIn } from '../../accounts/window/shared.ts';
-import { catchUpRevisions, useRevisions } from '../../revisions/window/shared.ts';
+import { catchUpRevisions } from '../../revisions/window/shared.ts';
 import { usePull, useRun, useTabState, type PullTab } from '../../tab/window/shared.ts';
 import { useFileOrder } from '../../tree/window/shared.ts';
 import { deleteAsking } from './acts.ts';
@@ -62,7 +62,7 @@ import {
   type PanelEmpty,
 } from './panel.ts';
 import { main } from './main.ts';
-import { catchUp, held, listed } from './threads.ts';
+import { catchUp, held, listed, useRefsIn } from './threads.ts';
 
 /** The first keys `id` has now, as this system shows them, if it has any. */
 function keysOf(id: string): string[] | undefined {
@@ -262,7 +262,7 @@ export function ThreadsPanel({ tab }: { tab: PullTab }): ReactNode {
   const run = useRun(view);
   // What the list reads, so it's drawn again when any of them changes.
   useFileOrder(view);
-  useRevisions(view);
+  useRefsIn(view);
   useTabState(focusedRows, view);
   useTabState(leftRows, view);
   const acting = usePull(view)?.acting;

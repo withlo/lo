@@ -53,6 +53,7 @@ import {
   whyNotOn,
 } from './acts.ts';
 import { main } from './main.ts';
+import type { RefOf } from './marks.ts';
 import {
   enterThread,
   goToUnresolved as goToNextUnresolved,
@@ -90,12 +91,13 @@ import { isGoing, outbox, reviewWaits } from './outbox.ts';
 import { readyPosts as ready } from './store.ts';
 import { posting, type Submitted, waitsSince } from './posting.ts';
 import { goesNow, type ReviewNow } from './reviewing.ts';
-import { held, layPosting, onReview, pendingOf, threadOfReview } from './threads.ts';
+import { held, layPosting, onReview, pendingOf, threadOfReview, useRefsIn } from './threads.ts';
 import { onPullWrite, type PullWrite } from './written.ts';
 
 export type { PostRef } from './bodies.ts';
 export type { BoxKey } from './boxkeys.ts';
 export type { PullComment } from './conversation.ts';
+export type { RefOf } from './marks.ts';
 export type { PostProps, PostPull } from './Post.tsx';
 export type { PreviewProps } from './Preview.tsx';
 export type { Attachable, Saved } from './uploads.ts';
@@ -236,6 +238,14 @@ export function threadsOf(view: string): readonly ThreadRow[] {
 }
 
 const NO_THREADS: readonly ThreadRow[] = [];
+
+/**
+ * What each of view `view`'s threads is on, as the threads panel says it: its lines as the diff on
+ * screen numbers them, and otherwise as GitHub does. Again as that changes.
+ */
+export function useThreadRefs(view: string): RefOf {
+  return useRefsIn(view);
+}
 
 /**
  * The node IDs of `login`'s pending comments in view `view`'s threads: what goes with a review

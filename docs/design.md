@@ -1404,6 +1404,10 @@ trust.
 - **Outdated threads.** A thread whose line has since changed appears where it was written when you
   view that revision, and is labeled outdated elsewhere. A push you haven't loaded moves no thread
   on screen: each stays where it is on the revision you see.
+- **A thread's lines in words.** Its popover, the threads panel, the timeline and the submit dialog
+  number a thread's lines as the diff on screen does. A thread that diff doesn't show, or any thread
+  with no diff on screen, has GitHub's numbers, with the revision they're on where the diff shows
+  another: "Line 4 · r4".
 - **Attachments.** Drag, paste or pick (`⌘⇧A`) files (PNG, JPEG, GIF, WebP, SVG, MP4, MOV or WebM),
   up to 10 on their way into a box at a time, into any comment box, including the review summary.
   Each goes in at the cursor as a placeholder, and Lo uploads it the way `gh --attach` does, one at

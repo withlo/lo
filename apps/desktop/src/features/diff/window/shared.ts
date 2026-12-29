@@ -20,12 +20,12 @@ import type {
   ThreadView,
 } from '@lo/ui/code';
 
-import type { ReactNode } from 'react';
+import { type ReactNode, useSyncExternalStore } from 'react';
 
 import { defineSlot } from '../../../window/slots.tsx';
 import { drawsCompared } from '../../revisions/window/shared.ts';
 import { choiceOf } from '../../settings/window/shared.ts';
-import { showMiddle, viewsShown, type PullTab } from '../../tab/window/shared.ts';
+import { onViewsShown, showMiddle, viewsShown, type PullTab } from '../../tab/window/shared.ts';
 import type { DiffState } from '../contract.ts';
 import { FILES_PER_JOB, type FileResult } from '../jobs.ts';
 import { layout } from '../settings.ts';
@@ -55,7 +55,7 @@ import {
   type Threader,
 } from './threads.ts';
 import { type AskedThere, dropAsked as dropAskedThere } from './wanted.ts';
-import { DIFF_VIEW } from './whole.ts';
+import { DIFF_VIEW, WHOLE_VIEW } from './whole.ts';
 
 export type { ShowWhen } from './places.ts';
 export type { AskedThere } from './wanted.ts';
@@ -91,6 +91,16 @@ export function showDiff(tab: string): boolean {
 /** Whether pull request's tab `tab`'s diff is on screen, alone or beside a reading view. */
 export function diffOnScreen(tab: string): boolean {
   return viewsShown(tab).includes(DIFF_VIEW);
+}
+
+/** Whether pull request's tab `tab`'s code is on screen: its diff, or a file shown whole. */
+export function codeOnScreen(tab: string): boolean {
+  return diffOnScreen(tab) || viewsShown(tab).includes(WHOLE_VIEW);
+}
+
+/** {@link codeOnScreen}, re-rendering as it changes. */
+export function useCodeOnScreen(tab: string): boolean {
+  return useSyncExternalStore(onViewsShown, () => codeOnScreen(tab));
 }
 
 /** Whether pull request's tab `tab`'s diff is drawn, on screen or behind another view. */

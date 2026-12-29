@@ -5,17 +5,26 @@
 // view's diff and counts them for its tree, as the diff and the tree ask.
 
 import { sameLogin } from '@lo/github';
+import type { LineRef } from '@lo/review';
 import type { Place, ThreadView } from '@lo/ui/code';
+import { useMemo } from 'react';
 
-import { tabState } from '../../tab/window/shared.ts';
-import type { DrawnDiff } from '../../diff/window/shared.ts';
-import { headOnScreen, revisionLabel, revisionsOf } from '../../revisions/window/shared.ts';
+import { tabState, useTabState } from '../../tab/window/shared.ts';
+import { codeOnScreen, type DrawnDiff, useCodeOnScreen } from '../../diff/window/shared.ts';
+import {
+  type ComparisonView,
+  headOnScreen,
+  revisionLabel,
+  revisionsOf,
+  useRevisions,
+} from '../../revisions/window/shared.ts';
 import type { FileThreads } from '../../tree/window/shared.ts';
 import type { Compared, ReviewView, ThreadRow, ThreadsSent, ThreadsView } from '../contract.ts';
 import { viewOf } from '../sendings.ts';
 import { type Act, acting, changedWith, reviewWithout } from './asked.ts';
 import { excerpts } from './excerpts.ts';
 import { main } from './main.ts';
+import { type RefOf, refOf } from './marks.ts';
 import {
   forget,
   type Going,
@@ -146,6 +155,15 @@ const counted = tabState<ReadonlyMap<string, FileThreads>>(() => new Map());
 
 /** Where each view's threads are in its diff as last placed, by their ids. */
 const shown = tabState<ReadonlyMap<string, ThreadView['at']>>(() => new Map());
+
+/** What a view's threads are on in a diff of it, by their ids, and the head that diff shows. */
+interface Refs {
+  readonly head: string;
+  readonly refs: ReadonlyMap<string, LineRef>;
+}
+
+/** What each view's threads are on in its diff as last placed, until that changes: none before. */
+const named = tabState<Refs | undefined>(() => undefined);
 
 /** The Markdown of each thread's first comment in `view`: what its panel row shows words of. */
 function openings(view: ThreadsView): string[] {
@@ -398,7 +416,15 @@ export function placedIn(view: string, drawn: DrawnDiff): Placed {
   const placed = placeIn(view, drawn);
   counted.set(view, placed.byKey);
   shown.set(view, new Map(placed.threads.map((thread) => [thread.id, thread.at])));
+  const now = { head: drawn.at, refs: placed.refs };
+  if (!sameRefs(named.get(view), now)) named.set(view, now);
   return placed;
+}
+
+/** Whether `a` and `b` say the same of the same threads. */
+function sameRefs(a: Refs | undefined, b: Refs): boolean {
+  const text = ({ refs }: Refs) => JSON.stringify([...refs]);
+  return a?.head === b.head && a.refs.size === b.refs.size && text(a) === text(b);
 }
 
 /**
@@ -420,6 +446,40 @@ export function placeIn(view: string, drawn: DrawnDiff): Placed {
 /** Where thread `id` is in view `view`'s diff as last placed: nowhere when it isn't there. */
 export function shownAt(view: string, id: string): ThreadView['at'] | undefined {
   return shown.get(view).get(id);
+}
+
+/**
+ * What thread `id` is on in view `view`'s diff as last placed, its lines as that diff numbers them:
+ * nothing when it isn't there.
+ */
+export function namedAt(view: string, id: string): LineRef | undefined {
+  return named.get(view)?.refs.get(id);
+}
+
+/**
+ * What a view's threads are on, by its revisions, `known`, beside its diff, which says `shows` of
+ * them, or with no code on screen.
+ */
+function refsBy(known: ComparisonView | undefined, shows: Refs | undefined): RefOf {
+  const label = (head: string) => revisionLabel(known, head);
+  return (row) => shows?.refs.get(row.id) ?? refOf(row, label, shows?.head);
+}
+
+/**
+ * What each of view `view`'s threads is on, for whatever names it away from its lines, as the threads
+ * panel does: as the diff on screen numbers them, or the file shown whole from it; or, for a thread
+ * that diff doesn't have, and with no code on screen, as GitHub does.
+ */
+export function refsIn(view: string): RefOf {
+  return refsBy(revisionsOf(view), codeOnScreen(view) ? named.get(view) : undefined);
+}
+
+/** {@link refsIn}, re-rendering as it changes. */
+export function useRefsIn(view: string): RefOf {
+  const known = useRevisions(view);
+  const last = useTabState(named, view);
+  const shows = useCodeOnScreen(view) ? last : undefined;
+  return useMemo(() => refsBy(known, shows), [known, shows]);
 }
 
 /**

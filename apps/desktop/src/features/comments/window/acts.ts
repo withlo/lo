@@ -90,7 +90,7 @@ import { canEnter, comparisonFor, enterThread } from './panel.ts';
 import { threadOf } from './placing.ts';
 import { askedAgain, saysReview } from './posting.ts';
 import { tell } from './Said.tsx';
-import { held, layActs, reviewSaid, rowsSaid, shownAt } from './threads.ts';
+import { held, layActs, refsIn, reviewSaid, rowsSaid, shownAt } from './threads.ts';
 import { wrotePull } from './written.ts';
 import { actReason, actText, AT_WORK, noReply, NOT_HERE, SIGN_IN, type Doing } from './writing.ts';
 
@@ -1402,7 +1402,7 @@ export function remove(tab: PullTab, target: ThreadKeyTarget, comment?: string):
     body: chosen.body,
     pending: facts.pending,
     onlyComment: facts.onlyComment,
-    which: isRow(target) ? whichComment(row, chosen.id, as) : undefined,
+    which: isRow(target) ? whichComment(row, refsIn(tab.id)(row), chosen.id, as) : undefined,
   });
 }
 
