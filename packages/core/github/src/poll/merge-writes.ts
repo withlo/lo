@@ -79,12 +79,6 @@ export interface MergeWriter {
   took(pull: PullRef, changes: readonly Took[]): void;
 }
 
-/** What a merge write that may outlast Lo takes. */
-export interface MergeSendOptions extends MergeChecks {
-  /** Given up on through it before the write itself goes, the write is never sent. */
-  readonly signal?: AbortSignal | undefined;
-}
-
 /**
  * What a merge of `pull` past the rules checks right before it goes: where it would bypass others
  * than was confirmed, the merge facts kept are the ones it read, so what asks again names those.
@@ -112,7 +106,7 @@ function counting(writer: MergeWriter, pull: PullRef, counted: Counted): Counted
 }
 
 /** What the write calls right before it goes: it doesn't, once it's given up on. */
-function goes({ signal, going }: MergeSendOptions): () => void {
+function goes({ signal, going }: MergeChecks): () => void {
   return () => {
     if (signal?.aborted) throw abandoned(signal);
     going?.();
@@ -157,10 +151,11 @@ export function mergeAsyncOn(
   writer: MergeWriter,
   pull: PullRef,
   request: MergeRequest,
-  options: MergeSendOptions = {},
+  options: MergeChecks = {},
 ): Promise<Submitted | MergeRefusal> {
-  const { bypass, counted } = options;
+  const { bypass, counted, signal } = options;
   const checks = {
+    signal,
     going: goes(options),
     bypass: bypass && checked(writer, pull, bypass),
     counted: counted && counting(writer, pull, counted),
@@ -168,7 +163,7 @@ export function mergeAsyncOn(
   return writer.writeChanging([pull], (client) => mergeAsync(client, pull, request, checks), {
     changes: (answer) => ('refusal' in answer || answer.kind === 'done' ? ALL : 'nothing'),
     whilePaused: paused,
-    signal: options.signal,
+    signal,
   });
 }
 
@@ -257,7 +252,7 @@ export function enableAutoMergeOn(
   pull: PullRef,
   pullRequestId: string,
   request: AutoMergeRequest,
-  options: MergeSendOptions = {},
+  options: MergeChecks = {},
 ): Promise<AutoMergeState | MergeRefusal> {
   const { signal } = options;
   const going = goes(options);
@@ -273,7 +268,7 @@ export function disableAutoMergeOn(
   writer: MergeWriter,
   pull: PullRef,
   pullRequestId: string,
-  options: MergeSendOptions = {},
+  options: MergeChecks = {},
 ): Promise<AutoMergeState | MergeRefusal> {
   const { signal } = options;
   const going = goes(options);

@@ -7,6 +7,7 @@ import type { ComparisonView } from '../../revisions/contract.ts';
 import type { ReviewEventRow, SubmitRefusal } from '../contract.ts';
 import {
   cameAfter,
+  cancelled,
   nextVerdict,
   otherRevisionOf,
   pausedUntil,
@@ -504,6 +505,12 @@ test('the result names the verdict and the pull request', () => {
   expect(toastOf('COMMENT', 4821)).toBe('Commented on #4821');
   expect(toastOf('REQUEST_CHANGES', 4821)).toBe('Requested changes on #4821');
   expect(toastOf(null, 4821)).toBe('Submitted review of #4821');
+});
+
+test('one taken back is named by what it was', () => {
+  const all = (['APPROVE', 'COMMENT', 'REQUEST_CHANGES', undefined] as const).map(cancelled);
+  const review = 'Cancelled your review';
+  expect(all).toEqual(['Cancelled your approval', review, review, review]);
 });
 
 test('the banner shows while your pending review is on another revision than the one on screen', () => {

@@ -1,14 +1,16 @@
 // Reading an overview's commit from GitHub's REST API: the commit's tree, read by the commit's ID,
 // every entry with its kind and size, so the overview's limits are checked before any of its files
-// comes; then `artifact.md`, unless the listing says it's too large or holds none; and last the
-// commit itself, for its byline, which nothing the overview shows waits for. Everything is read by
-// the one commit's ID, or by IDs its tree gives, so no two pushes mix. Files come raw, by their IDs,
-// and are kept only once they hash to them. Nothing here calls Electron.
+// is used; beside it `artifact.md`, by its path in the same commit, so the text waits for one trip
+// and not two; and last the commit itself, for its byline, which nothing the overview shows waits
+// for. Everything is read by the one commit's ID, or by IDs its tree gives, so no two pushes mix.
+// Files are kept only once they hash to the IDs the tree gives them; all but the text beside the
+// tree come raw, by those IDs. Nothing here calls Electron.
 
 import { checkArtifact, SIZE_ONLY, type FileAnswer } from '@lo/artifact';
 import {
   blobBytes,
   commitSummary,
+  fileBytes,
   GithubError,
   repoTree,
   type GithubClient,
@@ -29,6 +31,9 @@ import type { Blobs } from './blobs.ts';
 /** Runs `request` with the tab's GitHub client, each request in its place in the account's queue. */
 export type Github = <T>(request: (client: GithubClient) => Promise<T>) => Promise<T>;
 
+/** The overview's text. */
+const ARTIFACT = 'artifact.md';
+
 /** A file GitHub sent that isn't the one its ID names, or a listing that isn't GitHub's. */
 export class Unexpected extends Error {
   override name = 'Unexpected';
@@ -47,7 +52,7 @@ async function unread(): Promise<FileAnswer> {
 }
 
 /**
- * Whether main reads the overview's text up front: not when the listing already makes the overview
+ * Whether main has the overview's text up front: not when the listing already makes the overview
  * too large, or holds no `artifact.md` as a file, as the checks would find with nothing parsed.
  */
 export async function readsText(entries: readonly Entry[], truncated: boolean): Promise<boolean> {
@@ -64,7 +69,7 @@ export async function readsText(entries: readonly Entry[], truncated: boolean): 
 
 /**
  * Reads overview commit `sha` from `repository`, which is `source`, with `github`, as `acting`: its
- * listing, by the commit's ID, and `artifact.md` into `blobs`, unless the listing says not to read
+ * listing, by the commit's ID, and `artifact.md` into `blobs`, unless the listing says not to have
  * it. Its byline is `null`, for {@link readByline} to read next. Throws what GitHub answered, or
  * {@link Unexpected}.
  */
@@ -77,17 +82,24 @@ export async function readOverview(
   source: OverviewCommit['source'],
 ): Promise<OverviewCommit> {
   // A commit's ID names its tree as well as the tree's own does, which saves reading the commit
-  // before the overview's text.
-  const tree = await github((client) => repoTree(client, repository, sha));
+  // before the overview's text. The text is asked for at the same time, and whatever becomes of
+  // that, the listing decides whether it's used, and by what ID it's checked or asked for again.
+  const listing = github((client) => repoTree(client, repository, sha));
+  const beside = github((client) => fileBytes(client, repository, sha, ARTIFACT)).catch(
+    () => undefined,
+  );
+  const tree = await listing;
   const entries = listedEntries(tree.items);
   if (!entries)
     throw new Unexpected('GitHub’s listing of the overview named an object no ID names.');
   const read = await readsText(entries, tree.truncated);
   if (read) {
-    const text = entryAt(entries, 'artifact.md');
+    const text = entryAt(entries, ARTIFACT);
     if (text?.kind !== 'file' || text.size === null)
       throw new Unexpected('No artifact.md to read.');
-    await fetchBlob(github, acting, blobs, repository, text.id);
+    const bytes = blobs.get(text.id) ?? (await beside);
+    if (!bytes || !blobs.put(text.id, bytes))
+      await fetchBlob(github, acting, blobs, repository, text.id);
   }
   return {
     id: sha,

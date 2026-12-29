@@ -361,9 +361,10 @@ and the whole-file view.
   GitHub's REST API, with or without git: it watches the ref with ETags, then reads the tree of the
   commit it holds, by the commit's ID, the artifact's files by their IDs, and the commit, for who
   wrote it, and keeps them so an overview shows at once, offline too, and before a tab opened again
-  knows which account it acts as. As a tab opens, these reads go ahead of polls, one after another:
-  the ref, the tree, the text, the first figures it names and the commit. The code an overview shows
-  comes from the local copy.
+  knows which account it acts as. The text alone it asks for by its path in the commit, beside the
+  tree, and uses only if it's the file the tree names; else it reads it by its ID. As a tab opens,
+  these reads go ahead of polls, one after another: the ref, the tree with the text, the first
+  figures it names and the commit. The code an overview shows comes from the local copy.
 - **The repo's definitions come the same way.** Lo watches `refs/lo/terms` in the base repo with
   ETags, and for a commit it hasn't read, reads the top of its tree and `terms.json` by its ID,
   never one larger than the store may be. It reads them for a tab with an overview to show, after
@@ -1314,30 +1315,31 @@ trust.
   where its time will be once GitHub takes more than a moment. Its box closes at once, and focus
   goes back to its line, so the next key acts on the code. Beside lines the popover shows its thread
   until you leave the line. Nothing can be done to a comment until GitHub has it. A box you're
-  writing in stays where it is as comments come and go above it. If a comment isn't sent, it goes,
-  and its box opens again with its text and why. Focus comes back to the box only if you've done
-  nothing since, and if the box is out of sight, a toast says so and shows it. One sent before Lo
-  has read the PR waits for that. One write to a PR goes at a time, so a second comment waits for
-  the first's answer, and joins the review that says is pending. When GitHub's answer is lost, the
-  comment is settled by the first read that shows it. If none has after a while, Lo reads your
-  comments to find out whether it posted, after a restart too, and until it knows, the comment can't
-  be sent again. Lo never sends it again by itself. The same goes for a lost answer to an edit, a
-  resolve or a delete: Lo reads the comment or the thread again after a while to see whether it
-  went. If three looks can't tell, it says so and offers to check again. Meanwhile an edit or a
-  resolve says "Checking…". A comment you deleted stays gone until the first look finds it still
-  there: then it's back in its place, and says "Checking…" too. When someone pushes as a comment on
-  lines goes into your pending review, GitHub puts it on the new push, so Lo deletes it again and
-  keeps your text. If the delete's answer is lost, the text stays until Lo reads that the comment is
-  still there. A comment on lines is sent only where they're the lines it was written on. When you
-  load a newer push, or the base branch changes under the same commits, Lo looks at the file on each
-  side the comment is on, and where that differs or Lo can't tell, it sends nothing, keeps the text
-  and says why. Its "Show latest" starts the diff from the new base, where a draft on the old side
-  is on its lines, and one whose lines are gone says so and offers the file. The window says which
-  diff each of those lines was chosen in, so a draft first saved after the diff came to start
-  elsewhere is on its lines too. A comment that GitHub puts on a later revision than the one it was
-  written on, as it does with one on a whole file that joins your pending review, is labeled with
-  that revision: "On r5". One on a removed line, sent as the base branch changed, is labeled "May be
-  on another line", unless it's the same line in the new base.
+  writing in stays where it is as comments and code come and go above it, and keeps focus until you
+  take it elsewhere: scrolled out of sight, it's back on screen at the next letter. If a comment
+  isn't sent, it goes, and its box opens again with its text and why. Focus comes back to the box
+  only if you've done nothing since, and if the box is out of sight, a toast says so and shows it.
+  One sent before Lo has read the PR waits for that. One write to a PR goes at a time, so a second
+  comment waits for the first's answer, and joins the review that says is pending. When GitHub's
+  answer is lost, the comment is settled by the first read that shows it. If none has after a while,
+  Lo reads your comments to find out whether it posted, after a restart too, and until it knows, the
+  comment can't be sent again. Lo never sends it again by itself. The same goes for a lost answer to
+  an edit, a resolve or a delete: Lo reads the comment or the thread again after a while to see
+  whether it went. If three looks can't tell, it says so and offers to check again. Meanwhile an
+  edit or a resolve says "Checking…". A comment you deleted stays gone until the first look finds it
+  still there: then it's back in its place, and says "Checking…" too. When someone pushes as a
+  comment on lines goes into your pending review, GitHub puts it on the new push, so Lo deletes it
+  again and keeps your text. If the delete's answer is lost, the text stays until Lo reads that the
+  comment is still there. A comment on lines is sent only where they're the lines it was written on.
+  When you load a newer push, or the base branch changes under the same commits, Lo looks at the
+  file on each side the comment is on, and where that differs or Lo can't tell, it sends nothing,
+  keeps the text and says why. Its "Show latest" starts the diff from the new base, where a draft on
+  the old side is on its lines, and one whose lines are gone says so and offers the file. The window
+  says which diff each of those lines was chosen in, so a draft first saved after the diff came to
+  start elsewhere is on its lines too. A comment that GitHub puts on a later revision than the one
+  it was written on, as it does with one on a whole file that joins your pending review, is labeled
+  with that revision: "On r5". One on a removed line, sent as the base branch changed, is labeled
+  "May be on another line", unless it's the same line in the new base.
 - **Suggestions.** `s` opens the comment box with the selected lines in a `suggestion` block, ready
   to edit. It works on the new side only, because GitHub can only apply suggestions there. Applying
   them happens on GitHub. A thread shows a suggested change as the diff shows a change: the lines it
@@ -1415,13 +1417,14 @@ trust.
   holds a review the same way, so one you deleted is never published unseen: "1 delete isn't
   confirmed yet", and if it didn't go, "1 comment you deleted is still in your pending review."
   `Esc` in the dialog, opened again, or its Cancel, takes any review back until the moment it
-  leaves, and if it had left, a toast says so; a click outside leaves it be. Deleting or editing a
-  comment in one that waits takes it back too: that goes at once, the header says "Couldn't approve
-  r5", and its tooltip and the dialog say why: "You deleted a comment in it." What you write
-  meanwhile goes after it, and says "After your review". The repo's account can't be switched until
-  it has gone. It has 30 seconds from the answer it waited for, and two minutes in all. Quitting
-  takes it back too, and Lo says so when it next starts. Approve and merge doesn't wait: it's dimmed
-  meanwhile, with "1 comment isn't confirmed yet".
+  leaves. The header has "Approve…" again, and the status bar says "Cancelled your approval"; if it
+  had left, a toast says so. A click outside leaves it be. Deleting or editing a comment in one that
+  waits takes it back too: that goes at once, the header says "Couldn't approve r5", and its tooltip
+  and the dialog say why: "You deleted a comment in it." What you write meanwhile goes after it, and
+  says "After your review". The repo's account can't be switched until it has gone. It has 30
+  seconds from the answer it waited for, and two minutes in all. Quitting takes it back too, and Lo
+  says so when it next starts. Approve and merge doesn't wait: it's dimmed meanwhile, with "1
+  comment isn't confirmed yet".
 - **Shown everywhere.** From the press the review's comments are posted, nothing counts them as
   pending, and the review is in the timeline, with a ring where its time goes while GitHub takes
   more than a moment. What goes with it is what was pending at the press: a comment sent since is on
@@ -1701,10 +1704,16 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   waits on. Once Lo has read the rest, the merge goes if that's all there is to it. If there's more,
   such as a layer that would move, or another account, branch, revision or method, nothing goes: the
   header says "Not merged" and why, and the panel waits for another press. After 15 seconds nothing
-  goes either: "Couldn't check it in time." `Esc` in the panel, or its Cancel, takes the press back
-  until it's sent; closing the panel by a click elsewhere, or switching tabs, doesn't, and the panel
-  opened again still can. A PR has one press held at a time, and a merge past the rules is never
-  held.
+  goes either: "Couldn't check it in time." A PR has one press held at a time, and a merge past the
+  rules is never held.
+- **Taking it back.** For as long as something of a press hasn't left, held or on its way, the panel
+  says Cancel, and that, or `Esc`, stops it. Closing the panel by a click elsewhere, or switching
+  tabs, doesn't, and the panel opened again still can. From the moment the last of it has left, the
+  button says Close. Only main knows when that is, so the window goes by what main says of each
+  press. The status bar says "Cancelled the merge of #4821", or "Didn't turn on auto-merge for
+  #4821". Where a chain's bottom layer had moved onto the base first, that stays, and a toast says
+  both: "#4821's base branch is now main." A Cancel pressed just as the merge leaves comes too late:
+  "Couldn't cancel the merge of #4821". Turning auto-merge off merges nothing, so nothing stops it.
 - **Whose commits it takes.** GitHub can take seconds to say which other PRs hold a commit, so the
   panel and its button don't wait for that, and only the press does, held the same way. What Lo knew
   before a push, to the PR or to a layer below that merges with it, says nothing of the new commits,
@@ -1789,6 +1798,13 @@ plain one.
 - **How long the rest has.** The approval and the rest share the press's 30 seconds. Past that the
   header says "Not merged", with "Approved. It took too long.", and the merge waits for a press of
   its own.
+- **Taking it back.** Cancel stops it as it does any press, from the merge panel and from the review
+  dialog. Opened on it, that says what it's at, "Approving…", then "Approved. Merging…", and stays
+  past GitHub's answer to the approval until the rest is over: with Cancel until that has left, and
+  then Close. Cancel works as well while Lo has yet to read the PR, and while it looks for an
+  approval whose answer was lost. Once the approval has left, nothing follows it, however GitHub
+  answers: no merge, no queue entry, no auto-merge and no merge in its place. One toast says both,
+  "Cancelled the merge of #4821", with "Your approval had already gone."
 - **Never twice.** From the moment GitHub has taken your approval, Lo counts it, though what it
   reads may not show it for a while: the panel offers what's left, a merge or auto-merge. Nothing
   approves that revision again until GitHub says your approval was dismissed, not even a Lo quit

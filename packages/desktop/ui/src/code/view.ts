@@ -155,6 +155,7 @@ import { codeEditor } from './editor.ts';
 import { gutterReach, HEADER_HEIGHT, Pin } from './heads.ts';
 import { type FileTokens, highlighting, lineStarts, tokensChanged } from './highlight.ts';
 import { columnAt, type FileHints, hintRanges, hintsOf, sameHints } from './hints.ts';
+import { isDrawn, keepsFocus } from './keepfocus.ts';
 import { LAND_AT, LAND_ROOM, landLine } from './landing.ts';
 import { InlineLayout, inlineLines, inlineText } from './inline.ts';
 import {
@@ -3026,7 +3027,7 @@ class View implements DiffView {
     }
     const top = (): number | undefined => {
       if (!element) return drawnTop(view, pos);
-      return element.isConnected ? element.getBoundingClientRect().top : undefined;
+      return isDrawn(element) ? element.getBoundingClientRect().top : undefined;
     };
     const before = top();
     change();
@@ -3995,7 +3996,8 @@ class View implements DiffView {
       this.#aligner.anchorAt(writing.pane, writing.pos, writing.element);
     }
     change();
-    this.#hold(kept, false);
+    // Now, not in the next frame: a press or a letter that comes first finds the page as it was.
+    if (this.#hold(kept, false) && this.#showing()) this.#putBack(kept);
   }
 
   /**
@@ -4943,6 +4945,18 @@ class View implements DiffView {
     if (this.#pickedKey === key) this.#pickedKey = undefined;
     this.#relight();
   }
+
+  /** Brings the box `field` is in back on screen, drawn, as the reader types in it out of sight. */
+  readonly #showBox = (field: HTMLElement): void => {
+    const open = [...this.#boxes.values()].find(({ box }) => box.dom.contains(field));
+    if (!open) return;
+    const pane: Pane = this.#pane === 'inline' ? 'inline' : open.place.side;
+    this.#holding = undefined;
+    this.#jumped = undefined;
+    this.#bring(pane, this.#docLine(pane, open.place), { anew: true });
+    this.#measured();
+    open.box.reveal();
+  };
 
   /** Gives focus to the line a box is under, the cursor on it, bringing nothing on screen. */
   #focusLine(place: At): void {
@@ -6245,6 +6259,7 @@ class View implements DiffView {
     };
     return [
       codeEditor(this.#nonce, moved),
+      keepsFocus(this.#showBox),
       // The scroll as the editor starts to take what it measured, which it then scrolls to keep
       // what's at the top of its screen where it was, as the lines above change height: it counts
       // as the view's own.

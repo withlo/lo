@@ -125,6 +125,9 @@ describe('the header’s line for a merge Lo sent', () => {
     });
     const back = jobOf({ kind: 'notSent', why: '' }, { kind: 'autoMerge' });
     expect(line(waitingOf(), back)?.verdict).toBe('Auto-merge not turned on');
+    // Its approval had gone by then.
+    const rest = jobOf({ kind: 'notSent', why: '' }, { approval: 'done' });
+    expect(line(stateOf(), rest)).toMatchObject({ verdict: 'Not merged', detail: 'Approved.' });
     const first = jobOf({ kind: 'notSent', why }, { approval: 'waits' });
     expect(line(owedOf(), first)).toMatchObject({ verdict: 'Not approved', detail: why });
     const refused = jobOf({ kind: 'refused', refusal: REFUSAL }, { approval: 'waits' });

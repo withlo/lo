@@ -57,6 +57,7 @@ import type {
   Span,
 } from './api.ts';
 import { mapJumps } from './jumps.ts';
+import { isDrawn } from './keepfocus.ts';
 import {
   clearVim,
   idle,
@@ -456,7 +457,7 @@ export class CommentBox implements BoxHost, KeySource {
   #show(): void {
     this.#settle?.();
     const show = (): void => {
-      if (!this.dom.isConnected) return;
+      if (!isDrawn(this.dom)) return;
       // In a popover whose comments scroll, the popover comes on screen too.
       let at: HTMLElement = this.dom;
       for (let pane = scrollPane(at); pane; pane = scrollPane(at)) {
