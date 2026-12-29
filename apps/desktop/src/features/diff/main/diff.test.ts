@@ -401,10 +401,13 @@ describe('a pull request’s diff', { timeout: 60_000 }, () => {
     ];
     const listed = (head: string): Promise<PullFiles> =>
       Promise.resolve({ files, head, named: true, cutShort: undefined, etags: [] });
-    const between = () =>
-      Promise.reject<PullFiles>(new GithubError({ kind: 'inconsistent', message: 'it moved' }));
+    const between = new GithubError({ kind: 'inconsistent', message: 'it moved' });
     let asked = 0;
-    const answers = [between, () => listed(pushed), () => listed(APP_PULL.head)];
+    const answers = [
+      () => Promise.reject<PullFiles>(between),
+      () => listed(pushed),
+      () => listed(APP_PULL.head),
+    ];
     const { diff, sent } = diffTab({ pullFiles: () => answers[asked++]!() });
     const waiting = async (times: number) => {
       await vi.advanceTimersByTimeAsync(HEAD_WAIT);

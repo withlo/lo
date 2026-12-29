@@ -1405,6 +1405,16 @@ test('a prs first page of files is asked for before its head is known, and used 
   }
 });
 
+/** What GitHub says of its rate limit with `left` requests left this hour. */
+function requestsLeft(left: number): [string, string][] {
+  return [
+    ['x-ratelimit-resource', 'core'],
+    ['x-ratelimit-limit', '5000'],
+    ['x-ratelimit-remaining', String(left)],
+    ['x-ratelimit-reset', String(wall(3600) / 1000)],
+  ];
+}
+
 /**
  * The links of a deleted file name its base, so a page of nothing else says no head. After a push,
  * it's of another than the one asked for, and than the pages that came before it.
@@ -1421,12 +1431,6 @@ test('a prs files are of the head its at once theyre read where a page names non
   const contents = 'https://api.github.com/repos/octo/repo/contents/gone.txt?ref=';
   const removed = { ...file, status: 'removed', contents_url: `${contents}base` };
   const changed = { ...file, status: 'modified', contents_url: `${contents}${sha}` };
-  const left = (remaining: number): [string, string][] => [
-    ['x-ratelimit-resource', 'core'],
-    ['x-ratelimit-limit', '5000'],
-    ['x-ratelimit-remaining', String(remaining)],
-    ['x-ratelimit-reset', String(wall(3600) / 1000)],
-  ];
   const limits = { maxPages: MAX_PAGES, keepRequests: 100 };
   const asker: FilesAsker = { wanted: () => true, priority: () => 'foreground' };
   const next = `<${pr(1).restPath()}/files?per_page=100&page=2>; rel="next"`;
@@ -1444,10 +1448,10 @@ test('a prs files are of the head its at once theyre read where a page names non
   ] as const) {
     const spare = name.includes('to spare') ? pages.length - 1 : 1000;
     const page = (what: string) => {
-      const at = what.includes('&page=2') ? 1 : 0;
-      const headers = left(100 + spare - at);
-      if (at + 1 < pages.length) headers.push(['link', next]);
-      return answer(pull, 200, headers, JSON.stringify(pages[at]));
+      const nth = what.includes('&page=2') ? 1 : 0;
+      const headers = requestsLeft(100 + spare - nth);
+      if (nth + 1 < pages.length) headers.push(['link', next]);
+      return answer(pull, 200, headers, JSON.stringify(pages[nth]));
     };
     const t = await Polling.start(`pull_files_${name}`, r, {
       delay: 1000,
@@ -1472,13 +1476,7 @@ test('a prs files are of the head its at once theyre read where a page names non
 /** Nobody needs it yet, so it goes only as the account's queue and GitHub's limits let it. */
 test('a prs first page of files asked for early waits its turn, and isnt asked for with none to spare', async () => {
   const r = recorded();
-  const left: [string, string][] = [
-    ['x-ratelimit-resource', 'core'],
-    ['x-ratelimit-limit', '5000'],
-    ['x-ratelimit-remaining', '4000'],
-    ['x-ratelimit-reset', String(wall(3600) / 1000)],
-  ];
-  const listed = answer(at(r, 0), 200, left, '[]');
+  const listed = answer(at(r, 0), 200, requestsLeft(4000), '[]');
   const message = '{"message":"You have exceeded a secondary rate limit."}';
   const refused = answer(at(r, 0), 403, [['retry-after', '60']], message);
   let refuses = false;
