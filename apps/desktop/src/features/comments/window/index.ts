@@ -160,9 +160,10 @@ import {
   stopsAt,
   strayed,
   threadsSpent,
+  unresolvedOf,
 } from './panel.ts';
 import { Said, tell } from './Said.tsx';
-import { ThreadsPanel, UnresolvedCount, unresolvedOf } from './ThreadsPanel.tsx';
+import { ThreadsPanel, UnresolvedCount } from './ThreadsPanel.tsx';
 import { followThreadsMode, threadsMode } from './mode.ts';
 import { askNonce } from './page.ts';
 import {

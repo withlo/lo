@@ -182,12 +182,12 @@ export default defineCommands('diff', {
     when: inCodeNormal,
     menu: { on: 'header', order: 5 },
   },
-  /** The cursor's row on the other side. */
+  /** The cursor's row on the other side: of two, the next one and the one before. */
   otherSide: {
     label: 'Go to other side',
     control: 'a line on the other side',
     group: 'Go',
-    keys: ['tab'],
+    keys: ['tab', 'shift+tab'],
     when: normal,
   },
   /** Sets the diff side by side, as the setting: with `diff.inline`, a choice of two. */

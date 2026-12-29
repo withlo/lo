@@ -654,6 +654,12 @@ export function threadIn(threads: ThreadsView | undefined, id: string): ThreadRo
   return threadNamed(threads?.threads ?? [], id) ?? GONE;
 }
 
+/** A view's unresolved threads, yours not yet sent among them: nothing until they're read. */
+export function unresolvedOf(threads: ThreadsView | undefined): number | undefined {
+  if (threads?.status !== 'ready') return undefined;
+  return threads.threads.filter((row) => !row.resolved).length;
+}
+
 /** `⏎` in the panel, or Show in diff from the palette. */
 export function showTarget(target: Target): void {
   const tab = pullOnScreen();

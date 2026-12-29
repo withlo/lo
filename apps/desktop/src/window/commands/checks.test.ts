@@ -1,4 +1,5 @@
 import {
+  areaOfCommand,
   checkBar,
   checkClashes,
   checkEditingKeys,
@@ -32,6 +33,12 @@ const given = featureCommands();
 describe("every feature's commands", () => {
   it('are found', () => {
     expect(features.map((each) => each.feature)).toContain('keys');
+  });
+
+  it('are each in a tab of Keyboard shortcuts', () => {
+    const registry = new Registry({ system: 'mac', commands: given });
+    const none = given.filter(({ id }) => areaOfCommand(registry, id) === undefined);
+    expect(none.map(({ id }) => id)).toEqual([]);
   });
 
   it('have ids of their own, and name only scopes that exist', () => {
