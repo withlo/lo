@@ -3936,7 +3936,7 @@ export async function send(box: Box, how: Send): Promise<void> {
   }
   // Refused before main took it, main hasn't heard that it was pressed.
   const here = !isGone(box) && boxesOf(box.view).get(box.key) === box;
-  if (here && box.notSent && box.keptAs !== goesOf(box)) keepNow(box);
+  if (here && box.notSent && hasWords(box) && box.keptAs !== goesOf(box)) keepNow(box);
 }
 
 /**
