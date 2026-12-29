@@ -354,6 +354,34 @@ function root(): HTMLElement {
   return found;
 }
 
+/** A block `down` px down the page, which scrolls. */
+function blockAt(down: number): HTMLElement {
+  // As the overview's scroll is, so the popover's layer in it moves with what it scrolls.
+  root().style.cssText = 'position: relative; overflow-y: auto';
+  const block = document.createElement('div');
+  block.style.margin = `${down}px 0 1500px`;
+  root().append(block);
+  return block;
+}
+
+/** New lines 20 to `to` of the file's diff, drawn in `block`. */
+function excerptIn(block: HTMLElement, to: number, threads: ThreadsMode): ExcerptView {
+  return createExcerptView(
+    block,
+    {
+      id: 'a',
+      path: 'src/a.ts',
+      lines: { old, new: changed },
+      diff: diffText(textOf(old), textOf(changed)),
+      range: { side: 'new', from: 20, to },
+      vimKeys: [],
+      nonce: 'harness',
+      threads,
+    },
+    { cursor: ignore, mode: ignore, jumped: ignore, menu: ignore },
+  );
+}
+
 const harness = {
   /**
    * Draws the view in `layout`, its first `wrapped` lines long enough to wrap, and `added` lines
@@ -1017,33 +1045,18 @@ const harness = {
     file().scrollTo(was);
   },
   /**
-   * Draws new lines 20 to `to` of the file's diff in a block, 300 px down a page that scrolls, with
-   * thread `t` on line 22, `mode` lines, focus in the code and the cursor on that line; beside
-   * lines, its popover pinned. The `+` comments, as where lines are picked.
+   * Draws new lines 20 to `to` of the file's diff, `added` lines of it before line 20, in a block, 300
+   * px down a page that scrolls, with thread `t` on line 22, `mode` lines, focus in the code and the
+   * cursor on that line; beside lines, its popover pinned. The `+` comments, as where lines are picked.
    */
-  openExcerpt(mode: ThreadsMode, to = 39): void {
+  openExcerpt(
+    mode: ThreadsMode,
+    { to = 39, added = 0 }: { to?: number; added?: number } = {},
+  ): void {
     hearComments();
-    setLines(0);
-    // As the overview's scroll is, so the popover's layer in it moves with what it scrolls.
-    root().style.cssText = 'position: relative; overflow-y: auto';
-    const block = document.createElement('div');
-    block.style.margin = '300px 0 1500px';
-    root().append(block);
+    setLines(0, added);
+    excerpt = excerptIn(blockAt(300), to, mode);
     const at: Place = { file: 'a', side: 'new', line: 22 };
-    excerpt = createExcerptView(
-      block,
-      {
-        id: 'a',
-        path: 'src/a.ts',
-        lines: { old, new: changed },
-        diff: diffText(textOf(old), textOf(changed)),
-        range: { side: 'new', from: 20, to },
-        vimKeys: [],
-        nonce: 'harness',
-        threads: mode,
-      },
-      { cursor: ignore, mode: ignore, jumped: ignore, menu: ignore },
-    );
     heights.set('t', 120);
     excerpt.setThreads([{ id: 't', at, open: true, version: 1, mark: markOf(22) }], render, {
       popover,
@@ -1051,6 +1064,23 @@ const harness = {
     excerpt.reveal({ kind: 'line', at });
     excerpt.focus();
     if (mode === 'beside') excerpt.pinThread('t');
+  },
+  /**
+   * Draws new lines 20 to `to` of the file's diff, each long enough to wrap, in a block 6,000 px down a
+   * page that scrolls, with a line of words after it.
+   */
+  openFarExcerpt(to: number): void {
+    setLines(300);
+    const block = blockAt(6000);
+    excerpt = excerptIn(block, to, 'between');
+    const after = document.createElement('p');
+    after.id = 'after';
+    after.textContent = 'What the code is for.';
+    block.append(after);
+  },
+  /** How far down that page the words after its block start, wherever it's scrolled. */
+  afterExcerpt(): number {
+    return document.getElementById('after')!.getBoundingClientRect().top + root().scrollTop;
   },
   /** Opens a comment box on line `line` of that block, with focus in `words`. */
   excerptBox(line: number): void {
