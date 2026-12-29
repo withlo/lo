@@ -1338,6 +1338,66 @@ test('every page of a prs files is asked for at once where its summary says how 
   expect(files()).toEqual([[2, 'GET /pulls/1/files?per_page=100']]);
 });
 
+/**
+ * A tab opened on its diff asks for the first page of files while it asks which head the pull
+ * request is at: only the pages after it wait for that, unless a push came in between.
+ */
+test('a prs first page of files is asked for before its head is known, and used where it says that head', async () => {
+  const r = recorded();
+  const pull = withBody(at(r, 0), (body) => {
+    object(body)['changed_files'] = 150;
+  });
+  const summary = readPullSummary(pull.response.body);
+  const { sha } = summary.head;
+  const listed = (head: string): Interaction => ({
+    ...pull,
+    response: {
+      status: 200,
+      headers: {},
+      body: [
+        {
+          filename: 'README.md',
+          status: 'modified',
+          additions: 1,
+          deletions: 0,
+          changes: 1,
+          contents_url: `https://api.github.com/repos/octo/repo/contents/README.md?ref=${head}`,
+        },
+      ],
+    },
+  });
+  const limits = { maxPages: MAX_PAGES, keepRequests: 0 };
+  const asker: FilesAsker = { wanted: () => true, priority: () => 'foreground' };
+  for (const pushed of [false, true]) {
+    let asked = 0;
+    const t = await Polling.start(`pull_files_begun_${pushed}`, [pull, ...r.slice(1)], {
+      delay: 1000,
+      there: (what) => {
+        if (!what.includes('/files')) return undefined;
+        asked += 1;
+        return listed(pushed && asked === 1 ? 'the head before' : sha);
+      },
+    });
+    const files = () => t.requests().filter(([, what]) => what.includes('/files'));
+    const reading = Promise.withResolvers<PullSummary | undefined>();
+    void t.poller.setOpen(pr(1), reading.promise);
+    t.poller.beginPullFiles(pr(1), limits, asker);
+    t.poller.beginPullFiles(pr(1), limits, asker);
+    await t.run();
+    expect(files()).toEqual([[0, 'GET /pulls/1/files?per_page=100']]);
+    await t.runUntil(1);
+    const read = t.poller.pullFiles(pr(1), sha, limits, asker);
+    reading.resolve(summary);
+    await t.run();
+    expect(files()).toEqual([
+      ...(pushed ? [[1, 'GET /pulls/1/files?per_page=100']] : []),
+      [1, 'GET /pulls/1/files?per_page=100&page=2'],
+    ]);
+    await t.runUntil(3);
+    expect(await read).toMatchObject({ head: sha, files: [{}, {}] });
+  }
+});
+
 /** A made-up read named as a timeline is: a newest page, then `older` more, a request each. */
 const PAGED: ReadKind<number> = { name: 'Timeline', watched: PUSH_HISTORY_WATCHED };
 

@@ -158,7 +158,7 @@ function unexpected(message: string): GithubError {
 }
 
 /** One page of a pull request's files, and where the others are. */
-interface FilesPage {
+export interface FilesPage {
   readonly files: PullFile[];
   /** The next page's URL, from the `Link` header, or nothing on the last page. */
   readonly next: string | undefined;
@@ -217,6 +217,19 @@ async function filesPage(client: GithubClient, path: string): Promise<FilesPage>
   };
 }
 
+/**
+ * The first page of the pull request's files, read before Lo knows the head it's at, for
+ * {@link readPullFiles} to begin with: nothing where `limits` leave no request for it.
+ */
+export async function firstFilesPage(
+  client: GithubClient,
+  pull: PullRef,
+  limits: ReadFiles,
+): Promise<FilesPage | undefined> {
+  if (requestsLeft(client.rateLimits(), limits.keepRequests, new Date()) <= 0) return undefined;
+  return filesPage(client, filesPath(pull, 1));
+}
+
 /** Every file of the pull request GitHub lists, up to its 3,000. */
 export async function pullFiles(client: GithubClient, pull: PullRef): Promise<PullFile[]> {
   return (await readPullFiles(client, pull, ALL_PAGES)).files;
@@ -226,14 +239,16 @@ export async function pullFiles(client: GithubClient, pull: PullRef): Promise<Pu
  * The pull request's files, as far as `limits` allow. With `count`, how many it changes as GitHub
  * last said, every page those take is asked for at once; without, the first page is, and then all the
  * others it says there are. Where the last of them says there are more, as after a push, those are
- * read too. To read each page in its turn in a request queue, pass a client gated by the queue
- * ({@link GithubClient.gated}).
+ * read too. `first` is the first page, read already, or on its way: it's asked for here only where
+ * that comes to nothing, and the others don't wait for it. To read each page in its turn in a
+ * request queue, pass a client gated by the queue ({@link GithubClient.gated}).
  */
 export async function readPullFiles(
   client: GithubClient,
   pull: PullRef,
   limits: ReadFiles,
   count = 0,
+  first?: Promise<FilesPage | undefined>,
 ): Promise<PullFiles> {
   // GitHub lists no more than its 30 pages, whatever a link says.
   const most = Math.min(limits.maxPages, MAX_PAGES);
@@ -241,7 +256,12 @@ export async function readPullFiles(
   const said = Math.min(Math.max(Math.ceil(count / FILES_PER_PAGE), 1), most, mayRead());
   if (said <= 0) return { files: [], head: undefined, cutShort: 'rateLimit' };
   const known = Array.from({ length: said }, (_, at) => filesPath(pull, at + 1));
-  const pages = await Promise.all(known.map((path) => filesPage(client, path)));
+  const pages = await Promise.all(
+    known.map(async (path, at) => {
+      const begun = at === 0 && first ? await first : undefined;
+      return begun ?? filesPage(client, path);
+    }),
+  );
   let cutShort: CutShort | undefined;
   for (let page = pages.at(-1); page?.next !== undefined; page = pages.at(-1)) {
     const next = client.url(page.next);

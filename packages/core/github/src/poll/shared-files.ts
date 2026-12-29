@@ -2,7 +2,7 @@
 // tree each ask as a tab opens.
 
 import type { RequestGate } from '../client.ts';
-import type { PullFiles, ReadFiles } from '../files.ts';
+import { fileHead, type FilesPage, type PullFiles, type ReadFiles } from '../files.ts';
 import type { PullRef } from '../refs.ts';
 import { priorityNow, soonest, type ReadPriorityNow, type RequestQueue } from './queue.ts';
 
@@ -29,13 +29,24 @@ export class FilesUnwanted extends Error {
   }
 }
 
-/** Reads a pull request's files, at `head`, within `limits`, each request waiting for `gate` first. */
+/**
+ * Reads a pull request's files, at `head`, within `limits`, each request waiting for `gate` first.
+ * `first` is their first page at that head, where it was asked for before ({@link FirstRead}).
+ */
 export type FilesRead = (
   pull: PullRef,
   limits: ReadFiles,
   gate: RequestGate,
   head: string,
+  first?: Promise<FilesPage | undefined>,
 ) => Promise<PullFiles>;
+
+/** Reads the first page of a pull request's files, whichever head it's at, once `gate` lets it. */
+export type FirstRead = (
+  pull: PullRef,
+  limits: ReadFiles,
+  gate: RequestGate,
+) => Promise<FilesPage | undefined>;
 
 /**
  * A pull request's files at a head, read once for everyone who asks while they're read, and kept
@@ -47,12 +58,50 @@ export type FilesRead = (
 export class SharedPullFiles {
   readonly #read: FilesRead;
   readonly #queue: RequestQueue | undefined;
-  readonly #reads = new Map<string, Shared>();
+  readonly #readFirst: FirstRead | undefined;
+  readonly #reads = new Map<string, Shared<PullFiles>>();
+  /** The first pages asked for before their pull request's head was known, by its key. */
+  readonly #begun = new Map<string, Shared<FilesPage | undefined>>();
 
-  /** Reads with `read`, each page in its turn in `queue`. */
-  constructor(read: FilesRead, queue?: RequestQueue) {
+  /** Reads with `read`, each page in its turn in `queue`, and with `readFirst` what's begun. */
+  constructor(read: FilesRead, queue?: RequestQueue, readFirst?: FirstRead) {
     this.#read = read;
     this.#queue = queue;
+    this.#readFirst = readFirst;
+  }
+
+  /**
+   * Asks for the first page of `pull`'s files for `asker`, before GitHub has said which head it's
+   * at. {@link SharedPullFiles.read} begins with it where its files name the head asked for, as they
+   * do but for a push in between, and asks again where they don't. It's asked for once.
+   */
+  begin(pull: PullRef, limits: ReadFiles, asker: FilesAsker): void {
+    if (!this.#readFirst || this.#begun.has(pull.key)) return;
+    const askers = new Set([asker]);
+    // One that fails is asked for again by the read, which says why.
+    const answer = this.#readFirst(pull, limits, this.#gate(pull, askers)).catch(() => undefined);
+    const entry = { answer, askers };
+    this.#begun.set(pull.key, entry);
+    void answer.then(() =>
+      setTimeout(() => {
+        if (this.#begun.get(pull.key) === entry) this.#begun.delete(pull.key);
+      }, PULL_FILES_KEPT_FOR),
+    );
+  }
+
+  /** The first page of `pull`'s files, if it's been asked for, where it's at `head`. */
+  #beginning(
+    pull: PullRef,
+    head: string,
+    asker: FilesAsker,
+  ): Promise<FilesPage | undefined> | undefined {
+    const begun = this.#begun.get(pull.key);
+    if (!begun) return undefined;
+    this.#begun.delete(pull.key);
+    begun.askers.add(asker);
+    return begun.answer.then((page) =>
+      page?.files.some((file) => fileHead(file) === head) ? page : undefined,
+    );
   }
 
   /** `pull`'s files at `head`, within `limits`, for `asker`. */
@@ -63,15 +112,28 @@ export class SharedPullFiles {
       kept.askers.add(asker);
       // The page waiting for its place may go sooner for this one.
       this.#queue?.look();
-      return kept.files;
+      return kept.answer;
     }
     const askers = new Set([asker]);
+    const first = this.#beginning(pull, head, asker);
+    const answer = this.#read(pull, limits, this.#gate(pull, askers), head, first);
+    const entry = { answer, askers };
+    this.#reads.set(key, entry);
+    const forget = () => {
+      if (this.#reads.get(key) === entry) this.#reads.delete(key);
+    };
+    answer.then(() => setTimeout(forget, PULL_FILES_KEPT_FOR), forget);
+    return answer;
+  }
+
+  /** Gives each request for `pull`'s files its turn, while one of `askers` still wants them. */
+  #gate(pull: PullRef, askers: ReadonlySet<FilesAsker>): RequestGate {
     const wanting = () => [...askers].filter((each) => each.wanted());
     // As soon as the soonest of those who still want them wants them.
     const turn = this.#queue?.gate(() =>
       soonest(wanting().map((each) => priorityNow(each.priority ?? 'background'))),
     );
-    const gate: RequestGate = async (graphql) => {
+    return async (graphql) => {
       const release = turn ? await turn(graphql) : () => {};
       if (wanting().length === 0) {
         release();
@@ -79,19 +141,11 @@ export class SharedPullFiles {
       }
       return release;
     };
-    const files = this.#read(pull, limits, gate, head);
-    const entry: Shared = { files, askers };
-    this.#reads.set(key, entry);
-    const forget = () => {
-      if (this.#reads.get(key) === entry) this.#reads.delete(key);
-    };
-    files.then(() => setTimeout(forget, PULL_FILES_KEPT_FOR), forget);
-    return files;
   }
 }
 
-/** A read of a pull request's files at a head, and who asked for it. */
-interface Shared {
-  readonly files: Promise<PullFiles>;
+/** A read of a pull request's files, or of their first page, and who asked for it. */
+interface Shared<T> {
+  readonly answer: Promise<T>;
   readonly askers: Set<FilesAsker>;
 }

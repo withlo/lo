@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import type { RequestGate } from '../client.ts';
-import type { PullFiles, ReadFiles } from '../files.ts';
+import type { FilesPage, PullFiles, ReadFiles } from '../files.ts';
 import { PullRef } from '../refs.ts';
 import { RequestQueue } from './queue.ts';
 import { FilesUnwanted, PULL_FILES_KEPT_FOR, SharedPullFiles } from './shared-files.ts';
@@ -107,4 +107,45 @@ test('a pull requests files go at once when someone who waits on them asks too',
   void shared.read(PULL, 'abc', LIMITS, { wanted: () => true, priority: 'foreground' });
   await vi.advanceTimersByTimeAsync(0);
   expect(log).toEqual(['files 1']);
+});
+
+test('a first page nobody can use is let go of, and the files are read as ever', async () => {
+  const log: string[] = [];
+  const page = { files: [], next: undefined, last: undefined };
+  const reads = (first: () => Promise<FilesPage>) => {
+    const given: unknown[] = [];
+    const shared = new SharedPullFiles(
+      async (_pull, _limits, _gate, _head, beginning) => {
+        given.push(await beginning);
+        return { files: [], head: undefined, cutShort: undefined };
+      },
+      undefined,
+      async (_pull, _limits, gate) => {
+        (await gate(false))();
+        log.push('first page');
+        return first();
+      },
+    );
+    return { shared, given };
+  };
+  const wanted = { wanted: () => true };
+  // GitHub couldn't be reached, or it doesn't say which head it's at.
+  for (const first of [() => Promise.reject(new Error('offline')), () => Promise.resolve(page)]) {
+    const { shared, given } = reads(first);
+    shared.begin(PULL, LIMITS, wanted);
+    await shared.read(PULL, 'abc', LIMITS, wanted);
+    expect(given).toEqual([undefined]);
+  }
+  expect(log.splice(0)).toEqual(['first page', 'first page']);
+  // The tab closed before its turn: it never goes.
+  const { shared } = reads(() => Promise.resolve(page));
+  shared.begin(PULL, LIMITS, { wanted: () => false });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(log).toEqual([]);
+  // One asked for is kept only so long: after that, it's asked for again.
+  shared.begin(PULL, LIMITS, wanted);
+  await vi.advanceTimersByTimeAsync(PULL_FILES_KEPT_FOR);
+  shared.begin(PULL, LIMITS, wanted);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(log).toEqual(['first page']);
 });
