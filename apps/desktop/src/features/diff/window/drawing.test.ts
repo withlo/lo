@@ -1190,7 +1190,7 @@ describe('viewed files', () => {
     expect(moved.filter((each) => each.startsWith('reveal'))).toEqual([]);
   });
 
-  it('leave a large file the reader loaded open, once it’s off screen too', async () => {
+  it('leave a large file the reader loaded open, once it’s off screen too, and in the next view', async () => {
     const loader = new Loader(work);
     loader.setWhitespace(true);
     loader.take({ ...state('shown', 'local'), files: aAndB('large') });
@@ -1199,11 +1199,15 @@ describe('viewed files', () => {
     events?.load('d1');
     await waitFor(() => loader.shown('d1') !== undefined);
     await frames();
-    onScreen = ['d0'];
-    drawing.setMarks(marksOf([['src/a.ts', 'viewed']]));
-    await frames(15);
     expect(told).toContain('lines d1 local shown');
-    expect(told).not.toContain('collapsed d1 true');
+    onScreen = ['d0'];
+    for (const mark of ['viewed', 'unviewed'] as const) {
+      drawing.setMarks(marksOf([['src/a.ts', mark]]));
+      await frames(15);
+      expect(told).not.toContain('collapsed d1 true');
+      drawing.stop();
+      drawing = drawReady(loader);
+    }
   });
 
   it('go to the next view as they are: closed by its mark, open once cleared, and opened again', async () => {
