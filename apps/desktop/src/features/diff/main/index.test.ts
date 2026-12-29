@@ -1,6 +1,6 @@
 // What the diff asks for ahead, in main: the first page of a new pull request's files, for the tab
 // in front alone and while its diff is on screen, whichever of the two is said last, as its own
-// account's poller asks for it.
+// account's poller asks for it; and every page again as the reader refreshes a diff on screen.
 
 import type { FilesAsker, PullRef, ReadFiles } from '@lo/github';
 import { expect, it } from 'vitest';
@@ -10,7 +10,7 @@ import type { Service } from '../../../main/services.ts';
 import { github } from '../../accounts/service.ts';
 import { comparisons } from '../../revisions/service.ts';
 import { settings } from '../../settings/service.ts';
-import { tabs, type PullTabInfo } from '../../tab/service.ts';
+import { tabs, type PullTabInfo, type TabService } from '../../tab/service.ts';
 import feature from './index.ts';
 
 const NO_WINDOW: Caller = { windowId: undefined, page: undefined };
@@ -38,9 +38,16 @@ function opened(number: number): PullTabInfo {
 
 /** Starts the feature with `pulls` open and `active` in front, and collects what it asks for ahead. */
 function started(pulls: PullTabInfo[], active: string) {
-  const asked: { login: string; pull: PullRef; limits: ReadFiles; asker: FilesAsker }[] = [];
+  const asked: {
+    login: string;
+    pull: PullRef;
+    limits: ReadFiles;
+    asker: FilesAsker;
+    again?: boolean | undefined;
+  }[] = [];
   const front = { active };
   let changed: (id: string) => void = nothing;
+  let refresher: Parameters<TabService['onRefresh']>[0] = nothing;
   const services = new Map<Service<unknown>, unknown>([
     [
       tabs,
@@ -51,6 +58,10 @@ function started(pulls: PullTabInfo[], active: string) {
           changed = listener;
           return nothing;
         },
+        onRefresh: (listener: typeof refresher) => {
+          refresher = listener;
+          return nothing;
+        },
       },
     ],
     [
@@ -58,8 +69,13 @@ function started(pulls: PullTabInfo[], active: string) {
       {
         poller: (login: string) =>
           Promise.resolve({
-            beginPullFiles: (pull: PullRef, limits: ReadFiles, asker: FilesAsker) =>
-              asked.push({ login, pull, limits, asker }),
+            beginPullFiles: (
+              pull: PullRef,
+              limits: ReadFiles,
+              asker: FilesAsker,
+              again?: boolean,
+            ) => asked.push({ login, pull, limits, asker, again }),
+            pullFiles: () => new Promise(nothing),
           }),
       },
     ],
@@ -78,7 +94,14 @@ function started(pulls: PullTabInfo[], active: string) {
   feature.start?.(context);
   const shown = (id: string, now: boolean) =>
     feature.handlers['shown']?.({ id, shown: now }, context, NO_WINDOW);
-  return { asked, front, shown, changed: (id: string) => changed(id), context };
+  return {
+    asked,
+    front,
+    shown,
+    changed: (id: string) => changed(id),
+    refresh: (id: string, views: Parameters<typeof refresher>[1]) => refresher(id, views),
+    context,
+  };
 }
 
 it('asks for a new pull request’s files ahead only where its diff is what the reader waits for', async () => {
@@ -110,5 +133,20 @@ it('asks for a new pull request’s files ahead only where its diff is what the 
   pulls.splice(0, 1);
   changed('t1');
   expect(wanted()).toBe(false);
+  await feature.stop?.(context);
+});
+
+it('asks for a pull request’s files again as the reader refreshes it with its diff on screen', async () => {
+  const head = '1'.repeat(40);
+  const { asked, refresh, context } = started([{ ...opened(1), shown: head, latest: head }], 't1');
+  void refresh('t1', ['timeline']);
+  // Nor for another kind of tab, which has no diff.
+  void refresh('t2', ['diff']);
+  await Promise.resolve();
+  expect(asked).toEqual([]);
+  // The refresh doesn't wait for them.
+  expect(refresh('t1', ['diff'])).toBeUndefined();
+  await expect.poll(() => asked.length).toBe(1);
+  expect(asked[0]).toMatchObject({ login: 'rozed-bot', pull: { number: 1 }, again: true });
   await feature.stop?.(context);
 });

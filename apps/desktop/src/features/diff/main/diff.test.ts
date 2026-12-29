@@ -319,6 +319,46 @@ describe('a pull request’s diff', { timeout: 60_000 }, () => {
     expect(asked.map((wanted) => wanted())).toEqual([false]);
   });
 
+  it('asks for the files again as the reader refreshes the whole pull request, with no push known', () => {
+    const asked: { again: boolean; wanted: () => boolean }[] = [];
+    const { diff } = diffTab({
+      beginPullFiles: (_login, _pull, _limits, wanted, again) => {
+        asked.push({ again, wanted });
+        return Promise.resolve();
+      },
+      github: () => new Promise(() => {}),
+    });
+    const known = e2eInfo();
+    const pushed = '1'.repeat(40);
+    // Nothing's on screen yet, there's a push already, nobody's signed in, or it starts at a layer.
+    for (const info of [
+      { ...known, shown: undefined, latest: undefined },
+      { ...known, latest: pushed },
+      { ...known, acting: { kind: 'anonymous' as const } },
+      { ...known, compareFrom: APP_PULL.firstBase },
+    ]) {
+      diff.update(info);
+      diff.beginAgain();
+    }
+    // Or it's two revisions.
+    const between = {
+      key: 'two',
+      old: side(APP_PULL.firstHead, APP_PULL.firstBase),
+      new: side(APP_PULL.head, APP_PULL.base),
+      compared: () => new Promise<never>(() => {}),
+    };
+    diff.update(known, { kind: 'revisions', comparing: between });
+    diff.beginAgain();
+    expect(asked).toEqual([]);
+    diff.update(known);
+    diff.beginAgain();
+    expect(asked).toMatchObject([{ again: true }]);
+    expect(asked[0]?.wanted()).toBe(true);
+    // The push is on screen: whoever reads the files at it wants them.
+    diff.update({ ...known, shown: pushed, latest: pushed });
+    expect(asked[0]?.wanted()).toBe(false);
+  });
+
   it('never takes GitHub’s list of another head’s files', async () => {
     const client = replayClient();
     const { diff, sent } = diffTab({ github: (_acting, request) => request(client) });
@@ -333,7 +373,7 @@ describe('a pull request’s diff', { timeout: 60_000 }, () => {
     const files: PullFile[] = [{ filename: 'gone.ts', status: 'removed', ...counts }];
     for (const head of [APP_PULL.head, undefined, APP_PULL.firstHead]) {
       const { diff, sent } = diffTab({
-        pullFiles: () => Promise.resolve({ files, head, cutShort: undefined }),
+        pullFiles: () => Promise.resolve({ files, head, cutShort: undefined, etags: [] }),
       });
       diff.update(e2eInfo());
       await new Promise((resolve) => setTimeout(resolve, 50));

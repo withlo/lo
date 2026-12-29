@@ -6,6 +6,8 @@ import { cassette, type Interaction, type Json } from '@lo/testing';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import {
+  Polling,
+  READS,
   answer,
   array,
   at,
@@ -13,19 +15,18 @@ import {
   commentOn,
   hold,
   living,
-  object,
   log,
-  Polling,
+  object,
   postComment,
   postCommentOn,
   pr,
   recorded,
   repoAnswers,
+  type Logged,
+  type PullThere,
   useFakeClock,
   wall,
   withBody,
-  type Logged,
-  type PullThere,
 } from './support/polling.ts';
 import type { GithubClient } from '../src/client.ts';
 import { GithubError } from '../src/errors.ts';
@@ -1479,7 +1480,7 @@ test('a prs first page of files asked for early waits its turn, and isnt asked f
   const limits = { maxPages: MAX_PAGES, keepRequests: 0 };
   const asker: FilesAsker = { wanted: () => true, priority: () => 'foreground' };
   // All the places reads have are taken: it waits for one, and takes one the rest of a tab can't.
-  const release = await hold(t.poller, 7);
+  const release = await hold(t.poller, READS);
   t.poller.beginPullFiles(pr(1), limits, asker);
   await t.run();
   expect(files()).toEqual([]);
@@ -1505,6 +1506,35 @@ test('a prs first page of files asked for early waits its turn, and isnt asked f
   t.poller.beginPullFiles(pr(5), limits, asker);
   await t.run();
   expect(files()).toEqual([]);
+  // Nor for the ten minutes after, when requests go one at a time.
+  await t.runUntil(600);
+  expect(t.status().rateLimit.kind).toBe('normal');
+  t.poller.beginPullFiles(pr(5), limits, asker);
+  await t.run();
+  expect(files()).toEqual([]);
+  await t.runUntil(700);
+  t.poller.beginPullFiles(pr(5), limits, asker);
+  await t.run();
+  expect(files()).toHaveLength(1);
+});
+
+test('a prs files are asked for again by the ETag GitHub gave them, once Lo has read them', async () => {
+  const r = recorded();
+  const listed = answer(at(r, 0), 200, [['etag', '"files"']], '[]');
+  const t = await Polling.start('pull_files_again', r, {
+    there: (what) => (what.includes('/files') ? listed : undefined),
+  });
+  const files = () => t.requests().filter(([, what]) => what.includes('/files'));
+  const limits = { maxPages: MAX_PAGES, keepRequests: 0 };
+  const asker: FilesAsker = { wanted: () => true, priority: () => 'foreground' };
+  t.poller.beginPullFiles(pr(1), limits, asker, true);
+  await t.run();
+  expect(files()).toEqual([]);
+  await t.finish(t.poller.pullFiles(pr(1), 'a', limits, asker));
+  expect(files()).toHaveLength(1);
+  t.poller.beginPullFiles(pr(1), limits, asker, true);
+  await t.run();
+  expect(files()).toEqual([[0, 'GET /pulls/1/files?per_page=100 (etag)']]);
 });
 
 /** A made-up read named as a timeline is: a newest page, then `older` more, a request each. */
@@ -1552,7 +1582,7 @@ test('a read let go of, or whose pull request is closed, stops where it is', asy
     expect(t.events().filter((event) => event.includes('Timeline'))).toEqual([]);
     expect(t.logs.filter((line) => line.includes('Timeline'))).toEqual([]);
     // The places it had are free.
-    const release = await hold(t.poller, 7);
+    const release = await hold(t.poller, READS);
     release();
   }
 });
@@ -1955,7 +1985,7 @@ test('what a press waits on goes as soon, and once, though its tab is hidden', a
   pull.title = 'Another';
   await t.runUntil(25);
   // Hidden while it waits for its place.
-  const rest = await hold(t.poller, 3);
+  const rest = await hold(t.poller, READS - 4);
   t.poller.readAfresh(pr(1), WAITING);
   await t.run();
   void t.poller.setOpen(undefined);

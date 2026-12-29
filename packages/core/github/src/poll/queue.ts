@@ -32,17 +32,20 @@ export function soonest(priorities: readonly ReadPriority[]): ReadPriority {
 }
 
 /** The most requests under way at once. GitHub's limit is 100, for everything the user runs. */
-const MOST = 8;
+const MOST = 16;
 /**
  * How many reads may be under way for one more of each priority to go: one place is always a
- * write's, three are kept for what someone looks at the screen for, and what nobody waits on goes
- * once the tab on screen asks for little.
+ * write's, most are kept for what someone looks at the screen for, and what nobody waits on goes
+ * once the tab on screen asks for little. The first has room for all that a pull request of 900 files
+ * asks for as it's refreshed, so none of it waits for the rest: one of 486 asks for 11 reads at once.
  */
 const MOST_READS: Readonly<Record<ReadPriority, number>> = {
-  foreground: 7,
+  foreground: 15,
   next: 4,
   background: 3,
 };
+/** How many of them GraphQL may be answering: it's its own time GitHub limits ({@link MOST_SPENT}). */
+const MOST_GRAPHQL = 7;
 
 /** How far back GitHub's limit on GraphQL's own time counts, in milliseconds. */
 const MINUTE = 60_000;
@@ -99,11 +102,11 @@ interface Span {
 }
 
 /**
- * Runs an account's requests, up to eight at once: a write, and seven reads.
+ * Runs an account's requests, up to 16 at once: a write, and 15 reads, seven of them GraphQL's.
  *
  * Writes go one at a time, each at least the spacing after the one before it ended, as GitHub asks,
  * and never wait for a read. Reads go in the order they came, those someone looking at the screen
- * waits on first, then what else the tab on screen shows, which leaves three places for the first
+ * waits on first, then what else the tab on screen shows, which leaves most places for the first
  * kind, then, one at a time, the rest. A read's priority is taken as it stands whenever a place is
  * free, so a read follows its tab as it's hidden or shown again.
  *
@@ -173,9 +176,14 @@ export class RequestQueue {
    * or, while requests go one at a time, any under way. The spacing after the last write is no such wait.
    */
   get ahead(): boolean {
-    const slow = this.#isSlow(this.#clock());
+    const slow = this.slowed;
     const holds = [...this.#under].some(({ priority }) => slow || priority === undefined);
     return holds || this.#writes.length > 0;
+  }
+
+  /** Whether requests go one at a time now. */
+  get slowed(): boolean {
+    return this.#isSlow(this.#clock());
   }
 
   /** Whether requests go one at a time at `now`. */
@@ -263,7 +271,9 @@ export class RequestQueue {
 
     const spent = this.#spent(now, now);
     // With all of GraphQL's time taken, its reads wait for whatever it's answering.
-    const full = spent >= MOST_SPENT.foreground && under.some(({ graphql }) => graphql);
+    const answering = under.filter(({ graphql }) => graphql);
+    const asking = answering.filter(({ priority }) => priority !== undefined).length;
+    const full = asking >= MOST_GRAPHQL || (spent >= MOST_SPENT.foreground && answering.length > 0);
     const waiting = this.#reads
       .filter(({ graphql }) => !(full && graphql))
       .map((read) => ({ read, priority: priorityNow(read.priority ?? 'background') }));

@@ -86,12 +86,14 @@ export interface DiffReads {
   /**
    * Asks for the first page of the pull request's files as `login`, before the head it's at is
    * known, for {@link DiffReads.pullFiles} to begin with: only while it's `wanted` as its turn comes.
+   * With `again`, for every page GitHub has given Lo before, which is free where none has changed.
    */
   beginPullFiles(
     login: string,
     pull: PullRef,
     limits: ReadFiles,
     wanted: () => boolean,
+    again: boolean,
   ): Promise<void>;
 }
 
@@ -361,17 +363,37 @@ export class DiffTab {
     const info = this.#info;
     if (this.#begun || !info?.fresh || info.compareFrom !== undefined) return;
     if (info.acting?.kind !== 'account') return;
-    const { login } = info.acting;
     this.#begun = true;
-    // Until the head is known, and never as an account the tab has left since.
+    this.#askAhead(info, info.acting.login, false);
+  }
+
+  /**
+   * The reader asks to read the tab again, with the diff on screen. Its files are asked for while the
+   * tab asks whether there's been a push, so one shows as soon as Lo knows of it: where the diff is
+   * the whole pull request's, and Lo knows of no push yet, whose files it would ask for already.
+   */
+  beginAgain(): void {
+    const info = this.#info;
+    const at = this.#at;
+    if (!info || !at || at.comparing || at.compareFrom !== undefined) return;
+    if (info.latest !== at.head || info.acting?.kind !== 'account') return;
+    this.#askAhead(info, info.acting.login, true);
+  }
+
+  /**
+   * Asks for the files as `login` before the head they're wanted at is known, `again` where Lo has read
+   * them before: until it is, and never as an account the tab has left since.
+   */
+  #askAhead(info: PullTabInfo, login: string, again: boolean): void {
+    const at = this.#at;
     const wanted = () => {
       const acting = this.#info?.acting;
       const same = acting?.kind === 'account' && acting.login === login;
-      return same && !this.#closed && this.#at === undefined;
+      return same && !this.#closed && this.#at === at;
     };
     const pull = PullRef.of(repositoryOf(info), info.number);
     this.#options.reads
-      .beginPullFiles(login, pull, limitsAs(info.acting), wanted)
+      .beginPullFiles(login, pull, limitsAs({ kind: 'account', login }), wanted, again)
       .catch((error: unknown) =>
         this.#options.log(`asking GitHub for the changed files: ${describe(error)}`),
       );

@@ -4,7 +4,7 @@
  * patches until the local copy is ready (`docs/design.md`, "Before the copy is ready").
  */
 
-import type { GithubClient } from './client.ts';
+import type { GithubClient, RestResponse } from './client.ts';
 import { GithubError } from './errors.ts';
 import { isRecord } from './graphql.ts';
 import { parsePatch, type Patch } from './patch.ts';
@@ -164,6 +164,8 @@ export interface FilesPage {
   readonly next: string | undefined;
   /** The last page's URL, or nothing on the last page. */
   readonly last: string | undefined;
+  /** What GitHub is asked by whether it's still as it was ({@link earlyFilesPage}). */
+  readonly etag: string | undefined;
 }
 
 /** The REST path of page `page` of the pull request's files, 100 a page. */
@@ -185,6 +187,8 @@ export interface PullFiles {
    * also end the pages without a link to more; the pull request's `changed_files` tells.
    */
   cutShort: CutShort | undefined;
+  /** The ETag GitHub gave each page read, in order ({@link earlyFilesPage}). */
+  etags: (string | undefined)[];
 }
 
 /**
@@ -210,27 +214,37 @@ export const ALL_PAGES: ReadFiles = { maxPages: MAX_PAGES, keepRequests: 0 };
 
 /** The page of a pull request's files at `path`. */
 async function filesPage(client: GithubClient, path: string): Promise<FilesPage> {
-  const response = await client.send('GET', path);
+  return pageOf(await client.send('GET', path));
+}
+
+/** The page of a pull request's files `response` holds. */
+function pageOf(response: RestResponse): FilesPage {
   // A response may carry several `Link` headers; `Headers` joins them into the one list they are.
   const link = response.header('link') ?? '';
   return {
     files: response.json(readDiffEntries),
     next: linkTo(link, 'next'),
     last: linkTo(link, 'last'),
+    etag: response.etag,
   };
 }
 
 /**
- * The first page of the pull request's files, read before Lo knows the head it's at, for
- * {@link readPullFiles} to begin with: nothing where `limits` leave no request for it.
+ * Page `page` of the pull request's files, read before Lo knows the head it's at, for
+ * {@link readPullFiles} to begin with: nothing where `limits` leave no request for it. With `etag`,
+ * the one GitHub gave it last, nothing either where it's as it was then, which counts as no request.
  */
-export async function firstFilesPage(
+export async function earlyFilesPage(
   client: GithubClient,
   pull: PullRef,
   limits: ReadFiles,
+  page: number,
+  etag: string | undefined,
 ): Promise<FilesPage | undefined> {
   if (requestsLeft(client.rateLimits(), limits.keepRequests, new Date()) <= 0) return undefined;
-  return filesPage(client, filesPath(pull, 1));
+  const condition = etag === undefined ? undefined : { ifNoneMatch: etag };
+  const response = await client.send('GET', filesPath(pull, page), { condition });
+  return response.status === 304 ? undefined : pageOf(response);
 }
 
 /** Every file of the pull request GitHub lists, up to its 3,000. */
@@ -242,8 +256,8 @@ export async function pullFiles(client: GithubClient, pull: PullRef): Promise<Pu
  * The pull request's files, as far as `limits` allow. With `count`, how many it changes as GitHub
  * last said, every page those take is asked for at once; without, the first page is, and then all the
  * others it says there are. Where the last of them says there are more, as after a push, those are
- * read too. `first` is the first page, read already, or on its way: it's asked for here only where
- * that comes to nothing, and the others don't wait for it. To read each page in its turn in a
+ * read too. `begun` are the first pages, in order, read already, or on their way: one is asked for here
+ * only where that comes to nothing, and no other waits for it. To read each page in its turn in a
  * request queue, pass a client gated by the queue ({@link GithubClient.gated}).
  */
 export async function readPullFiles(
@@ -251,21 +265,19 @@ export async function readPullFiles(
   pull: PullRef,
   limits: ReadFiles,
   count = 0,
-  first?: Promise<FilesPage | undefined>,
+  begun: readonly Promise<FilesPage | undefined>[] = [],
 ): Promise<PullFiles> {
   // GitHub lists no more than its 30 pages, whatever a link says.
   const most = Math.min(limits.maxPages, MAX_PAGES);
   const mayRead = () => requestsLeft(client.rateLimits(), limits.keepRequests, new Date());
-  // The first page takes no request of what's left where it's been asked for.
-  const left = Math.max(mayRead(), 0) + (first ? 1 : 0);
-  const said = Math.min(Math.max(Math.ceil(count / FILES_PER_PAGE), 1), most, left);
-  if (said <= 0) return { files: [], head: undefined, cutShort: 'rateLimit' };
+  // What's been asked for takes no request of what's left.
+  const left = Math.max(mayRead(), 0) + begun.length;
+  const listed = Math.ceil(count / FILES_PER_PAGE) || Math.max(begun.length, 1);
+  const said = Math.min(listed, most, left);
+  if (said <= 0) return { files: [], head: undefined, cutShort: 'rateLimit', etags: [] };
   const known = Array.from({ length: said }, (_, at) => filesPath(pull, at + 1));
   const pages = await Promise.all(
-    known.map(async (path, at) => {
-      const begun = at === 0 && first ? await first : undefined;
-      return begun ?? filesPage(client, path);
-    }),
+    known.map(async (path, at) => (await begun[at]) ?? filesPage(client, path)),
   );
   let cutShort: CutShort | undefined;
   for (let page = pages.at(-1); page?.next !== undefined; page = pages.at(-1)) {
@@ -282,7 +294,7 @@ export async function readPullFiles(
     pages.push(...(await Promise.all(rest.map((path) => filesPage(client, path)))));
   }
   const files = pages.flatMap((page) => page.files);
-  return { files, head: filesHead(files), cutShort };
+  return { files, head: filesHead(files), cutShort, etags: pages.map(({ etag }) => etag) };
 }
 
 /** Which page of a list `url` is. */

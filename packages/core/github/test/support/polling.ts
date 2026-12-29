@@ -726,6 +726,9 @@ export function idOf(answered: unknown): unknown {
     : undefined;
 }
 
+/** How many places reads have in a poller's queue. */
+export const READS = 15;
+
 /**
  * Takes `places` of the places reads have in `poller`'s queue, as requests someone at the screen
  * waits on do, `graphql`'s or not, until the function it resolves with is called.

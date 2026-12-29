@@ -51,7 +51,7 @@ import {
   text,
   type Pr,
 } from './support/merge-jobs.ts';
-import { hold } from './support/polling.ts';
+import { READS, hold } from './support/polling.ts';
 
 beforeEach(() => {
   vi.useFakeTimers({ now: START });
@@ -910,7 +910,7 @@ test('a question about a merge waiting for its turn when the jobs stop is never 
   expect(await harness.merge(pull, recorded.request())).toBeUndefined();
   // Reads hold every place for reads before half a second has gone, so the question then waits.
   await vi.advanceTimersByTimeAsync(250);
-  const release = await hold(harness.poller, 7);
+  const release = await hold(harness.poller, READS);
   await harness.runUntil(2);
   harness.jobs.stop();
   release();

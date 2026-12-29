@@ -25,7 +25,7 @@ import {
   type GithubErrorDetail,
 } from '../errors.ts';
 import {
-  firstFilesPage,
+  earlyFilesPage,
   readPullFiles,
   requestsLeft,
   type FilesPage,
@@ -1134,8 +1134,8 @@ export class Poller {
     this.#pullFiles = new SharedPullFiles(
       (...asked) => this.#readPullFiles(...asked),
       this.#queue,
-      (pull, limits, gate) =>
-        this.#answered((client) => firstFilesPage(client.gated(gate), pull, limits)),
+      (pull, limits, gate, page, etag) =>
+        this.#answered((client) => earlyFilesPage(client.gated(gate), pull, limits, page, etag)),
     );
     this.#readNeighbours = options.readNeighbours;
     this.#seen = options.seen;
@@ -2536,13 +2536,16 @@ export class Poller {
 
   /**
    * Asks for the first page of `pull`'s files for `asker` beside the read that says which head it's
-   * at, as whoever opens a pull request on its diff waits for both. {@link Poller.pullFiles} begins
-   * with it ({@link SharedPullFiles.begin}). While GitHub has told Lo to wait, nothing is asked for
-   * ahead of when it's needed.
+   * at, as whoever opens a pull request on its diff waits for both; or, with `again`, for the files
+   * Lo has read before beside the read that says whether there's been a push, as whoever refreshes
+   * its diff does. {@link Poller.pullFiles} begins with them ({@link SharedPullFiles.begin},
+   * {@link SharedPullFiles.beginAgain}). While GitHub has told Lo to wait, and for as long as requests
+   * go one at a time after that, nothing is asked for ahead of when it's needed.
    */
-  beginPullFiles(pull: PullRef, limits: ReadFiles, asker: FilesAsker): void {
-    if (this.#status.rateLimit.kind === 'paused') return;
-    this.#pullFiles.begin(pull, limits, asker);
+  beginPullFiles(pull: PullRef, limits: ReadFiles, asker: FilesAsker, again = false): void {
+    if (this.#status.rateLimit.kind === 'paused' || this.#queue.slowed) return;
+    if (again) this.#pullFiles.beginAgain(pull, limits, asker);
+    else this.#pullFiles.begin(pull, limits, asker);
   }
 
   async #readPullFiles(
@@ -2550,11 +2553,11 @@ export class Poller {
     limits: ReadFiles,
     gate: RequestGate,
     head: string,
-    first?: Promise<FilesPage | undefined>,
+    begun?: readonly Promise<FilesPage | undefined>[],
   ): Promise<PullFiles> {
     const count = await this.#countFiles(pull, head);
     const listed = await this.#answered((client) =>
-      readPullFiles(client.gated(gate), pull, limits, count, first),
+      readPullFiles(client.gated(gate), pull, limits, count, begun),
     );
     return { ...listed, head: listed.head ?? (await this.#headNow(pull, limits, gate)) };
   }
