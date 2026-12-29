@@ -6,11 +6,13 @@
 // after its answer, and changes nothing then. The dialog opens with what the window has, and the
 // summary main keeps takes its place, or goes before what was typed by then.
 
+import { listen, Registry } from '@lo/ui/commands';
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 
 import { NOTICE_TIME, notices } from '../../../window/commands/notices.tsx';
 import { inputsSoFar } from '../../../window/inputs.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
+import { goOnWriting } from '../../../window/writing.ts';
 import type { PendingReviewRow } from '../../comments/contract.ts';
 import type * as CommentsShared from '../../comments/window/shared.ts';
 import type * as MergeShared from '../../merge/window/shared.ts';
@@ -28,6 +30,7 @@ import {
   approvable,
   checkAgain,
   closeDialog,
+  followDialog,
   handingFrom,
   heard,
   leave,
@@ -37,6 +40,7 @@ import {
   leaveWindow,
   leftScreen,
   named,
+  openAgain,
   openDialog,
   readKept,
   runPrimary,
@@ -51,11 +55,13 @@ import {
   summariesIn,
   summaryBox,
   typed,
+  writeIn,
 } from './actions.ts';
 import { readReviewsListed, sentReview, settleReview } from './shared.ts';
 import { kepts, pendings, reviewStore, sents, submitting } from './store.ts';
 
 const HEAD = 'a'.repeat(40);
+const OLDER = 'b'.repeat(40);
 const TAB: PullTab = { id: 'v0', kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 94 };
 
 /** The tabs open, and the one on screen. */
@@ -1585,4 +1591,45 @@ test('a refusal main gives at once, having said nothing, holds nothing', async (
   await answered();
   heard(standing('sending'));
   expect(submitting.get('v0')).toBe('sending');
+});
+
+test('the dialog open as the window crashed opens again as it was, what’s typed meanwhile after its summary', async () => {
+  const stops = [
+    listen(window, new Registry({ system: 'mac', commands: [] })),
+    followDialog(),
+    () => sessionStorage.clear(),
+  ];
+  onTestFinished(() => {
+    for (const stop of stops) stop();
+  });
+  answers['review.dialog'] = () => keeps('Ship');
+  openDialog(TAB, 'APPROVE', { on: OLDER });
+  // The next page: nothing of the last one's, but what it noted.
+  goOnWriting();
+  reviewStore.setState({ dialog: undefined });
+  stops.push(followDialog());
+  for (const key of ' it') {
+    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+    document.body.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+  }
+  openAgain({ ...TAB, id: 'v1' });
+  expect(dialog()).toBeUndefined();
+  // It waits for the summary main keeps.
+  readKept('v0');
+  openAgain(TAB);
+  expect(dialog()).toBeUndefined();
+  await answered();
+  expect(dialog()).toMatchObject({ event: 'APPROVE', on: OLDER, text: 'Ship', again: true });
+  const box = {
+    text: dialog()!.text,
+    replace: (_from: number, _to: number, text: string) => void (box.text = text),
+    focus: vi.fn<() => void>(),
+  };
+  writeIn('v0', box);
+  expect(box.text).toBe('Ship it');
+  expect(box.focus).toHaveBeenCalled();
+  // Closed, there's none for the page after.
+  closeDialog();
+  expect(sessionStorage.getItem('lo.writing')).toBe('{}');
 });

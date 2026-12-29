@@ -249,7 +249,7 @@ function ofSecond(interaction: Interaction, edits: Record<string, Json>): Intera
   return forPull(edited, 2);
 }
 
-test('a watched pr that changed is fetched in full when opened again', async () => {
+test('a watched pr that just changed is fetched in full when opened again', async () => {
   const r = recorded();
   const pushed = updated(askedSince(at(r, 3), lastModified(at(r, 3))), (body) => {
     object(body, 'head')['sha'] = PUSHED;
@@ -283,16 +283,17 @@ test('a watched pr that changed is fetched in full when opened again', async () 
   // At 120 s, #2 is watched: only its conditional GET, which shows the push.
   expect(t.poller.summary(pr(2))?.head.sha).toBe(PUSHED);
 
-  await t.runUntil(130);
+  // Before what the push changed is read again behind the open one.
+  await t.runUntil(122);
   t.requests();
   void t.poller.setOpen(pr(2));
   await t.run();
   expect(t.requests()).toEqual(
     log(
-      [130, 'GET /pulls/2 (since)'],
-      [130, 'PullRequestCheck'],
+      [122, 'GET /pulls/2 (since)'],
+      [122, 'PullRequestCheck'],
       // The push means the details are stale.
-      [130, 'PullRequest'],
+      [122, 'PullRequest'],
     ),
   );
   expect(t.events()).toEqual(['check #2', 'details #2: feat: stack layer B']);

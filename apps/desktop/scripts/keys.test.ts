@@ -195,7 +195,7 @@ describe('docs/keys.md', () => {
     );
     expect(lines.join('\n')).toContain('Elsewhere digits are a count only in `tree`');
     expect(section('## Where keys apply').join('\n')).toContain(
-      'In a code view it waits however long it takes',
+      'waits for the rest, however long it takes',
     );
   });
 

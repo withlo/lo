@@ -391,6 +391,24 @@ describe('keys', () => {
     expect(cursorAt(shown)).toEqual({ kind: 'line', at: { ...at(10), column: 1 } });
   });
 
+  test.each([
+    ['normal', ['[', ']', 'd', 'g', 'y', 'z']],
+    ['visual', ['[', ']', 'g', 'z']],
+  ] as const)('its Vim waits after the keys that start a command, in %s mode', (mode, waiting) => {
+    const shown = open();
+    const waits = ['[', ']', 'd', 'g', 'y', 'z'].filter((key) => {
+      shown.reveal(onLine(10));
+      if (mode === 'visual') vim().keys('v');
+      expect(shown.keyState()).toMatchObject({ mode, pending: false });
+      vim().keys(key);
+      const { pending } = shown.keyState();
+      shown.clearPending();
+      vim().keys('<Esc>');
+      return pending;
+    });
+    expect(waits).toEqual(waiting);
+  });
+
   test('in visual mode, the target is the lines selected', () => {
     const shown = open();
     shown.reveal(onLine(20));

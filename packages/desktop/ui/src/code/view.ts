@@ -231,7 +231,7 @@ import {
 } from './rows.ts';
 import { heldByScreenKey } from './screen.ts';
 import { searchesWait, type Waiting } from './search.ts';
-import { cursorBox, lineInSight, lineOn } from './sight.ts';
+import { cursorBox, lineInSight, lineOn, movesLine } from './sight.ts';
 import { commentIn, named, newNames, rangeNamed, type ThreadHost, Threads } from './threads.ts';
 import {
   type BoxHost,
@@ -411,6 +411,12 @@ const ROOMS: readonly SideRoom[] = ['none', 'tight', 'full'];
 
 /** How far the card `]t` landed on keeps clear of its pane's foot, in pixels (`lo-sp-8`). */
 const CARD_CLEAR = 8;
+
+/**
+ * How far over the top of the screen, in pixels, a file's header is before it's pinned there. A jump
+ * leaves one up to that far over, where the scroll rounds, and it's still seen where it's drawn.
+ */
+const OVER_TOP = 0.5;
 
 /**
  * How narrow a comment box may be, in pixels: side by side, one whose side is narrower takes both
@@ -5311,7 +5317,7 @@ class View implements DiffView {
     const headerTop = (file: number): number => this.#headerTop(pane, view, file) - top;
     const file = this.#fileDown(0);
     // Its header is pinned while it's above the top edge: scrolled into the file.
-    const pinned = headerTop(file) < -0.5;
+    const pinned = headerTop(file) < -OVER_TOP;
     // The next file's header pushes it up as it comes under it.
     const next = file + 1 < this.#files.length ? headerTop(file + 1) : Infinity;
     return { file, pinned, shift: Math.min(0, next - HEADER_HEIGHT) };
@@ -5335,7 +5341,7 @@ class View implements DiffView {
     const { from, number } = view.state.doc.lineAt(view.state.selection.main.head);
     if (this.#placeAt(pane, number).line !== 0) return false;
     const top = drawnTop(view, from);
-    return top === undefined || top < this.dom.getBoundingClientRect().top;
+    return top === undefined || top < this.dom.getBoundingClientRect().top - OVER_TOP;
   }
 
   /** The part of the page the view shows code in: its box, under the header pinned over the top. */
@@ -5413,29 +5419,43 @@ class View implements DiffView {
 
   /**
    * Brings the cursor's line back in sight, where a jump lands, with Land on it. Where a popover
-   * hides it, on screen as it is, the popover closes, keeping what's written in it.
+   * hides it, on screen as it is, the popover closes, keeping what's written in it. Says whether
+   * any of that moved the line, or took what was over it away.
    */
-  #showCursor(): void {
+  #showCursor(): boolean {
     const pane = this.#activePane();
     const view = this.#viewOf(pane);
-    const line = view.state.doc.lineAt(view.state.selection.main.head).number;
+    const { from, number } = view.state.doc.lineAt(view.state.selection.main.head);
     this.#holding = undefined;
     this.#jumped = undefined;
-    if (this.#beside.popoverPinned() && this.#cursorCovered()) this.#beside.close();
-    else this.#bring(pane, line, { anew: true });
-    landLine(view, line);
+    const covered = this.#beside.popoverPinned() && this.#cursorCovered();
+    if (covered) this.#beside.close();
+    const moved = covered || movesLine(view, from, () => this.#bring(pane, number, { anew: true }));
+    landLine(view, number);
+    return moved;
   }
 
   /**
    * Brings thread `id`, the one at the cursor, back in sight: the popover it's pinned in, or its line
-   * and then its card.
+   * and then its card. Says whether any of them moved.
    */
-  #showThreadAgain(id: string): void {
-    if (this.#beside.bringThread(id)) return;
+  #showThreadAgain(id: string): boolean {
+    const popover = this.#beside.bringThread(id);
+    if (popover !== undefined) return popover;
     // A file's own thread is under its header, not under the one pinned.
-    if (!this.#lineInSight() || this.#onHeaderOff()) this.#showCursor();
-    if (this.#mode === 'beside') this.#beside.pinAfterScroll(id, false);
-    else this.#showCard(id, true);
+    const moved = (!this.#lineInSight() || this.#onHeaderOff()) && this.#showCursor();
+    if (this.#mode === 'beside') {
+      this.#beside.pinAfterScroll(id, false);
+      return true;
+    }
+    if (moved) {
+      this.#showCard(id, true);
+      return true;
+    }
+    // Its line stays where it is, so there's nothing for the card to wait for.
+    const from = this.dom.scrollTop;
+    this.#showOnScreen(() => this.#hosts.get(id)?.dom, true);
+    return Math.abs(this.dom.scrollTop - from) >= 1;
   }
 
   /**

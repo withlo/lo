@@ -24,7 +24,7 @@ function runs(event: Partial<KeyEventLike>, focus: Focus): string | undefined {
   const { outcome } = match(
     bindings,
     undefined,
-    { stroke, repeat: false, composing: false, time: 0 },
+    { stroke, repeat: false, composing: false },
     focus,
   );
   return outcome.kind === 'run' ? outcome.command.id : undefined;

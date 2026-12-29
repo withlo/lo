@@ -311,8 +311,11 @@ export interface Popover<At extends PopAt> {
   place(): void;
   /** Whether any of thread `id`'s card in it can be seen. */
   shows(id: string): boolean;
-  /** Brings it back on screen as a key opens it, and thread `id`'s card in it in sight. */
-  bring(id: string): void;
+  /**
+   * Brings it back on screen as a key opens it, and thread `id`'s card in it in sight. Says whether
+   * that moved the card, by a pixel at least.
+   */
+  bring(id: string): boolean;
   /**
    * Moves it, pinned, to `at`, as the comment box in it goes to other lines: what it shows is drawn
    * again in place, so the box in it stays as it is, and it's placed under `at`'s lines, the pane
@@ -637,11 +640,14 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
     return uncovered(card.getBoundingClientRect(), card, screen);
   }
 
-  bring(id: string): void {
-    if (this.#state === 'closed' || !this.#at) return;
+  bring(id: string): boolean {
+    if (this.#state === 'closed' || !this.#at) return false;
+    const top = (): number => this.#cardOf(id)?.getBoundingClientRect().top ?? 0;
+    const from = top();
     this.move(this.#at);
     const card = this.#cardOf(id);
     if (card) reveal(card);
+    return Math.abs(top() - from) >= 1;
   }
 
   /** Thread `id`'s card in it, if it draws one. */
@@ -991,10 +997,13 @@ class SharedPop {
 
 /**
  * Closes the popover the code views in `scroller` share, whichever of them has it open, as where it's
- * over another's line: the comment box in it first, keeping its draft.
+ * over another's line: the comment box in it first, keeping its draft. Says whether any had.
  */
-export function closeShared(scroller: HTMLElement): void {
-  sharedPops.get(scroller)?.pop.close();
+export function closeShared(scroller: HTMLElement): boolean {
+  const pop = sharedPops.get(scroller)?.pop;
+  if (!pop?.open) return false;
+  pop.close();
+  return true;
 }
 
 /** A view's handle on the popover it shares, which sees it only as it's at the view's lines. */
@@ -1073,8 +1082,8 @@ class SharedHandle<At extends PopAt> implements Popover<At> {
     return this.open && this.#shared.pop.shows(id);
   }
 
-  bring(id: string): void {
-    if (this.open) this.#shared.pop.bring(id);
+  bring(id: string): boolean {
+    return this.open && this.#shared.pop.bring(id);
   }
 
   place(): void {

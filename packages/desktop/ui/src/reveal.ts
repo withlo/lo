@@ -34,11 +34,12 @@ export function scrollPane(element: Element): HTMLElement | null {
  * `scrollIntoView`, which scrolls every box around the element, the window's shell among them.
  *
  * An element under a pinned header gets a `scroll-margin-top` the height of the header, and this
- * keeps clear of it.
+ * keeps clear of it. Says whether the pane scrolled for it, by a pixel at least.
  */
-export function reveal(element: Element, options: RevealOptions = {}): void {
+export function reveal(element: Element, options: RevealOptions = {}): boolean {
   const block = options.block ?? 'nearest';
   const pane = scrollPane(element);
+  const from = pane?.scrollTop ?? 0;
   if (pane) {
     const box = element.getBoundingClientRect();
     const frame = pane.getBoundingClientRect();
@@ -71,6 +72,7 @@ export function reveal(element: Element, options: RevealOptions = {}): void {
     if (to !== pane.scrollTop) pane.scrollTop = to;
   }
   if (options.land ?? block !== 'nearest') land(element);
+  return pane !== null && Math.abs(pane.scrollTop - from) >= 1;
 }
 
 /** Where something is on the page, from its top to its bottom. */

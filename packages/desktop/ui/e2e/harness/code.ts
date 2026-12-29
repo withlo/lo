@@ -212,7 +212,7 @@ const commenting = defineCommands('comments', {
     control: 'the + beside a line',
     group: 'Comments',
     keys: ['c'],
-    targets: ['line'],
+    targets: ['line', 'header'],
     when: { scope: 'diff' },
   },
   commentOnBlock: {
@@ -420,6 +420,55 @@ const harness = {
       const before = lines.old.length === 0 ? undefined : textOf(lines.old);
       shown.setDiff(id, diffText(before, textOf(lines.new)));
     }
+  },
+  /**
+   * Draws `count` files side by side, `src/1.ts` and on, each with a line changed and a thread open
+   * under it, whose height puts the header after it a part of a pixel further down than the one
+   * before, with focus on the first header. `c` comments, and `commented` gives on what.
+   */
+  openMany(count: number): void {
+    hearComments();
+    const lines = { old: ['one', 'two'], new: ['one', 'too'] };
+    const ids = Array.from({ length: count }, (_, index) => `${index + 1}`);
+    shown = createDiffView(
+      root(),
+      {
+        files: ids.map((id) => ({
+          id,
+          path: `src/${id}.ts`,
+          change: 'modified',
+          lines,
+          header: { additions: 1, deletions: 1 },
+        })),
+        layout: 'split',
+        vimKeys: [],
+        nonce: 'harness',
+      },
+      {
+        cursor: ignore,
+        mode: ignore,
+        file: ignore,
+        jumped: ignore,
+        load: ignore,
+        menu: ignore,
+      },
+    );
+    for (const id of ids) {
+      shown.setDiff(id, diffText(textOf(lines.old), textOf(lines.new)));
+      heights.set(id, 60.3);
+    }
+    shown.setThreads(
+      ids.map((id) => ({
+        id,
+        at: { file: id, side: 'new', line: 2 },
+        open: true,
+        version: 1,
+      })),
+      render,
+      { now: true },
+    );
+    shown.reveal({ kind: 'header', file: '1', side: 'new' });
+    shown.focus();
   },
   /**
    * Draws three files side by side: `src/a.ts`, 40 lines, deleted, and `src/b.ts` and `src/c.ts`, 60
@@ -668,9 +717,12 @@ const harness = {
       }
     );
   },
-  /** Brings `what` at the cursor back in sight, as the first press of a key on it does. */
-  bringBack(what: 'line' | 'thread'): void {
-    codeOnPage().keyState().away?.[what]?.();
+  /**
+   * Brings `what` at the cursor back in sight, as the first press of a key on it does, and says
+   * whether anything moved for that, or nothing where it's in sight.
+   */
+  bringBack(what: 'line' | 'thread'): boolean | undefined {
+    return codeOnPage().keyState().away?.[what]?.();
   },
   /** Draws something over the whole of the box the view is in, as a panel over a narrow window is. */
   cover(on: boolean): void {

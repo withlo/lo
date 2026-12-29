@@ -36,6 +36,8 @@ export interface PollConfig {
   /** Below this share, only the open pull request is polled, at most every `openOnlyInterval`. */
   openOnlyBelow: number;
   openOnlyInterval: number;
+  /** Below this share, a pull request in a tab behind isn't read again until it's shown. */
+  behindBelow: number;
   /** After a network error: the first wait before trying again, doubling up to `offlineMaxWait`. */
   offlineFirstWait: number;
   offlineMaxWait: number;
@@ -78,6 +80,7 @@ export function pollConfig(overrides: Partial<PollConfig> = {}): PollConfig {
     slowBelow: 0.2,
     openOnlyBelow: 0.05,
     openOnlyInterval: 2 * 60_000,
+    behindBelow: 0.5,
     offlineFirstWait: 20_000,
     offlineMaxWait: 5 * 60_000,
     secondaryFirstWait: 60_000,
@@ -152,9 +155,28 @@ const SEVERITY: Record<RateLimitState['kind'], number> = {
 };
 
 /**
- * The governor's verdict at `now`: the worst state any resource is in. A window whose reset has
- * passed has started over, so it doesn't count.
+ * What's left at `now` of each limit polling spends. A window whose reset has passed has started
+ * over, so it doesn't count.
  */
+function counting(limits: RateLimits, now: number): LowLimit[] {
+  return RESOURCES.flatMap((resource) => {
+    const limit = limits.get(resource);
+    if (!limit) return [];
+    const reset = limit.reset * 1000;
+    // A reset further off than any window GitHub keeps, as from a proxy's nonsense header or a
+    // clock off by hours, isn't one Lo waits for: a refused request still pauses polling, for an
+    // hour at most.
+    if (reset <= now || reset > now + RESET_HORIZON * 1000) return [];
+    return [{ resource, remaining: limit.remaining, limit: limit.limit, reset }];
+  });
+}
+
+/** Whether enough is left at `now` to read again what nobody looks at yet, as in a tab behind. */
+export function hasPlenty(limits: RateLimits, now: number, { behindBelow }: PollConfig): boolean {
+  return counting(limits, now).every((limit) => fractionLeft(limit) >= behindBelow);
+}
+
+/** The governor's verdict at `now`: the worst state any resource is in. */
 export function rateLimitState(
   limits: RateLimits,
   cooldown: Cooldown | undefined,
@@ -172,20 +194,13 @@ export function rateLimitState(
   if (cooldown && cooldown.until > now) {
     consider({ kind: 'paused', until: cooldown.until, reason: cooldown.reason });
   }
-  for (const resource of RESOURCES) {
-    const limit = limits.get(resource);
-    if (!limit) continue;
-    const reset = limit.reset * 1000;
-    // A reset further off than any window GitHub keeps, as from a proxy's nonsense header or a
-    // clock off by hours, isn't one Lo waits for: a refused request still pauses polling, for an
-    // hour at most.
-    if (reset <= now || reset > now + RESET_HORIZON * 1000) continue;
-    const low: LowLimit = { resource, remaining: limit.remaining, limit: limit.limit, reset };
-    if (limit.remaining === 0) {
+  for (const low of counting(limits, now)) {
+    const { resource, remaining, reset } = low;
+    if (remaining === 0) {
       consider({ kind: 'paused', until: reset, reason: { kind: 'usedUp', resource } });
-    } else if (fractionLeft(limit) < config.openOnlyBelow) {
+    } else if (fractionLeft(low) < config.openOnlyBelow) {
       consider({ kind: 'openOnly', low });
-    } else if (fractionLeft(limit) < config.slowBelow) {
+    } else if (fractionLeft(low) < config.slowBelow) {
       consider({ kind: 'slowed', low });
     }
   }

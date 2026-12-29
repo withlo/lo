@@ -154,7 +154,8 @@ function anchorOf(element: Element | null): ContextMenuAnchor {
 /**
  * Opens the menu of what has focus, where focus is, as the menu key and ⇧F10 do. The target is
  * the focused scope's, as a key's is: one out of sight is brought back first, and the next press
- * opens its menu. A link has its own, and a text field has none.
+ * opens its menu, or this one where nothing moved for that. A link has its own, and a text field
+ * has none.
  */
 export function openMenuAtFocus(): boolean {
   const active = document.activeElement;
@@ -164,19 +165,12 @@ export function openMenuAtFocus(): boolean {
   // the key is for wherever the keyboard's row is, which it may be far from.
   if (active?.matches('[role="link"]')) {
     const box = active.getBoundingClientRect();
-    if (box.height > 0 && !seenIn(paneOf(active), box)) {
-      reveal(active, { block: 'nearest' });
-      return false;
-    }
+    if (box.height > 0 && !seenIn(paneOf(active), box) && reveal(active)) return false;
     openMenuUnder(active, true);
     if (current !== undefined) return true;
   }
   const target = focusedTarget();
-  const bringBack = hiddenOf(target, target.kind);
-  if (bringBack) {
-    bringBack();
-    return false;
-  }
+  if (hiddenOf(target, target.kind)?.()) return false;
   return openMenu(target, anchorOf(active), true);
 }
 
