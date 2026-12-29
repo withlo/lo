@@ -1020,7 +1020,8 @@ it('leaves the panel open on `a`, saying auto-merge is on from when it leaves', 
   goes(jobOf({ kind: 'sending' }, { kind: 'autoMerge', stoppable: true }));
   expect([header(page), titled()]).toEqual(['Turning on auto-merge…', 'Turning on…']);
   expect(button('Turn off auto-merge')).toBeUndefined();
-  expect(primary()).toBeNull();
+  await later();
+  expect([titled(), primary()]).toEqual(['Turning on…', null]);
   goes(jobOf({ kind: 'sending' }, { kind: 'autoMerge' }));
   expect(header(page)).toContain('Auto-merge is on');
   expect(panel()).not.toBeNull();
@@ -1168,7 +1169,10 @@ it('a merge cancelled as its base branch moves is said at once, and that branch 
     expect(saying()).toEqual([[title, '']]);
     await act(async () => resolve());
     await later();
-    expect(saying()).toEqual(said);
+    expect(saying()).toEqual([[title, ''], ...said]);
+    act(() => {
+      for (const each of notices()) withdraw(each.title, each.body);
+    });
     merging.setState({ jobs: new Map() });
   }
 });
