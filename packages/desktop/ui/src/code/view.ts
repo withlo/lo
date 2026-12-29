@@ -30,7 +30,6 @@ import {
   EditorView,
   gutter,
   GutterMarker,
-  lineNumbers,
   ViewPlugin,
 } from '@codemirror/view';
 import type { FileDiff, MovedBlock } from '@lo/diff';
@@ -467,7 +466,7 @@ const fileField = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field),
 });
 
-/** A line number in the inline layout's gutters. */
+/** A line number in the gutters. */
 class NumberMarker extends GutterMarker {
   readonly number: string;
 
@@ -483,6 +482,22 @@ class NumberMarker extends GutterMarker {
   override toDOM(): Node {
     return document.createTextNode(this.number);
   }
+}
+
+/**
+ * A column of line numbers, of class `name`: `numberOf` says what a line of the document has there, or
+ * nothing where it has none. It's as wide as five digits from the first frame, whatever lines are in, so
+ * no code moves across, or wraps anew, as those of longer files come.
+ */
+function numbersGutter(name: string, numberOf: (line: number) => string | undefined): Extension {
+  return gutter({
+    class: name,
+    lineMarker: (view, block) => {
+      const number = numberOf(view.state.doc.lineAt(block.from).number);
+      return number === undefined ? null : new NumberMarker(number);
+    },
+    initialSpacer: () => new NumberMarker('99999'),
+  });
 }
 
 /** A comment box open in the view, and the line it's under. */
@@ -6387,11 +6402,9 @@ class View implements DiffView {
       EditorView.editorAttributes.of({ 'data-side': side }),
       // From the sheet's edge in: the line numbers, the threads' lane, and on the newer side,
       // whose lines an overview marks, the overview's lane, each mark against the code it's about.
-      lineNumbers({
-        formatNumber: (line) => {
-          const number = layout.fileLine(side, line);
-          return number === 0 ? '' : String(number);
-        },
+      numbersGutter('cm-lineNumbers', (line) => {
+        const number = layout.fileLine(side, line);
+        return number === 0 ? '' : String(number);
       }),
       threadLane(),
       side === 'new'
@@ -6440,14 +6453,10 @@ class View implements DiffView {
         return { path: file.path, lines, text };
       }),
     );
-    const number = (side: Side): Extension =>
-      gutter({
-        class: `cm-lineNumbers lo-inlinenumbers lo-inlinenumbers--${side}`,
-        lineMarker: (view, block) => {
-          const shown = layout.lineAt(view.state.doc.lineAt(block.from).number)[side];
-          return shown > 0 ? new NumberMarker(String(shown)) : null;
-        },
-        initialSpacer: () => new NumberMarker('99999'),
+    const numbers = (side: Side): Extension =>
+      numbersGutter(`cm-lineNumbers lo-inlinenumbers lo-inlinenumbers--${side}`, (line) => {
+        const number = layout.lineAt(line)[side];
+        return number > 0 ? String(number) : undefined;
       });
     const view = new EditorView({
       parent: this.dom,
@@ -6456,8 +6465,8 @@ class View implements DiffView {
         extensions: [
           this.#common('inline'),
           EditorView.contentAttributes.of({ 'aria-label': 'Changes' }),
-          number('old'),
-          number('new'),
+          numbers('old'),
+          numbers('new'),
           threadLane(),
           markerGutter({
             clicked: (first, last) => this.#clickedBall('inline', first, last),
