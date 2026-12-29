@@ -1097,20 +1097,22 @@ test('files closed stay so in a push that has the file the cursor’s in no more
 });
 
 test.each([
-  ['the next file left', { file: 1, next: ['src/a.ts', 'src/c.ts', 'src/d.ts'] }, 'src/c.ts'],
-  ['the last left, with none after it', { file: 3, next: ['src/a.ts', 'src/b.ts'] }, 'src/b.ts'],
-  ['it by its new path', { file: 1, next: ['src/a.ts', 'src/c.ts', 'src/z.ts'] }, 'src/z.ts'],
+  ['the next file left', 1, ['src/a.ts', 'src/c.ts', 'src/d.ts'], 'src/c.ts'],
+  ['the last left, with none after it', 3, ['src/a.ts', 'src/b.ts'], 'src/b.ts'],
+  ['it at its new path', 1, ['src/a.ts', 'src/c.ts', 'src/z.ts'], 'src/z.ts'],
+  ['the first, in another comparison', 1, ['src/a.ts', 'src/c.ts', 'src/z.ts'], 'src/a.ts'],
 ] as const)(
   'where the push has the file on screen no more, what’s at the top is %s',
-  async (_, { file, next }, to) => {
-    const paths = ['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts'];
-    const { host } = await opened(paths.map((path) => versions(path)));
-    goTo(20, file);
-    const reading = { at: { kind: 'line', at: lineOn(20, file) }, offset: 0 } as const;
+  async (which, place, paths, to) => {
+    const all = ['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts'];
+    const { host } = await opened(all.map((path) => versions(path)));
+    goTo(20, place);
+    const reading = { at: { kind: 'line', at: lineOn(20, place) }, offset: 0 } as const;
     vi.spyOn(drawnFor(TAB.id)!.view, 'viewport').mockReturnValue(reading);
     const renamed = { ...versions('src/z.ts'), previous: { text: 'src/b.ts' } };
-    const files = next.map((path) => (path === renamed.path.text ? renamed : versions(path)));
-    act(() => mainAt(R5, files));
+    const files = paths.map((path) => (path === renamed.path.text ? renamed : versions(path)));
+    if (which === 'the first, in another comparison') await compared(R5, files);
+    else act(() => mainAt(R5, files));
     await settled();
     expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
     const { view, loader } = drawnFor(TAB.id)!;

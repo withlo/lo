@@ -707,7 +707,7 @@ export function selectAgain(view: EditorView, { anchor, head, vim: as }: Selecti
   if (as && cm && state && !before) {
     // Vim's own way back to what was selected last, once it has that.
     const marked = ({ line, column }: Selection['head']) => {
-      const at = { line: line - 1, ch: Math.max(column, 0) };
+      const at = { line: line - 1, ch: column };
       return { at, mark: cm.setBookmark(at) };
     };
     const [from, to] = [marked(anchor), marked(head)];
