@@ -3021,9 +3021,9 @@ describe('approve and ship', () => {
           state: { refusal: { kind: 'notApproved', text: 'GitHub said no.' } },
         });
         // Its answer lost, the review feature says how it went.
-        const lost = await startsAgain({}, { unsure: true });
-        await vi.waitFor(() => expect(lost.pressed.list()).toEqual([]));
-        expect(lost.published).toEqual([]);
+        const unheard = await startsAgain({}, { unsure: true });
+        await vi.waitFor(() => expect(unheard.pressed.list()).toEqual([]));
+        expect(unheard.published).toEqual([]);
       }
     });
 

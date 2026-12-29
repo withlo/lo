@@ -709,6 +709,11 @@ function row(place: DraftPlaceRow, text: string, changes: Partial<DraftRow> = {}
   };
 }
 
+/** What main was last asked to keep as a draft. */
+function lastSaved(): unknown {
+  return asked('comments.draft').at(-1);
+}
+
 /** The drafts `rows`, whose boxes were open as the tab went, which is back where the reader was. */
 function wereOpen(...rows: DraftRow[]): DraftRow[] {
   openIn.state!.set(
@@ -2315,6 +2320,16 @@ async function opened() {
   await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'review');
   fake.drawn[0]!.on.change('Ship it?');
   return { ...fake, box: boxIn(fake.drawn[0]!) };
+}
+
+/** One pressed since to go in the review, which was refused as `kind` says. */
+async function openedRefused(kind: 'quit' | 'notInDiff' = 'quit') {
+  const made = await opened();
+  answers['comments.send'] = () => ({ kind: 'refused', refusal: { kind } });
+  await send(made.box, 'review');
+  expect(missed.get(VIEW)).toEqual([NOT_SENT]);
+  await made.box.saved;
+  return made;
 }
 
 /** What a comment shows `shot.png` with, once GitHub has it. */
@@ -6461,35 +6476,24 @@ describe('beside lines', () => {
     );
 
     test('one refused before it reached main is left out after a restart too: main keeps that, whatever’s typed since', async () => {
-      const last = () => asked('comments.draft').at(-1);
       const kept = { id: VIEW, place: onLines(null, 5), text: 'Ship it?', home: null };
       const { drawn, box } = await opened();
       answers['comments.send'] = () => ({ kind: 'refused', refusal: { kind: 'run' } });
       await send(box, 'review');
       expect(missed.get(VIEW)).toEqual([NOT_SENT]);
-      expect(last()).toEqual({ ...kept, pressed: 'review' });
+      expect(lastSaved()).toEqual({ ...kept, pressed: 'review' });
       await send(box, 'now');
-      expect(last()).toEqual({ ...kept, pressed: 'alone' });
+      expect(lastSaved()).toEqual({ ...kept, pressed: 'alone' });
       // Once main has that, it's main's to say: a save of what's typed says nothing of it.
       await box.saved;
       drawn[0]!.on.change('Ship it now?');
       box.saveNow();
-      expect(last()).toEqual({ ...kept, text: 'Ship it now?' });
+      expect(lastSaved()).toEqual({ ...kept, text: 'Ship it now?' });
     });
 
     describe('one that wasn’t sent is left out still', () => {
-      /** One pressed to go in the review, which GitHub refused as `kind` says. */
-      async function refused(kind: 'quit' | 'notInDiff' = 'quit') {
-        const made = await opened();
-        answers['comments.send'] = () => ({ kind: 'refused', refusal: { kind } });
-        await send(made.box, 'review');
-        expect(missed.get(VIEW)).toEqual([NOT_SENT]);
-        await made.box.saved;
-        return made;
-      }
-
       test('discarded, once “Undo” brings it back', async () => {
-        const { drawn, box } = await refused();
+        const { drawn, box } = await openedRefused();
         act(box, 'discard');
         expect(missed.get(VIEW)).toEqual([]);
         undiscard();
@@ -6503,7 +6507,7 @@ describe('beside lines', () => {
       });
 
       test('on its file, where GitHub takes none on its lines', async () => {
-        const { drawn, box } = await refused('notInDiff');
+        const { drawn, box } = await openedRefused('notInDiff');
         act(box, 'onFile');
         const onFile = boxIn(drawn.at(-1)!);
         expect(onFile).not.toBe(box);
@@ -6534,7 +6538,7 @@ describe('beside lines', () => {
 
       test('with words main couldn’t save as its tab closed, once it can', async () => {
         const logged = vi.spyOn(console, 'error').mockReturnValue();
-        const { drawn } = await refused();
+        const { drawn } = await openedRefused();
         vi.useFakeTimers();
         answers['comments.draft'] = () => {
           throw new Error('disk full');

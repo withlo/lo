@@ -48,7 +48,7 @@ import {
   keepWords,
   knowPull,
   missed,
-  send as sends,
+  send as sendIn,
   takeDrafts,
 } from './comments/window/boxes.ts';
 import type * as CommentsMain from './comments/window/main.ts';
@@ -80,7 +80,6 @@ const migrations = import.meta.glob<string>('./{comments,review}/migrations/*.sq
 
 const HEAD = 'a'.repeat(40);
 const LOGIN = 'rozed-bot';
-const PULL = new PullRef('rozed-dev', 'e2e', 94);
 
 /** The one tab open in the window, on screen. */
 const open = vi.hoisted(() => ({
@@ -950,10 +949,21 @@ const UNSURE = { edit: undefined, unsure: true };
 /** How long each message between the window and main takes in {@link writing}, in milliseconds. */
 const TRIP = 3;
 
+/** What an editor here does nothing of. */
+function none(): void {}
+
+/** A way between the window and main, whose messages come in order, each {@link TRIP} after. */
+function lane(): () => Promise<unknown> {
+  let last: Promise<unknown> = Promise.resolve();
+  return () => {
+    const trip = new Promise((resolve) => setTimeout(resolve, TRIP));
+    return (last = Promise.all([last, trip]));
+  };
+}
+
 /** The editor of a box, `begun` in it, as far as what's typed, sent and attached here asks of it. */
 function editor(begun: string, changed: (text: string) => void): Composer {
   let text = begun;
-  const none = () => undefined;
   const made: Partial<Record<keyof Composer, unknown>> = {
     get text() {
       return text;
@@ -984,13 +994,6 @@ function editor(begun: string, changed: (text: string) => void): Composer {
  */
 function writing(number: number) {
   const id = `b${number}`;
-  const lane = () => {
-    let last: Promise<unknown> = Promise.resolve();
-    return () => {
-      const trip = new Promise((resolve) => setTimeout(resolve, TRIP));
-      return (last = Promise.all([last, trip]));
-    };
-  };
   const [there, back, says] = [lane(), lane(), lane()];
   const made = main({ ...VIEW, id, number }, undefined, (now) => {
     void says().then(() => takeDrafts(now));
@@ -1021,7 +1024,7 @@ function writing(number: number) {
       : writer.send(id, place, text, how, { goes, send }),
   );
   asks['comments.attachable'] = () => ({ kind: 'open', login: LOGIN });
-  let uploaded: (now: UploadOutcome) => void = () => undefined;
+  let uploaded: ((now: UploadOutcome) => void) | undefined;
   asks['comments.upload'] = () => new Promise((resolve) => (uploaded = resolve));
   open.tab = { kind: 'pull', id, owner: 'rozed-dev', repo: 'e2e', number };
   knowPull(open.tab);
@@ -1034,7 +1037,7 @@ function writing(number: number) {
   return {
     github,
     box,
-    press: (how: 'review' | 'now') => sends(box, how),
+    press: (how: 'review' | 'now') => sendIn(box, how),
     /** Types `more` after what it says, and has it saved now. */
     adds: (more: string) => {
       composer.insert(more);
@@ -1051,21 +1054,25 @@ function writing(number: number) {
       on.files?.([new File([new Uint8Array(4)], 'shot.png', { type: 'image/png' })]);
     },
     attached: () =>
-      uploaded({ kind: 'uploaded', markdown: '![shot](https://example.com/a.png)', viaGh: false }),
+      uploaded?.({
+        kind: 'uploaded',
+        markdown: '![shot](https://example.com/a.png)',
+        viaGh: false,
+      }),
     /** What the dialog says a review leaves out now, and what main has the comment as pressed to go in. */
     left: () => [missed.get(id), store.get(LOGIN, pull, onLine(9))?.pressed],
   };
 }
 
-describe('what a review leaves out of the comments pressed to go in it', () => {
-  /** Does each of `todo` so many milliseconds from now, and lets all it asks for be over. */
-  async function at(
-    ...todo: readonly (readonly [ms: number, does: () => unknown])[]
-  ): Promise<void> {
-    for (const [ms, does] of todo) setTimeout(() => void does(), ms);
-    await vi.advanceTimersByTimeAsync(1_000);
-  }
+/** Does each of `todo` so many milliseconds from now, and lets all it asks for be over. */
+async function inTime(
+  ...todo: readonly (readonly [ms: number, does: () => unknown])[]
+): Promise<void> {
+  for (const [ms, does] of todo) setTimeout(() => void does(), ms);
+  await vi.advanceTimersByTimeAsync(1_000);
+}
 
+describe('what a review leaves out of the comments pressed to go in it', () => {
   beforeEach(() => {
     installBridge(asks);
   });
@@ -1083,20 +1090,24 @@ describe('what a review leaves out of the comments pressed to go in it', () => {
         github.up = true;
         github.reads();
       };
-      await at([10, found], [10 + ms, () => adds(' Now.')]);
+      await inTime([10, found], [10 + ms, () => adds(' Now.')]);
       expect([ms, ...left()]).toEqual([ms, [], null]);
     }
   });
 
   test('is one main refused before it took it, whatever’s typed in it, and main says, as it hears', async () => {
-    for (let typed = 0; typed <= 4 * TRIP; typed += 1) {
+    for (let later = 0; later <= 4 * TRIP; later += 1) {
       for (let said = 0; said <= 4 * TRIP; said += 2) {
-        const { press, adds, says, refusing, left } = writing(2_000 + 100 * typed + said);
-        await at();
+        const { press, adds, says, refusing, left } = writing(2_000 + 100 * later + said);
+        await inTime();
         refusing(true);
         const refused = 2 * TRIP;
-        await at([0, () => press('review')], [refused + typed, () => adds(' Now.')], [said, says]);
-        expect([typed, said, ...left()]).toEqual([typed, said, [NOT_SENT], 'review']);
+        await inTime(
+          [0, () => press('review')],
+          [refused + later, () => adds(' Now.')],
+          [said, says],
+        );
+        expect([later, said, ...left()]).toEqual([later, said, [NOT_SENT], 'review']);
       }
     }
   });
@@ -1105,14 +1116,14 @@ describe('what a review leaves out of the comments pressed to go in it', () => {
     for (let said = 0; said <= 4 * TRIP; said += 1) {
       const { github, box, press, says, attach, attached, left } = writing(5_000 + said);
       github.comes.push('refused', 'refused');
-      await at([0, () => press('now')]);
+      await inTime([0, () => press('now')]);
       expect(left()).toEqual([[], 'alone']);
       attach();
-      await at([2 * TRIP, () => press('review')], [said, says]);
+      await inTime([2 * TRIP, () => press('review')], [said, says]);
       expect(box.state.uploading).toBe(true);
       expect(left()[0]).toEqual([]);
       attached();
-      await at();
+      await inTime();
       expect([said, ...left()]).toEqual([said, [NOT_SENT], 'review']);
     }
   });
