@@ -3508,6 +3508,7 @@ class View implements DiffView {
         },
         render: () => this.#renderNotes,
       },
+      spot: (at) => this.#spot(at),
       mode: () => this.#mode,
       threadsIn: (file) => this.#threads[file],
       fileOf: (id) => this.#index.get(id),

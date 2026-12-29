@@ -9,6 +9,7 @@
 // - `overview`: the overview's blocks, links and states; its code is a `file` view of its own.
 // - `recent`: Recent's list of pull requests, under its filter field.
 // - `threads`: the threads panel's list and its empty state, under the filter.
+// - `timeline`: the timeline's rows; the box at its end, and one in a comment's card, is a `box`.
 // - `tree`: the file tree's rows, under its controls.
 
 export const FIELDLESS: readonly string[] = [
@@ -17,6 +18,7 @@ export const FIELDLESS: readonly string[] = [
   'overview',
   'recent',
   'threads',
+  'timeline',
   'tree',
 ];
 

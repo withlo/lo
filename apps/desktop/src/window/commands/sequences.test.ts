@@ -161,6 +161,28 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/** What each key that searches runs at the spot named `name`, or itself, where it's the code's own. */
+function searchesAt(name: string): string[] {
+  const spot = spots.find((each) => each.name === name)!;
+  const source = viewAt(spot);
+  return ['/', 'n', 'N', 'cmd+f'].map((key) => {
+    const came = press(spot, source, systemStrokes(parseKeys(key), 'mac'), 10);
+    return came.ran[0] ?? came.toVim;
+  });
+}
+
+test('`/`, `n` and `N` search around the code as `⌘F` does, and are its own in it', () => {
+  const everywhere = ['find.slash', 'find.nextAgain', 'find.previousAgain', 'find.open'];
+  const around = ['tree', 'stack', 'threads', 'thread', 'references', 'timeline', 'overview'];
+  for (const name of around) {
+    expect([name, ...searchesAt(name)]).toEqual([name, ...everywhere]);
+  }
+  for (const vim of ['on', 'off']) {
+    expect(searchesAt(`diff, normal, Vim keys ${vim}`)).toEqual(['/', 'n', 'N', 'find.open']);
+  }
+  expect(searchesAt('recent')[0]).toBe('open.filter');
+});
+
 describe('two keys, where they’re no command', () => {
   test('are looked for from every first key there is', () => {
     expect(firsts.toSorted()).toEqual(['[', ']', 'd', 'g', 'y', 'z']);
@@ -206,7 +228,8 @@ describe('two keys, where they’re no command', () => {
     expect(saidAt('tree', '] f')).toBe('`]f` works in the diff');
     expect(saidAt('tree', 'g d')).toBe('`gd` works in code');
     expect(saidAt('timeline', 'y p')).toBe('`yp` works in code and the files');
-    expect(saidAt('tree', '] t')).toBe('`]t` works in the diff, a thread and the merge panel');
+    expect(saidAt('tree', '] t')).toBe('`]t` works in the diff and the merge panel');
+    expect(saidAt('file, normal, Vim keys off', '] f')).toBe('`]f` works in the diff');
     expect(saidAt('diff, normal, Vim keys off', '] n')).toBe('`]n` works in the timeline');
     expect(saidAt('diff, visual, Vim keys off', 'g i')).toBe('`gi` works with nothing selected');
     expect(saidAt('dialog', 'g 1')).toBe('`g1` doesn’t work here');

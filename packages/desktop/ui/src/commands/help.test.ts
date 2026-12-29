@@ -8,6 +8,7 @@ import {
   helpAll,
   helpAreas,
   helpHere,
+  noKey,
   noSequence,
   paletteItems,
   plainLabel,
@@ -294,6 +295,33 @@ function shortcutOf(system: 'mac' | 'linux', id: string) {
 }
 
 describe('the palette', () => {
+  it('lists one of the commands that read the same there, the one with a key', () => {
+    const onHeader = { scope: 'diff', on: 'header' } as const;
+    const twins = new Registry({
+      system: 'mac',
+      commands: handlers(
+        defineCommands('diff', {
+          show: { label: 'Collapse file', group: 'View', keys: [], when: { scope: 'diff' } },
+          toggle: { label: 'Collapse file', group: 'View', keys: ['z a'], when: { scope: 'diff' } },
+          enter: { label: 'Collapse file', group: 'View', keys: ['enter'], when: onHeader },
+          other: {
+            label: 'Collapse file',
+            description: 'And the next.',
+            group: 'View',
+            keys: ['e'],
+            when: { scope: 'diff' },
+          },
+        }),
+        { show: run, toggle: run, enter: run, other: run },
+      ),
+    });
+    const header: Target = { kind: 'header', file: 'a.ts', side: 'new' };
+    expect(paletteItems(twins, 'diff', header).map(({ id }) => id)).toEqual([
+      'diff.toggle',
+      'diff.other',
+    ]);
+  });
+
   it('lists every command that applies where focus was and can run on its target', () => {
     const ids = (scope: string, disabled: readonly string[] = []) =>
       paletteItems(registry('mac', disabled), scope, NO_TARGET).map((item) => item.id);
@@ -640,10 +668,57 @@ describe('two keys that are no shortcut where they were pressed', () => {
     expect(said('] x', 'diff')).toBe('`]x` isn’t a shortcut');
   });
 
+  it('in a file shown whole or an overview’s code say that they work in the diff', () => {
+    expect(said('] f', 'file')).toBe('`]f` works in the diff');
+    expect(said('] x', 'file')).toBe('`]x` isn’t a shortcut');
+  });
+
   it('follow the keymap', () => {
     sequences.setKeymap('bind ] x diff.nextFile');
     expect(said('] x', 'tree')).toBe('`]x` works in the diff');
     sequences.setKeymap('');
+  });
+});
+
+describe('a character that does nothing in code', () => {
+  const keyed = new Registry({
+    system: 'mac',
+    commands: handlers(
+      defineCommands('diff', {
+        viewed: {
+          label: 'Mark viewed',
+          group: 'Review',
+          keys: ['e'],
+          when: { scope: ['diff', 'thread'] },
+        },
+        reply: {
+          label: 'Reply',
+          group: 'Comments',
+          keys: ['r'],
+          targets: ['line', 'thread'],
+          acts: 'thread',
+          when: { scope: ['diff', 'thread', 'threads'] },
+        },
+        accept: { label: 'Accept', group: 'Review', keys: ['a'], when: { scope: 'overview' } },
+        copy: { label: 'Copy', group: 'Code', keys: ['y'], when: { scope: ['diff', 'file'] } },
+      }),
+      { viewed: run, reply: run, accept: run, copy: run },
+    ),
+  });
+  const said = (key: string, scope: string, onThread = false) =>
+    noKey(keyed, systemStrokes(parseKeys(key), 'mac')[0]!, scope, [], onThread);
+
+  it('says where one of the diff’s works, in a file shown whole and an overview’s code', () => {
+    expect(said('e', 'file')).toBe('`e` works in the diff');
+    expect(said('r', 'file')).toBe('`r` works in the diff');
+    expect(said('r', 'file', true)).toBe('Show the thread first');
+    expect(said('e', 'file', true)).toBe('`e` works in the diff');
+  });
+
+  it('says nothing anywhere else, nor of a key that isn’t the diff’s', () => {
+    expect(said('e', 'timeline')).toBeUndefined();
+    expect(said('a', 'file')).toBeUndefined();
+    expect(said('w', 'file')).toBeUndefined();
   });
 });
 

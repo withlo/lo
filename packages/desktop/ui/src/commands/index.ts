@@ -65,6 +65,7 @@ export {
   helpAll,
   helpAreas,
   helpHere,
+  noKey,
   noSequence,
   paletteItems,
   plainLabel,
