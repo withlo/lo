@@ -15,11 +15,29 @@ import { announce, withdraw } from '../../../window/commands/notices.tsx';
 import { inputsInViews } from '../../../window/inputs.ts';
 import { client } from '../../../window/ipc.ts';
 import { contract as tabContract } from '../../tab/contract.ts';
-import { asksForDiff, pullOf, tabState, usePull, useTabState } from '../../tab/window/shared.ts';
+import {
+  asksForDiff,
+  localCopyOf,
+  pullOf,
+  runOf,
+  tabState,
+  usePull,
+  useTabState,
+} from '../../tab/window/shared.ts';
 import type { TreePath } from '../../tree/contract.ts';
 import type { Compared, ComparisonView } from '../contract.ts';
 import { compareFailed } from './failed.ts';
 import { afterHold as heldAfter, holdLimit as heldFor } from './hold.ts';
+import {
+  changesLink,
+  fileLink,
+  type LinkedFile,
+  linkOn,
+  pageOf,
+  type PullName,
+  type Spot,
+  wholeSpot,
+} from './links.ts';
 import { main } from './main.ts';
 import { couldnt, problemWords } from './model.ts';
 import {
@@ -198,6 +216,68 @@ export function useRevisions(tab: string): ComparisonView | undefined {
 /** Asks main once for the revisions of tab `tab`, drawn before main said anything of them. */
 export function catchUpRevisions(tab: string): void {
   if (views.get(tab) === undefined) catchUp(tab);
+}
+
+/** The list of changed files a view of a tab shows a file of, for a link into it. */
+export interface LinkedIn {
+  /** The head they're of. */
+  readonly at: string;
+  /** Whether they're the whole pull request's, and not what changed between two revisions. */
+  readonly whole: boolean;
+  /** Where the whole pull request's changes start, if the list says. */
+  readonly start: string | null;
+}
+
+/**
+ * What gives GitHub's link to `spot` in `file`, one of the changed files `list` that tab `tab` shows of
+ * `pull`, or for no spot to the file: numbered as it is on screen, in the changes on GitHub of what's on
+ * screen there, or where GitHub shows none of those, in the file at the commit it's of. None where
+ * GitHub has no such line, or it isn't known which it is.
+ */
+export function linkTo(
+  tab: string,
+  pull: PullName,
+  { at, whole, start }: LinkedIn,
+  file: LinkedFile,
+  spot: Spot = wholeSpot(file),
+): (() => Promise<string>) | undefined {
+  const compared = whole ? { from: null, to: at } : comparedHere(tab);
+  if (compared?.to !== at) {
+    // What's compared isn't known: only that the newer side is of `at`.
+    if (spot.side === 'old') return undefined;
+    return () => linkOn({ kind: 'file', commit: at }, pull, file, spot);
+  }
+  const view = views.get(tab);
+  const local = localCopyOf(tab);
+  const made = sameCompared(comparedIn(view), compared) ? view?.start : undefined;
+  const meets = local?.kind === 'ready' && local.head === at ? local.mergeBase : null;
+  const older = compared.from === null ? (start ?? made ?? meets) : made;
+  const { newer, shown = null } = pullOf(tab) ?? {};
+  const page = pageOf(
+    {
+      compared,
+      older: older ?? undefined,
+      newest: newer ?? shown ?? undefined,
+      view,
+      run: runOf(tab) !== undefined,
+    },
+    file,
+    spot,
+  );
+  return page && (() => linkOn(page, pull, file, spot));
+}
+
+/**
+ * GitHub's link to the file at `path` that `pull` leaves alone, at the head `at` on screen, and at `line`
+ * if given: to its changes until that head's known.
+ */
+export function unchangedLink(
+  pull: PullName,
+  at: string | undefined,
+  path: TreePath,
+  line?: number,
+): string {
+  return at === undefined ? changesLink(pull) : fileLink(pull, at, path, line);
 }
 
 /** The label of the revision with head `head` in `view`, `r2`, if it's one of its revisions. */
