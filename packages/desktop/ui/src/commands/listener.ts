@@ -342,11 +342,20 @@ export function listen(win: Win, registry: Registry, options: ListenOptions = {}
 
   // A press on the window's bars and controls, where there's nothing to type in or select, would
   // take focus, and with it the keys, from the view the reader is in. A page's ground isn't one of
-  // them: it's for the page, which gives its list the keys.
+  // them: it's for the page, which gives its list the keys. One on the edge of the box being written
+  // in, on its heading or between its buttons, would give them to what the box is in, whose commands
+  // the next letters would run.
   const keepFocus = (event: MouseEvent) => {
     const { target } = event;
-    if (!(target instanceof win.Element) || findScope(target).name !== 'window') return;
-    if (textKind(target) !== undefined) return;
+    if (!(target instanceof win.Element) || textKind(target) !== undefined) return;
+    const { name, element } = findScope(target);
+    if (name === 'box') {
+      const own = target.closest('button, a, input, label, [tabindex], .lo-selectable');
+      if (own !== null && element?.contains(own)) return;
+      if (element?.contains(win.document.activeElement)) event.preventDefault();
+      return;
+    }
+    if (name !== 'window') return;
     if (target.closest('button, a, [tabindex], [data-lo-page]')?.matches('[data-lo-page]')) return;
     if (win.getComputedStyle(target).userSelect === 'none') event.preventDefault();
   };

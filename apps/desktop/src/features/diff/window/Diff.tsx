@@ -58,6 +58,7 @@ import type { DiffProblem } from '../contract.ts';
 import { AllViewed } from './AllViewed.tsx';
 import { whitespace as whitespaceSetting } from '../settings.ts';
 import { carried } from './carried.ts';
+import { comparisonOf, goesOnFrom } from './compares.ts';
 import { diffOf, draw, type DrawOptions, type Drawing, type Place } from './drawing.ts';
 import { drawsView, inOrder, keepsBox, keptOrder, type KeptOrder, viewKey } from './files.ts';
 import type { FileIds } from './ids.ts';
@@ -79,11 +80,6 @@ import { DIFF_VIEW } from './whole.ts';
 
 /** The orders each tab's diffs are drawn in, newest first: the next one's, and that on screen. */
 const orders = tabState<readonly KeptOrder[]>(() => []);
-
-/** What `ready` compares, as {@link DiffPlace.compares} has it. */
-function comparisonOf(ready: Ready): string {
-  return ready.comparison ?? `head:${ready.at}:${ready.first ?? ''}:${ready.compareFrom ?? ''}`;
-}
 
 /** Files ready to draw, as a view of them draws them. */
 interface Listed {
@@ -113,14 +109,6 @@ function listedIn(tab: string, ready: Ready, mode: OrderMode, ids: FileIds): Lis
   const { at, comparison, compareFrom, first } = ready;
   const files = `${at}|${comparison ?? ''}|${compareFrom ?? ''}|${first ?? ''}`;
   return { ready, entries, key: viewKey(files, entries), compares };
-}
-
-/**
- * What `comparison`, as {@link comparisonOf} has it, compares the whole pull request with: its base
- * branch, for none. Nothing for a comparison of revisions.
- */
-function comparedWith(comparison: string): string | undefined {
-  return /^head:[^:]*:[^:]*:(.*)$/.exec(comparison)?.[1];
 }
 
 /**
@@ -255,19 +243,29 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
       now.layer.inert = true;
     }
     const { compares, entries, key } = listed;
-    // Another comparison than the last view's: the cursor's file at the top, if this one has it. A
-    // newer push of the whole pull request, or its base moved, or a comment being written there:
-    // where the reader was, at the lines as it has them.
-    const { place: was, compares: last }: Partial<DiffPlace> = places.get(tab.id) ?? {};
+    // A newer push of what the last view compared, or its base moved: where the reader was, at the
+    // lines as it has them, and in the file at the top of the screen where the cursor's is gone.
+    // Another comparison: the cursor's file at the top, if this one has it, unless a comment is
+    // being written there.
+    const { place, compares: last }: Partial<DiffPlace> = places.get(tab.id) ?? {};
     const another = last !== undefined && last !== compares;
-    const file = fileOf(was?.cursor);
-    const against = another ? comparedWith(last) : undefined;
+    const follows = last === undefined || goesOnFrom(last, compares);
+    const has = (file: string | undefined) => entries.some(({ id }) => id === file);
+    const file = fileOf(place?.cursor);
+    const top = place && fileOf(place.viewport.at);
+    const was =
+      place && follows && !has(file) && has(top)
+        ? { ...place, cursor: place.viewport.at, cursorAt: undefined }
+        : place;
     const goesOn =
       another &&
-      entries.some((entry) => entry.id === file) &&
-      ((against !== undefined && against === comparedWith(compares)) ||
-        written.some((path) => fileAt(path, entries) === file));
-    const before = goesOn && was ? carried(was, (id, side) => source.shown(id)?.lines[side]) : was;
+      (follows ? has(file) || has(top) : written.some((path) => fileAt(path, entries) === file));
+    const lines = (from: Pick<Loader, 'shown'>) => (id: string, side: 'old' | 'new') =>
+      from.shown(id)?.lines[side];
+    const before =
+      goesOn && was
+        ? carried(was, lines(source), now && lines({ shown: (id) => now.shownAs(id) }))
+        : was;
     const made = drawIn(parent, {
       tab,
       loader: source,
@@ -287,8 +285,8 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
       marks: drawing.marks,
       held: holds,
       asked: now?.held ? now.asks() : undefined,
-      selected: typeof selected === 'object' ? selected : undefined,
-      left: another && !goesOn ? undefined : left,
+      selected: follows && typeof selected === 'object' ? selected : undefined,
+      left: follows ? left : undefined,
     });
     if (now) stop(now);
     // Another came before the last was seen, which goes with nothing drawn of it.

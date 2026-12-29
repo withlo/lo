@@ -1,13 +1,13 @@
 // The drafts of comment boxes, in main: what the reader typed and hasn't posted, by account, pull
 // request and place, saved in the database as the window hands it over, so quitting Lo or a crash
-// loses none of it. Those saved before Lo started come back marked restored, but for one whose text
-// is still what its box started from, which nobody wrote: it goes. So an edit's keeps the comment's
-// text as it started, while it's kept at all, and a suggestion's its block until it's pressed to go.
-// One written on an overview's code block keeps the block, where its box opens again. Besides the
-// boxes' drafts (new threads, replies, edits and the pull request's own), a pull request has one
-// summary, the submit dialog's, which the review feature keeps here through the `comments.drafts`
-// service. A place of a kind this version of Lo doesn't know, written by a later one, stays in the
-// database as it is and is never opened. Nothing here calls Electron.
+// loses none of it. Those saved before Lo started come back marked restored, but for one never
+// pressed to go whose text is still what its box started from, which nobody wrote: it goes. So an
+// edit's keeps the comment's text as it started, while it's kept at all, and a suggestion's its
+// block until it's pressed to go. One written on an overview's code block keeps the block, where its
+// box opens again. Besides the boxes' drafts (new threads, replies, edits and the pull request's
+// own), a pull request has one summary, the submit dialog's, which the review feature keeps here
+// through the `comments.drafts` service. A place of a kind this version of Lo doesn't know, written
+// by a later one, stays in the database as it is and is never opened. Nothing here calls Electron.
 
 import { PullRef } from '@lo/github';
 import { Drafts, type DraftPlace, sameCommentText, type ThreadDraftPlace } from '@lo/review';
@@ -18,8 +18,8 @@ import {
   draftPlace,
   type DraftHomeRow,
   type DraftPlaceRow,
-  draftWaits,
-  type DraftWaits,
+  goesIn,
+  type GoesIn,
   oldSide,
   type OldSide,
   onOldSide,
@@ -66,8 +66,21 @@ export interface Kept<P extends StoredPlace = DraftPlaceRow> {
    * What it goes in, once it was pressed to go and its window has it wait for a file in it to
    * upload: nothing for one that doesn't wait.
    */
-  readonly waits: DraftWaits | null;
+  readonly waits: GoesIn | null;
+  /**
+   * What it was last pressed to go in, until GitHub has it, whatever's typed in it since: one that
+   * isn't on its way didn't go, or nobody can tell.
+   */
+  readonly pressed: GoesIn | null;
 }
+
+/**
+ * What else a draft is saved with, each as {@link Kept} has it: nothing of one left out, but `pressed`,
+ * which stays as it is then.
+ */
+export type SavedWith = {
+  readonly [key in 'waits' | 'pressed' | 'base']?: Kept[key] | undefined;
+};
 
 /** A new thread's draft that goes from a place to another. */
 export interface DraftMove {
@@ -260,13 +273,16 @@ export class DraftStore {
     { readonly was: OldSide | null; readonly to: ThreadPlaceRow; readonly now: OldSide }
   >();
 
-  /** The drafts in `database`, each marked restored, but those still as they started, which go. */
+  /**
+   * The drafts in `database`, each marked restored, but those still as they started that were never
+   * pressed to go, which go.
+   */
   constructor(database: Database, now: () => number = Date.now) {
     this.#database = database;
     this.#now = now;
     const rows = database
       .prepare(
-        'SELECT account, owner, repo, number, place, body, sent, sent_at, saved_at, base, home, old_side, waits FROM comments_drafts',
+        'SELECT account, owner, repo, number, place, body, sent, sent_at, saved_at, base, home, old_side, waits, pressed FROM comments_drafts',
       )
       .all();
     for (const row of rows) {
@@ -274,7 +290,8 @@ export class DraftStore {
       if (!place) continue;
       const pull = new PullRef(String(row.owner), String(row.repo), integer(row.number));
       const base = row.base === null ? null : String(row.base);
-      if (row.sent === null && base !== null && sameCommentText(String(row.body), base)) {
+      const pressed = row.sent !== null || row.pressed !== null || row.waits !== null;
+      if (!pressed && base !== null && sameCommentText(String(row.body), base)) {
         this.#delete(String(row.account), pull, String(row.place));
         continue;
       }
@@ -288,7 +305,8 @@ export class DraftStore {
         base,
         home: readHome(row.home),
         old: readOldSide(row.old_side),
-        waits: draftWaits.safeParse(row.waits).data ?? null,
+        waits: goesIn.safeParse(row.waits).data ?? null,
+        pressed: goesIn.safeParse(row.pressed).data ?? null,
       });
     }
   }
@@ -327,7 +345,7 @@ export class DraftStore {
 
   /**
    * The boxes' drafts whose comments wait for a file to upload, each with its account and pull
-   * request: from here on they're drafts like any other.
+   * request: from here on they didn't go.
    */
   takeWaiting(): { account: string; pull: PullRef; place: DraftPlaceRow }[] {
     const waiting = [...this.#kept].flatMap(([key, own]) => {
@@ -336,7 +354,11 @@ export class DraftStore {
       return named ? kept.map((each) => ({ ...named, kept: each })) : [];
     });
     return waiting.map(({ account, pull, kept }) => {
-      this.#put(account, pull, placeJson(kept.place), { ...kept, waits: null });
+      this.#put(account, pull, placeJson(kept.place), {
+        ...kept,
+        waits: null,
+        pressed: kept.waits,
+      });
       return { account, pull, place: kept.place };
     });
   }
@@ -444,8 +466,10 @@ export class DraftStore {
    * was written on, or none; otherwise it keeps the one it has. `old` is what the old side's lines
    * are numbered in where it's written, for a comment there: a draft keeps what it had where that
    * says nothing. `waits` says what it goes in, for one pressed to go that waits for a file in it
-   * to upload. `base` is the text its box started from, if anything: an edit keeps the one it has.
-   * Says whether anything changed.
+   * to upload. `pressed` says what it was just pressed to go in, or, taken back, nothing (`null`): a
+   * save of what's typed says nothing of it, since its window may not have heard yet what GitHub has.
+   * `base` is the text its box started from, if anything: an edit keeps the one it has. Says whether
+   * anything changed.
    */
   save(
     account: string,
@@ -454,8 +478,7 @@ export class DraftStore {
     text: string,
     home?: DraftHomeRow | null,
     old: OldSide | null = null,
-    waits: DraftWaits | null = null,
-    base: string | null = null,
+    { waits = null, pressed, base = null }: SavedWith = {},
   ): boolean {
     const json = placeJson(place);
     const was = this.#kept.get(keyOf(account, pull))?.get(json);
@@ -464,7 +487,9 @@ export class DraftStore {
       return this.take(account, pull, place) !== undefined;
     const kept = home === undefined ? (was?.home ?? null) : home;
     const numbered = was && (old === null || old.unsure) ? was.old : old;
-    const same = was?.text === text && was.waits === waits && was.base === started;
+    const goes = pressed === undefined ? (was?.pressed ?? null) : pressed;
+    const same =
+      was?.text === text && was.waits === waits && was.pressed === goes && was.base === started;
     if (same && sameJson(was.home, kept) && sameJson(was.old, numbered)) return false;
     this.#put(account, pull, json, {
       place,
@@ -477,6 +502,7 @@ export class DraftStore {
       home: kept,
       old: numbered,
       waits,
+      pressed: goes,
     });
     return true;
   }
@@ -591,6 +617,7 @@ export class DraftStore {
       home: null,
       old: null,
       waits: null,
+      pressed: null,
     });
     return true;
   }
@@ -623,6 +650,7 @@ export class DraftStore {
             home: null,
             old: null,
             waits: null,
+            pressed: null,
           }
         : undefined);
     if (!was || (was.sent === null && sent === null)) return;
@@ -649,7 +677,7 @@ export class DraftStore {
     const was = this.get(account, pull, place);
     const isBlank = was?.text.trim() === '' && was.base === null;
     const typed = was && !isBlank && !sameCommentText(was.text, sent) ? was : undefined;
-    const rest = typed && { ...typed, sent: null, sentAt: null };
+    const rest = typed && { ...typed, sent: null, sentAt: null, pressed: null };
     if (rest) this.#own(account, pull).set(json, rest);
     else this.#letGo(account, pull, json);
     this.#database.transaction(() => {
@@ -756,12 +784,12 @@ export class DraftStore {
       .prepare(
         `INSERT INTO comments_drafts
            (account, owner, repo, number, place, body, sent, sent_at, saved_at, base, home, old_side,
-            waits)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            waits, pressed)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (account, owner, repo, number, place) DO UPDATE SET
            body = excluded.body, sent = excluded.sent, sent_at = excluded.sent_at,
            saved_at = excluded.saved_at, base = excluded.base, home = excluded.home,
-           old_side = excluded.old_side, waits = excluded.waits`,
+           old_side = excluded.old_side, waits = excluded.waits, pressed = excluded.pressed`,
       )
       .run(
         account,
@@ -777,6 +805,7 @@ export class DraftStore {
         kept.home === null ? null : JSON.stringify(kept.home),
         kept.old === null ? null : JSON.stringify(kept.old),
         kept.waits,
+        kept.pressed,
       );
   }
 }

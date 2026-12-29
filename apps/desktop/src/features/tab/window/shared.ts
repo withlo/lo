@@ -69,6 +69,7 @@ import {
   type ViewKind,
 } from './panels.ts';
 import { Placeholder, waitedFor } from './Placeholder.tsx';
+import { asksForDiff as sayAsked, onAsksForDiff as hearAsked } from './asks.ts';
 import {
   activeOf,
   firstOnScreen,
@@ -781,6 +782,22 @@ export function onClosing(leaving: Leaving): () => void {
  */
 export function onRefresh(takes: TakesRefresh): () => void {
   return hearRefreshes(takes);
+}
+
+/**
+ * The reader asks pull request's tab `tab` for another diff than the one on screen, now: said as
+ * they press for it, before main hears of it.
+ */
+export function asksForDiff(tab: string): void {
+  sayAsked(tab);
+}
+
+/**
+ * Calls `listener` with the tab each time the reader {@link asksForDiff asks one for another diff}.
+ * Returns a function that stops it.
+ */
+export function onAsksForDiff(listener: (tab: string) => void): () => void {
+  return hearAsked(listener);
 }
 
 /** A pull request's tab's local copy, as main last said, read once. */

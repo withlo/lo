@@ -471,6 +471,13 @@ export class HeaderWidget extends WidgetType {
     return block;
   }
 
+  /** The thread, the box or the `Problem` under it that `part` is in, which the next block takes. */
+  holding(part: Element): HTMLElement | undefined {
+    const { threads = [], boxes = [] } = this.under ?? {};
+    const held = [...threads, ...boxes, ...(this.problem ? [this.problem] : [])];
+    return held.find(({ dom }) => dom.contains(part))?.dom;
+  }
+
   /** Its header stops fitting itself as it's taken down. */
   override destroy(dom: HTMLElement): void {
     const head = dom.matches('.lo-diffhead')

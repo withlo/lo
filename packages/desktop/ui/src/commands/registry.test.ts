@@ -519,6 +519,21 @@ describe('keys', () => {
     expect(ran).toHaveLength(2);
   });
 
+  test('Esc ends what’s selected in a code view from its text, and comes back to that from the rest', () => {
+    const back = defineCommands('code', {
+      back: { label: 'Back to the code', group: 'View', keys: ['esc'], when: { scope: 'diff' } },
+    });
+    const { asked, press } = setup({ commands: [...commandsOf(back)] });
+    const view = new FakeView();
+    const state = view.keyState();
+    view.keyState = () => ({ ...state, plain: true, selects: true });
+    expect(press(['esc'], scope('diff', view, 'editable'))).toEqual(['pass']);
+    expect(asked).toEqual([]);
+    // With focus on the line numbers, say.
+    expect(press(['esc'], scope('diff', view))).toEqual(['stop']);
+    expect(asked).toEqual(['code.back']);
+  });
+
   test('a code view that can’t say its state gets no keys, and Lo’s chords still run', () => {
     const { ran, errors, press } = setup();
     const view = new FakeView();

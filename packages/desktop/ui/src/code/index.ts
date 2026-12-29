@@ -17,6 +17,7 @@ export type {
   DiffLayout,
   DiffNote,
   DiffView,
+  InHand,
   DraftMark,
   DrawNote,
   ExcerptEvents,
@@ -89,6 +90,7 @@ export type {
   VimKey,
   WordRange,
 } from './api.ts';
+export { lineAfter, type LineChange, linesStay } from './after.ts';
 export { diffMotions, PEEK_LINES, plainKeys } from './api.ts';
 export { createComposer } from './composer.ts';
 export { createExcerptView } from './excerpt.ts';

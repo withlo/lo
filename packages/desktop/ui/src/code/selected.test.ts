@@ -1,6 +1,7 @@
-import { diffText } from '@lo/diff';
+import { diffLines, diffText } from '@lo/diff';
 import { expect, test } from 'vitest';
 
+import { lineAfter, linesStay } from './after.ts';
 import type { Side } from './layout.ts';
 import type { Gap } from './rows.ts';
 import { type Selected, type SelectedEnd, selectedIn, type SelectedIn } from './selected.ts';
@@ -27,12 +28,12 @@ const end = (file: string, line: number, side: Side = 'new', column = 0): Select
   column,
 });
 
-/** `selected` of `was`, in `now`, each line found again by what it says. */
+/** `selected` of `was`, in `now`, each run of its lines found again by the diff of the two. */
 function there(selected: Selected, was: SelectedIn, now: SelectedIn): Selected | undefined {
-  return selectedIn(selected, was, now, (file, side, line) => {
-    const said = was.file(file)!.lines[side][line - 1]!;
-    const at = now.file(file)?.lines[side].indexOf(said) ?? -1;
-    return at === -1 ? undefined : at + 1;
+  return selectedIn(selected, was, now, ({ file, side, from, to }) => {
+    const [before, after] = [was.file(file)!.lines[side], now.file(file)?.lines[side] ?? []];
+    const { changes } = diffLines(before, after);
+    return linesStay(changes, from, to) ? lineAfter(changes, from).line : undefined;
   });
 }
 

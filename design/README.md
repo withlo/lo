@@ -378,6 +378,9 @@ time.
 - Anything that appears, leaves or changes size uses one of these moves, but a pane's width, which
   never animates (see [The window](#the-window)).
 - Exits are faster than entrances.
+- What a press brings is on screen in the next frame, though it's still coming in. A transition's
+  own first frame shows only what was there before it, so a Pop and a Sheet are a frame in as
+  they're first painted (`--move-ahead`). One with an anchor comes a frame later, once it's placed.
 - Nothing waits on an animation. Input is live from the first frame. A popup gives focus back, and
   runs what was chosen, as it starts to leave, not once it has faded. A key pressed again cancels
   the last move and never queues behind it.
@@ -778,9 +781,11 @@ that floats.
   `ya` from the diff. Keep each toast the same object while it shows. To show one again, as a second
   "Copied path", put a new object with the same `id` in `toasts`: it stays in its place and its time
   starts over. Toasts keep clear of the comment box being written in, the `box` scope that has
-  focus: they go over it, or to its left where its pane has no room over it. Once over it they go up
-  as it grows, and down only as it goes, and none moves while the pointer or focus is on it. A box
-  that has focus before it shows calls `keepToastsClear` as it does.
+  focus, and of the lines a new comment is on, which the view it's in gives `keepClearOfLines`:
+  where they'd cover any of those in their corner they go over them all, or to the box's left where
+  its pane has no room for that, or else as far over the box as it has. Once over it they go up as
+  it grows, and down only as it goes, and none moves while the pointer or focus is on it. A box that
+  has focus before it shows calls `keepToastsClear` as it does.
 - **`Problem`** is something that went wrong, in one shape: what failed, why, the one thing to do,
   and the raw text behind Details with Copy. The action's label starts with a verb, and is a node,
   so a name that's code stays code in it: "Open `settings.json`". `layout="view"` takes a failed

@@ -8,7 +8,7 @@ import type { FileDiff } from '@lo/diff';
 import type { Span } from './api.ts';
 import { inlineLines } from './inline.ts';
 import type { Side } from './layout.ts';
-import { type Gap, isGapLine } from './rows.ts';
+import type { Gap } from './rows.ts';
 
 /**
  * An end of what's selected: a column of a line, past its end where its line break is selected too,
@@ -50,20 +50,23 @@ export interface SelectedIn {
 
 /**
  * `selected`, as `was` shows it, in `now`, where all its lines are there as they were: nothing where
- * one isn't, or others are among them. `lineNow` says where a line of a file is in `now`.
+ * one isn't, or others are among them. `linesNow` says where a run of a file's lines starts in `now`,
+ * where it's there whole.
  */
 export function selectedIn(
   selected: Selected,
   was: SelectedIn,
   now: SelectedIn,
-  lineNow: (file: string, side: Side, line: number) => number | undefined,
+  linesNow: (run: Span) => number | undefined,
 ): Selected | undefined {
   const { pane, anchor, head } = selected;
   const across: Span[] = [];
   for (const span of selected.across) {
-    const from = lineNow(span.file, span.side, span.from);
-    if (from === undefined || !sameLines(span, from, was, now)) return undefined;
-    across.push({ ...span, from, to: from + span.to - span.from });
+    const from = linesNow(span);
+    if (from === undefined) return undefined;
+    const run = { ...span, from, to: from + span.to - span.from };
+    if (!isLoaded(span, was) || !isLoaded(run, now)) return undefined;
+    across.push(run);
   }
   const there = (end: SelectedEnd): SelectedEnd => {
     const at = selected.across.findIndex((span) => covers(span, end));
@@ -110,22 +113,12 @@ function covers({ file, side, from, to }: Span, end: SelectedEnd): boolean {
   return file === end.file && side === end.side && from <= end.line && end.line <= to;
 }
 
-/** Whether `span`'s lines, as `was` has them, are `now`'s from line `from`, each known in both. */
-function sameLines(
-  { file, side, from: first, to }: Span,
-  from: number,
-  was: SelectedIn,
-  now: SelectedIn,
-) {
-  const before = was.file(file);
-  const after = now.file(file);
-  if (!before || !after) return false;
-  for (let line = first; line <= to; line += 1) {
-    const at = from + line - first;
-    if (isGapLine(before.gaps, side, line) || isGapLine(after.gaps, side, at)) return false;
-    if (before.lines[side][line - 1] !== after.lines[side][at - 1]) return false;
-  }
-  return true;
+/** Whether all of `span`'s lines are in in the files `shown` has: none among those GitHub's diff leaves out. */
+function isLoaded({ file, side, from, to }: Span, shown: SelectedIn): boolean {
+  const gaps = shown.file(file)?.gaps;
+  return (
+    gaps !== undefined && !gaps.some((gap) => gap.side === side && gap.from <= to && from <= gap.to)
+  );
 }
 
 /** Whether what's `selected` goes down `now`, from its anchor to its head. */

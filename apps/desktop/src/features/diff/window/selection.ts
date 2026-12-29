@@ -5,8 +5,8 @@
 
 import { type DiffView, type Selected, selectedIn } from '@lo/ui/code';
 
-import { lineNow, nearbyShown } from './carried.ts';
 import type { Entry, Shown } from './loader.ts';
+import { linesNow } from './same.ts';
 
 /** What a file's lines are known by. */
 type Lines = Pick<Shown, 'lines' | 'diff' | 'gaps'>;
@@ -26,6 +26,17 @@ interface ComesIn {
 
 /** What's selected, as another diff has it. */
 type Next = Selected | 'none' | 'coming' | 'gone';
+
+/**
+ * The most lines that go across: past it, finding each again could take longer than a press may, and
+ * nobody picks as many to say something of them.
+ */
+const MOST = 500;
+
+/** How many lines `selected` covers. */
+function linesOf({ across }: Selected): number {
+  return across.reduce((count, { from, to }) => count + to - from + 1, 0);
+}
 
 /** What {@link selectedNext} said last of what's selected in each view, and all that was made of. */
 const said = new WeakMap<
@@ -47,6 +58,7 @@ export function selectedNext(
   const selected = from.view.selected();
   if (!selected) return 'none';
   const files = [...new Set(selected.across.map(({ file }) => file))];
+  if (linesOf(selected) > MOST || (selected.pane === 'inline' && files.length > 1)) return 'gone';
   const of = [
     selected,
     from.order,
@@ -70,9 +82,8 @@ export function selectedNext(
  * within one line, as a word, only while it can be seen, by what a key at it says.
  */
 export function inUse(view: Pick<DiffView, 'selected' | 'keyState'>): boolean {
-  const across = view.selected()?.across ?? [];
-  const lines = across.reduce((count, { from, to }) => count + to - from + 1, 0);
-  return lines > 1 || view.keyState().away?.line === undefined;
+  const selected = view.selected();
+  return (selected && linesOf(selected) > 1) || view.keyState().away?.line === undefined;
 }
 
 /** `selected` in `from`, as `entries` have it, whose lines are all in: `gone` where they don't. */
@@ -84,9 +95,9 @@ function thereIn(
 ): Selected | 'gone' {
   const was = { order: from.order, file: (id: string) => from.shownAs?.(id) };
   const now = { order: entries.map(({ id }) => id), file: (id: string) => loader.shown(id) };
-  const there = selectedIn(selected, was, now, (file, side, line) => {
-    const near = nearbyShown(was.file(file), side, line);
-    return near && lineNow(near, now.file(file)?.lines[side] ?? []);
+  const there = selectedIn(selected, was, now, ({ file, side, from: first, to }) => {
+    const [before, after] = [was.file(file), now.file(file)];
+    return before && after && linesNow(before.lines[side], after.lines[side], first, to);
   });
   return there ?? 'gone';
 }

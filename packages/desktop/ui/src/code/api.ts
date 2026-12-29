@@ -807,6 +807,17 @@ export interface Probe {
   spotBottom(spot: Spot): number | undefined;
 }
 
+/**
+ * What the reader has in hand in a diff: code they selected, a popover of threads they opened, and a
+ * peek, or an overview's note, open in it. Each is the number it got as they took it up, which no
+ * other has in any diff, so the same taken up again is another.
+ */
+export interface InHand {
+  readonly selected?: number | undefined;
+  readonly threads?: number | undefined;
+  readonly peek?: number | undefined;
+}
+
 /** A pull request's diff, both sides in one scroll. */
 export interface DiffView extends KeySource {
   /** Shows a file's diff. Its lines must be in the view already. */
@@ -964,6 +975,8 @@ export interface DiffView extends KeySource {
   pinned(): readonly string[];
   /** Whether the popover is pinned, with threads in it or a comment box alone. */
   popoverPinned(): boolean;
+  /** What the reader has in hand in it. */
+  inHand(): InHand;
   /**
    * Closes the popover, as `Esc` does: focus in it goes to its line. A comment box open in it
    * closes first, keeping its draft. Says whether one was open.
@@ -1075,8 +1088,6 @@ export interface DiffView extends KeySource {
    * files are a new view's own (`DiffFile.collapsed` and `opened`).
    */
   goOn(left: Omit<Left, 'files'>): void;
-  /** Whether a peek is open in it, or an overview's note. */
-  isPeeking(): boolean;
   /**
    * What's selected in the code, if anything is, for `select` in another view (`selectedIn`): the
    * same object until that changes.

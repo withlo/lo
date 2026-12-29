@@ -4,9 +4,9 @@
 
 import type { Opened } from '@lo/ui/code';
 
-import { lineStill, nearby } from './carried.ts';
 import type { Drawing, LeftOpen } from './drawing.ts';
 import type { Entry, Loader } from './loader.ts';
+import { linesNow } from './same.ts';
 
 /** What `from` has open, as the files `entries`, in `loader`, have it. */
 export function leftNext(
@@ -28,18 +28,15 @@ export function leftNext(
   return { ...left, files: new Map(next) };
 }
 
-/** `opened` of the lines `was`, in `now`: each run whose first and last lines are still there. */
+/** `opened` of the lines `was`, in `now`: each run that's still there whole. */
 function movedLines(
   { lines, whole }: Opened,
   was: readonly string[] | undefined,
   now: readonly string[] | undefined,
 ): Opened {
-  const moved = lines.flatMap((run) => {
-    const [first, last] = [run.first, run.last].map((line) => {
-      const near = nearby(was, line);
-      return near && now && lineStill(near, now);
-    });
-    return first !== undefined && last !== undefined && first <= last ? [{ first, last }] : [];
+  const moved = lines.flatMap(({ first, last }) => {
+    const from = was && now && linesNow(was, now, first, last);
+    return from === undefined ? [] : [{ first: from, last: from + last - first }];
   });
   return { lines: moved, whole };
 }

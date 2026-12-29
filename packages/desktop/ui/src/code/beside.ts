@@ -20,6 +20,7 @@ import {
   type NoteTarget,
   type ThreadTarget,
 } from '../commands/index.ts';
+import { keepClearOfLines } from '../clear.ts';
 import { NEW_SLOT, REPLY_SLOT } from '../edits.ts';
 import { land } from '../motion.ts';
 import type {
@@ -45,6 +46,7 @@ import type {
 import { bubbleOf, rangeTone, Tones } from './bubbles.ts';
 import { CommentBox } from './comments.ts';
 import type { HeaderThreads } from './decorations.ts';
+import { nextInHand } from './hand.ts';
 import { besideMarker, type LaneBubble } from './lanes.ts';
 import type { Popover, PopHost, PopLines, PopRoom } from './popover.ts';
 import {
@@ -439,6 +441,8 @@ export class Beside {
   #shownAt: PopPlace | undefined;
   /** Whether it was pinned there as that was last said. */
   #shownPinned = false;
+  /** The number of the popover last pinned. */
+  #lastPin = 0;
   /** While its comment box's lines change, that the reader's cursor is elsewhere, and stays there. */
   #cursorStays = false;
   /** Counts the popovers asked to open once a jump's scroll is done, so only the latest opens. */
@@ -886,9 +890,14 @@ export class Beside {
     return this.#pop?.pinned ?? false;
   }
 
-  /** Whether the popover is pinned with the overview's notes in it. */
-  notesPinned(): boolean {
-    return this.#pop?.pinned === true && this.#pop.at?.notes === true;
+  /** The number of the popover pinned with threads in it, if there's one. */
+  pinning(): number | undefined {
+    return this.pinned().length > 0 ? this.#lastPin : undefined;
+  }
+
+  /** The same of one pinned with the overview's notes in it. */
+  notesPinned(): number | undefined {
+    return this.#pop?.pinned === true && this.#pop.at?.notes === true ? this.#lastPin : undefined;
   }
 
   /** Whether thread `id` can be seen in the popover pinned with it; nothing while none is. */
@@ -1217,6 +1226,7 @@ export class Beside {
     host.marksChanged(files, heads);
     host.relight();
     const moved = !(wasPinned && was?.key === at?.key);
+    if (this.#shownPinned && moved) this.#lastPin = nextInHand();
     if (at && this.#shownPinned && moved && !this.#cursorStays) this.#cursorOnto(at);
   }
 
@@ -1546,6 +1556,7 @@ export class Beside {
       move: (moved, to) => host.moveBox?.(moved, to) ?? false,
       lines: (to) => on.lines?.(to),
     });
+    if (written === undefined) keepClearOfLines(box.dom, host.root);
     const popBox: PopBox = {
       box,
       key,
