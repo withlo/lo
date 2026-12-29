@@ -56,6 +56,8 @@ const LONG = `Copied ${'packages/desktop/ui/src/'.repeat(12)}Toast.tsx`.replaceA
 function Scene() {
   const [dialog, setDialog] = useState(false);
   const [step, setStep] = useState<DialogState>('ask');
+  // What the dialog that hangs from a control opens from, once it has.
+  const [over, setOver] = useState<HTMLElement | null>(null);
   const [menu, setMenu] = useState<{ at: ContextMenuAnchor; keyed: boolean } | undefined>();
   const [popover, setPopover] = useState(false);
   const [reply, setReply] = useState(false);
@@ -81,6 +83,9 @@ function Scene() {
             }}
           >
             Sign in
+          </Button>
+          <Button id="open-hung" onClick={(event) => setOver(event.currentTarget)}>
+            Submit review
           </Button>
           <Button
             id="hinted"
@@ -285,6 +290,14 @@ function Scene() {
             <Icon name="copy" size={16} />
           </Button>
         </div>
+      </Dialog>
+      <Dialog
+        open={over !== null}
+        onOpenChange={() => setOver(null)}
+        title="Submit review"
+        over={over}
+      >
+        <p className="m-0">Two comments go with it.</p>
       </Dialog>
       <ToastStack
         toasts={toasts}
