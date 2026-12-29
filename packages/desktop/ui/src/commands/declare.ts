@@ -158,8 +158,10 @@ export interface Declaration {
   /**
    * It opens a field with focus in it, as a comment box, so the reader may type on at once. Said of
    * one that can be refused: what's typed right after that was meant for the field, and is no command.
+   * One that acts on what may be out of sight, which its key then only brings back, gives the rest of
+   * "Press `c` again to …", which is its label as a sentence has it: "comment on the file".
    */
-  readonly opensField?: true;
+  readonly opensField?: true | string;
   /** Running it records the place it leaves in the tab's history first. */
   readonly jump?: boolean;
   /** A held key runs it again with each repeat. Without it, a held key runs it once. */

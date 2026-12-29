@@ -1133,6 +1133,27 @@ describe('targets', () => {
     expect(shown.keyState().target).toEqual(alone);
   });
 
+  test.each(['split', 'inline'] as const)(
+    'a header selected alone is the header, as with nothing selected, and with a line under it that line, %s',
+    (layout) => {
+      const shown = open(events(), { layout });
+      const code = vimIn(layout === 'split' ? 'After' : 'Changes');
+      for (const file of ['b', 'd']) {
+        shown.reveal(onHeader(file, 'new'));
+        for (const key of ['V', 'v']) {
+          code.keys(key);
+          expect(shown.keyState()).toMatchObject({ mode: 'visual', target: onHeader(file, 'new') });
+          code.keys('<Esc>');
+        }
+      }
+      shown.reveal(onHeader('b', 'new'));
+      const down = code.text.slice(0, code.text.indexOf('b 2')).split('\n').length;
+      code.keys('V', ...String(down).split(''), 'G');
+      const lines = { kind: 'line', at: { file: 'b', side: 'new', from: 1, to: 2 } };
+      expect(shown.keyState().target).toEqual(lines);
+    },
+  );
+
   test('a right-click on collapsed lines, one of them selected, gives the menu them all', () => {
     const on = events();
     const shown = open(on);
@@ -1679,14 +1700,10 @@ describe('copying what’s selected', () => {
       expect(copiedFrom(label)).toBe(['b 10', ...deleted].join('\n'));
       expect(on.copied.mock.lastCall).toEqual([{ lines: 0, files: 1 }, false]);
       expect(shown.keyState().target).toMatchObject({ unloaded: 1 });
-      // As a count takes them too, and on its header alone.
+      // As a count takes them too.
       vimIn(label).keys('<Esc>');
       shown.reveal(onLine('b', 'new', 10));
       vimIn(label).keys('2', '0');
-      expect(shown.keyState().target).toMatchObject({ unloaded: 1 });
-      vimIn(label).keys('<Esc>');
-      shown.reveal(onHeader('d', 'new'));
-      vimIn(label).keys('V');
       expect(shown.keyState().target).toMatchObject({ unloaded: 1 });
     },
   );
