@@ -466,6 +466,16 @@ function peekAt(line: number, open = true): void {
   act(() => void drawnFor(TAB.id)!.view.peek(lineOn(line), open ? peek : undefined));
 }
 
+/** Opens an overview's note on line `line` of the newer side of `src/a.ts`. */
+function noteAt(line: number): void {
+  const { view } = drawnFor(TAB.id)!;
+  const at = { file: fileAt(0), side: 'new', from: line, to: line } as const;
+  act(() => {
+    view.setMarks([{ kind: 'overview', at, block: 'B', note: { label: 'Why', text: 'So.' } }]);
+    view.openNote(lineOn(line));
+  });
+}
+
 /** `c` on line `line` of the newer side of the file at `place`. */
 async function commentOn(place: number, line: number): Promise<void> {
   await act(() => comment(TAB, { kind: 'line', at: lineOn(line, place) }, 'review'));
@@ -1015,17 +1025,21 @@ test('another comparison takes nothing on, so what’s in hand holds it back, un
   expect(view.left().files.get(fileAt(1))).toMatchObject({ closed: false });
 });
 
-test('files closed stay so in a push that has the reader’s own file no more', async () => {
+test('files closed stay so in a push that has the file the cursor’s in no more, which goes on where the reader was reading', async () => {
   const files = ['src/a.ts', 'src/b.ts', 'src/c.ts'].map((path) => versions(path));
   const { host } = await opened(files);
   act(() =>
     drawnFor(TAB.id)!.view.fold({ kind: 'header', file: fileAt(2), side: 'new' }, 'toggle'),
   );
   goTo(20);
+  // They've scrolled on to the next file since.
+  const reading = { at: { kind: 'line', at: lineOn(20, 1) }, offset: 0 } as const;
+  vi.spyOn(drawnFor(TAB.id)!.view, 'viewport').mockReturnValue(reading);
   act(() => mainAt(R5, files.slice(1)));
   await settled();
   expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
   const { view, order } = drawnFor(TAB.id)!;
+  expect(view.keyState().target).toMatchObject({ kind: 'line', at: lineOn(23) });
   expect(order.map((id) => view.left().files.get(id)?.closed)).toEqual([false, true]);
 });
 
@@ -1040,9 +1054,15 @@ function selectsWords(id: string): void {
   saysSelection();
 }
 
-test.each(['beside', 'between'])(
-  'words selected in a thread %s the lines hold a push back, though it has the thread, until nothing is',
-  async (how) => {
+const escapes = () => pressIn(document.activeElement, { key: 'Escape' });
+
+test.each([
+  ['beside', 'nothing is', escapes],
+  ['between', 'nothing is', escapes],
+  ['beside', 'its popover closes', () => act(() => void drawnFor(TAB.id)!.view.closePopover())],
+])(
+  'words selected in a thread %s the lines hold a push back, though it has the thread, until %s',
+  async (how, _, ends) => {
     settingsAre({ 'comments.threads': how });
     onTestFinished(() => settingsAre({}));
     const { host } = await opened(FILES, [thread('T1', 20, R4)]);
@@ -1056,7 +1076,7 @@ test.each(['beside', 'between'])(
     saysSelection();
     await noteSays(host, 'r5 waits for your selection');
     expect(document.getSelection()!.toString()).toBe('Why?');
-    pressIn(document.activeElement, { key: 'Escape' });
+    ends();
     await settled();
     expect(document.getSelection()!.toString()).toBe('');
     expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
@@ -1151,6 +1171,7 @@ const hands = {
     'r7 waits for the open thread',
   ],
   'a peek open': [() => peekAt(22), 'r7 waits for the open definitions'],
+  'an overview note open': [() => noteAt(22), 'r7 waits for the open overview note'],
 } as const;
 
 /** Lets go of any of {@link hands}. */

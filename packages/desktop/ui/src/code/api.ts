@@ -176,8 +176,8 @@ export interface Opened {
 /** Where the reader is in a thread's popover. */
 export interface Reading {
   /**
-   * What has focus in it: a comment, by its id, or, as `''`, the popover itself. Nothing while focus
-   * is elsewhere, or in a comment box in it.
+   * What has focus in it: a comment, by its id, or, as `''`, anything else in it. Nothing while
+   * focus is elsewhere.
    */
   readonly focus: string | undefined;
   /** How far down its comments are scrolled, in pixels. */

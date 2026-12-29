@@ -1280,6 +1280,10 @@ const harness = {
   pin(id: string): boolean {
     return view().pinThread(id);
   },
+  /** Goes back to the thread pinned, as the note over a diff that waits for it does. */
+  backToPinned(): void {
+    view().backTo('threads');
+  },
   /** Closes the threads' popover, as `Esc` does. */
   closePopover(): boolean {
     return view().closePopover();

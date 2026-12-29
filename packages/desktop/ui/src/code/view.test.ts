@@ -1854,6 +1854,7 @@ describe('copying what’s selected', () => {
     ['from within a line of them', 'ine 9', 'line 19'],
     ['to within one', 'line 8', 'e 17'],
     ['within one', 'ine 12', '2\nline 13'],
+    ['some of them, whole', 'line 11', '4\nline 15'],
   ])(
     'is the same selected again where its lines are collapsed, or aren’t any more, %s',
     (_, from, to) => {

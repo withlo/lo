@@ -57,7 +57,7 @@ import { holdTree, orderIn, type OrderMode, useOrderMode } from '../../tree/wind
 import type { DiffProblem } from '../contract.ts';
 import { AllViewed } from './AllViewed.tsx';
 import { whitespace as whitespaceSetting } from '../settings.ts';
-import { carried } from './carried.ts';
+import { carried, onTopOf } from './carried.ts';
 import { comparisonOf, goesOnFrom } from './compares.ts';
 import { diffOf, draw, type DrawOptions, type Drawing, type Place } from './drawing.ts';
 import { drawsView, inOrder, keepsBox, keptOrder, type KeptOrder, viewKey } from './files.ts';
@@ -253,10 +253,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
     const has = (file: string | undefined) => entries.some(({ id }) => id === file);
     const file = fileOf(place?.cursor);
     const top = place && fileOf(place.viewport.at);
-    const was =
-      place && follows && !has(file) && has(top)
-        ? { ...place, cursor: place.viewport.at, cursorAt: undefined }
-        : place;
+    const was = place && follows && !has(file) && has(top) ? onTopOf(place) : place;
     const goesOn =
       another &&
       (follows ? has(file) || has(top) : written.some((path) => fileAt(path, entries) === file));

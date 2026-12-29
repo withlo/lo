@@ -150,6 +150,13 @@ export function nearbyIn(excerpt: Excerpt | undefined, line: number): Nearby | u
   return near && { ...near, line };
 }
 
+/** `place`, with the cursor on what was at the top of the screen. */
+export function onTopOf(place: Place): Place {
+  const { viewport, near } = place;
+  const cursor = { spot: viewport.at, lines: near?.top };
+  return { ...place, cursor: viewport.at, cursorAt: undefined, near: near && { ...near, cursor } };
+}
+
 /** The lines of a diff's files, by file and side, for those it has. */
 type LinesOf = (file: string, side: Side) => readonly string[] | undefined;
 

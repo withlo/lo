@@ -2899,6 +2899,25 @@ test('in a whole file, a key on the cursor’s line brings it back first when it
   expect(await bringBack(page, 'line')).toBe(false);
 });
 
+test('a thread’s popover scrolled off the screen comes back on it, with focus, as it’s gone back to', async () => {
+  const page = await open('split');
+  await page.evaluate(() => {
+    window.harness.threadsMode('beside');
+    window.harness.markedThreads([{ id: 't', file: 'a', line: 20 }]);
+  });
+  await frames(page);
+  await page.evaluate(() => window.harness.pin('t'));
+  await frames(page);
+  const popover = page.locator('.lo-threadpop [data-thread-id="t"]');
+  await expect(popover).toBeInViewport();
+  await wheelBy(page, 900);
+  await expect(popover).not.toBeInViewport();
+  await page.evaluate(() => window.harness.backToPinned());
+  await frames(page);
+  await expect(popover).toBeInViewport();
+  await expect(page.locator('.lo-threadpop:focus-within')).toBeVisible();
+});
+
 for (const mode of ['beside', 'between'] as const) {
   test(`${mode} lines, in a block of code on a page that scrolls, a line and its thread are each in sight by themselves, and come back by themselves`, async () => {
     app = await launch(await harness());

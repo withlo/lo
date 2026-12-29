@@ -561,11 +561,11 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
   }
 
   reading(): Reading {
-    const active = document.activeElement;
-    const comment = active?.closest<HTMLElement>('[data-comment]')?.dataset.comment;
-    // A comment box's focus is its own to keep.
-    const own = this.hasFocus() && !active?.closest('.lo-diffcomposer');
-    return { focus: own ? (comment ?? '') : undefined, scrolled: this.#popover?.scrollTop ?? 0 };
+    const on = document.activeElement?.closest<HTMLElement>('[data-comment]')?.dataset.comment;
+    return {
+      focus: this.hasFocus() ? (on ?? '') : undefined,
+      scrolled: this.#popover?.scrollTop ?? 0,
+    };
   }
 
   goOn(reading: Reading): void {
