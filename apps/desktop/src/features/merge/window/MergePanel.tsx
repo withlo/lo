@@ -941,7 +941,7 @@ export function MergePanel({
   // As it's pressed, the panel stays as it was until it goes.
   const pressing = panel.sending !== undefined;
   const doing = !pressing && sent?.going === true && isDoing(sent.job) ? sent.job : undefined;
-  // A queue entry, or auto-merge, leaves within moments: until then the panel is as it was pressed.
+  // A queue entry, or auto-merge, that waits with no approval first leaves the panel as it was pressed.
   const going = doing && (merges(doing) || doing.approval !== undefined) ? doing : undefined;
   const held = sent?.held === true || panel.sending === 'hold';
   const state = view?.kind === 'known' ? shownState(view.state, sent) : undefined;

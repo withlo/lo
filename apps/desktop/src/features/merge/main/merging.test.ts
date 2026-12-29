@@ -142,6 +142,8 @@ interface Setup {
   kept?: Database;
   /** Whether a write waits for its turn, and goes only if it's not given up on by then. */
   queued?: boolean;
+  /** Whether another write of the account's is ahead of the next: none is. */
+  ahead?: boolean;
   /** What GitHub answers to turning auto-merge on, and off. */
   autoOn?: () => Promise<AutoMergeState | MergeRefusal>;
   autoOff?: () => Promise<AutoMergeState | MergeRefusal>;
@@ -411,6 +413,7 @@ function setup(options: Setup = {}) {
       return () => listeners.delete(listener);
     },
     status: () => status,
+    writesAhead: () => options.ahead === true,
     writesHeldUntil: () => held,
     listAgain: () => {
       listedAgain += 1;
@@ -3180,6 +3183,34 @@ function stops({ published }: Run): string[] {
   );
   return said.filter((each, at) => each !== said[at - 1]);
 }
+
+describe('a press says that it’s delayed', () => {
+  it('from the start behind another write of the account’s, until it leaves, and never by itself', async () => {
+    for (const ahead of [false, true]) {
+      for (const { run } of await pressEach({ ahead, submitted: silent, autoOn: silent })) {
+        await vi.waitFor(() => expect([...run.sent, ...run.auto]).toHaveLength(1));
+        const said = run.published.map(({ delayed, stoppable }) => [delayed, stoppable]);
+        const waits = [ahead ? true : undefined, true];
+        expect(said.slice(0, -1)).toEqual(said.slice(0, -1).map(() => waits));
+        expect([said.length > 1, said.at(-1)]).toEqual([true, [undefined, undefined]]);
+      }
+    }
+  });
+
+  it('once GitHub doesn’t count the approval that went before it', async () => {
+    const run = setup({ facts: reviewing({ queueRequired: true }), submitted: silent });
+    run.confirm(await run.offer('ship'));
+    await vi.waitFor(() => expect(run.sent).toHaveLength(1));
+    expect(run.counted).toEqual([false]);
+    const said = run.published.map(({ approval, delayed }) => [approval, delayed]);
+    expect(said).toEqual([
+      ['now', undefined],
+      ['done', undefined],
+      ['done', true],
+      ['done', undefined],
+    ]);
+  });
+});
 
 describe('a press says that it can be stopped', () => {
   it('until the last of it leaves, whatever it sends, and never once it’s cancelled', async () => {

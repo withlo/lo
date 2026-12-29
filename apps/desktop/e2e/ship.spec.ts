@@ -195,7 +195,7 @@ test.describe('on a pull request someone else opened', () => {
     await expect(panel(page)).toBeHidden();
     await expect(status(page)).toContainText('Auto-merge is on', { timeout: MERGING });
     expect(writes(github, 'AddPullRequestReview')).toBe(1);
-    // It goes once the approval has, and the header says it's on from when it has left.
+    // The header has it as asked from the press; it goes once the approval has.
     await expect.poll(() => writes(github, 'EnablePullRequestAutoMerge')).toBe(1);
   });
 });

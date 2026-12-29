@@ -186,6 +186,7 @@ export interface MergingPoller
       | 'mergeFactsOnce'
       | 'onEvent'
       | 'status'
+      | 'writesAhead'
       | 'writesHeldUntil'
       | 'pullRequest'
       | 'enableAutoMerge'
@@ -461,6 +462,8 @@ interface Sent {
   uuid?: string;
   /** Whether the write itself went, or was about to: from then on it may be on GitHub. */
   gone?: boolean;
+  /** Whether that has more to wait for than what it reads right before it goes. */
+  delayed?: boolean;
   /**
    * How what it takes with it stands, as it's kept for a Lo started again; and as Lo kept it, for
    * one refused before Lo last quit.
@@ -2120,6 +2123,7 @@ export class Merging {
       // Nothing but the approval itself goes before it's taken.
       approval: plan.approval && 'done',
       at,
+      delayed: poller.writesAhead(),
     };
     this.#sent.set(pull.key, sent);
     return sent;
@@ -2175,7 +2179,7 @@ export class Merging {
         this.#leaves(sent);
       },
       bypass: plan.kind === 'override' ? this.#bypassOf(kept, poller) : undefined,
-      counted: counts ? this.#countedOf(kept, poller) : undefined,
+      counted: counts ? this.#countedOf(kept, sent) : undefined,
     };
     const run = sent.chain?.run;
     if (run && together?.kind === 'chain' && together.before !== null) {
@@ -2395,11 +2399,22 @@ export class Merging {
     };
   }
 
-  /** What says right before `kept`'s merge goes whether GitHub counts the approval that went before it. */
-  #countedOf(kept: Kept, poller: MergingPoller): Counted {
+  /**
+   * What says right before `kept`'s merge, `sent`, goes whether GitHub counts the approval that went
+   * before it, which it waits for.
+   */
+  #countedOf(kept: Kept, sent: Sent): Counted {
     const { login, head } = kept.plan;
-    const { known, snapshotOf } = this.#asConfirmed(kept, poller);
-    return { login, known, counts: (now) => countsYourApproval(snapshotOf(now), head) };
+    const { known, snapshotOf } = this.#asConfirmed(kept, sent.poller);
+    const counts = (now: MergeFacts) => {
+      const isCounted = countsYourApproval(snapshotOf(now), head);
+      if (!isCounted && !sent.delayed) {
+        sent.delayed = true;
+        this.#publish(sent);
+      }
+      return isCounted;
+    };
+    return { login, known, counts };
   }
 
   /**
@@ -2729,7 +2744,8 @@ export class Merging {
   /** How `sent` stands, as the window hears it, or nothing while there's nothing to say of it. */
   #viewOf(sent: Sent): JobView | undefined {
     const view = this.#standing(sent);
-    return view && this.#isStoppable(sent, view.state) ? { ...view, stoppable: true } : view;
+    if (!view || !this.#isStoppable(sent, view.state)) return view;
+    return { ...view, stoppable: true, ...(sent.delayed && { delayed: true }) };
   }
 
   #standing(sent: Sent): JobView | undefined {

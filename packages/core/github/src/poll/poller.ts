@@ -2366,6 +2366,14 @@ export class Poller {
   }
 
   /**
+   * Whether a write of the account's asked for now would wait for another request of its to end first
+   * ({@link RequestQueue.ahead}).
+   */
+  writesAhead(): boolean {
+    return this.#queue.ahead;
+  }
+
+  /**
    * Waits for a pause until `until` to end, for a write: until then, or `maxWait` at most, since
    * timers stop while the computer sleeps, or until the poller stops or `signal` gives the write up.
    */

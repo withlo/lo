@@ -140,6 +140,18 @@ function mark(t: Polling): Promise<void> {
   return t.poller.writeChanging([pr(1)], slowly, { changes: ['details'] });
 }
 
+test('a write has another ahead of it while one is under way or in line, not for the second after it', async () => {
+  const t = await Polling.start('writes_ahead', recorded());
+  expect(t.poller.writesAhead()).toBe(false);
+  const [first, second] = [mark(t), mark(t)];
+  await t.runUntil(0.1);
+  expect(t.poller.writesAhead()).toBe(true);
+  await t.finish(first);
+  expect(t.poller.writesAhead()).toBe(true);
+  await t.finish(second);
+  expect(t.poller.writesAhead()).toBe(false);
+});
+
 /** A comment on #1, which changes what `kinds` read. */
 function commented(t: Polling, ...kinds: AnyReadKind[]): Promise<void> {
   return t.poller.writeChanging([pr(1)], slowly, { changes: kinds });

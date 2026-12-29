@@ -1012,17 +1012,18 @@ it('turns on auto-merge as its main button while waits are all that’s in the w
   ]);
 });
 
-it('leaves the panel open on `a`, saying auto-merge is on from when it leaves', async () => {
+it('leaves the panel open on `a`, saying auto-merge is on from the press, unless that waits', async () => {
   const page = await opened(waitingOf());
   expect(canAutoMerge()).toBe(true);
   act(() => autoMergeFromPanel());
   await until(() => asked('merge.confirm').length === 1);
-  goes(jobOf({ kind: 'sending' }, { kind: 'autoMerge', stoppable: true }));
+  const waits = { kind: 'autoMerge', stoppable: true, delayed: true } as const;
+  goes(jobOf({ kind: 'sending' }, waits));
   expect([header(page), titled()]).toEqual(['Turning on auto-merge…', 'Turning on…']);
   expect(button('Turn off auto-merge')).toBeUndefined();
   await later();
   expect([titled(), primary()]).toEqual(['Turning on…', null]);
-  goes(jobOf({ kind: 'sending' }, { kind: 'autoMerge' }));
+  goes(jobOf({ kind: 'sending' }, { kind: 'autoMerge', stoppable: true }));
   expect(header(page)).toContain('Auto-merge is on');
   expect(panel()).not.toBeNull();
   // Main says GitHub did; the status that says so comes after.

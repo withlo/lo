@@ -886,6 +886,11 @@ export const job = z.strictObject({
    * what follows an approval. Main alone knows when each part leaves.
    */
   stoppable: z.literal(true).optional(),
+  /**
+   * That can't leave right away: another write of the account's is ahead of it, or GitHub doesn't count
+   * your approval yet. Until it has left, a queue entry, or auto-merge, isn't said to be so.
+   */
+  delayed: z.literal(true).optional(),
 });
 export type JobView = z.output<typeof job>;
 
