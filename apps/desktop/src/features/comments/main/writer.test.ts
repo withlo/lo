@@ -2594,6 +2594,36 @@ describe('a lost answer', () => {
     expect([...missing.sent, ...away.sent, ...refusing.sent]).toHaveLength(3);
   });
 
+  test('isn’t looked for while its comment is still on its way, though it’s asked', async () => {
+    vi.useFakeTimers();
+    const answer = Promise.withResolvers<Sent>();
+    const fake = poller([answer.promise]);
+    fake.threads.now = { nodes: [], missing: 0 };
+    const { made, last } = writer(fake);
+    const sent = made.send('t1', onLine(), 'Lost?', 'review');
+    await vi.advanceTimersByTimeAsync(0);
+    // A look now would find nothing, and offer to send it again.
+    made.check('t1', onLine());
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(last()).toMatchObject([{ sending: 'sending', sent: 'Lost?' }]);
+    expect(fake.readAt).toEqual([]);
+    answer.resolve({ comment: 'C_1' });
+    await sent;
+    expect(last()).toEqual([]);
+    expect(fake.sent).toHaveLength(1);
+  });
+
+  test('is looked for once at a time, however often it’s asked', async () => {
+    vi.useFakeTimers();
+    const fake = poller([lost()]);
+    fake.threads.now = { nodes: [], missing: 0 };
+    const { made } = writer(fake);
+    await made.send('t1', onLine(), 'Lost?', 'review');
+    made.check('t1', onLine());
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fake.readAt).toHaveLength(1);
+  });
+
   test('looks again when asked, for one it couldn’t tell of: found, the draft goes; not there, it can be sent again', async () => {
     vi.useFakeTimers();
     const lostOnce = async (now: ReviewThreadList | Error) => {
