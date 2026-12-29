@@ -418,6 +418,24 @@ test('draws every changed file in the left panel’s order, each as it starts ou
   expect(count).toBeGreaterThan(0);
   expect(count).toBeLessThan(elements / 2);
 
+  // What opens over the window comes last in it, and goes. One rule that asks about what's in a last
+  // child, and it works out every element's, both times.
+  const header = view.locator('.cm-editor:visible .lo-diffhead--end').last();
+  for (const [what, open] of [
+    ['.lo-tip', () => header.getByRole('checkbox').hover()],
+    ['[role="menu"]', () => header.click({ button: 'right' })],
+    ['[role="dialog"]', () => press(page, 'ControlOrMeta+Shift+p')],
+  ] as const) {
+    const over = page.locator(what);
+    const both = await styled(page, async () => {
+      await open();
+      await expect(over).toBeVisible();
+      await press(page, 'Escape');
+      await expect(over).toHaveCount(0);
+    });
+    expect(both, what).toBeLessThan(elements / 2);
+  }
+
   // Everything in the left panel's style worked out again, as when a view is shown: each element's
   // once, but for a few. A `::selection` that names more has its own, and both highlights', worked
   // out with it: four for each.
