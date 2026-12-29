@@ -46,7 +46,7 @@ function drawn(page: Page, width: number, found: Partial<Found>) {
       const bar = view.querySelector('[role="search"]')!;
       const box = bar.getBoundingClientRect();
       const line = bar.querySelector('.whole-or-short > :last-child')!;
-      const [short, whole] = [...line.children] as [HTMLElement, HTMLElement];
+      const [short, whole] = [line.firstElementChild!, line.lastElementChild!];
       const { top, bottom } = line.getBoundingClientRect();
       const fits = whole.getBoundingClientRect().top < bottom;
       const words = fits ? whole : short;
