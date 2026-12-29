@@ -175,7 +175,10 @@ function filesPath(pull: PullRef, page: number): string {
 /** A pull request's files, as far as they were read. */
 export interface PullFiles {
   files: PullFile[];
-  /** The head commit GitHub listed them at, when their links say ({@link filesHead}). */
+  /**
+   * The head commit GitHub listed them at, when their links say ({@link filesHead}): not where every
+   * one was deleted, or there's none.
+   */
   head: string | undefined;
   /**
    * Why reading stopped with pages left, if it did. GitHub's own limit of {@link MAX_FILES} can
@@ -300,7 +303,7 @@ function pageAt(url: string, page: number): string {
  * How many of the REST API's requests may go before no more than `keep` are left, as `limits` last
  * heard: any number once the window has reset since.
  */
-function requestsLeft(limits: RateLimits, keep: number, now: Date): number {
+export function requestsLeft(limits: RateLimits, keep: number, now: Date): number {
   const core = limits.core();
   if (core === undefined || resetTime(core).getTime() <= now.getTime()) return Infinity;
   return core.remaining - keep;

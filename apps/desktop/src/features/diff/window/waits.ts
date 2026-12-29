@@ -3,14 +3,14 @@
 // doesn't have, until GitHub has that, or it's closed; lines they've selected that it doesn't have
 // as they are, until nothing is, or a part of one, as a word, or words in a thread, until that's out
 // of sight; a thread open in its popover that it doesn't have, a peek, or an overview's note, until
-// that's closed; the lines of the files they're at; their hands (`hands.ts`), in the middle of a press, a drag, an input method's word or
-// a shortcut of several keys, whose last could be another's alone; a dialog, a menu or a popover
-// that's open, which is about the diff they see, and a command chosen in one, which runs a moment
-// after it closes; and for a second at most, what a key held down or the wheel moves. What they ask
-// for doesn't wait for what they'd selected or opened before they asked: that's done with. As it
-// waits, they can have it at once by `⌘R`, by the note over the diff, or by asking for its revision
-// or for something only it has, but not from under their hands, or a dialog other than the one they
-// ask in.
+// that's closed; the lines of the files they're at; their hands (`hands.ts`), in the middle of a
+// press, a drag, an input method's word or a shortcut of several keys, whose last could be another's
+// alone; a dialog, a menu or a popover that's open, which is about the diff they see, and a command
+// chosen in one, which runs a moment after it closes; and for a second at most, what a key held down
+// or the wheel moves. What they ask for doesn't wait for what they'd selected or opened before they
+// asked: that's done with. As it waits, they can have it at once by `⌘R`, by the note over the diff,
+// or by asking for its revision or for something only it has, but not from under their hands, or a
+// dialog other than the one they ask in.
 
 import type { InHand } from '@lo/ui/code';
 import { KEY_EVENT, type Target } from '@lo/ui/commands';

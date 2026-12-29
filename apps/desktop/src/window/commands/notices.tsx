@@ -1,8 +1,8 @@
 // The window's notes: toasts at the bottom of the window that go by themselves. Up to three stack,
 // the newest lowest, each with time of its own, so a second note never wipes out the first: four
 // seconds, or eight for one with a button or Details, which also stays while its Details is open.
-// None goes while the reader is in another window. Something asked for that finished, such as a
-// GitHub stack made, says so here, in a line.
+// Its button takes it away. None goes while the reader is in another window. Something asked for
+// that finished, such as a GitHub stack made, says so here, in a line.
 //
 // A key pressed for a command that can't run, with no control in view to say why, says the reason
 // alone, in the status bar, and the next press takes it away: what it says is of the last one. Where
@@ -152,6 +152,20 @@ function dismiss(id: string): void {
   if (shown.some((each) => each.id === id)) set(shown.filter((each) => each.id !== id));
 }
 
+/**
+ * `note`, shown as `id`, going as its button is pressed: what that does or shows says the rest, and
+ * may come under it. It goes first, so what that says is a note of its own.
+ */
+function goesOnPress(id: string, note: Note): Note {
+  const { action } = note;
+  if (!action) return note;
+  const onClick = () => {
+    dismiss(id);
+    action.onClick();
+  };
+  return { ...note, action: { ...action, onClick } };
+}
+
 const same = (one: Note, other: Note) =>
   one.title === other.title &&
   one.body === other.body &&
@@ -167,14 +181,15 @@ const stacked = (each: Shown) => each.refusal?.inBar !== true;
 const full = () => shown.filter(stacked).length >= TOAST_MAX;
 
 /**
- * Shows `note` under the others. One already showing that says the same isn't said twice: it's the
+ * Shows `asked` under the others. One already showing that says the same isn't said twice: it's the
  * newest again. Past three toasts, the oldest goes. A reason, `refusal`, takes the last one's place.
  * Gives its id.
  */
-function show(note: Note, refusal?: Refusal): string {
-  const again = shown.find((each) => same(each.note, note));
+function show(asked: Note, refusal?: Refusal): string {
+  const again = shown.find((each) => same(each.note, asked));
   if (!again) made += 1;
   const id = again?.id ?? `note-${made}`;
+  const note = goesOnPress(id, asked);
   const rest = shown.filter(
     (each) => each !== again && (refusal === undefined || each.refusal === undefined),
   );

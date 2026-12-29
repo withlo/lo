@@ -19,7 +19,7 @@ type LinesOf = (id: string) => Pick<Shown, 'lines'> | undefined;
 
 /** What `from` has open, as the files `entries`, in `loader`, have it. */
 export function leftNext(
-  from: { left(): LeftOpen; entryOf(id: string): HasOld | undefined; readonly shownAs: LinesOf },
+  from: { left(): LeftOpen; entryOf(id: string): HasOld | undefined; readonly linesOf: LinesOf },
   entries: readonly HasOld[],
   loader: { shown(id: string): ReturnType<LinesOf> },
 ): LeftOpen {
@@ -31,7 +31,7 @@ export function leftNext(
     const same = from.entryOf(id)?.versions.old?.blob === versions.old?.blob;
     const opened = same
       ? was.opened
-      : movedLines(was.opened, from.shownAs(id)?.lines.old, loader.shown(id)?.lines.old);
+      : movedLines(was.opened, from.linesOf(id)?.lines.old, loader.shown(id)?.lines.old);
     return [[id, { ...was, opened }] as const];
   });
   return { ...left, files: new Map(next) };

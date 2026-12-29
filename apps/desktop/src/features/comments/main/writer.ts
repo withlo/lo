@@ -505,9 +505,43 @@ function heldComment(
 }
 
 /**
+ * Throws where `login` can no longer see `pull`, saying so: GitHub then answers for all that's in it
+ * as if it were deleted.
+ */
+async function stillSees(client: GithubClient, pull: PullRef, login: string): Promise<void> {
+  try {
+    await pullAt(client, pull);
+  } catch (error) {
+    if (!(error instanceof GithubError) || error.detail.kind !== 'notFound') throw error;
+    const message = `${login} can no longer see this pull request.`;
+    throw new GithubError({ kind: 'notFound', message });
+  }
+}
+
+/**
+ * GitHub's answer to `write`, to `target`'s pull request. Where it says that what the write names is
+ * gone, the pull request is read first: this throws if the account can no longer see it
+ * ({@link stillSees}).
+ */
+async function answerTo<T>(
+  poller: WriterPoller,
+  { login, pull }: Target,
+  write: Promise<T>,
+): Promise<T> {
+  const answer = await write;
+  const isGone =
+    typeof answer === 'object' &&
+    answer !== null &&
+    'refusal' in answer &&
+    answer.refusal === 'gone';
+  if (isGone) await poller.readOnce((client) => stillSees(client, pull, login));
+  return answer;
+}
+
+/**
  * The comment `comment` of `login`'s as GitHub has it now, in the thread `thread` or on the pull
- * request itself: nothing once it's gone. An account that can no longer see the pull request is told
- * the same of a comment that's still there, so that throws, saying so.
+ * request itself: nothing once it's gone. Throws where `login` can no longer see the pull request
+ * ({@link stillSees}).
  */
 async function readYours(
   client: GithubClient,
@@ -519,15 +553,8 @@ async function readYours(
   // The timeline is the pull request's own: read, it's there to see.
   if (thread === null) return readPullComment(client, pull, comment, login);
   const now = await readComment(client, thread, comment);
-  if (now) return now;
-  try {
-    await pullAt(client, pull);
-    return undefined;
-  } catch (error) {
-    if (!(error instanceof GithubError) || error.detail.kind !== 'notFound') throw error;
-    const message = `${login} can no longer see this pull request.`;
-    throw new GithubError({ kind: 'notFound', message });
-  }
+  if (!now) await stillSees(client, pull, login);
+  return now;
 }
 
 /** The comment `comment`, in the thread `thread` or on the pull request itself, as a write names it. */
@@ -1196,12 +1223,13 @@ export class Writer {
   resolve(id: string, thread: string, resolved: boolean, page?: Page): Promise<ActOutcome> {
     const change: Change = resolved ? 'resolve' : 'unresolve';
     return this.#act(id, { thread, comment: null, change }, page, async (target, poller) => {
-      const row = threadsOf(poller, target.pull)?.get(thread);
+      const { pull } = target;
+      const row = threadsOf(poller, pull)?.get(thread);
       if (row?.resolved === resolved) return { kind: 'done' };
       if (row && !(resolved ? row.viewerCanResolve : row.viewerCanUnresolve)) {
         return { kind: 'refused', refusal: { kind: 'cantResolve', resolved } };
       }
-      return () => poller.resolveThread(target.pull, thread, resolved);
+      return () => answerTo(poller, target, poller.resolveThread(pull, thread, resolved));
     });
   }
 
@@ -1837,7 +1865,7 @@ export class Writer {
     const key = keyOf(target);
     const before = this.#unsure.has(key);
     this.#unsure.add(key);
-    const sent = await poller.sendReview(target.pull, write, hooks);
+    const sent = await answerTo(poller, target, poller.sendReview(target.pull, write, hooks));
     // Not sent at all while GitHub asked Lo to hold off: nothing changed.
     const says =
       'refusal' in sent ? sent.refusal === 'paused' && !before : sent.now?.pending !== undefined;
@@ -1982,7 +2010,7 @@ export class Writer {
     this.#changed(target);
     let sent;
     try {
-      sent = await postOnPull(poller, pull, on, text);
+      sent = await answerTo(poller, target, postOnPull(poller, pull, on, text));
     } catch (error) {
       this.#expectLost(error, 'a comment on the pull request');
       this.#lost(target, key, place, text, sentAt);
@@ -2056,7 +2084,8 @@ export class Writer {
     this.#changed(target);
     let answer;
     try {
-      answer = await poller.editComment(pull, commentId(thread, comment), text);
+      const editing = poller.editComment(pull, commentId(thread, comment), text);
+      answer = await answerTo(poller, target, editing);
     } catch (error) {
       this.#expectLost(error, 'an edit');
       this.#lost(target, key, place, text, sentAt);

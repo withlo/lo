@@ -25,7 +25,6 @@ import {
   onceRoom,
   saidBy,
   sayInBar,
-  withdraw,
   type NoteMore,
 } from '../../../window/commands/notices.tsx';
 import { inputsSoFar } from '../../../window/inputs.ts';
@@ -1053,7 +1052,6 @@ function failed(pressed: Pressed, refusal: SubmitRefusal): void {
   const { why, more } = toastOn(refusal, label, pull);
   const away = leftIn(pressed);
   const onClick = () => {
-    withdraw(title, why);
     // Sent again since, or discarded, it keeps the review no longer.
     const show = showing(view, missing ?? []) ?? (() => openReview(away, sent.event));
     show();
@@ -1179,10 +1177,7 @@ function tell(
   body: string,
   more: NoteMore = {},
 ): void {
-  const onClick = () => {
-    withdraw(title, body);
-    openReview(away, event ?? 'COMMENT');
-  };
+  const onClick = () => openReview(away, event ?? 'COMMENT');
   notify(title, body, { ...more, action: more.action ?? { label: 'Open review', onClick } });
 }
 

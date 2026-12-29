@@ -15,7 +15,7 @@ type Lines = Pick<Shown, 'lines' | 'diff' | 'gaps'>;
 export interface SelectsIn {
   readonly view: Pick<DiffView, 'selected'>;
   readonly order: readonly string[];
-  shownAs?(id: string): Lines | undefined;
+  linesOf?(id: string): Lines | undefined;
 }
 
 /** The files of a diff, as their lines come in. */
@@ -64,7 +64,7 @@ export function selectedNext(
     from.order,
     entries,
     ...files.flatMap((file) => [
-      from.shownAs?.(file),
+      from.linesOf?.(file),
       loader.shown(file) ?? (loader.awaits(file) ? 'coming' : 'gone'),
     ]),
   ];
@@ -93,7 +93,7 @@ function thereIn(
   entries: readonly Pick<Entry, 'id'>[],
   loader: ComesIn,
 ): Selected | 'gone' {
-  const was = { order: from.order, file: (id: string) => from.shownAs?.(id) };
+  const was = { order: from.order, file: (id: string) => from.linesOf?.(id) };
   const now = { order: entries.map(({ id }) => id), file: (id: string) => loader.shown(id) };
   const there = selectedIn(selected, was, now, ({ file, side, from: first, to }) => {
     const [before, after] = [was.file(file), now.file(file)];

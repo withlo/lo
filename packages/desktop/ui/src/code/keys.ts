@@ -701,8 +701,9 @@ export function selectAgain(view: EditorView, { anchor, head, vim: as }: Selecti
   const cm = getCM(view);
   const state = vimOf(view);
   // Up to a line's start or from it, as a drag leaves it, Vim has that end before the first letter,
-  // where only the editor can put it: it takes the end after the letter Vim has it on.
-  const before = anchor.column < 0 || head.column < 0;
+  // where only the editor can put it: it takes the end after the letter Vim has it on. By whole
+  // lines it's the line alone that counts.
+  const before = as !== 'lines' && (anchor.column < 0 || head.column < 0);
   if (as && cm && state && !before) {
     // Vim's own way back to what was selected last, once it has that.
     const marked = ({ line, column }: Selection['head']) => {

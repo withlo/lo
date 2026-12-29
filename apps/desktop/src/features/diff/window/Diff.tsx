@@ -244,7 +244,8 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
     }
     const { compares, entries, key } = listed;
     // A newer push of what the last view compared, or its base moved: where the reader was, at the
-    // lines as it has them, and in the file at the top of the screen where the cursor's is gone.
+    // lines as it has them, and in the file at the top of the screen where the cursor's is gone, or
+    // at the next one left where both are.
     // Another comparison: the cursor's file at the top, if this one has it, unless a comment is
     // being written there.
     const { place, compares: last }: Partial<DiffPlace> = places.get(tab.id) ?? {};
@@ -261,7 +262,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
       from.shown(id)?.lines[side];
     const before =
       goesOn && was
-        ? carried(was, lines(source), now && lines({ shown: (id) => now.shownAs(id) }))
+        ? carried(was, lines(source), now && lines({ shown: (id) => now.linesOf(id) }))
         : was;
     const made = drawIn(parent, {
       tab,
@@ -278,7 +279,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
       packaged: drawing.packaged,
       shown: drawing.shown,
       before: another && !goesOn ? undefined : before,
-      onTop: another && !goesOn ? file : undefined,
+      onTop: another && !goesOn ? (follows ? fileLeft(now, top, entries) : file) : undefined,
       marks: drawing.marks,
       held: holds,
       selected: follows && typeof selected === 'object' ? selected : undefined,
@@ -484,6 +485,25 @@ const LAYER = 'absolute inset-0 bg-bg';
  * key, since the one under it takes none.
  */
 const UNSEEN = 'opacity-0';
+
+/**
+ * The file of `entries` for who was reading file `id` of `from`, which they don't have: the same file
+ * at its new path, or the next they do have after it, or else the last before.
+ */
+function fileLeft(
+  from: Drawing | undefined,
+  id: string | undefined,
+  entries: readonly Entry[],
+): string | undefined {
+  if (!from || id === undefined) return undefined;
+  const has = (each: string) => entries.some((entry) => entry.id === each);
+  const at = from.order.indexOf(id);
+  return (
+    fileAt(from.entryOf(id)?.versions.path.text, entries) ??
+    from.order.slice(at + 1).find(has) ??
+    from.order.slice(0, at).findLast(has)
+  );
+}
 
 /**
  * Draws a view in a new layer of `parent`, over whatever's there, and keeps where the reader rests in

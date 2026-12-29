@@ -57,6 +57,7 @@ import {
   rangeUnder,
   sameRange,
 } from './ranges.ts';
+import { endWords, wordsIn } from './single.ts';
 import { commentIn, rangeNamed } from './threads.ts';
 import { editSlot, HeaderWidget, SpacerWidget } from './widgets.ts';
 
@@ -443,7 +444,10 @@ export class Beside {
   #shownPinned = false;
   /** The number of the popover last pinned. */
   #lastPin = 0;
-  /** While its comment box's lines change, that the reader's cursor is elsewhere, and stays there. */
+  /**
+   * While its comment box's lines change, or it's opened as it was, that the reader's cursor stays
+   * where it is.
+   */
   #cursorStays = false;
   /** Counts the popovers asked to open once a jump's scroll is done, so only the latest opens. */
   #popping = 0;
@@ -929,8 +933,10 @@ export class Beside {
   }
 
   closePopover(): boolean {
-    if (!this.#pop?.open) return false;
-    this.#pop.close();
+    const pop = this.#pop;
+    if (!pop?.open) return false;
+    if (wordsIn(pop.dom)) endWords(pop.dom);
+    else pop.close();
     return true;
   }
 
@@ -1586,11 +1592,19 @@ export class Beside {
     // a draft's can be, comes out of its fold, the line staying where it is.
     host.showLine(place);
     // Opened by the reader, the pane scrolls the least that shows it whole; opened for them, as
-    // one opened as it was, nothing on screen moves, and that one is just there.
+    // one opened as it was, nothing on screen moves, and that one is just there, the cursor where
+    // they have it.
     if (pop.pinned && pop.at?.key === at.key) {
       pop.refresh();
       if (kept) pop.still();
-    } else this.#pin(at, focus && !kept, kept !== undefined);
+    } else {
+      this.#cursorStays = kept !== undefined;
+      try {
+        this.#pin(at, focus && !kept, kept !== undefined);
+      } finally {
+        this.#cursorStays = false;
+      }
+    }
     if (this.#box !== popBox || pop.at?.key !== at.key || !box.dom.isConnected) {
       if (this.#box === popBox) this.#box = undefined;
       box.destroy();

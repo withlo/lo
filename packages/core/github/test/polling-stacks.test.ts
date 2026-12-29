@@ -317,9 +317,9 @@ test('finding stacks takes so much of an hourâ€™s points at most, a repositoryâ€
   const others = ['one', 'two'].map((name) => new PullRef('rozed-dev', name, 1));
   for (const other of others) void t.poller.watch(other);
   await t.runUntil(3840);
-  const taken = [...rooms.values()].flatMap((each) => each.slice(-1));
   expect(rooms.get('one')?.[0]).toBe(500);
-  expect(Math.min(...taken)).toBeLessThan(500);
+  // The playground took five hundred of the account's thousand, and the first of these two hundred.
+  expect(rooms.get('two')?.[0]).toBe(300);
   // Closed and opened again, a repository has no more than it had.
   const [first] = others;
   if (!first) throw new Error('there are two');

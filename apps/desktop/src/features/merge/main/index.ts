@@ -237,6 +237,7 @@ export default defineFeature(contract, {
         if (event.kind !== 'removed') return;
         pressed.forget(event.login);
         commits.forget(event.login);
+        made.removed(event.login);
       }),
       // What approving takes with it, which the panel names, as it's typed, and that it's approved, as
       // soon as GitHub took it.

@@ -743,6 +743,8 @@ class View implements DiffView {
   readonly #whole = new Set<number>();
   /** Lines each file holds only as placeholders, until the whole file comes. */
   readonly #gaps: (readonly Gap[])[];
+  /** The whole lines and the diff of files that don't show them yet ({@link DiffView.setWaiting}). */
+  readonly #later = new Map<number, { lines: BroughtFile['lines']; diff: FileDiff }>();
   /** Files closed with `za`, and files kept out being loaded or loaded. */
   readonly #closed = new Set<number>();
   readonly #loading = new Set<number>();
@@ -1486,6 +1488,16 @@ class View implements DiffView {
       { kind: 'diff', diff, keep, open, gaps: [] },
     );
     return sameShape(this.#rows[file]!, next);
+  }
+
+  setWaiting(
+    id: string,
+    lines: { old: readonly string[]; new: readonly string[] },
+    diff: FileDiff,
+  ): void {
+    const file = this.#fileOf(id);
+    this.#later.set(file, { lines, diff });
+    if (this.#gaps[file]!.length > 0) this.#refresh(file);
   }
 
   setSkip(id: string, skip: 'binary' | 'large' | 'empty'): void {
@@ -3626,7 +3638,8 @@ class View implements DiffView {
           : undefined;
     if (place) this.reveal(this.#lineTarget(place, 0));
     else if (what !== 'selected' && this.#beside.backToPinned()) return;
-    this.focus();
+    if (what === 'peek' && this.#peek) this.#peek.block.focus();
+    else this.focus();
   }
 
   endWords(): void {
@@ -4152,9 +4165,7 @@ class View implements DiffView {
 
   goOn({ threads, pinned }: Omit<Left, 'files'>): void {
     if (this.#mode === 'between') {
-      this.#keepTop(() => {
-        for (const [id, open] of threads) this.#openThread(id, open, false);
-      }, true);
+      for (const [id, open] of threads) this.#openThread(id, open, false);
     }
     if (pinned) this.#beside.goOn(pinned);
   }
@@ -4540,17 +4551,15 @@ class View implements DiffView {
   canFold(at: Target, how: 'open' | 'all' | 'close' | 'file'): boolean {
     const found = this.#atOf(at);
     if (found === undefined) return false;
-    if (how !== 'file') return this.#foldsAt(found.place, how).lines.length > 0;
     const { file } = found.place;
+    const waits = this.#later.get(file)?.diff;
+    const diff = waits ?? this.#diffs[file];
+    const gaps = waits ? [] : this.#gaps[file]!;
+    if (how !== 'file') return this.#foldsAt(found.place, how, diff, gaps).lines.length > 0;
     const note = this.#noteOf(file);
     // A file on its way opens whole once it's in.
     if (note !== undefined) return note === 'pending' || note === 'loading';
-    const runs = shownRuns(
-      this.#diffs[file]!,
-      this.#keep[file],
-      this.#open[file],
-      this.#gaps[file],
-    );
+    const runs = shownRuns(diff!, this.#keep[file], this.#open[file], gaps);
     return runs.length > 0;
   }
 
@@ -4583,10 +4592,14 @@ class View implements DiffView {
     const lines: string[] = [];
     let without = 0;
     for (const span of spans) {
-      const gaps = this.#gaps[this.#fileOf(span.file)]!;
+      const file = this.#fileOf(span.file);
+      const gaps = this.#gaps[file]!;
+      const whole = this.#later.get(file)?.lines[span.side];
       const first = Math.max(1, Math.min(span.from, span.to));
-      this.lines(span).forEach((text, index) => {
-        if (isGapLine(gaps, span.side, first + index)) without++;
+      this.lines(span).forEach((shown, index) => {
+        const line = first + index;
+        const text = isGapLine(gaps, span.side, line) ? whole?.[line - 1] : shown;
+        if (text === undefined) without++;
         else lines.push(text);
       });
     }
@@ -7494,6 +7507,7 @@ class View implements DiffView {
       keep: this.#keep[file]!,
       open: this.#open[file]!,
       gaps: this.#gaps[file]!,
+      filled: this.#later.has(file),
       note: this.#noteOf(file),
       draw: this.#draw,
       headers: this.#headers,
@@ -7815,6 +7829,7 @@ class View implements DiffView {
         this.#failed.delete(file);
         this.#takeProblem(file);
         this.#gaps[file] = gaps;
+        this.#later.delete(file);
         this.#lines[file] = lines;
         if (diff) this.#diffs[file] = diff;
         // Its diff is of other lines, or of fewer: the file waits for its new one.
@@ -8536,15 +8551,18 @@ class View implements DiffView {
    * stays. Anywhere else, it's the ones above and below what's shown there, from the ends that
    * face it, and `place` stays: the change the cursor is in shows more lines around it, or as few
    * as it had. Lines the view has only as placeholders stay collapsed. A fold threads came inside
-   * of opens at them.
+   * of opens at them. It goes by the file's `diff` and `gaps`, those it has unless given.
    */
-  #foldsAt(place: At, how: 'open' | 'all' | 'close'): { lines: LineRange[]; stays: At } {
+  #foldsAt(
+    place: At,
+    how: 'open' | 'all' | 'close',
+    diff = this.#diffs[place.file],
+    gaps = this.#gaps[place.file]!,
+  ): { lines: LineRange[]; stays: At } {
     const { file, side, line } = place;
-    const diff = this.#diffs[file];
     if (!diff || line === 0 || this.#noteOf(file)) return { lines: [], stays: place };
     const keep = this.#keep[file];
     const open = this.#open[file]!;
-    const gaps = this.#gaps[file]!;
     const real = (run: Run): boolean => !inGap(run, gaps);
     const whole = collapsedRuns(diff, keep, 2, gaps).filter(real);
     const shown = shownRuns(diff, keep, open, gaps).filter(real);

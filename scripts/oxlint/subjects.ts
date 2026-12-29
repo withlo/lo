@@ -19,7 +19,6 @@ export const LO_SUBJECTS: readonly string[] = [
   "apps/desktop/src/features/comments/main/uploads.ts: 'Lo is quitting.'",
   "apps/desktop/src/features/comments/main/writer.ts: 'Lo can’t tell what the comment’s read says.'",
   'apps/desktop/src/features/comments/window/writing.ts: `Lo doesn’t know why a comment goes elsewhere: ${String(why)}`',
-  "apps/desktop/src/features/merge/main/chains.ts: 'Lo is quitting.'",
   "apps/desktop/src/features/queue/main/index.ts: 'Lo is quitting.'",
   "apps/desktop/src/features/queue/main/index.ts: 'Lo is still starting.'",
   "apps/desktop/src/features/stacks/main/conversion.ts: 'Lo is quitting.'",

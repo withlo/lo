@@ -793,6 +793,15 @@ function lost(): Promise<never> {
   );
 }
 
+/** How a merge nobody can tell of stands once the account that sent it was removed. */
+const REMOVED = {
+  kind: 'unknown',
+  why: 'removed',
+  text: 'The account was removed.',
+  askAgain: false,
+  shows: null,
+};
+
 /** A write that waits for its turn until it's given up on, which is then never sent. */
 function givenUp(how: MergeChecks | undefined, heard?: () => void): Promise<never> {
   return new Promise((_resolve, reject) => {
@@ -1797,6 +1806,63 @@ describe('how it ends', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('whose answer was lost says its account was removed, and holds the pull request no more', async () => {
+    const run = setup({ submitted: lost });
+    const plan = await run.offer();
+    run.hold.reads();
+    run.confirm(plan);
+    await run.ended('unknown');
+    run.merging.removed('someone-else');
+    expect(run.published.at(-1)?.state).toMatchObject({ why: 'noAnswer' });
+    expect(run.turns.busy(PULL.repo, [138])).toEqual([138]);
+    run.merging.removed('Rozed-Bot');
+    expect(run.published.at(-1)?.state).toEqual(REMOVED);
+    expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
+    // The read that would have settled it says nothing any more.
+    const said = run.published.length;
+    run.release();
+    await moment();
+    expect(run.published).toHaveLength(said);
+    run.merging.dismiss(plan.key);
+    expect(run.merging.list()).toEqual([]);
+  });
+
+  it('on its way as its account is removed says so only if its answer is lost', async () => {
+    let answers!: (answer: Submitted | GithubError) => void;
+    const submitted = () =>
+      new Promise<Submitted>((resolve, reject) => {
+        answers = (each) => (each instanceof GithubError ? reject(each) : resolve(each));
+      });
+    const run = setup({ submitted });
+    run.confirm(await run.offer());
+    run.merging.removed('rozed-bot');
+    expect(run.published.at(-1)?.state.kind).toBe('sending');
+    answers(new GithubError({ kind: 'network', failure: 'lost', message: 'read ECONNRESET' }));
+    expect((await run.ended('unknown')).state).toEqual(REMOVED);
+    await vi.waitFor(() => expect(run.turns.busy(PULL.repo, [138])).toEqual([]));
+
+    const went = setup({ submitted });
+    went.confirm(await went.offer());
+    went.merging.removed('rozed-bot');
+    answers({ kind: 'accepted', uuid: UUID, answer: answer('pending', { uuid: UUID }) });
+    await went.ended('merged');
+  });
+
+  it('that a read showed merged, or still open, stands so, or says so, as its account is removed', async () => {
+    const merged = setup({ submitted: lost, reread: factsOf({ state: 'MERGED' }) });
+    merged.confirm(await merged.offer());
+    await merged.ended('merged');
+    const said = merged.published.length;
+    merged.merging.removed('rozed-bot');
+    expect(merged.published).toHaveLength(said);
+
+    const open = setup({ submitted: lost, reread: factsOf({ state: 'OPEN' }) });
+    open.confirm(await open.offer());
+    await vi.waitFor(() => expect(open.published.at(-1)?.state).toMatchObject({ shows: 'open' }));
+    open.merging.removed('rozed-bot');
+    expect(open.published.at(-1)?.state).toEqual(REMOVED);
   });
 
   it('goes on reading to settle a lost answer when GitHub refuses the account but once', async () => {
@@ -2825,6 +2891,29 @@ describe('approve and ship', () => {
     run.confirm(await run.offer());
     await run.ended('merged');
     expect([run.approved.length, run.sent.length]).toEqual([1, 1]);
+  });
+
+  it('says its account was removed of an approval it can’t tell of, and waits for no more of it', async () => {
+    const run = setup({
+      facts: reviewing(),
+      approve: () => Promise.resolve({ kind: 'unknown', why: 'GitHub didn’t respond.' }),
+    });
+    const offer = await run.offer('ship');
+    run.confirm(offer);
+    await run.ended('unknown');
+    run.merging.removed('rozed-bot');
+    expect(run.published.at(-1)).toMatchObject({ approval: 'unknown', state: REMOVED });
+    // The review feature looks for it no more either, and says so once.
+    run.settle({ kind: 'unknown', why: 'GitHub didn’t respond.' });
+    await moment();
+    const said = run.published.length;
+    expect(run.published.at(-1)?.state).toEqual(REMOVED);
+    // The same account, added again, approves it: nothing of the press before.
+    run.settle({ kind: 'approved' });
+    await moment();
+    expect(run.published).toHaveLength(said);
+    run.merging.dismiss(offer.key);
+    expect(run.merging.list()).toEqual([]);
   });
 
   it('asks again, approving nothing, when your pending review changed by the press', async () => {
@@ -4085,6 +4174,24 @@ describe('a chain’s merge that waits', () => {
     });
     expect([...run.sent, ...run.moves]).toEqual([]);
     expect(run.turns.busy(PULL.repo, [138, 139])).toEqual([]);
+  });
+
+  it('after a lost answer, waits no more once its account is removed, and lets every layer go', async () => {
+    const run = chained({ submitted: lost });
+    const plan = await run.offer();
+    run.confirm(plan);
+    await phase(run, 'waiting');
+    run.merging.removed('rozed-bot');
+    expect(run.published.at(-1)).toMatchObject({
+      state: REMOVED,
+      together: { phase: 'stopped', text: null, moves: [{ status: 'skipped' }] },
+    });
+    expect(run.turns.busy(PULL.repo, [138, 139])).toEqual([]);
+    run.set.facts(factsOf({ state: 'MERGED' }));
+    await moment();
+    expect(run.moves).toEqual([]);
+    run.merging.dismiss(plan.key);
+    expect(run.merging.list()).toEqual([]);
   });
 
   it('after a lost answer, moves nothing while a read shows it open', async () => {
