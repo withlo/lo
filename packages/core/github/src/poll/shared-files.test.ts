@@ -292,6 +292,14 @@ test('pages of a push the tab hasn’t heard of aren’t put with those of the o
   expect(await again()).toEqual([]);
 });
 
+test('files GitHub lists at another head than the one asked for are asked for again', async () => {
+  const { github, read } = listing('two');
+  expect(await read('one')).toEqual({ names: ['two 1'], asked: ['1'] });
+  github.pages = ['one'];
+  expect(await read('one')).toEqual({ names: ['one 1'], asked: ['1'] });
+  expect(await read('one')).toEqual({ names: ['one 1'], asked: [] });
+});
+
 test('files GitHub refused before the head was known aren’t asked for again, and say so', async () => {
   const { github, again, shared, read } = listing('one', 'one');
   await read('one');

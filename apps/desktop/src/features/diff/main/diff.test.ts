@@ -3,17 +3,25 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { parseOid, type Repo } from '@lo/git';
-import { FilesUnwanted, GithubClient, type PullFile, readPullFiles, Token } from '@lo/github';
+import {
+  FilesUnwanted,
+  GithubClient,
+  GithubError,
+  type PullFile,
+  type PullFiles,
+  readPullFiles,
+  Token,
+} from '@lo/github';
 import { fileFolders, replayFetch } from '@lo/testing';
 import { APP_PULL, gitProgram, RepoServer, writeAppRemote } from '@lo/testing/git';
-import { describe, expect, it, onTestFinished } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { createGit } from '../../../main/git.ts';
 import type { Comparing, Side, Since } from '../../revisions/service.ts';
 import type { LocalState } from '../../tab/contract.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
 import type { DiffState, FileVersions, Listed } from '../contract.ts';
-import { DiffTab, type DiffReads } from './diff.ts';
+import { DiffTab, HEAD_WAIT, type DiffReads } from './diff.ts';
 
 function folder(prefix = 'lo-diff-'): string {
   const path = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
@@ -382,6 +390,49 @@ describe('a pull request’s diff', { timeout: 60_000 }, () => {
         head === APP_PULL.firstHead ? undefined : ['gone.ts'],
       );
     }
+  });
+
+  it('waits while GitHub has a newer head, and asks again once it’s back at this one', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => void vi.useRealTimers());
+    const pushed = '1'.repeat(40);
+    const files: PullFile[] = [
+      { filename: 'a.ts', status: 'added', additions: 1, deletions: 0, changes: 1 },
+    ];
+    const listed = (head: string): Promise<PullFiles> =>
+      Promise.resolve({ files, head, named: true, cutShort: undefined, etags: [] });
+    const between = () =>
+      Promise.reject<PullFiles>(new GithubError({ kind: 'inconsistent', message: 'it moved' }));
+    let asked = 0;
+    const answers = [between, () => listed(pushed), () => listed(APP_PULL.head)];
+    const { diff, sent } = diffTab({ pullFiles: () => answers[asked++]!() });
+    const waiting = async (times: number) => {
+      await vi.advanceTimersByTimeAsync(HEAD_WAIT);
+      expect(asked).toBe(times);
+      expect(sent.at(-1)).toMatchObject({ files: null, problem: null });
+    };
+    diff.update(e2eInfo());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent.at(-1)).toMatchObject({ files: null, problem: null });
+    // The tab has yet to hear of the push: GitHub is asked again, and later each time.
+    await waiting(2);
+    await waiting(2);
+    // The push is offered, and nobody has loaded it.
+    diff.update({ ...e2eInfo(), latest: pushed });
+    for (let n = 0; n < 4; n += 1) await waiting(2);
+    // It's taken back.
+    diff.update(e2eInfo());
+    await vi.advanceTimersByTimeAsync(2 * HEAD_WAIT);
+    expect([asked, sent.at(-1)?.files?.length]).toEqual([3, 1]);
+  });
+
+  it('says it couldn’t read files a push landed in the middle of without an account, whose tab hears of none', async () => {
+    const { diff, sent } = diffTab({
+      pullFiles: () =>
+        Promise.reject(new GithubError({ kind: 'inconsistent', message: 'it moved' })),
+    });
+    diff.update({ ...e2eInfo(), acting: { kind: 'anonymous' } });
+    await expect.poll(() => sent.at(-1)?.problem).toEqual({ kind: 'github' });
   });
 
   it('starts again where the head meets another base than it did', async () => {

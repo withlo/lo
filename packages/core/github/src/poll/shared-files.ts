@@ -73,7 +73,7 @@ export type EarlyRead = (
  * {@link PULL_FILES_KEPT_FOR} after. Each page takes a turn in the queue, if there's one, as soon
  * as an asker wants it ({@link FilesAsker.priority}); and goes only while an asker still wants the
  * files, so a tab closed, or a head no longer on screen, reads no more of them. A read that fails
- * isn't kept, so the next ask reads them again.
+ * isn't kept, nor a list GitHub gave of another head, so the next ask reads them again.
  */
 export class SharedPullFiles {
   readonly #read: FilesRead;
@@ -189,9 +189,11 @@ export class SharedPullFiles {
     const forget = () => {
       if (this.#reads.get(key) === entry) this.#reads.delete(key);
     };
-    answer.then(({ etags }) => {
+    answer.then(({ etags, head: at = head }) => {
       this.#etags.set(pull.key, etags);
-      setTimeout(forget, PULL_FILES_KEPT_FOR);
+      // One of another head is of no use to the next ask for this one's.
+      if (at === head) setTimeout(forget, PULL_FILES_KEPT_FOR);
+      else forget();
     }, forget);
     return answer;
   }
