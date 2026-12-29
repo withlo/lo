@@ -1067,30 +1067,23 @@ export class Submitter {
    * dialog submits, with the summary kept, and no pending comment that wasn't `shown`. Nor once Lo
    * knows of a newer push, which the merge after it would refuse, nor while a file that goes with it
    * may still be on its way in ({@link Submitter.uploading}). Where GitHub took one of `head` before
-   * ({@link Submitter.given}), or takes one on its way, that's it, and one with nothing new isn't sent.
-   * When GitHub's answer is lost, it resolves once a read of your reviews says how it went. It was
-   * pressed at `at`, `going` is called right before it goes, and it's taken back until then through
-   * `signal`. Who asks says what comes of it, so nothing here does.
+   * ({@link Submitter.given}), that's it, and one with nothing new isn't sent. When GitHub's answer is
+   * lost, it resolves once a read of your reviews says how it went. It was pressed at `at`, `going` is
+   * called right before it goes, and it's taken back until then through `signal`. Who asks says what
+   * comes of it, so nothing here does.
    */
   async approve(id: string, head: string, asked: Approving): Promise<Approved> {
     const { at, shown, going, signal } = asked;
     const target = this.#targetOf(id);
+    const kept = target && this.#options.drafts.summary(target.login, target.pull)?.text;
+    const uploading = this.uploading(id);
+    if (uploading !== undefined) return notApproved(uploading);
     let outcome: SubmitOutcome;
     try {
-      const before = target && (await this.#onItsWay(target, head.toLowerCase(), signal));
-      if (before?.kind === 'unknown') return before;
-      // With its tab closed since, nothing can go from it: only the one on its way counts.
-      if (before && !this.#options.view(id)) {
-        return before.kind === 'approved' ? before : notApproved('Its tab closed first.');
-      }
       if (target && (await this.#pullOf(target)).head.toLowerCase() !== head.toLowerCase()) {
         return notApproved('A newer revision is on GitHub.');
       }
       if (signal.aborted) return stoppedBy(CANCELED);
-      // As they are right before it goes: the one on its way took its summary with it.
-      const uploading = this.uploading(id);
-      if (uploading !== undefined) return notApproved(uploading);
-      const kept = target && this.#options.drafts.summary(target.login, target.pull)?.text;
       const press = { page: undefined, at, shown, known: true, asker: { going, signal } };
       outcome = await this.submit(id, head, 'APPROVE', kept ?? '', press);
     } catch (error) {
@@ -1114,25 +1107,6 @@ export class Submitter {
         outcome satisfies never;
         return { kind: 'unknown', why: NO_ANSWER };
     }
-  }
-
-  /**
-   * How an approval of `head` on its way to `target`, as from the review dialog, settles, unless
-   * `signal` ends the wait first: nothing where none is.
-   */
-  async #onItsWay(
-    target: Target,
-    head: string,
-    signal: AbortSignal,
-  ): Promise<Approved | undefined> {
-    const key = keyOf(target);
-    const { event, on } = this.#pressed.get(key) ?? {};
-    if (this.#submitting.get(key) !== 'sending' || event !== 'APPROVE' || on !== head) {
-      return undefined;
-    }
-    const { promise: ended, resolve: ends } = Promise.withResolvers<undefined>();
-    signal.addEventListener('abort', () => ends(undefined), { once: true });
-    return Promise.race([this.settled(target.login, target.pull), ended]);
   }
 
   /**

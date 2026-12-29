@@ -1093,6 +1093,18 @@ describe('an approve and merge on its way', () => {
     expect(dialog()?.event).not.toBe('APPROVE');
   });
 
+  test('refused beside a review on its way, leaves that one the dialog’s, whose Cancel takes it back', async () => {
+    sents.set('v0', { event: 'APPROVE', on: HEAD, pending: undefined, stage: 'going' });
+    submitting.set('v0', 'sending');
+    ships('unapproved', false);
+    answers['review.takeBack'] = () => true;
+    openDialog(TAB, 'APPROVE');
+    expect([works(), isHeld(dialog()!)]).toEqual([undefined, true]);
+    leave();
+    await answered();
+    expect([merges.stopped, takesBack().length]).toEqual([[], 1]);
+  });
+
   test('is only what the dialog says once it opened on it: opened as the merge has left, it’s for another review', () => {
     ships('merging', false);
     open('COMMENT');
