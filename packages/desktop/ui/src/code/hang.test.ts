@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { EditorState } from '@codemirror/state';
 import { Decoration, EditorView } from '@codemirror/view';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { hang, indentOf, longFirst } from './hang.ts';
 
@@ -74,6 +74,34 @@ describe('the hang of a wrapped line', () => {
     ]);
     view.destroy();
   });
+
+  it.each([
+    ['long', 'x'.repeat(20), 1],
+    ['short', 'x', 0],
+  ])(
+    'is once on a line the editor draws only parts of, whose first word is %s',
+    (_, word, marked) => {
+      const parts = vi.spyOn(EditorView.prototype, 'visibleRanges', 'get').mockReturnValue([
+        { from: 0, to: 5_000 },
+        { from: 9_000, to: 14_000 },
+      ]);
+      onTestFinished(() => parts.mockRestore());
+      const view = new EditorView({
+        state: EditorState.create({ doc: `  ${word}${' y'.repeat(8_000)}`, extensions: hang() }),
+      });
+      onTestFinished(() => view.destroy());
+      const drawn: string[] = [];
+      for (const each of view.state.facet(EditorView.decorations)) {
+        const set = typeof each === 'function' ? each(view) : each;
+        set.between(
+          0,
+          view.state.doc.length,
+          (_from, _to, { spec }) => void drawn.push(spec.class),
+        );
+      }
+      expect(drawn).toEqual(['lo-hang', ...Array<string>(marked).fill('lo-first')]);
+    },
+  );
 
   it('marks none that fits the narrowest side with its indent, which takes 16 columns', () => {
     expect(longFirst(`    ${'x'.repeat(12)}`, 4)).toBeUndefined();

@@ -605,7 +605,9 @@ same in every tab, and kept when Lo restarts.
 ### What it shows
 
 - **The whole repo.** Folders that contain changes start open, and the rest start closed. A closed
-  folder shows how many changed files it holds.
+  folder shows how many changed files it holds. One you open or close stays as you left it, for as
+  long as the tab is open. The tree is first drawn once Lo knows what changed, so no folder opens by
+  itself, and while the next one is read, as after a push, the last one goes on.
 - **Changed files** carry their marks: added, modified, deleted or renamed, plus viewed state and
   comment counts.
   - A deleted file appears where it used to be.
@@ -638,7 +640,12 @@ same in every tab, and kept when Lo restarts.
 ### Where it comes from
 
 The tree is read from the local copy, or from GitHub's API until the copy is ready. In very large
-repos, a folder's contents load when it's opened.
+repos, a folder's contents load when it's opened, and those of the folders that start open come with
+the tree.
+
+What changed takes no download once the copy has the commits, but for one thing: telling a renamed
+file from one deleted and another added takes what's in them. Where that takes GitHub longer than
+three seconds, or fails, the tree shows both files, and the one renamed file once it's known.
 
 ## 6. Diffs
 
@@ -2026,13 +2033,13 @@ tab isn't one of those, as its other layers may be open.
 
 The tabs come back in their order after a restart, each PR where you left it, layer by layer: the
 view on screen; the line at the top of the diff, or of a file shown whole, and your cursor's; the
-file the tree marks, whichever view is on screen; your place in the overview and on the timeline;
-the sections you folded; and the revisions you compared. An overview you haven't read opens at its
-top, and a push you haven't seen shows what changed since you last looked. A line a push has moved
-is found again by short hashes of it and the lines around it, so none of the code is kept. In a post
-or a block of an overview, your place is by the paragraph, item or picture at the top of the screen,
-so the same words are there though a picture above them is another height by then. A run of layers
-isn't kept.
+tree beside it, with the folders you opened and closed, its filter, its place and the file it marks;
+your place in the overview and on the timeline; the sections you folded; and the revisions you
+compared. An overview you haven't read opens at its top, and a push you haven't seen shows what
+changed since you last looked. A line a push has moved is found again by short hashes of it and the
+lines around it, so none of the code is kept. In a post or a block of an overview, your place is by
+the paragraph, item or picture at the top of the screen, so the same words are there though a
+picture above them is another height by then. A run of layers isn't kept.
 
 `⌘⇧T` opens the tab closed last again, where it was in the strip, at the layer it showed and where
 you were in it, or shows that layer in the tab whose stack has it, and then the one closed before

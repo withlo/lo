@@ -39,7 +39,7 @@ import {
   typeQuery,
   type FinderState,
 } from './finding.ts';
-import { states } from './store.ts';
+import { isUnread, states } from './store.ts';
 import { oneLine, problemWords, unlistedWords } from './words.ts';
 
 /** A key written in Lo's notation, as this system shows it. */
@@ -110,8 +110,7 @@ function Row({ item }: { item: Item }) {
 function emptyOf(state: FinderState, tree: TreeState | undefined): ReactNode {
   if (state.problem !== undefined) return state.problem;
   if (state.answer === undefined) {
-    const reading =
-      tree === undefined || (tree.listing.kind === 'loading' && tree.changes === null);
+    const reading = tree === undefined || isUnread(tree);
     return (
       <span className="inline-flex items-center gap-8">
         <Spinner />

@@ -155,8 +155,9 @@ export type Source = z.output<typeof source>;
 /**
  * A pull request's tab's tree, sent each time it changes: the commit it's of (the head on screen,
  * or the newer of two revisions compared), the files and where they came from, and the changed
- * files and where they came from: none until they're known. `partial` when GitHub listed only some
- * of the changed files, as it lists 3,000 at most. `problem` says what couldn't be read, if
+ * files and where they came from: none until they're known, and from nowhere while a renamed file may
+ * show as one deleted and another added. `partial` when GitHub listed only some of the changed files,
+ * as it lists 3,000 at most. `problem` says what couldn't be read, if
  * anything. While two revisions are compared, `compared` lists the files that changed between
  * them, which `changes` holds too, besides the pull request's own: the tree marks them, and steps
  * the pull request's other changes back.
