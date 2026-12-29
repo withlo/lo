@@ -30,7 +30,7 @@ import {
   useUploads,
 } from '../../comments/window/shared.ts';
 import { tabHolding } from '../../tab/window/shared.ts';
-import { closeDialog, summaryBox } from './actions.ts';
+import { leave, summaryBox } from './actions.ts';
 import { useNonce } from './page.ts';
 
 /** What the summary says, held, where it has no text. */
@@ -96,7 +96,8 @@ export function Summary({ view, number, initial, line, account, held, editor }: 
         },
         // `⌘⏎` is the dialog's, which takes it before the box hears it; `⌥⏎` does nothing here.
         submit() {},
-        close: () => closeDialog(),
+        // As the button that leaves does, which takes back what's on its way.
+        close: () => leave(),
         mode: setMode,
         preview: setPreviewing,
         // Nothing is attached while its text is held, as while it's sent.

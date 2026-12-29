@@ -1,0 +1,726 @@
+// @vitest-environment jsdom
+// Cancelling a press that merges, as the window has it joined to main, with GitHub taking a while over
+// each write: for as long as main has something of the press still to send, the submit dialog and the
+// merge panel say Cancel, which stops that, and from the moment it has left, Close. What the window and
+// main say takes a moment to come, so a Cancel pressed as the merge leaves can come too late, which it
+// says then. An approval that goes first can be cancelled while Lo has yet to read the pull request, and
+// while it looks for one whose answer was lost.
+
+import {
+  GithubError,
+  type GithubClient,
+  MERGE_FACTS,
+  type MergeChecks,
+  type MergeFacts,
+  MergeJobs,
+  noBranchRules,
+  PENDING_REVIEW,
+  type PollEvent,
+  PullRef,
+  REVIEW_THREADS,
+  type ReviewWrite,
+  type SinceMark,
+} from '@lo/github';
+import { holdRegistry } from '@lo/ui/commands';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from 'vitest';
+
+import { openDatabase, type Database } from '../main/database.ts';
+import { migrate } from '../main/migrations.ts';
+import { TestWindow } from '../main/test/window.ts';
+import { notices, withdraw } from '../window/commands/notices.tsx';
+import { createRegistry } from '../window/commands/registry.ts';
+import { installBridge } from '../window/test/bridge.ts';
+import { DraftStore } from './comments/main/drafts.ts';
+import { summaries } from './comments/main/summary.ts';
+import type { Asked, JobView, MergeState, Offer } from './merge/contract.ts';
+import { Merging, type Choice, type MergingPoller } from './merge/main/merging.ts';
+import { Placing } from './merge/main/placing.ts';
+import { PressedStore as PressedMerges } from './merge/main/pressed.ts';
+import { factsOf, HEAD } from './merge/main/test/facts.ts';
+import { forestOf, LISTED_AT } from './merge/main/test/forest.ts';
+import { MergeTurns } from './merge/main/turns.ts';
+import { openPanel } from './merge/window/actions.ts';
+import mergeFeature from './merge/window/index.ts';
+import type { Lit } from './merge/window/lit.ts';
+import { MergeHeader } from './merge/window/MergeHeader.tsx';
+import { heardJob, pressLit } from './merge/window/merging.ts';
+import { merging as sentMerges, panels, statuses } from './merge/window/store.ts';
+import { owedOf, stateOf } from './merge/window/test/states.ts';
+import { PressedStore as PressedReviews } from './review/main/pressed.ts';
+import { type ReviewNode, Submitter, type SubmitPoller } from './review/main/submitter.ts';
+import { heard, openDialog } from './review/window/actions.ts';
+import reviewFeature from './review/window/index.ts';
+import { reviewStore, sents, submitting } from './review/window/store.ts';
+import { SubmitDialog } from './review/window/SubmitDialog.tsx';
+import { writtenIn, type PullTabInfo } from './tab/service.ts';
+import type * as TabShared from './tab/window/shared.ts';
+import type { PullTab } from './tab/window/shared.ts';
+
+const migrations = import.meta.glob<string>('./*/migrations/*.sql', {
+  eager: true,
+  query: '?raw',
+  import: 'default',
+});
+
+const LOGIN = 'rozed-bot';
+const PULL = new PullRef('rozed-dev', 'e2e', 138);
+
+const TAB = vi.hoisted((): PullTab => {
+  const where = { owner: 'rozed-dev', repo: 'e2e', number: 138 };
+  return { id: 't1', kind: 'pull', ...where, title: 'Rate limit by cost', state: 'open' };
+});
+
+/** The one tab open, on screen, as the window has it. */
+const shown = vi.hoisted(() => ({
+  acting: { kind: 'account', login: 'rozed-bot' },
+  connection: { kind: 'live' },
+  header: {
+    title: 'Rate limit by cost',
+    state: 'open',
+    author: 'mira-chen',
+    base: { branch: 'main' },
+  },
+  shown: 'a'.repeat(40),
+  newer: null,
+}));
+vi.mock('./tab/window/shared.ts', async (original) => ({
+  ...(await original<typeof TabShared>()),
+  activeTab: () => TAB,
+  namedIn: () => TAB,
+  tabHolding: () => TAB,
+  pullOf: () => shown,
+  usePull: () => shown,
+  runOf: () => undefined,
+}));
+
+/** That tab as main has it. */
+const VIEW: PullTabInfo = {
+  id: TAB.id,
+  repository: { owner: TAB.owner, name: TAB.repo },
+  number: TAB.number,
+  acting: { kind: 'account', login: LOGIN },
+  head: { fork: null, forked: false },
+  state: 'open',
+  shown: HEAD,
+  latest: HEAD,
+  provisional: false,
+  local: { kind: 'waiting' },
+  compareFrom: undefined,
+  drawn: true,
+  run: undefined,
+};
+
+/** The base branch asks for one approval. */
+const ONE_APPROVAL: Partial<MergeFacts> = {
+  rules: {
+    ...noBranchRules('main'),
+    rules: [
+      {
+        kind: 'pullRequest',
+        rule: {
+          requiredApprovals: 1,
+          codeOwnerReview: false,
+          conversationResolution: false,
+          dismissStaleReviews: true,
+          lastPushApproval: false,
+          allowedMethods: undefined,
+          requiredReviewers: false,
+          extraApprovalForCopilot: false,
+        },
+      },
+    ],
+  },
+};
+
+const APPROVED = [
+  { author: LOGIN, state: 'APPROVED', commit: HEAD, authorCanPush: true, onBehalfOf: [] },
+];
+
+/** mira-chen's #138, which waits for an approval, with whatever `pull` changes. */
+function waiting(pull: Partial<MergeFacts['pullRequest']> = {}): MergeFacts {
+  const theirs = { author: 'mira-chen', viewerDidAuthor: false };
+  const owed = { mergeState: 'BLOCKED', reviewDecision: 'REVIEW_REQUIRED' } as const;
+  return factsOf({ ...theirs, ...owed, ...pull }, ONE_APPROVAL);
+}
+
+/** A press: what of the panel's it is, of what pull request, and what's said of it. */
+interface Case {
+  readonly asked: Asked;
+  readonly facts: MergeFacts;
+  readonly state: (change: Partial<MergeState>) => MergeState;
+  /** What GitHub is sent last. */
+  readonly last: 'merge' | 'auto-merge';
+  /** What it says while that's on its way, or waits to be. */
+  readonly says: string;
+  /** What it's titled cancelled in time, and too late. */
+  readonly stopped: string;
+  readonly late: string;
+}
+
+const MERGE = {
+  last: 'merge',
+  stopped: 'Cancelled the merge of #138',
+  late: 'Couldn’t cancel the merge of #138',
+} as const;
+
+const RUNNING = { name: 'ci', status: 'IN_PROGRESS', conclusion: undefined, url: undefined };
+
+const CASES = {
+  merge: {
+    ...MERGE,
+    asked: 'ship',
+    facts: waiting(),
+    state: owedOf,
+    says: 'Approved. Merging…',
+  },
+  queue: {
+    asked: 'ship',
+    facts: waiting({ queueRequired: true }),
+    state: owedOf,
+    last: 'merge',
+    says: 'Approved. Adding to the merge queue…',
+    stopped: 'Cancelled adding #138 to the merge queue',
+    late: 'Couldn’t cancel adding #138 to the merge queue',
+  },
+  'auto-merge': {
+    asked: 'ship',
+    facts: waiting({ checksPending: true, checks: [{ kind: 'checkRun', ...RUNNING }] }),
+    state: owedOf,
+    last: 'auto-merge',
+    says: 'Approved. Turning on auto-merge…',
+    stopped: 'Didn’t turn on auto-merge for #138',
+    late: 'Couldn’t cancel turning on auto-merge for #138',
+  },
+  'plain merge': { ...MERGE, asked: 'merge', facts: factsOf(), state: stateOf, says: 'Merging…' },
+} satisfies Record<string, Case>;
+
+/** How long GitHub takes to count an approval it took, which a merge after it waits for. */
+const COUNTS_AFTER = 1_200;
+
+/** GitHub as a press meets it: each read and write takes a while, there and back. */
+class Github {
+  /** What it was sent, in order, and when. */
+  readonly writes: { readonly what: string; readonly at: number }[] = [];
+  /** The answer to the approval is lost, though GitHub took it. */
+  loses = false;
+  readonly #takes: () => Promise<void>;
+  #facts: MergeFacts;
+  /** When GitHub took the approval. */
+  #took: number | undefined;
+
+  constructor(facts: MergeFacts, takes: () => Promise<void>) {
+    this.#facts = facts;
+    this.#takes = takes;
+  }
+
+  /** What decides the merge, as a read of it shows now. */
+  get facts(): MergeFacts {
+    if (this.#took !== undefined && Date.now() >= this.#took + COUNTS_AFTER) {
+      const { pullRequest, ...rest } = this.#facts;
+      const counted = {
+        reviews: APPROVED,
+        reviewDecision: 'APPROVED',
+        mergeState: 'CLEAN',
+      } as const;
+      this.#facts = { ...rest, pullRequest: { ...pullRequest, ...counted } };
+    }
+    return this.#facts;
+  }
+
+  /** The reviews GitHub has of rozed-bot's. */
+  get reviews(): ReviewNode[] {
+    if (this.#took === undefined) return [];
+    const submittedAt = new Date(this.#took).toISOString();
+    return [{ id: 'PRR_1', state: 'APPROVED', body: '', submittedAt, commit: HEAD }];
+  }
+
+  /** When it was sent `what`, if it was. */
+  sentAt(what: string): number | undefined {
+    return this.writes.find((write) => write.what === what)?.at;
+  }
+
+  /** A write in its own turn, as the poller has it: `what` goes unless it's given up on by then. */
+  async #goes<T>(what: string, { signal, going, counted }: MergeChecks, answer: T): Promise<T> {
+    await this.#takes();
+    while (counted && !counted.counts(this.facts)) await this.#takes();
+    if (signal?.aborted) throw signal.reason;
+    going?.();
+    this.writes.push({ what, at: Date.now() });
+    await this.#takes();
+    return answer;
+  }
+
+  /** Submits a review, which `going` hears of right before. */
+  async review({ kind }: ReviewWrite, going?: () => void) {
+    await this.#takes();
+    going?.();
+    this.writes.push({ what: kind === 'review' ? 'approval' : kind, at: Date.now() });
+    this.#took = Date.now();
+    await this.#takes();
+    if (!this.loses) return { review: 'PRR_1' };
+    throw new GithubError({
+      kind: 'network',
+      failure: 'lost',
+      message: 'The connection was reset.',
+    });
+  }
+
+  get poller(): MergingPoller & SubmitPoller {
+    const stacks = new GithubError({ kind: 'notFound', message: 'Not Found' });
+    const none = Object.fromEntries(
+      Array.from({ length: 10 }, (_, at) => [`b${at}`, { nodes: [] }]),
+    );
+    const client = {
+      githubAhead: () => 0,
+      get: () => Promise.reject(stacks),
+      graphqlWithErrors: () => Promise.resolve({ data: { repository: none }, errors: [] }),
+    };
+    const kept: Record<string, () => unknown> = {
+      [MERGE_FACTS.name]: () => this.facts,
+      [REVIEW_THREADS.name]: () => ({ nodes: [], missing: 0 }),
+      [PENDING_REVIEW.name]: () => ({ kind: 'read', review: undefined }),
+    };
+    const uuid = '11111111-2222-3333-4444-555555555555';
+    const accepted = { status: 'pending', details: { message: '', uuid } };
+    const autoMerge = { method: 'SQUASH', enabledBy: LOGIN };
+    const made: Partial<Record<keyof (MergingPoller & SubmitPoller), unknown>> = {
+      login: LOGIN,
+      cachedRead: (_pull: PullRef, { name }: { name: string }) => {
+        const read = kept[name];
+        return read && { value: read(), fetchedAt: Date.now() };
+      },
+      pullRequest: () => ({
+        details: { id: 'PR_138', headRefOid: HEAD, author: { login: 'mira-chen' } },
+      }),
+      readOnce: (request: (asks: GithubClient) => Promise<unknown>) =>
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- what the reads here use.
+        request(client as unknown as GithubClient),
+      mergeFactsOnce: () => this.#takes().then(() => this.facts),
+      readAfresh: () => undefined,
+      readSince: (): SinceMark<never> => ({ kind: 'stale' }),
+      readMergeFactsAgain: () => undefined,
+      pendingReview: () => Promise.resolve(undefined),
+      openPullRequests: () => undefined,
+      listAgain: () => undefined,
+      waitOn: () => () => undefined,
+      waitedOn: () => false,
+      writesHeldUntil: () => undefined,
+      status: () => ({ rateLimit: { kind: 'normal' }, offline: undefined, signedOut: false }),
+      onEvent: (_hears: (event: PollEvent) => void) => () => undefined,
+      changed: () => Promise.resolve(),
+      took: () => undefined,
+      mergeAsync: (_pull: PullRef, _request: unknown, checks: MergeChecks) =>
+        this.#goes('merge', checks, { kind: 'accepted', uuid, answer: accepted }),
+      mergeAsyncResult: () =>
+        this.#takes().then(() => ({
+          status: this.#facts.pullRequest.queueRequired ? 'enqueued' : 'merged',
+          details: { message: '' },
+        })),
+      enableAutoMerge: (_pull: PullRef, _id: string, _request: unknown, checks: MergeChecks) =>
+        this.#goes('auto-merge', checks, { number: 138, head: HEAD, autoMerge, inQueue: false }),
+    };
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only these are asked for.
+    return made as unknown as MergingPoller & SubmitPoller;
+  }
+}
+
+/** What the window asks main, by the channel, and what each press ends as it's over. */
+const asks: Record<string, (input: unknown) => unknown> = {};
+const ends: (() => void)[] = [];
+/** Where main keeps what's pressed. */
+let database: Database;
+
+/** Lets `ms` go by. */
+const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+/**
+ * The window on #138 joined to its main, with `press` made in the merge panel. What either says takes up
+ * to 5 ms to come: what the window asks comes in order, and so do main's answers, and what main says by
+ * itself, but not one in order with another. GitHub takes 60 to 400 ms, there and back. All of it is the
+ * same each time. `reads` is how long Lo takes to read the pull request before it can approve it.
+ */
+async function joined(name: keyof typeof CASES, { loses = false, reads = 0 } = {}) {
+  const { asked, facts, state }: Case = CASES[name];
+  const random = numbersFrom(567);
+  const wait = (least: number, most: number) =>
+    new Promise<void>((resolve) => setTimeout(resolve, least + random() * (most - least)));
+  const lane = () => {
+    let last: Promise<unknown> = Promise.resolve();
+    return () => (last = Promise.all([last, wait(0, 5)]));
+  };
+  const [there, back, says] = [lane(), lane(), lane()];
+  const asking = async (does: () => unknown) => {
+    await there();
+    const answer = await does();
+    await back();
+    return answer;
+  };
+  const github = new Github(facts, () => wait(60, 400));
+  github.loses = loses;
+  const { poller } = github;
+  const drafts = new DraftStore(database);
+  const log = () => undefined;
+  const submitter = new Submitter({
+    view: () => VIEW,
+    written: (_id, login) => writtenIn(VIEW, login),
+    poller: () => (reads === 0 ? Promise.resolve(poller) : wait(reads, reads).then(() => poller)),
+    reviews: {
+      current: () => ({ threads: undefined, review: undefined }),
+      uploading: () => false,
+      inTurn: async (_id, write, until) => {
+        await until;
+        return write({
+          login: LOGIN,
+          pull: PULL,
+          review: { kind: 'read', review: undefined },
+          made: new Map(),
+          send: (review, going) => github.review(review, going),
+        });
+      },
+      goesWith: () => {
+        const not = {
+          unsent: [],
+          unsaved: [],
+          undeleted: [],
+          unconfirmed: [],
+          deleted: [],
+          changed: [],
+        };
+        return { now: { left: 0, checking: [], not, changes: new Map() }, stop: () => undefined };
+      },
+    },
+    drafts: summaries(() => drafts),
+    pressed: new PressedReviews(database),
+    readReviews: () => wait(60, 400).then(() => ({ reviews: github.reviews, ahead: 0 })),
+    publish: (submission) => void says().then(() => act(() => heard(submission))),
+    summaryChanged: log,
+    approvalChanged: log,
+    refused: log,
+    front: () => TAB.id,
+    log,
+  });
+  submitter.follow(TAB.id);
+  const forest = forestOf('main');
+  const placing = new Placing({ forest: () => forest, changed: log, log, listWait: 1 });
+  const jobs = new MergeJobs();
+  const merges = new Merging({
+    poller: () => Promise.resolve(poller),
+    view: () => VIEW,
+    headOnScreen: () => HEAD,
+    headContainsBase: () => undefined,
+    method: () => undefined,
+    remember: log,
+    forest: () => forest,
+    placing,
+    offered: log,
+    converting: () => undefined,
+    turns: new MergeTurns(),
+    approvals: {
+      summary: (id) => submitter.summaryOf(id),
+      uploading: (id) => submitter.uploading(id),
+      given: (...given) => submitter.given(...given),
+      took: (...took) => submitter.took(...took),
+      unsure: (...unsure) => submitter.unsure(...unsure),
+      approve: (...approve) => submitter.approve(...approve),
+      settled: (...settled) => submitter.settled(...settled),
+      look: (...look) => submitter.look(...look),
+    },
+    keep: () => log,
+    jobs,
+    pressed: new PressedMerges(database),
+    publish: (job: JobView) => void says().then(() => act(() => heardJob(job))),
+    log,
+  });
+  const page = new TestWindow().page();
+  merges.list(page);
+  ends.push(() => {
+    merges.stop();
+    jobs.stop();
+    submitter.stop();
+    placing.stop();
+  });
+  asks['review.dialog'] = () => asking(() => submitter.dialog(TAB.id));
+  asks['merge.confirm'] = (input) =>
+    asking(() => {
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as the contract has it.
+      const { key, ...choice } = input as { key: string } & Choice;
+      return merges.confirm(key, choice);
+    });
+  asks['merge.letGo'] = (input) =>
+    asking(async () => {
+      const key = String(Reflect.get(Object(input), 'key'));
+      const went = merges.letGo(key);
+      return { went, moved: await merges.movedFirst(key) };
+    });
+
+  // What the panel offers, and that pressed in it.
+  await placing.of(poller, PULL, facts);
+  const offers = merges.offers(VIEW, poller, facts, placing.known(poller, PULL, facts));
+  const offering = offers[asked];
+  if (offering.kind !== 'goes') throw new Error(`Not offered: ${JSON.stringify(offering)}`);
+  const { key, ...said }: Offer = offering.offer;
+  act(() =>
+    statuses.setState({ views: new Map([[TAB.id, { kind: 'known', state: state({ offers }) }]]) }),
+  );
+  const lit: Lit = {
+    does: asked,
+    label: '',
+    now: { kind: 'ready' },
+    press: { asked, key, shown: said, typed: undefined },
+  };
+  const pressedAt = Date.now();
+  act(() => pressLit(TAB, lit));
+  return { github, pressedAt };
+}
+
+/** Numbers from 0 to 1 that look random, the same each time from one `seed`. */
+function numbersFrom(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
+    return state / 2 ** 32;
+  };
+}
+
+/** What's open over the pull request, the submit dialog or the merge panel. */
+const over = () =>
+  document.querySelector<HTMLElement>(
+    '[data-testid="submit-review"]:not([inert]), [data-testid="merge-panel"]:not([inert])',
+  );
+
+const leaves = () => over()?.querySelector<HTMLButtonElement>('[data-lo-leave]') ?? null;
+
+/** What the button that leaves it says, as a screen reader hears it: nothing with none open. */
+function word(): string | undefined {
+  const heardOf = leaves()?.cloneNode(true);
+  if (!(heardOf instanceof HTMLElement)) return undefined;
+  for (const hidden of heardOf.querySelectorAll('[aria-hidden="true"]')) hidden.remove();
+  return heardOf.textContent.trim();
+}
+
+/** Opens the submit dialog on the press, or, `plain`, with no approval in it, the merge panel. */
+function opens(plain: boolean): void {
+  act(() => {
+    if (plain) openPanel(TAB.id, TAB.number);
+    else openDialog(TAB, 'COMMENT');
+  });
+}
+
+/** Leaves what's open by that button, or with `Esc` where focus is, as in the summary. */
+function leave(by: 'button' | 'Esc'): void {
+  act(() => {
+    if (by === 'button') {
+      leaves()?.click();
+      return;
+    }
+    const { activeElement } = document;
+    const at = over()?.contains(activeElement) ? activeElement : over();
+    const esc = { key: 'Escape', bubbles: true, cancelable: true };
+    at?.dispatchEvent(new KeyboardEvent('keydown', esc));
+  });
+}
+
+/** What the toasts and the status bar say, each with why, and nothing from then on. */
+function saying(): string[][] {
+  const all = notices().map(({ title, body }) => [title, body]);
+  act(() => {
+    for (const { title, body } of notices()) withdraw(title, body);
+  });
+  return all;
+}
+
+beforeAll(() => {
+  Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+  holdRegistry(createRegistry([...mergeFeature.commands, ...reviewFeature.commands], 'mac'));
+});
+
+/** The window as Lo starts, with #138 on screen. */
+function starts(): void {
+  act(() => {
+    reviewStore.setState({ dialog: undefined });
+    statuses.setState({ views: new Map() });
+    sentMerges.setState({ jobs: new Map(), seen: new Set() });
+    panels.update(TAB.id, (now) => ({ ...now, open: false, sending: undefined }));
+    sents.set(TAB.id, undefined);
+    submitting.set(TAB.id, null);
+  });
+  saying();
+  for (const end of ends.splice(0)) end();
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: LISTED_AT });
+  database = openDatabase(':memory:');
+  migrate(
+    database,
+    Object.fromEntries(
+      Object.entries(migrations).map(([path, sql]) => [path.replace(/^\./, '/src/features'), sql]),
+    ),
+  );
+  Object.assign(asks, {
+    'app.info': () => ({ nonce: '' }),
+    'comments.attachable': () => ({ kind: 'yes' }),
+    'merge.queue': () => null,
+    'merge.state': () => ({ kind: 'loading' }),
+    'review.names': () => undefined,
+    'review.draft': () => undefined,
+    'merge.dismiss': () => undefined,
+    'merge.panel': () => ({ title: '', message: '', head: HEAD }),
+    'merge.typed': () => undefined,
+    'merge.keepTyped': () => undefined,
+  });
+  installBridge(asks);
+  const host = document.createElement('div');
+  host.id = 'root';
+  document.body.append(host);
+  const root = createRoot(host);
+  act(() =>
+    root.render(
+      <>
+        <MergeHeader tab={TAB} />
+        <SubmitDialog />
+      </>,
+    ),
+  );
+  onTestFinished(() => {
+    act(() => root.unmount());
+    host.remove();
+  });
+});
+
+afterEach(() => {
+  starts();
+  database.close();
+  vi.useRealTimers();
+});
+
+/** How long after a press it can come to a reader's next, in milliseconds. */
+const SOON = 20;
+
+describe.each(['merge', 'queue', 'auto-merge', 'plain merge'] as const)('%s', (name) => {
+  const plain = name === 'plain merge';
+  const { last, says, stopped, late } = CASES[name];
+
+  /** Presses it and lets it go, with what it's pressed from open on it: when the last of it left. */
+  async function left(): Promise<number> {
+    const { github, pressedAt } = await joined(name);
+    await pass(SOON);
+    opens(plain);
+    await pass(10_000);
+    const at = github.sentAt(last);
+    if (at === undefined) throw new Error('It never went.');
+    starts();
+    return at - pressedAt;
+  }
+
+  test('says Cancel until the last of it leaves, and Close from then until it’s over, whatever GitHub says meanwhile', async () => {
+    const { github, pressedAt } = await joined(name);
+    await pass(SOON);
+    opens(plain);
+    const words: (string | undefined)[] = [];
+    const lines = new Set<string>();
+    let closed: number | undefined;
+    for (let at = SOON; at < 10_000 && closed === undefined; at += 5) {
+      const gone = github.sentAt(last);
+      // What main said as it left has come by 5 ms after.
+      const now = word();
+      if (gone === undefined) expect(now).toBe('Cancel');
+      else if (now !== undefined && Date.now() >= gone + 5) expect(now).toBe('Close');
+      if (now !== words.at(-1)) words.push(now);
+      if (now === undefined) closed = at;
+      const line = over()?.querySelector('[role="status"]')?.textContent;
+      if (line) lines.add(line);
+      await pass(5);
+    }
+    expect(words).toEqual(['Cancel', 'Close', undefined]);
+    expect(closed).toBeGreaterThan((github.sentAt(last) ?? 0) - pressedAt);
+    if (!plain) expect([...lines]).toEqual(['Approving…', says]);
+    expect(saying()).toEqual([]);
+  });
+
+  test('stops at Cancel, whenever it’s pressed, or says it had left, and what it says is what GitHub has', async () => {
+    const leavesAt = await left();
+    const around = Array.from({ length: 14 }, (_, at) => leavesAt - 7 + at);
+    const early = [SOON, leavesAt / 4, leavesAt / 2, leavesAt - 60].filter((at) => at >= SOON);
+    const met = new Set<string>();
+    for (const [nth, at] of [...early, ...around].entries()) {
+      const { github } = await joined(name);
+      await pass(SOON);
+      opens(plain);
+      await pass(at - SOON);
+      const said = word();
+      const approved = github.sentAt('approval') !== undefined;
+      leave(nth % 2 === 0 ? 'button' : 'Esc');
+      expect(over()).toBeNull();
+      await pass(SOON);
+      const toasts = saying();
+      await pass(5_000);
+      const sent = github.writes.map(({ what }) => what);
+      expect(new Set(sent).size).toBe(sent.length);
+      const went = sent.includes(last);
+      if (said === 'Close') {
+        expect([went, toasts]).toEqual([true, []]);
+        met.add('closed');
+      } else if (went) {
+        expect(toasts).toEqual([[late, 'It had already gone.']]);
+        met.add('too late');
+      } else if (approved || plain) {
+        expect(toasts).toEqual([[stopped, plain ? '' : 'Your approval had already gone.']]);
+        met.add('stopped');
+      } else {
+        expect([sent, toasts]).toEqual([[], [['Cancelled your approval', '']]]);
+        met.add('stopped whole');
+      }
+      saying();
+      starts();
+    }
+    const all = ['stopped', 'too late', 'closed', ...(plain ? [] : ['stopped whole'])];
+    expect(met).toEqual(new Set(all));
+  });
+});
+
+describe('the approval of an approve and merge', () => {
+  test.each([
+    ['whose answer was lost, while Lo looks for it', { loses: true }, 5_000, 'approval'],
+    ['that waits for Lo to read the pull request', { reads: 1_000 }, 500, undefined],
+  ])('%s: Cancel still stops what hasn’t left', async (_, how, at, had) => {
+    for (const cancels of [false, true]) {
+      const { github } = await joined('merge', how);
+      await pass(SOON);
+      opens(false);
+      await pass(at);
+      expect(github.writes.map(({ what }) => what)).toEqual(had === undefined ? [] : [had]);
+      expect([word(), over()?.querySelector('[role="status"]')?.textContent]).toEqual([
+        'Cancel',
+        'Approving…',
+      ]);
+      if (cancels) leave('Esc');
+      await pass(SOON);
+      const [stopped, why] = [CASES.merge.stopped, 'Your approval had already gone.'];
+      const says = had === undefined ? ['Cancelled your approval', ''] : [stopped, why];
+      expect(saying()).toEqual(cancels ? [says] : []);
+      await pass(60_000);
+      const sent = github.writes.map(({ what }) => what);
+      expect(sent).toEqual(
+        cancels ? [had].filter((each) => each !== undefined) : ['approval', 'merge'],
+      );
+      starts();
+    }
+  });
+});

@@ -500,6 +500,19 @@ export interface StepInput {
 const CHECK = 'Check again';
 const CHECKING = 'Checking…';
 
+/** The dialog's main button while an approve and merge goes: it says what that does, `working`. */
+export function shipStep(working: string): Step {
+  return {
+    label: verdictNames.APPROVE,
+    working,
+    busy: true,
+    does: 'submit',
+    takes: false,
+    off: undefined,
+    problem: undefined,
+  };
+}
+
 /** What the dialog's main button does, and what went wrong. `label` names a revision by its head. */
 export function stepOf(input: StepInput, label: (head: string) => string, now = Date.now()): Step {
   const { subject, event, sent, state } = input;

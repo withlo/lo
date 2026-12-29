@@ -890,6 +890,16 @@ test('a merge that would take layers below with it must name them', async () => 
   expect(submittedOf(bottomSent).kind).toBe('accepted');
 });
 
+/** A poller that sends each write at once through `client`, and tells `took` what it changed. */
+function writing(client: GithubClient, took: MergeWriter['took']): MergeWriter {
+  return {
+    writeChanging: (_targets, write) => write(client),
+    readOnce: (read) => read(client),
+    writeSpacing: 0,
+    took,
+  };
+}
+
 /** What a merge past the rules was confirmed for, which its rules now are, or aren't. */
 function bypassing(names: boolean): Bypass {
   return { login: 'rozed-bot', known: undefined, names: () => names };
@@ -952,8 +962,8 @@ test('a merge given up on while github doesn’t count the approval yet waits no
   const given = new AbortController();
   const why = new Error('It was taken back.');
   let gone = false;
-  const merging = mergeAsync(
-    client,
+  const merging = mergeAsyncOn(
+    writing(client, () => undefined),
     new PullRef('rozed-dev', 'e2e', 25),
     direct(sha, 'SQUASH', GATED),
     {
@@ -1035,12 +1045,9 @@ test('a merge past the rules reads them with the rest, and goes only while it by
   for (const same of [false, true]) {
     const { client } = replaying([...reads, takes]);
     const kept: unknown[] = [];
-    const writer: MergeWriter = {
-      writeChanging: (_targets, write) => write(client),
-      readOnce: (read) => read(client),
-      writeSpacing: 0,
-      took: (_pull, changes) => kept.push(...changes.map(({ change }) => change(undefined))),
-    };
+    const writer = writing(client, (_pull, changes) => {
+      kept.push(...changes.map(({ change }) => change(undefined)));
+    });
     await attempt(mergeAsyncOn(writer, pull, request, { bypass: bypassing(same) }));
     expect(kept).toEqual(same ? [] : [named]);
   }

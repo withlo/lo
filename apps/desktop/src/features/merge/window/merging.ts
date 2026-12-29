@@ -62,11 +62,10 @@ import {
 } from './lit.ts';
 import { main } from './main.ts';
 import { headerSays, noteEnd, seen, sentOf } from './sent.ts';
-import { approving } from './standing.ts';
+import { workingOf } from './standing.ts';
 import { jobOf, merging, panels, placementIn, pullKey, statuses } from './store.ts';
 import { cancel } from './takeback.ts';
 import {
-  APPROVING,
   cantAutoMerge,
   detailsOf,
   doneLine,
@@ -193,21 +192,13 @@ function failedTitle({ kind, approval }: PressShown, number: number): string {
 /** The views whose panel was left by `Esc` while its press was with main, which may be holding it. */
 const leaving = new Set<string>();
 
-/** Has main let go of the press it holds under `key`: nothing, once that's sent. */
-function letGo(key: string): void {
-  main()
-    .letGo({ key })
-    .catch((error: unknown) => console.error('Lo couldn’t take the merge back:', error));
-}
-
 /**
- * Takes back what was pressed in `tab`'s merge panel, as `Esc` and Cancel do, while it's held until Lo
- * has read what it takes, or, for one that approves first, while main has it to answer ({@link cancel}).
- * Any other that's sent is too late to take back, and the header says it's merging.
+ * Takes back what was pressed in `tab`'s merge panel, as `Esc` and Cancel do, while main says something
+ * of it can still be stopped, or as main has it to answer ({@link cancel}).
  */
 export function takeBack(tab: PullTab): void {
-  const sent = sentOf(tab);
-  if (sent?.held) letGo(sent.job.key);
+  const job = jobOf(tab);
+  if (job?.stoppable) cancel({ ...job, approves: job.approval !== undefined });
   else if (panels.get(tab.id).sending !== undefined) leaving.add(tab.id);
 }
 
@@ -259,6 +250,18 @@ async function send(tab: PullTab, press: Press, closes: boolean): Promise<void> 
   leaving.delete(id);
   // Main holds it while anything it takes is still being read, whose commits those are too.
   const holds = press.key === undefined || press.shown.commits === 'reading';
+  const { kind, approval } = press.shown;
+  /** Takes the press back, main having it as `key`, where the reader left the panel by then. */
+  const cancelled = (key: string | undefined) => {
+    if (!leaving.delete(id) || key === undefined) return;
+    cancel({
+      key,
+      kind,
+      number,
+      already: approval?.alone === true,
+      approves: approval !== undefined,
+    });
+  };
   panels.update(id, (now) => ({
     ...now,
     sending: holds ? 'hold' : 'confirm',
@@ -268,17 +271,13 @@ async function send(tab: PullTab, press: Press, closes: boolean): Promise<void> 
   try {
     const answer = await ask(id, press);
     switch (answer.kind) {
-      case 'sent': {
-        const { key, shown } = press;
-        if (leaving.delete(id) && key !== undefined && shown.approval) {
-          cancel({ key, kind: shown.kind, number, already: shown.approval.alone });
-        }
+      case 'sent':
+        cancelled(press.key);
         if (closes) closePanel(id);
         return;
-      }
       case 'held': {
         const { key } = answer;
-        if (leaving.delete(id)) letGo(key);
+        cancelled(key);
         if (closes) panels.update(id, (now) => (now.open ? { ...now, held: key } : now));
         // `jobs` says it's held, or gone already, which can come after the answer.
         await untilSaid(() => jobsByKey(key) !== undefined).heard;
@@ -329,26 +328,6 @@ export function canAutoMerge(): true | string {
   const now = goesNow(nowIn(tab, state), 'autoMerge');
   if (now.kind === 'ready') return true;
   return now.kind === 'busy' ? now.working : withoutBidi(now.why);
-}
-
-/** What a merge Lo sent is doing while it's at work, as the reason the controls it holds are dimmed. */
-function workingOf(job: JobView): string {
-  if (approving(job)) return APPROVING;
-  switch (job.kind) {
-    case 'merge':
-    case 'override':
-      return 'Merging…';
-    case 'enqueue':
-      return 'Adding…';
-    case 'autoMerge':
-    case 'whenReady':
-      return 'Turning on…';
-    case 'autoMergeOff':
-      return 'Turning off…';
-    default:
-      job.kind satisfies never;
-      return 'Merging…';
-  }
 }
 
 /**

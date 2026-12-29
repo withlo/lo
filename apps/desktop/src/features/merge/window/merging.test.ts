@@ -14,7 +14,7 @@ import { notices, withdraw } from '../../../window/commands/notices.tsx';
 import { installBridge } from '../../../window/test/bridge.ts';
 import type { Tab } from '../../tab/contract.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
-import type { Confirmed, JobView, LetGo, Refusal } from '../contract.ts';
+import type { Confirmed, JobView, Refusal, TakenBack } from '../contract.ts';
 import {
   askAgain,
   catchUpJobs,
@@ -26,7 +26,7 @@ import {
   turningOff,
 } from './merging.ts';
 import { headerDrawn } from './sent.ts';
-import { takeBackApproval } from './shared.ts';
+import { shipIn, stopShip } from './shared.ts';
 import { merging, pullKey } from './store.ts';
 
 /** The tab on screen: none until main says. */
@@ -76,7 +76,7 @@ const OFF = '00000000-0000-4000-8000-000000000002';
 let off: Confirmed = { kind: 'sent' };
 let asks = true;
 let moves: Confirmed = { kind: 'sent' };
-let letsGo: LetGo = 'all';
+let letsGo: TakenBack = { went: 'all', moved: null };
 
 /** The merges main has as the window loads. */
 let sent: JobView[] = [];
@@ -425,19 +425,56 @@ test('offers the newer push a refusal names, or one Lo read since a refusal that
 /** What main was asked to take back. */
 const takenBack = () => bridge.calls.filter(([channel]) => channel === 'merge.letGo');
 
-/** Main is sending a write of `kind` to #225, its approval, if it starts with one, standing as `approval`. */
-function ships(kind: JobView['kind'], approval: JobView['approval']): void {
-  const ship = { ...job(ON, kind, { kind: 'sending' }), ...(approval && { approval }) };
+/** Main has a write of `kind` to #225, which starts with an approval, as `change` says. */
+function ships(kind: JobView['kind'], change: Partial<JobView> = {}): void {
+  const ship: JobView = {
+    ...job(ON, kind, { kind: 'sending' }),
+    approval: 'now',
+    stoppable: true,
+    ...change,
+  };
   merging.setState({ jobs: new Map([[pullKey('rozed-dev', 'e2e', 225), ship]]) });
 }
 
-test('an approval the submit dialog cancels is taken back with the merge after it, while it’s on its way, and says how much of both never goes', async () => {
-  for (const approval of [undefined, 'waits', 'done', 'failed', 'unknown'] as const) {
-    ships('merge', approval);
-    expect(takeBackApproval(TAB.id)).toBe(false);
+test('an approve and merge says what it’s at for the submit dialog, from the press until it’s over, and whether it can be stopped', () => {
+  expect(shipIn(TAB.id)).toBeUndefined();
+  const says = (kind: JobView['kind'], change: Partial<JobView>) => {
+    ships(kind, change);
+    const { at, working, says: whole, stoppable } = shipIn(TAB.id) ?? {};
+    return [at, working, whole, stoppable];
+  };
+  const checking = { state: { kind: 'checking' }, approval: 'waits' } as const;
+  const held = 'Checking… then approves and merges into main';
+  expect(says('merge', checking)).toEqual(['held', 'Checking…', held, true]);
+  expect(says('merge', {})).toEqual(['approving', 'Approving…', 'Approving…', true]);
+  for (const [kind, working, whole] of [
+    ['merge', 'Merging…', 'Approved. Merging…'],
+    ['enqueue', 'Adding…', 'Approved. Adding to the merge queue…'],
+    ['autoMerge', 'Turning on…', 'Approved. Turning on auto-merge…'],
+    ['whenReady', 'Turning on…', 'Approved. Turning on auto-merge…'],
+  ] as const) {
+    expect(says(kind, { approval: 'done' })).toEqual(['merging', working, whole, true]);
+    const gone = { approval: 'done', stoppable: undefined } as const;
+    expect(says(kind, gone)).toEqual(['merging', working, whole, false]);
   }
-  ships('merge', 'now');
-  expect(takeBackApproval('t9')).toBe(false);
+  const pending = { kind: 'pending', trouble: null } as const;
+  expect(says('merge', { approval: 'done', state: pending })[0]).toBe('merging');
+  expect(says('merge', { approval: 'done', state: { kind: 'merged' } })[0]).toBe('over');
+  const never = { kind: 'notSent', why: '' } as const;
+  expect(says('merge', { approval: 'done', state: never })[0]).toBe('over');
+  for (const approval of ['waits', 'failed', 'unknown'] as const) {
+    expect(says('merge', { approval, state: never })[0]).toBe('unapproved');
+  }
+  expect(shipIn('t9')).toBeUndefined();
+  ships('merge', { approval: undefined });
+  expect(shipIn(TAB.id)).toBeUndefined();
+});
+
+test('an approve and merge the submit dialog cancels is taken back only while main says it can be, and says how much of it never goes', async () => {
+  ships('merge', { stoppable: undefined });
+  stopShip(TAB.id);
+  ships('merge');
+  stopShip('t9');
   expect(takenBack()).toEqual([]);
 
   const had = 'Your approval had already gone.';
@@ -449,9 +486,9 @@ test('an approval the submit dialog cancels is taken back with the merge after i
     // How it ended says itself.
     ['over', 'merge', []],
   ] as const) {
-    letsGo = went;
-    ships(kind, 'now');
-    expect(takeBackApproval(TAB.id)).toBe(true);
+    letsGo = { went, moved: null };
+    ships(kind);
+    stopShip(TAB.id);
     await answered();
     expect(notices().map(({ title, body }) => [title, body])).toEqual(said);
     for (const { title, body } of notices()) withdraw(title, body);

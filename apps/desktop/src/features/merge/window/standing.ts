@@ -139,6 +139,38 @@ function heldDetail({ kind, base, approval, already }: JobView): string {
   }
 }
 
+/**
+ * What a merge Lo sent is doing while it's at work, in a word: its button's, and why what it
+ * holds is dimmed.
+ */
+export function workingOf(job: JobView): string {
+  if (approving(job)) return APPROVING;
+  switch (job.kind) {
+    case 'merge':
+    case 'override':
+      return 'Merging…';
+    case 'enqueue':
+      return 'Adding…';
+    case 'autoMerge':
+    case 'whenReady':
+      return 'Turning on…';
+    case 'autoMergeOff':
+      return 'Turning off…';
+    default:
+      job.kind satisfies never;
+      return 'Merging…';
+  }
+}
+
+/** What `job`, an approve and merge on its way, does now, whole: "Approved. Merging…". */
+export function shipSays(job: JobView): string {
+  if (job.state.kind === 'checking') return `Checking… ${heldDetail(job)}`;
+  if (approving(job)) return APPROVING;
+  if (job.kind === 'enqueue') return 'Approved. Adding to the merge queue…';
+  const auto = job.kind === 'autoMerge' || job.kind === 'whenReady';
+  return auto ? 'Approved. Turning on auto-merge…' : `Approved. ${workingOf(job)}`;
+}
+
 /** The header's line once the pull request merged, with what `sent` still moves, or left. */
 function mergedLine(base: string | undefined, sent: Sent | undefined): HeaderLine {
   const line: HeaderLine = {

@@ -2,7 +2,8 @@
 // request asked about elsewhere, as the merge queue's `a` does for one that left the queue; the pull
 // request on screen in its merge queue, for the queue's `dd` in the panel, which closes it; and, as a
 // pull request's merge status has them, the branch it merges into and whether that has a merge queue,
-// the account's own verdict on it, and whether how an approval went is the merge status's to say.
+// the account's own verdict on it, whether how an approval went is the merge status's to say, and how an
+// approve and merge on its way goes, for the submit dialog, which can stop what hasn't left of it.
 
 import { flushSync } from 'react-dom';
 import { useStore } from 'zustand';
@@ -11,9 +12,10 @@ import { remark } from '../../../window/commands/notices.tsx';
 import { activeTab, namedIn, pullOf, withoutBidi, type PullTab } from '../../tab/window/shared.ts';
 import type { MergeView, YourVerdict } from '../contract.ts';
 import { closePanel as closeView, openPanel, panelTrouble } from './actions.ts';
+import { CHECKING } from './lit.ts';
 import { queueOf } from './queued.ts';
 import { sentOf } from './sent.ts';
-import { shownState } from './standing.ts';
+import { approving, shipSays, shownState, workingOf } from './standing.ts';
 import { jobOf, merging, pullKey, statuses } from './store.ts';
 import { cancel } from './takeback.ts';
 import { cantAutoMerge, failedWhy } from './words.ts';
@@ -194,14 +196,51 @@ export function saysApproval(repo: string, number: number, head: string | undefi
   return head === undefined || job.head === head;
 }
 
-/**
- * Takes back the approval on its way from view `view` that a merge follows, as the reader cancels it in
- * the submit dialog, with whatever follows it. Says whether there's one: what becomes of it is said here.
- */
-export function takeBackApproval(view: string): boolean {
+/** An approve and merge the reader pressed, as the submit dialog says it. */
+export interface Ship {
+  /** What it's known by, from the press on. */
+  readonly key: string;
+  /** The revision it approves. */
+  readonly head: string;
+  /**
+   * Where it has got to: `held`, until Lo has read what it takes; `approving`; `merging`, once
+   * that's given and what follows it goes; `over`, once that ended or was cancelled; or `unapproved`,
+   * over with no approval that Lo knows of.
+   */
+  readonly at: 'held' | 'approving' | 'merging' | 'over' | 'unapproved';
+  /** Whether something of it hasn't left yet, which {@link stopShip} stops: main says. */
+  readonly stoppable: boolean;
+  /** What it does now, as a button says it, "Approving…", and whole: "Approved. Merging…". */
+  readonly working: string;
+  readonly says: string;
+}
+
+/** The last approve and merge of view `view`'s pull request, if that's the last of its merges. */
+export function shipIn(view: string): Ship | undefined {
   const pull = namedIn(view);
   const job = pull && jobOf(pull);
-  if (job?.approval !== 'now') return false;
-  cancel(job);
-  return true;
+  if (!job?.approval) return undefined;
+  const { key, head, approval, state } = job;
+  const goes = state.kind === 'sending' || state.kind === 'pending';
+  let at: Ship['at'] = approval === 'done' ? 'over' : 'unapproved';
+  if (state.kind === 'checking') at = 'held';
+  else if (goes) at = approving(job) ? 'approving' : 'merging';
+  const working = at === 'held' ? CHECKING : workingOf(job);
+  return { key, head, at, stoppable: job.stoppable === true, working, says: shipSays(job) };
+}
+
+/** {@link shipIn}, read again as main says how it goes. */
+export function useShip(view: string): Ship | undefined {
+  useStore(merging);
+  return shipIn(view);
+}
+
+/**
+ * Takes back what hasn't left yet of the approve and merge on its way from view `view`, as the reader
+ * cancels it in the submit dialog, and says what becomes of it.
+ */
+export function stopShip(view: string): void {
+  const pull = namedIn(view);
+  const job = pull && jobOf(pull);
+  if (job?.stoppable) cancel({ ...job, approves: true });
 }

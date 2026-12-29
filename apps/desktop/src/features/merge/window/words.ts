@@ -29,6 +29,7 @@ import type {
   Refusal,
   Reviewer,
   StackLayer,
+  TakenBack,
   Together,
   Unchecked,
   WriteKind,
@@ -1751,15 +1752,14 @@ export function notSentTitle({
   }
 }
 
+/** What a press is known by once the reader cancelled it. */
+type Cancelled = Pick<JobView, 'kind' | 'number' | 'already'>;
+
 /**
  * What a press the reader cancelled was to do, as a title names it: what follows your approval, or
  * that alone where the merge queue or auto-merge has the pull request already.
  */
-function cancelledOf({
-  kind,
-  number,
-  already,
-}: Pick<JobView, 'kind' | 'number' | 'already'>): string {
+function cancelledOf({ kind, number, already }: Cancelled): string {
   if (already) return `the approval of #${number}`;
   switch (kind) {
     case 'merge':
@@ -1769,24 +1769,35 @@ function cancelledOf({
       return `adding #${number} to the merge queue`;
     case 'autoMerge':
     case 'whenReady':
+      return `turning on auto-merge for #${number}`;
     case 'autoMergeOff':
-      return `auto-merge for #${number}`;
+      return `turning off auto-merge for #${number}`;
     default:
       kind satisfies never;
       return `the merge of #${number}`;
   }
 }
 
-/** What's said of `press`, cancelled once its approval had left: what follows it never goes. */
-export function cancelledRest(press: Pick<JobView, 'kind' | 'number' | 'already'>): string {
-  return `Cancelled ${cancelledOf(press)}`;
+/** What's said of `press`, cancelled before it merged anything: what hadn't left never goes. */
+export function cancelledMerge(press: Cancelled): string {
+  const { kind, number, already } = press;
+  const on = kind === 'autoMerge' || kind === 'whenReady';
+  // "Cancelled auto-merge" would say that it had been on.
+  return on && !already
+    ? `Didn’t turn on auto-merge for #${number}`
+    : `Cancelled ${cancelledOf(press)}`;
 }
 
-/** Why {@link cancelledRest} wasn't all of it. */
+/** Why {@link cancelledMerge} wasn't all of it. */
 export const HAD_APPROVED = 'Your approval had already gone.';
 
+/** What stays of a press the reader cancelled: the base branch it had moved `pr` onto, or may have. */
+export function stays({ pr, to, sure }: NonNullable<TakenBack['moved']>): string {
+  return sure ? `#${pr}’s base branch is now ${to}.` : `#${pr}’s base branch move isn’t confirmed.`;
+}
+
 /** What's said of `press`, cancelled once all of it had left. */
-export function couldntCancel(press: Pick<JobView, 'kind' | 'number' | 'already'>): string {
+export function couldntCancel(press: Cancelled): string {
   return `Couldn’t cancel ${cancelledOf(press)}`;
 }
 

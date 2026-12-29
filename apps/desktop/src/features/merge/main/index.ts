@@ -114,7 +114,10 @@ export default defineFeature(contract, {
       merges().confirm(key, { method, title, message }, { typed, pending }),
     hold: ({ id, shown, title, message, pending }) =>
       merges().hold(id, shown, { title, message }, pending),
-    letGo: ({ key }) => merging?.letGo(key) ?? 'over',
+    async letGo({ key }) {
+      const went = merging?.letGo(key) ?? 'over';
+      return { went, moved: (await merging?.movedFirst(key)) ?? null };
+    },
     typed: ({ id }) => texts?.get(id),
     keepTyped({ id, title, message }) {
       texts?.set(id, { title, message });

@@ -134,6 +134,7 @@ import type {
   Progress,
   Refusal,
   Shown,
+  TakenBack,
   Together,
   Went,
   WriteKind,
@@ -369,6 +370,9 @@ const GOES_IN = 30_000;
 
 /** Why a press, or what was left of it, never went, once {@link GOES_IN} was over. */
 const TOO_LONG = 'It took too long.';
+
+/** How a press ended that never left, or that nobody can say did: there's nothing to take back. */
+const NEVER_LEFT: ReadonlySet<JobState['kind']> = new Set(['refused', 'notSent', 'unknown']);
 
 /** Why a write of a press the reader took back failed, for the log: the reader isn't told why. */
 const TAKEN_BACK = 'It was taken back.';
@@ -1365,6 +1369,12 @@ export class Merging {
     }
   }
 
+  /** The merge write of `sent` leaves now, the last of what's pressed: from here nothing stops it. */
+  #leaves(sent: Sent): void {
+    sent.gone = true;
+    this.#publish(sent);
+  }
+
   /** Sends what `held` holds, `pressed`, if `found` is all it was shown to be; else says why not. */
   #decide(held: Sent, pressed: Early, found: Found, over: () => void): void {
     const { plan, pull, poller, at, pending } = pressed;
@@ -1473,30 +1483,50 @@ export class Merging {
    */
   letGo(key: string): LetGo {
     const sent = this.#byKey(key);
-    if (!sent) return 'over';
+    const view = sent && this.#viewOf(sent);
+    if (!sent || !view) return 'over';
     if (sent.end) {
       sent.end({ kind: 'notSent', why: '' });
       return 'all';
     }
-    const state = this.#viewOf(sent)?.state.kind;
-    if (state === undefined || state === 'refused' || state === 'notSent' || state === 'unknown') {
-      return 'over';
-    }
-    const { approval, plan, takenBack } = sent;
-    const given = approval === 'now' && sent.approvalGone === true;
-    // One in the queue, or that merges by itself, already has nothing after its approval.
-    if (state !== 'sending' || sent.gone || (given && plan.approval?.alone)) {
+    const { approval, takenBack } = sent;
+    if (!view.stoppable) {
+      if (takenBack.signal.aborted || NEVER_LEFT.has(view.state.kind)) return 'over';
       // Nor does a merge go in the place of auto-merge GitHub won't turn on.
       sent.at = undefined;
       return 'left';
     }
+    const given = approval === 'now' && sent.approvalGone === true;
     if (!given) sent.unsent = '';
+    if (approval === 'now' && !given) sent.approval = 'waits';
     takenBack.abort(new GithubError({ kind: 'notSent', message: TAKEN_BACK }));
-    // GitHub's answer says how the approval went.
-    if (given) return 'rest';
-    if (approval === 'now') sent.approval = 'waits';
+    // Its approval on its way, GitHub's answer to that says how it went.
     this.#publish(sent);
-    return approval === 'done' ? 'rest' : 'all';
+    return given || approval === 'done' ? 'rest' : 'all';
+  }
+
+  /**
+   * Whether something of `sent`, which stands as `state`, hasn't left yet, so the reader can still stop
+   * it: the press, held; its approval, or what follows that; or the merge write itself. The last to
+   * leave is that, but for one whose approval is all there is to it, in the queue, or merging by itself,
+   * already. Turning auto-merge off merges nothing, so it's never stopped.
+   */
+  #isStoppable(sent: Sent, { kind }: JobState): boolean {
+    if (sent.end) return true;
+    const { plan, approval, takenBack } = sent;
+    if (kind !== 'sending' || plan.kind === 'autoMergeOff') return false;
+    if (sent.gone || takenBack.signal.aborted) return false;
+    return !(plan.approval?.alone && approval === 'now' && sent.approvalGone);
+  }
+
+  /**
+   * What stays of the press named `key` once the reader took it back: the base branch its chain's bottom
+   * layer moved onto first, once GitHub has answered that, if it had left.
+   */
+  async movedFirst(key: string): Promise<TakenBack['moved']> {
+    const sent = this.#byKey(key);
+    if (!sent?.takenBack.signal.aborted) return null;
+    return (await sent.chain?.run.movedFirst()) ?? null;
   }
 
   /** Whether a page hears what's published: one that asked for the merges Lo sent, and is there. */
@@ -1696,6 +1726,8 @@ export class Merging {
     const going = () => {
       this.#goesInTime(sent);
       sent.approvalGone = true;
+      // With nothing after it, there's nothing left to stop.
+      if (plan.approval?.alone) this.#publish(sent);
     };
     this.#options.approvals
       .approve(plan.id, plan.head, { at: kept.at, shown, going, signal: sent.takenBack.signal })
@@ -2133,7 +2165,7 @@ export class Merging {
         this.#goesInTime(sent);
         // The layers a chain moves after it are part of it.
         sent.at = undefined;
-        sent.gone = true;
+        this.#leaves(sent);
       },
       bypass: plan.kind === 'override' ? this.#bypassOf(kept, poller) : undefined,
       counted: counts ? this.#countedOf(kept, poller) : undefined,
@@ -2228,7 +2260,7 @@ export class Merging {
       signal: AbortSignal.any([this.#leaving.signal, sent.takenBack.signal]),
       going: () => {
         this.#goesInTime(sent);
-        sent.gone = true;
+        this.#leaves(sent);
       },
     }).then(
       (answer) => this.#answered(sent, answer),
@@ -2683,7 +2715,13 @@ export class Merging {
     return [...this.#sent.values()].find((sent) => sent.plan.key === key);
   }
 
+  /** How `sent` stands, as the window hears it, or nothing while there's nothing to say of it. */
   #viewOf(sent: Sent): JobView | undefined {
+    const view = this.#standing(sent);
+    return view && this.#isStoppable(sent, view.state) ? { ...view, stoppable: true } : view;
+  }
+
+  #standing(sent: Sent): JobView | undefined {
     if (sent.looking || sent.chain?.run.looking) return undefined;
     const job = sent.own ? undefined : this.#options.jobs.job(sent.pull);
     const { plan } = sent;
