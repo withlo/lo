@@ -6560,8 +6560,6 @@ describe('beside lines', () => {
 
     test('one discarded in another tab is left out no more, though its box is open here', async () => {
       const { box } = await openedRefused();
-      standsOnFive({ sending: 'sending', sent: 'Ship it?' });
-      standsAs('notPosted');
       showing(VIEW, [sentId(box.send!)])!();
       expect(missed.get(VIEW)).toEqual([NOT_SENT]);
       takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [] });
