@@ -465,6 +465,7 @@ const harness = {
    * in it, threads shown `mode`.
    */
   openComing(layout: DiffLayout, mode: ThreadsMode): void {
+    shown?.destroy();
     const b = linesOf('b', 60);
     const header = { additions: 60, deletions: 0 };
     shown = createDiffView(
@@ -488,6 +489,31 @@ const harness = {
       submit: ignore,
       close: ignore,
     });
+  },
+  /**
+   * Draws the diff anew in `layout`, threads shown `mode`, as the next one is drawn in place of the
+   * last, under a note 38 px tall: new line `line` 100 px down from the top of the screen, the cursor
+   * on it, and the comment box under it open as it was, with focus back in it, or in the code.
+   */
+  openAnew(layout: DiffLayout, mode: ThreadsMode, line: number, focus: 'box' | 'code'): void {
+    shown?.destroy();
+    document.body.style.cssText = 'display: flex; flex-direction: column; height: 638px';
+    root().style.cssText = 'flex: 1; min-height: 0; width: 1000px';
+    harness.note(38);
+    harness.open(layout);
+    harness.threadsMode(mode);
+    harness.cursor(line);
+    harness.scrollTo(line, 100);
+    harness.composeLines(line, line, mode, 'words', 'new', true);
+    if (focus === 'code') view().focus();
+    else document.querySelector<HTMLElement>('.lo-diffcomposer .cm-content')!.focus();
+  },
+  /** Makes the note over the view `height` pixels tall, which the view gives room, or takes it back. */
+  note(height: number): void {
+    const note = document.getElementById('note') ?? document.createElement('div');
+    note.id = 'note';
+    note.style.cssText = `flex: none; height: ${height}px`;
+    root().before(note);
   },
   /** `src/a.ts`'s 60 lines come, in the scene where they're on their way, as the app has them come. */
   come(): void {
@@ -615,9 +641,17 @@ const harness = {
    * In the scene that picks lines, threads shown `mode`, opens a new comment's box on `src/a.ts`'s
    * lines `from` to `to` of `side`, holding `text`, focus in it, with its draft's mark. As Lo does,
    * the box goes to the lines it asks for (`ComposerEvents.lines`), its mark with it, where they
-   * take a comment: `relined` says which it asked for.
+   * take a comment: `relined` says which it asked for. With `kept`, it's one opened as it was, in a
+   * view drawn anew.
    */
-  composeLines(from: number, to: number, mode: ThreadsMode, text = '', side: Side = 'new'): void {
+  composeLines(
+    from: number,
+    to: number,
+    mode: ThreadsMode,
+    text = '',
+    side: Side = 'new',
+    kept = false,
+  ): void {
     const diff = view();
     diff.setThreads([], render, { popover });
     diff.setThreadsMode(mode);
@@ -628,21 +662,27 @@ const harness = {
       open: ignore,
     });
     const at: Span = { file: 'a', side, from, to };
-    const composer: Composer = diff.compose(at.from === at.to ? mark(at).at : at, text, {
-      change: ignore,
-      submit: ignore,
-      close: ignore,
-      lines: (asked) => {
-        const span =
-          'from' in asked
-            ? asked
-            : { file: asked.file, side: asked.side, from: asked.line, to: asked.line };
-        relined.push(span);
-        if (takes(span.file, span.side, span.from) && takes(span.file, span.side, span.to)) {
-          if (composer.move(asked)) diff.setDrafts([mark(span)]);
-        }
+    const composer: Composer = diff.compose(
+      at.from === at.to ? mark(at).at : at,
+      text,
+      {
+        change: ignore,
+        submit: ignore,
+        close: ignore,
+        lines: (asked) => {
+          const span =
+            'from' in asked
+              ? asked
+              : { file: asked.file, side: asked.side, from: asked.line, to: asked.line };
+          relined.push(span);
+          if (takes(span.file, span.side, span.from) && takes(span.file, span.side, span.to)) {
+            if (composer.move(asked)) diff.setDrafts([mark(span)]);
+          }
+        },
       },
-    });
+      undefined,
+      kept ? { kept: { text, editor: undefined } } : {},
+    );
     diff.setDrafts([mark(at)]);
     composing = { composer, mark };
   },
