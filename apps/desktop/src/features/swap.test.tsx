@@ -49,7 +49,8 @@ import { DIFF_VIEW } from './diff/window/whole.ts';
 import { compareEnds, openPicker, setEnd } from './revisions/window/actions.ts';
 import revisions from './revisions/window/index.ts';
 import { headOnScreen, showRevision } from './revisions/window/shared.ts';
-import { run } from './tab/window/Notes.tsx';
+import type { PullView } from './tab/contract.ts';
+import { Banners, run } from './tab/window/Notes.tsx';
 import { refresh } from './tab/window/refresh.ts';
 import { asksForDiff, type PullTab, setViewsShown } from './tab/window/shared.ts';
 import { showFiles, showPull, showTabs } from './tab/window/store.ts';
@@ -236,22 +237,27 @@ async function compared(at: string, files: readonly FileVersions[] = FILES): Pro
   await settled();
 }
 
-/**
- * Main says the pull request is at `at`, before the diff says it is too, with `newer` on GitHub, and
- * compared `since` r2, if it is.
- */
-function loadedAt(at: string, newer: string | null = null, since: string | null = null): void {
-  showPull({
+/** The pull request as main has it, at `shown`, with `newer` on GitHub. */
+function pullAt(shown: string, newer: string | null): PullView {
+  return {
     id: TAB.id,
     loading: false,
     acting: { kind: 'account', login: 'rozed-bot' },
     header: null,
     connection: { kind: 'live' },
     problem: null,
-    shown: at,
+    shown,
     newer,
-  });
-  const revision = { pushedAt: { kind: 'unknown' }, forced: false, pusher: null };
+  };
+}
+
+/**
+ * Main says the pull request is at `at`, before the diff says it is too, with `newer` on GitHub, and
+ * compared `since` r2, if it is.
+ */
+function loadedAt(at: string, newer: string | null = null, since: string | null = null): void {
+  showPull(pullAt(at, newer));
+  const revision = { pushedAt: { kind: 'unknown' }, forced: false, pusher: 'rozed-bot' };
   bridge.push('revisions.comparison', {
     id: TAB.id,
     status: 'ready',
@@ -575,6 +581,9 @@ async function comesTrue(check: () => void, within = 1_000): Promise<void> {
 async function noteSays(host: HTMLElement, text: string | undefined): Promise<void> {
   await comesTrue(() => expect(onScreen(host).note).toBe(text));
 }
+
+/** The banner's button that shows the push. */
+const showsPush = () => document.querySelector<HTMLElement>('[data-lo-banner="action"]');
 
 /** Draws `node`, which takes the keys over the diff, in a root of its own until the test ends. */
 function over(node: ReactNode): void {
@@ -1154,6 +1163,26 @@ test.each([
   },
 );
 
+test('where the push renames the file the cursor’s in, on screen under the end of another, it’s at its new path', async () => {
+  const kept = [versions('src/a.ts'), versions('src/c.ts')];
+  const { host } = await opened([...kept, versions('src/d.ts')]);
+  goTo(20, 2);
+  const { view } = drawnFor(TAB.id)!;
+  const end = { at: { kind: 'line', at: lineOn(40, 1) }, offset: 0 } as const;
+  vi.spyOn(view, 'viewport').mockReturnValue(end);
+  vi.spyOn(view.probe, 'spotTop').mockReturnValue(300);
+  const layer = host.querySelector('.lo-diffview')!.parentElement!;
+  layer.getBoundingClientRect = () => DOMRect.fromRect({ height: 800 });
+  const renamed = { ...versions('src/0.ts'), previous: { text: 'src/d.ts' } };
+  act(() => mainAt(R5, [renamed, ...kept]));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+  const next = drawnFor(TAB.id)!;
+  const { target } = next.view.keyState();
+  expect(target).toMatchObject({ kind: 'header' });
+  expect(next.loader.ids.keyOf(target.kind === 'header' ? target.file : '')).toBe('src/0.ts');
+});
+
 test.each(['beside', 'between'])(
   'lines selected are in the push, and the cursor, with a comment open on others, threads %s the lines',
   async (how) => {
@@ -1219,6 +1248,29 @@ test.each([
     expect(drawnFor(TAB.id)!.view.pinned()).toEqual(pinned);
   },
 );
+
+test('a press on the banner’s “Show r5” leaves the thread in its popover open, and so has the push', async () => {
+  settingsAre({ 'comments.threads': 'beside' });
+  onTestFinished(() => settingsAre({}));
+  await opened(FILES, [thread('T1', 20, R4)]);
+  over(<Banners tab={TAB} view={pullAt(R4, R5)} />);
+  act(() => mainAt(R4, FILES, null, START, R5));
+  act(() => void drawnFor(TAB.id)!.view.pinThread('T1', true));
+  work.asked = () => {
+    mainAt(R5, FILES);
+    threadsAre([{ ...thread('T1', 23, R5, R4), originalLine: 20 }]);
+    return R5;
+  };
+  await comesTrue(() => expect(showsPush()?.textContent).toBe('Show r5'));
+  act(() => {
+    for (const each of ['pointerdown', 'pointerup'])
+      showsPush()!.dispatchEvent(new PointerEvent(each, { bubbles: true }));
+    showsPush()!.click();
+  });
+  await settled();
+  expect(headOnScreen(TAB.id)).toBe(R5);
+  expect(drawnFor(TAB.id)!.view.pinned()).toEqual(['T1']);
+});
 
 test('a reply being written in a thread’s popover goes on in the push, focus and all', async () => {
   settingsAre({ 'comments.threads': 'beside' });

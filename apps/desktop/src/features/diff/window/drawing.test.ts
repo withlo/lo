@@ -75,9 +75,13 @@ vi.mock('@lo/ui/code', () => ({
       goOn: () => undefined,
       viewport: () => onTop,
       writing: () => written,
-      scrollTo: (viewport) => {
+      emptyUnder: () => 40,
+      scrollTo: (viewport, empty) => {
         const { at } = viewport;
-        moved.push(`scroll ${at.kind === 'header' ? at.file : at.at.file} ${viewport.offset}`);
+        const most = empty === undefined ? '' : `, ${empty} empty`;
+        moved.push(
+          `scroll ${at.kind === 'header' ? at.file : at.at.file} ${viewport.offset}${most}`,
+        );
         return true;
       },
       // A change made with the page kept where it is, which the stand-in has none of.
@@ -700,7 +704,8 @@ describe('the comment box being written in', () => {
     }
     expect(moved.filter((each) => each.startsWith('scroll'))).toEqual([
       'scroll d1 -200',
-      'scroll d0 0',
+      // As full a screen as it was, whatever's left under it.
+      'scroll d0 0, 40 empty',
     ]);
   });
 });

@@ -119,6 +119,8 @@ export interface Place {
   readonly viewport: Viewport;
   readonly cursorAt?: Viewport | undefined;
   readonly written?: Viewport | undefined;
+  /** How much of the screen was empty under the last file, in pixels, which it has no more of after. */
+  readonly empty?: number | undefined;
   readonly near?:
     | {
         readonly cursor: { readonly spot: Spot; readonly lines: Nearby | undefined } | undefined;
@@ -732,6 +734,7 @@ export function draw(options: DrawOptions): Drawing {
       viewport,
       cursorAt: spot && shown ? { at: spot, offset: box.top - top } : undefined,
       written,
+      empty: view.emptyUnder(),
       near: {
         cursor: spot && { spot, lines: around(spot) },
         top: around(viewport.at),
@@ -1184,10 +1187,14 @@ export function draw(options: DrawOptions): Drawing {
   } else if (before) {
     view.reveal(before.cursor);
     // The line of the comment box being written in where it was on the page, or the cursor's, as when
-    // the reader changes the files' order; or what was at the top of the screen.
-    const stays = before.written ?? before.cursorAt;
+    // the reader changes the files' order; or what was at the top of the screen. The files under it
+    // may be gone: but for the box, it's where the screen is as full as it was.
+    const { cursorAt, viewport, empty } = before;
     if (options.selected) view.select(options.selected);
-    if (!(stays && view.scrollTo(stays))) view.scrollTo(before.viewport);
+    const stays = before.written
+      ? view.scrollTo(before.written)
+      : cursorAt && view.scrollTo(cursorAt, empty);
+    if (!stays) view.scrollTo(viewport, empty);
   }
   setShown(options.shown);
   // The diff at this head is on screen: it stays, until the reader loads a newer push, and so does
