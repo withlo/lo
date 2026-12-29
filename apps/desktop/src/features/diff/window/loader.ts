@@ -166,6 +166,11 @@ const HIGHLIGHT_BYTES = 2 * 1024 * 1024;
 /** How long a file's diff may take in a batch, and once it's asked for on its own. */
 const BUDGET = 1000;
 const LOADED_BUDGET = 5000;
+/**
+ * How long, at most, a diff that takes the place of one on screen waits for the colors of its first
+ * files, in milliseconds.
+ */
+export const COLORS_LATE = 500;
 
 /** What's behind Details when a read came back with nothing for a file. */
 const NO_ANSWER = 'No answer came for it.';
@@ -576,6 +581,13 @@ export class Loader {
       if (run.stopped) return;
       await this.#moved(run);
       if (run.stopped) return;
+      if (this.#showsBefore()) {
+        // What's on screen goes on meanwhile, and its code would lose its colors for a moment, and
+        // its italics, which can take a wrapped line another row.
+        colors = this.#highlight(run);
+        await Promise.race([colors, new Promise((late) => setTimeout(late, COLORS_LATE))]);
+        if (run.stopped) return;
+      }
       this.#ready = {
         at: run.at,
         comparison: run.comparison,
@@ -589,14 +601,11 @@ export class Loader {
       };
       // The view on screen, drawn of what was, may stay a while yet, as for a comment written in it,
       // and so may one off screen by now.
-      const before = this.#before;
-      if (before && !this.#sink && !before.copy.#sink && !this.#work.writing()) {
-        this.#before = undefined;
-      }
+      if (!this.#showsBefore()) this.#before = undefined;
       this.#findsMoves = left.length > 0;
       this.#changed();
-      if (left.length === 0) return this.#highlight(run);
-      colors = this.#highlight(run);
+      colors ??= this.#highlight(run);
+      if (left.length === 0) return colors;
     }
     const going = new Set<Promise<void>>();
     while (left.length > 0) {
@@ -617,6 +626,16 @@ export class Loader {
     await colors;
     // Those that came without, as after a highlighter failed at one before them, once more.
     if (!run.stopped) await this.#highlight(run);
+  }
+
+  /**
+   * Whether the view of what was ready before is on screen still, or one off it by now has a comment
+   * being written.
+   */
+  #showsBefore(): boolean {
+    const before = this.#before;
+    if (!before) return false;
+    return Boolean(this.#sink ?? before.copy.#sink) || this.#work.writing();
   }
 
   /**

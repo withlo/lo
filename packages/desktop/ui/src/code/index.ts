@@ -101,3 +101,4 @@ export { createDiffView } from './view.ts';
 export { pageFinder, type PageFind, type PageHost } from './page.ts';
 export { focusedMode, onFocusedMode, onVim, setVim, vimOn, type ModeName } from './mode.ts';
 export { codeTypeface } from './typeface.ts';
+export { copyYanks, type Yank } from './yank.ts';

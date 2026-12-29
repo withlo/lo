@@ -32,6 +32,7 @@ const FREE: Hands = { press: false, word: false, moves: false };
 let hands = FREE;
 let still: ReturnType<typeof setTimeout> | undefined;
 let written: ReturnType<typeof setTimeout> | undefined;
+let clicked: ReturnType<typeof setTimeout> | undefined;
 let hearing = false;
 const listeners = new Set<() => void>();
 
@@ -57,6 +58,12 @@ function rest(): void {
   set({ moves: false });
 }
 
+/** A word is written: another may go on from it. */
+function writes(): void {
+  clearTimeout(written);
+  written = setTimeout(() => set({ word: false }), WRITTEN);
+}
+
 /** Calls `listener` as `type` starts anywhere on the page, before what it happens to hears of it. */
 function on<Type extends keyof WindowEventMap>(
   type: Type,
@@ -70,20 +77,24 @@ function hear(): void {
   if (hearing) return;
   hearing = true;
   on('pointerdown', () => {
+    clearTimeout(clicked);
     window.addEventListener('pointermove', noticeLetGo, true);
     set({ press: true });
   });
-  // The click a press ends in comes right after it's let go, and is that press still.
-  on('pointerup', () => setTimeout(letGo));
+  // The click a press ends in comes right after it's let go, and is that press still. The system's
+  // menu, where that opens, takes the release itself.
+  for (const end of ['pointerup', 'contextmenu'] as const) {
+    on(end, () => {
+      clearTimeout(clicked);
+      clicked = setTimeout(letGo);
+    });
+  }
   on('pointercancel', letGo);
   on('compositionstart', () => {
     clearTimeout(written);
     set({ word: true });
   });
-  on('compositionend', () => {
-    clearTimeout(written);
-    written = setTimeout(() => set({ word: false }), WRITTEN);
-  });
+  on('compositionend', writes);
   on('wheel', () => {
     clearTimeout(still);
     still = setTimeout(rest, SCROLLED);
@@ -100,11 +111,17 @@ function hear(): void {
   );
   // Any key let go ends it: a Mac tells of none that is while ⌘ is held.
   on('keyup', rest);
-  // The window's own, not that of something in it that focus leaves, as for what a press lands on.
   on('blur', ({ target }) => {
-    if (target instanceof Node) return;
+    // Focus leaves something in the window, as for what a press lands on. A word being written there
+    // ends with that, which nothing else says of a field that's gone from the page: once focus is
+    // where it goes, though, as a field that takes the place of another gets it a moment later.
+    if (target instanceof Node) {
+      writes();
+      return;
+    }
     clearTimeout(written);
     clearTimeout(still);
+    clearTimeout(clicked);
     window.removeEventListener('pointermove', noticeLetGo, true);
     set(FREE);
   });

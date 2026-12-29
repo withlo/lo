@@ -16,12 +16,16 @@ menu: Go, Review, Comments, Code, View, Merge, Tabs and App. Each command's ID i
 
 | Command                | Keys              | Where                                                                                                        | ID                       |
 | ---------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------ |
-| Next change            | `] c`             | In `diff`; in code views with Vim keys on, Vim's motion                                                      | `diff.nextChange`        |
-| Previous change        | `[ c`             | In `diff`; in code views with Vim keys on, Vim's motion                                                      | `diff.previousChange`    |
-| Next file              | `] f`             | In `diff`; in code views with Vim keys on, Vim's motion                                                      | `diff.nextFile`          |
-| Previous file          | `[ f`             | In `diff`; in code views with Vim keys on, Vim's motion                                                      | `diff.previousFile`      |
-| Next unviewed file     | `] e`             | In `diff`; in code views, only in normal mode                                                                | `diff.nextUnviewed`      |
-| Previous unviewed file | `[ e`             | In `diff`; in code views, only in normal mode                                                                | `diff.previousUnviewed`  |
+| Go to top              | `g g`, `Home`     | In `threads`                                                                                                 | `comments.top`           |
+| Go to bottom           | `G`, `End`        | In `threads`                                                                                                 | `comments.bottom`        |
+| Page down              | `PgDn`            | In `threads`                                                                                                 | `comments.pageDown`      |
+| Page up                | `PgUp`            | In `threads`                                                                                                 | `comments.pageUp`        |
+| Next change            | `] c`             | In `diff` and `thread`; in code views with Vim keys on, Vim's motion                                         | `diff.nextChange`        |
+| Previous change        | `[ c`             | In `diff` and `thread`; in code views with Vim keys on, Vim's motion                                         | `diff.previousChange`    |
+| Next file              | `] f`             | In `diff` and `thread`; in code views with Vim keys on, Vim's motion                                         | `diff.nextFile`          |
+| Previous file          | `[ f`             | In `diff` and `thread`; in code views with Vim keys on, Vim's motion                                         | `diff.previousFile`      |
+| Next unviewed file     | `] e`             | In `diff` and `thread`; in code views, only in normal mode                                                   | `diff.nextUnviewed`      |
+| Previous unviewed file | `[ e`             | In `diff` and `thread`; in code views, only in normal mode                                                   | `diff.previousUnviewed`  |
 | Next thread            | `] t`             | In `diff` and `thread`; in code views with Vim keys on, Vim's motion                                         | `diff.nextThread`        |
 | Previous thread        | `[ t`             | In `diff` and `thread`; in code views with Vim keys on, Vim's motion                                         | `diff.previousThread`    |
 | Next overview note     | `] o`             | In `diff` and `thread`; in code views with Vim keys on, Vim's motion                                         | `diff.nextNote`          |
@@ -39,6 +43,9 @@ menu: Go, Review, Comments, Code, View, Merge, Tabs and App. Each command's ID i
 | Find…                  | `⌘F` (macOS only) | Anywhere but `menu`, `dialog`, `palette`, `merge`, `commit`, `settings`, `noMatch`, `glossary` and `welcome` | `find.open`              |
 | Next match             | `⏎`               | In `find`                                                                                                    | `find.next`              |
 | Previous match         | `⇧⏎`              | In `find`                                                                                                    | `find.previous`          |
+| Find…                  | `/`               | In `window`, `tree`, `stack`, `threads`, `thread`, `references`, `timeline` and `overview`                   | `find.slash`             |
+| Next match             | `n`               | In `window`, `tree`, `stack`, `threads`, `thread`, `references`, `timeline` and `overview`                   | `find.nextAgain`         |
+| Previous match         | `N`               | In `window`, `tree`, `stack`, `threads`, `thread`, `references`, `timeline` and `overview`                   | `find.previousAgain`     |
 | Show collapsed matches | `⌘⏎`              | In `find`                                                                                                    | `find.more`              |
 | Close find             | `Esc`             | In `find`                                                                                                    | `find.close`             |
 | Glossary               | `g l`             | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode                       | `glossary.show`          |
@@ -75,6 +82,10 @@ menu: Go, Review, Comments, Code, View, Merge, Tabs and App. Each command's ID i
 | Go to other view       | `\`               | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode                       | `tab.otherView`          |
 | Next event             | `j`, `↓`          | In `timeline`                                                                                                | `timeline.down`          |
 | Previous event         | `k`, `↑`          | In `timeline`                                                                                                | `timeline.up`            |
+| Go to top              | `g g`, `Home`     | In `timeline`                                                                                                | `timeline.top`           |
+| Go to bottom           | `G`, `End`        | In `timeline`                                                                                                | `timeline.bottom`        |
+| Page down              | `PgDn`            | In `timeline`                                                                                                | `timeline.pageDown`      |
+| Page up                | `PgUp`            | In `timeline`                                                                                                | `timeline.pageUp`        |
 | Next new event         | `] n`             | In `timeline`                                                                                                | `timeline.nextNew`       |
 | Next link              | `⇥`               | In `timeline`                                                                                                | `timeline.nextLink`      |
 | Previous link          | `⇧⇥`              | In `timeline`                                                                                                | `timeline.previousLink`  |
@@ -88,13 +99,14 @@ menu: Go, Review, Comments, Code, View, Merge, Tabs and App. Each command's ID i
 | Go to bottom           | `G`, `End`        | In `tree`                                                                                                    | `tree.bottom`            |
 | Page down              | `PgDn`            | In `tree`                                                                                                    | `tree.pageDown`          |
 | Page up                | `PgUp`            | In `tree`                                                                                                    | `tree.pageUp`            |
+| Go to code             | `l`, `→`          | In `tree`; only on a file                                                                                    | `tree.enter`             |
 | Show file              | `⏎`               | In `tree`                                                                                                    | `tree.show`              |
 
 ## Review
 
 | Command                  | Keys                                                           | Where                                                                                                     | ID                        |
 | ------------------------ | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------- |
-| Mark viewed              | `e`                                                            | In `diff`; in code views, only in normal mode                                                             | `diff.markViewed`         |
+| Mark viewed              | `e`                                                            | In `diff` and `thread`; in code views, only in normal mode                                                | `diff.markViewed`         |
 | Expand term              | `l`, `→`                                                       | In `glossary`; only on a row                                                                              | `glossary.open`           |
 | Collapse term            | `h`, `←`                                                       | In `glossary`; only on a row                                                                              | `glossary.close`          |
 | Filter terms…            | `/`, `⌘F`                                                      | In `glossary`                                                                                             | `glossary.filter`         |
@@ -124,7 +136,7 @@ menu: Go, Review, Comments, Code, View, Merge, Tabs and App. Each command's ID i
 | ----------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------- |
 | Comment                 | `c`                                                            | In `diff`, `thread` and `threads`; in code views, only in normal and visual mode                       | `comments.comment`         |
 | Comment now             | `C`                                                            | In `diff`, `thread` and `threads`; in code views, only in normal and visual mode                       | `comments.commentNow`      |
-| Suggest change          | `s`                                                            | In `diff`; in code views, only in normal and visual mode                                               | `comments.suggest`         |
+| Suggest change          | `s`                                                            | In `diff` and `thread`; in code views, only in normal and visual mode                                  | `comments.suggest`         |
 | Comment on file         | `c`                                                            | In `tree`                                                                                              | `comments.commentOnFile`   |
 | Comment on lines        | `c`                                                            | In `overview` and `file`; in code views, only in normal and visual mode                                | `comments.commentOnBlock`  |
 | Comment on file         | `⏎`                                                            | In `diff`; in code views, only in normal mode                                                          | `comments.onFileInstead`   |
@@ -183,36 +195,37 @@ it's in normal mode. In the box's preview, or on its frame, `Esc` closes it at o
 
 ## Code
 
-| Command                  | Keys                                     | Where                                                               | ID                       |
-| ------------------------ | ---------------------------------------- | ------------------------------------------------------------------- | ------------------------ |
-| Show definition          | `g d`                                    | In `diff` and `file`; in code views, only in normal mode            | `code.definition`        |
-| Show references          | `g r`                                    | In `diff`, `file` and `peek`; in code views, only in normal mode    | `code.references`        |
-| Show type                | `K`                                      | In `diff` and `file`; in code views, only in normal mode            | `code.type`              |
-| Outline                  | `g O`                                    | In `diff` and `file`; in code views, only in normal mode            | `code.outline`           |
-| Next definition          | `j`, `↓`                                 | In `peek`; in code views, only in normal mode                       | `code.nextAnswer`        |
-| Previous definition      | `k`, `↑`                                 | In `peek`; in code views, only in normal mode                       | `code.previousAnswer`    |
-| Go to definition         | `⏎`                                      | In `peek`; in code views, only in normal mode                       | `code.goAnswer`          |
-| Close definitions        | `Esc`                                    | In `peek`; in code views, only in normal mode                       | `code.closePeek`         |
-| Next reference           | `j`, `↓`                                 | In `references`                                                     | `code.nextReference`     |
-| Previous reference       | `k`, `↑`                                 | In `references`                                                     | `code.previousReference` |
-| Go to reference          | `⏎`                                      | In `references`                                                     | `code.goReference`       |
-| Close references         | `Esc`                                    | In `references`                                                     | `code.closeReferences`   |
-| Trust repo…              | None: its control or the command palette | Anywhere                                                            | `code.trust`             |
-| Trust pull request…      | None: its control or the command palette | Anywhere                                                            | `code.trustPull`         |
-| Stop trusting            | None: its control or the command palette | Anywhere                                                            | `code.untrust`           |
-| Restart language servers | None: its control or the command palette | Anywhere                                                            | `code.restart`           |
-| Show language server log | None: its control or the command palette | Anywhere                                                            | `code.log`               |
-| Open whole file          | `g f`                                    | In `diff`; in code views, only in normal mode                       | `diff.wholeFile`         |
-| Show large file          | `z a`                                    | In `file`; in code views, only in normal mode                       | `diff.loadWhole`         |
-| Copy lines               | `y y`                                    | In `diff` and `file`; in code views, only in normal and visual mode | `diff.copyLines`         |
-| Copy link to line        | `y l`                                    | In `diff` and `file`; in code views, only in normal mode            | `diff.copyLink`          |
-| Copy path                | `y p`                                    | In `diff` and `file`; in code views, only in normal mode            | `diff.copyPath`          |
-| Open on GitHub           | `g x`                                    | In `diff` and `file`; in code views, only in normal mode            | `diff.openOnGithub`      |
-| Show overview note       | `⏎`                                      | In `diff`; in code views, only in normal mode; only on a note       | `diff.overviewNote`      |
-| Show in overview         | `g o`                                    | In `diff` and `thread`                                              | `diff.showInOverview`    |
-| Open whole file          | `g f`                                    | In `tree`                                                           | `tree.wholeFile`         |
-| Copy path                | `y p`                                    | In `tree`                                                           | `tree.copyPath`          |
-| Open on GitHub           | `g x`                                    | In `tree`                                                           | `tree.openOnGithub`      |
+| Command                  | Keys                                     | Where                                                                                          | ID                       |
+| ------------------------ | ---------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------ |
+| Show definition          | `g d`                                    | In `diff` and `file`; in code views, only in normal mode                                       | `code.definition`        |
+| Show references          | `g r`                                    | In `diff`, `file` and `peek`; in code views, only in normal mode                               | `code.references`        |
+| Show type                | `K`                                      | In `diff` and `file`; in code views, only in normal mode                                       | `code.type`              |
+| Outline                  | `g O`                                    | In `diff` and `file`; in code views, only in normal mode                                       | `code.outline`           |
+| Next definition          | `j`, `↓`                                 | In `peek`; in code views, only in normal mode                                                  | `code.nextAnswer`        |
+| Previous definition      | `k`, `↑`                                 | In `peek`; in code views, only in normal mode                                                  | `code.previousAnswer`    |
+| Go to definition         | `⏎`                                      | In `peek`; in code views, only in normal mode                                                  | `code.goAnswer`          |
+| Close definitions        | `Esc`                                    | In `peek`; in code views, only in normal mode                                                  | `code.closePeek`         |
+| Next reference           | `j`, `↓`                                 | In `references`                                                                                | `code.nextReference`     |
+| Previous reference       | `k`, `↑`                                 | In `references`                                                                                | `code.previousReference` |
+| Go to reference          | `⏎`                                      | In `references`                                                                                | `code.goReference`       |
+| Close references         | `Esc`                                    | In `references`                                                                                | `code.closeReferences`   |
+| Trust repo…              | None: its control or the command palette | Anywhere                                                                                       | `code.trust`             |
+| Trust pull request…      | None: its control or the command palette | Anywhere                                                                                       | `code.trustPull`         |
+| Stop trusting            | None: its control or the command palette | Anywhere                                                                                       | `code.untrust`           |
+| Restart language servers | None: its control or the command palette | Anywhere                                                                                       | `code.restart`           |
+| Show language server log | None: its control or the command palette | Anywhere                                                                                       | `code.log`               |
+| Open whole file          | `g f`                                    | In `diff` and `thread`; in code views, only in normal mode                                     | `diff.wholeFile`         |
+| Show large file          | `z a`                                    | In `file`; in code views, only in normal mode                                                  | `diff.loadWhole`         |
+| Copy lines               | `y y`                                    | In `diff` and `file`; in code views, only in normal mode, or with Vim keys off, in visual mode | `diff.copyLines`         |
+| Copy link to line        | `y l`                                    | In `diff` and `file`; in code views, only in normal mode                                       | `diff.copyLink`          |
+| Copy path                | `y p`                                    | In `diff` and `file`; in code views, only in normal mode                                       | `diff.copyPath`          |
+| Open on GitHub           | `g x`                                    | In `diff` and `file`; in code views, only in normal mode                                       | `diff.openOnGithub`      |
+| Show overview note       | `⏎`                                      | In `diff`; in code views, only in normal mode; only on a note                                  | `diff.overviewNote`      |
+| Show in overview         | `g o`                                    | In `diff` and `thread`                                                                         | `diff.showInOverview`    |
+| Copy selected text       | `y`                                      | Vim's own key, in code views                                                                   | `diff.yank`              |
+| Open whole file          | `g f`                                    | In `tree`                                                                                      | `tree.wholeFile`         |
+| Copy path                | `y p`                                    | In `tree`                                                                                      | `tree.copyPath`          |
+| Open on GitHub           | `g x`                                    | In `tree`                                                                                      | `tree.openOnGithub`      |
 
 ## View
 
@@ -239,7 +252,8 @@ it's in normal mode. In the box's preview, or on its frame, `Esc` closes it at o
 | Show all unchanged lines here    | `z O`                                                          | In `diff`; in code views, only in normal mode                                                       | `diff.openAll`            |
 | Hide unchanged lines             | `z c`                                                          | In `diff`; in code views, only in normal mode                                                       | `diff.closeRun`           |
 | Show all unchanged lines in file | `z R`                                                          | In `diff`; in code views, only in normal mode                                                       | `diff.openFile`           |
-| Collapse file                    | `z a`                                                          | In `diff`; in code views, only in normal mode                                                       | `diff.toggleFile`         |
+| Collapse file                    | `z a`                                                          | In `diff` and `thread`; in code views, only in normal mode                                          | `diff.toggleFile`         |
+| Collapse file                    | `⏎`                                                            | In `diff`; in code views, only in normal mode; only on a header                                     | `diff.enterFile`          |
 | Command palette                  | `⌘⇧P`, `⌘K`                                                    | Anywhere                                                                                            | `keys.palette`            |
 | Overview                         | `g 1`                                                          | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode              | `overview.show`           |
 | Show latest overview             | None: its right-click menu or the command palette              | Anywhere                                                                                            | `overview.loadNewer`      |
@@ -455,12 +469,12 @@ their controls, leaves focus in the view.
 
 Vim keys are a setting, `editor.vim`, off as Lo starts. Off, a code view has a plain caret: Lo's
 keys run there as they do anywhere, and of the keys listed as Vim's own the code view runs `j`, `k`,
-`g g`, `G`, `/`, `n` and `N` itself. A comment box is typed in from the moment it has focus, so only
-chords are Lo's there. With Vim keys on, keys in a code view follow Vim's mode. In insert mode, and
-while Vim waits for the rest of a command (after a count or an operator), only chords are Lo's, and
-other keys go to Vim, but for the keys of Lo's commands that take a count, after a count alone in
-normal mode (see [Counts](#counts)). In a text field, typing and moving through the text are the
-field's.
+`g g`, `G`, `/`, `n` and `N` itself. `Esc` first ends what's selected there, a word even. A comment
+box is typed in from the moment it has focus, so only chords are Lo's there. With Vim keys on, keys
+in a code view follow Vim's mode. In insert mode, and while Vim waits for the rest of a command
+(after a count or an operator), only chords are Lo's, and other keys go to Vim, but for the keys of
+Lo's commands that take a count, after a count alone in normal mode (see [Counts](#counts)). In a
+text field, typing and moving through the text are the field's.
 
 In a field that can be edited, a comment box's text among them, so are the keys that edit text,
 chords too, and they run no command there but one that edits that field itself: `⌥⌫`, `⌘⌫`, `⌥⌦`,
@@ -476,13 +490,13 @@ there.
 A key that starts one of Lo's sequences waits for the rest, however long it takes, as Vim's own `y`
 and `g` do. A key that doesn't go on with it runs nothing: both are dropped, and the status bar says
 where they'd work, as `] f` works in the diff, or that they're no shortcut. In a code view with Vim
-keys on, both go to Vim instead, so `y w` still yanks a word. A chord Lo runs drops the waiting key,
-as do `Esc`, focus leaving, a click, by the pointer or as VoiceOver and Voice Control click, and a
-tab switch. A key typed with focus nowhere in particular, rather than on a button or another
-control, as while a pull request's tab is still loading, isn't dropped when Lo gives a view focus:
-it goes on there, if one of the view's sequences starts with it, as if it were typed there. The
-status bar shows the keys waiting, after any count, as Vim shows a command it's waiting on the rest
-of.
+keys on, both go to Vim instead, so `y w` still yanks a word. What Vim yanks there is also copied,
+and in visual mode `y` is Vim's, at once. A chord Lo runs drops the waiting key, as do `Esc`, focus
+leaving, a click, by the pointer or as VoiceOver and Voice Control click, and a tab switch. A key
+typed with focus nowhere in particular, rather than on a button or another control, as while a pull
+request's tab is still loading, isn't dropped when Lo gives a view focus: it goes on there, if one
+of the view's sequences starts with it, as if it were typed there. The status bar shows the keys
+waiting, after any count, as Vim shows a command it's waiting on the rest of.
 
 `Tab` doesn't move focus out of a scope; only dialogs and forms keep the browser's `Tab`.
 
@@ -493,20 +507,20 @@ three files viewed, and `1 e` one, where `e` alone clears a mark. Before any oth
 dropped, and the key runs once; in a code view with Vim keys on it goes on to Vim with the key, so
 `3 j` still moves three lines. `Esc` drops a count and does nothing else.
 
-| Command        | Keys     | Counts | Where                                                                                  | ID                     |
-| -------------- | -------- | ------ | -------------------------------------------------------------------------------------- | ---------------------- |
-| Mark viewed    | `e`      | files  | In `diff`; in code views, only in normal mode                                          | `diff.markViewed`      |
-| Copy lines     | `y y`    | lines  | In `diff` and `file`; in code views, only in normal and visual mode                    | `diff.copyLines`       |
-| Next layer     | `] s`    | layers | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode | `stacks.nextLayer`     |
-| Previous layer | `[ s`    | layers | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode | `stacks.previousLayer` |
-| Next row       | `j`, `↓` | rows   | In `tree`                                                                              | `tree.down`            |
-| Previous row   | `k`, `↑` | rows   | In `tree`                                                                              | `tree.up`              |
-| Mark viewed    | `e`      | files  | In `tree`                                                                              | `tree.markViewed`      |
+| Command        | Keys     | Counts | Where                                                                                          | ID                     |
+| -------------- | -------- | ------ | ---------------------------------------------------------------------------------------------- | ---------------------- |
+| Mark viewed    | `e`      | files  | In `diff` and `thread`; in code views, only in normal mode                                     | `diff.markViewed`      |
+| Copy lines     | `y y`    | lines  | In `diff` and `file`; in code views, only in normal mode, or with Vim keys off, in visual mode | `diff.copyLines`       |
+| Next layer     | `] s`    | layers | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode         | `stacks.nextLayer`     |
+| Previous layer | `[ s`    | layers | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode         | `stacks.previousLayer` |
+| Next row       | `j`, `↓` | rows   | In `tree`                                                                                      | `tree.down`            |
+| Previous row   | `k`, `↑` | rows   | In `tree`                                                                                      | `tree.up`              |
+| Mark viewed    | `e`      | files  | In `tree`                                                                                      | `tree.markViewed`      |
 
 In a code view with Vim keys on, the count is Vim's until one of these keys takes it, in normal mode
 only; with them off, a code view counts as any other scope does. Elsewhere digits are a count only
-in `tree`, where a command of the scope's own takes one, and a count waits for its key as a
-sequence's first key does.
+in `thread` and `tree`, where a command of the scope's own takes one, and a count waits for its key
+as a sequence's first key does.
 
 ## Keys for one system
 
@@ -552,7 +566,8 @@ how Lo starts, they run Lo's command too:
 | `e`              | Mark viewed             | `e`       | `diff` (normal)                                                      | `diff.markViewed`         |
 | `g i`            | Inline                  | `g i`     | `diff` (normal)                                                      | `diff.inline`             |
 | `g w`            | Hide whitespace changes | `g w`     | `diff` (normal)                                                      | `diff.whitespace`         |
-| `y y`            | Copy lines              | `y`       | `diff` and `file`                                                    | `diff.copyLines`          |
+| `⏎`              | Collapse file           | `⏎`       | `diff` (normal)                                                      | `diff.enterFile`          |
+| `y y`            | Copy lines              | `y`       | `diff` (normal) and `file` (normal)                                  | `diff.copyLines`          |
 | `y l`            | Copy link to line       | `y`       | `diff` (normal) and `file` (normal)                                  | `diff.copyLink`           |
 | `y p`            | Copy path               | `y`       | `diff` (normal) and `file` (normal)                                  | `diff.copyPath`           |
 | `⏎`              | Show overview note      | `⏎`       | `diff` (normal)                                                      | `diff.overviewNote`       |

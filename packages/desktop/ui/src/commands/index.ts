@@ -29,9 +29,11 @@ export {
   type VimMeeting,
 } from './checks.ts';
 export {
+  commandsChanged,
   controlOf,
   heldRegistry,
   holdRegistry,
+  onCommandsChanged,
   runControl,
   type CommandControl,
 } from './control.ts';
@@ -63,6 +65,7 @@ export {
   helpAll,
   helpAreas,
   helpHere,
+  noKey,
   noSequence,
   paletteItems,
   plainLabel,
@@ -103,6 +106,7 @@ export {
   isTextEditing,
   match,
   matchAny,
+  startsOperator,
   startsWith,
   textEditingKeys,
   type Binding,

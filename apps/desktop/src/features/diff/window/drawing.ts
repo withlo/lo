@@ -30,9 +30,8 @@ import {
   type ThreadView,
   type Viewport,
 } from '@lo/ui/code';
-import { plainTarget, type Entry as HistoryEntry } from '@lo/ui/commands';
+import { commandsChanged, plainTarget, type Entry as HistoryEntry } from '@lo/ui/commands';
 
-import { menuStale } from '../../../window/commands/bar.ts';
 import { openMenu } from '../../../window/commands/menus.tsx';
 import { announce, refuse } from '../../../window/commands/notices.tsx';
 import { focusAgain, inCodeOf, registry, setMiddle } from '../../../window/commands/registry.ts';
@@ -472,11 +471,11 @@ export function draw(options: DrawOptions): Drawing {
   /** What the reader left open and closed: a file `e` closed is as its mark says. */
   const leftOpen = (): LeftOpen => {
     const { files: has, ...left } = view.left();
-    const files = [...has].map(([id, { closed, opened }]) => {
+    const open = [...has].map(([id, { closed, opened }]) => {
       const theirs = closed !== (drawn.get(id) === 'collapsed') || (own.has(id) && !closed);
       return [id, theirs ? { closed, opened } : { opened }] as const;
     });
-    return { ...left, files: new Map(files) };
+    return { ...left, files: new Map(open) };
   };
 
   /**
@@ -796,7 +795,7 @@ export function draw(options: DrawOptions): Drawing {
       // The edge between the sides, let go somewhere new or put back: for every side-by-side diff.
       sides: keepSides,
       // Another layout, or another room for two sides: the menu checks the one it's in, or dims both.
-      roomed: menuStale,
+      roomed: commandsChanged,
       arrived() {
         threader()?.arrived?.(tab.id);
       },

@@ -14,10 +14,11 @@
 //   middle of a command it never sees finished. One sequence is pending for the window, never one per
 //   editor. Keys held in a scope go on only there; those held with focus nowhere in particular (in
 //   `window`, on no control) go on wherever Lo has moved focus since.
-// - In a code view in insert mode or in the middle of a command (a count, an operator), only
-//   chords are Lo's: the rest go to Vim. Vim's own keys (`vim: 'own'`) are never taken, nor the
-//   comment box editor's (`editor`), and Lo's motions (`vim: 'motion'`) are Vim's to run in a code
-//   view.
+// - In a code view in insert mode or in the middle of a command (a count, an operator), only chords
+//   are Lo's: the rest go to Vim. In Vim's visual mode an operator acts on what's selected as it's
+//   pressed, so no sequence of Lo's starts with one: `y` yanks, never waiting for `y y`. Vim's own
+//   keys (`vim: 'own'`) are never taken, nor the comment box editor's (`editor`), and Lo's motions
+//   (`vim: 'motion'`) are Vim's to run in a code view.
 // - With Vim keys off a code view has no Vim (`plain`): Lo's motions run as any command does, a
 //   count is Lo's to keep, the keys documented as Vim's own are the view's plain keys', and a
 //   comment box is always typed in, so only chords are Lo's there.
@@ -85,6 +86,8 @@ export interface Focus {
     readonly count?: number | undefined;
     /** The view has no Vim, as with Vim keys off: Lo's motions are the registry's to run. */
     readonly plain?: boolean | undefined;
+    /** Something is selected in it, which `Esc` ends there before it's Lo's. */
+    readonly selects?: boolean | undefined;
   };
   /**
    * Whether the key acts on a target of a kind, or a thread's card, for a command's `when.on`.
@@ -333,6 +336,15 @@ function applies(binding: Binding, focus: Focus, system: System): boolean {
   return holds(binding, focus, system);
 }
 
+/** Vim's operators of one key, each of which acts at once on what's selected in visual mode. */
+const operators: ReadonlySet<string> = new Set(['y', 'd', 'c', '=', '>', '<']);
+
+/** Whether `strokes`, a sequence, starts with one of them, so in Vim's visual mode it's Vim's. */
+export function startsOperator(strokes: readonly Stroke[]): boolean {
+  const [first] = strokes;
+  return strokes.length > 1 && first !== undefined && operators.has(first.id);
+}
+
 /**
  * Whether `binding` takes its keys where `focus` is, on `system`: its scope, mode and system
  * hold, and the rules for code views and text let it. It ignores `vim`: a motion holds in a code
@@ -364,6 +376,7 @@ export function holds(binding: Binding, focus: Focus, system: System): boolean {
   }
   if (view) {
     if (when?.mode !== undefined && !listOf(when.mode).includes(view.mode)) return false;
+    if (view.mode === 'visual' && !view.plain && startsOperator(strokes)) return false;
     if ((view.mode === 'insert' || view.pending) && !isChord(first) && !counted(command, view)) {
       return false;
     }
@@ -409,6 +422,7 @@ export function match(
 ): Step {
   if (press.composing) return { pending, outcome: PASS };
   const { stroke } = press;
+  if (!pending && stroke.id === 'esc' && focus.view?.selects) return { pending, outcome: PASS };
   // Keys held in another scope can't be completed here: focus leaving it drops them before this.
   // Those held with focus nowhere in particular can, once Lo has moved focus to where they go on.
   if (pending && pending.scope !== focus.scope && pending.scope !== 'window') pending = undefined;

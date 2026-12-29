@@ -20,13 +20,14 @@ let inputs = 0;
 let inViews = 0;
 let counting = false;
 
+function count({ target }: Event): void {
+  inputs += 1;
+  if (!(target instanceof Element && target.closest(OVER))) inViews += 1;
+}
+
 function countOn(): void {
   if (counting) return;
   counting = true;
-  const count = ({ target }: Event) => {
-    inputs += 1;
-    if (!(target instanceof Element && target.closest(OVER))) inViews += 1;
-  };
   for (const type of INPUT) window.addEventListener(type, count, true);
 }
 

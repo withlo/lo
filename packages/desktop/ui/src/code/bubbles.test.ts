@@ -49,6 +49,7 @@ describe('a thread’s bubble', () => {
       tone: 'warn',
       name: 'Unresolved thread · lines 10–35 · draft',
       thread: 'a',
+      drafted: true,
     });
     expect(bubbleOf([marked('a', { resolved: true })], draft)).toMatchObject({
       icon: 'message-square-dot',
@@ -94,6 +95,25 @@ describe('a thread’s bubble', () => {
     expect(control.dataset.draft).toBe('');
     expect(control.dataset.thread).toBeUndefined();
     expect(control.classList.contains('lo-bubble--muted')).toBe(true);
+  });
+
+  test('several drafts on a file’s lines are one, by their number, and are said after its threads', () => {
+    const two = { words: 'line 4', count: 2 };
+    expect(bubbleOf([], two)).toMatchObject({ name: '2 drafts', draft: true });
+    expect(bubbleOf([marked('a')], two)).toMatchObject({
+      name: 'Unresolved thread · lines 10–35 · 2 drafts',
+      drafted: true,
+    });
+  });
+
+  test('a thread’s, with a closed draft, opens that by a click between lines, and its popover beside them', () => {
+    const drafted = bubbleOf([marked('a')], { words: '' });
+    const drawing = { open: true, className: 'lo-lanebubble' };
+    const between = bubbleElement(drafted, drawing);
+    expect(between.dataset).toMatchObject({ command: 'comments.openDraft', draft: '' });
+    const beside = bubbleElement(drafted, { ...drawing, beside: true });
+    expect(beside.dataset).toMatchObject({ command: 'comments.openThread', thread: 'a' });
+    expect(beside.dataset.draft).toBeUndefined();
   });
 
   test('out of date, it keeps its state’s icon in grey, and says its revision', () => {

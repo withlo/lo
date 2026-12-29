@@ -3,10 +3,9 @@
 // says whether a command can run has changed, though neither focus nor a key did, and not again
 // when nothing in it did.
 
-import { defineCommands, handlers } from '@lo/ui/commands';
+import { commandsChanged, defineCommands, handlers } from '@lo/ui/commands';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 
-import { menuStale } from '../../../window/commands/bar.ts';
 import { createRegistry, registry, setMiddle } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
 import { z } from 'zod';
@@ -76,17 +75,17 @@ describe('the app menu', () => {
   it('is sent again when a feature says what can run has changed, and not when nothing did', async () => {
     await settle();
     const before = sent.length;
-    menuStale();
+    commandsChanged();
     await settle();
     // Nothing in the menu is different: nothing is sent.
     expect(sent).toHaveLength(before);
     applies = true;
-    menuStale();
+    commandsChanged();
     await settle();
     expect(sent).toHaveLength(before + 1);
     expect(enabled()).toBe(true);
     applies = false;
-    menuStale();
+    commandsChanged();
     await settle();
     expect(sent).toHaveLength(before + 2);
     expect(enabled()).toBe(false);

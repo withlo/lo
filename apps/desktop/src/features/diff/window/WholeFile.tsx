@@ -50,6 +50,7 @@ import { shownPath, tooLargeReason } from './files.ts';
 import { usePage } from './page.ts';
 import { placesFor } from './places.ts';
 import { filesOn, loaderOf, useSnapshot } from './tabs.ts';
+import { threader } from './threads.ts';
 import { LASTING, useWholeWait } from './waits.ts';
 import { useSaysWait, WaitNote } from './WaitNote.tsx';
 import {
@@ -348,6 +349,7 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
           openMenu(target, { x, y });
         },
         find: findKey,
+        threadAt: (line) => threader()?.on?.(tab.id, { file: id, side: version, line }),
         // For a type hover, while the file is on screen.
         rested: (at) => {
           if (latest.current.shown || at === undefined) restedIn(tab.id, 'file', at);

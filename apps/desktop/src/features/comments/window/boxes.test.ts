@@ -3890,6 +3890,25 @@ describe('a box on a code block', () => {
     expect(commanded).toBe(before + 1);
   });
 
+  test.each([
+    ['opens there, focused, as they come', false],
+    ['stays closed as its mark once the reader does something else meanwhile', true],
+  ])('a draft asked for whose file’s lines are on their way %s', async (_, meanwhile) => {
+    let coming = true;
+    const { drawn, drafts } = fakeDiff(() => coming);
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [row(onLines(null, 5), 'Later')] });
+    await marked();
+    drafts.current[0]!.open();
+    expect(drawn).toEqual([]);
+    if (meanwhile) press('e');
+    coming = false;
+    restore(VIEW);
+    await marked();
+    const boxes = drawn.map(({ at, options }) => [at, options?.focus]);
+    expect(boxes).toEqual(meanwhile ? [] : [[{ file: 'f0', side: 'new', line: 5 }, true]]);
+    expect(drafts.current).toMatchObject([{ words: 'line 5', shown: !meanwhile }]);
+  });
+
   test('drawn again without its line, a box opens under its file’s header there, still on its line, though its block is back', async () => {
     const key = blockKey(OLDER, PATH, 3, 9);
     overview.has.set(key, false);

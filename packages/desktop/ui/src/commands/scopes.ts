@@ -35,8 +35,9 @@ export interface KeySource {
    * line, the lines `v` selected, a thread. `plain` says the view has no Vim, as with Vim keys off:
    * it's in normal mode to Lo's keys, in visual mode while lines are selected, or, where every key
    * types, in insert mode; nothing is pending but a key of its own it was handed back (the first
-   * `g` of `g g`), and Lo's motions are the registry's to run. `away` says what of the target is out
-   * of sight, and what a key does then.
+   * `g` of `g g`), and Lo's motions are the registry's to run. `selects` says something is selected
+   * in such a view, even a word, so `Esc` is the view's, to end that. `away` says what of the target
+   * is out of sight, and what a key does then.
    */
   keyState(): {
     mode: Mode;
@@ -45,6 +46,7 @@ export interface KeySource {
     target: Target;
     away?: Away | undefined;
     plain?: boolean | undefined;
+    selects?: boolean | undefined;
   };
   /**
    * Where the line a key acts on is drawn, from the cursor on, if it's drawn: what the menu key

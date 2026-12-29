@@ -926,16 +926,17 @@ export interface DiffView extends KeySource {
    */
   setThreadsMode(mode: ThreadsMode): void;
   /**
-   * Replaces the drafts the marks show beside lines: a new comment's while its box is open, and the
-   * words of each comment not sent once its box closed. Nothing on screen moves for them, and
-   * between lines nothing draws them.
+   * Replaces the drafts the marks show: a new comment's while its box is open, and the words of each
+   * comment not sent once its box closed. A line one is on shows among collapsed ones, and a file that
+   * shows none of its lines says in its header which are on them. What's at the top of the screen
+   * stays where it is.
    */
   setDrafts(drafts: readonly DraftMark[]): void;
   /**
-   * Beside lines, opens the box of the draft whose mark is on line `at`, or on thread `thread`'s
-   * line, as a click on the mark does: one closed, one in a thread the popover there shows first,
-   * else focuses one open there. Says whether there was one. A key's line target says where there
-   * is (`draft`).
+   * Opens the box of the draft whose mark is on line `at`, line 0 being its file's header, or on
+   * thread `thread`'s line, as a click on the mark does: one closed, one in a thread there first,
+   * else focuses one open there. A file that shows none of its lines opens first for one on them, the
+   * first of several. Says whether there was one. A key's target says where there is (`draft`).
    */
   openDraft(at: Place | { readonly thread: string }): boolean;
   /**
@@ -1600,6 +1601,8 @@ export interface FileEvents {
   find?: ((key: FindKey) => void) | undefined;
   /** The pointer rested on a word, or left it: see {@link Rested}. */
   rested?: Rested;
+  /** The review thread a key on line `line` acts on, if the caller has one there: it draws none. */
+  threadAt?: ((line: number) => string | undefined) | undefined;
 }
 
 /**
@@ -1685,8 +1688,8 @@ export interface ExcerptView extends KeySource {
    */
   lines(side: Side): readonly number[];
   /**
-   * Beside lines, opens the box of the draft whose mark is on line `at`, or on thread `thread`'s
-   * line, as a click on the mark does. Says whether there was one.
+   * Opens the box of the draft whose mark is on line `at`, or on thread `thread`'s line, as a click
+   * on the mark does. Says whether there was one.
    */
   openDraft(at: Place | { readonly thread: string }): boolean;
   /**

@@ -9,7 +9,7 @@
 import { EditorView } from '@codemirror/view';
 
 import {
-  FIND_ROOM,
+  barRoom,
   Finder,
   type FindPlace,
   inOne,
@@ -346,7 +346,8 @@ export function pageFinder(host: PageHost): PageFind {
     if (!screen) return true;
     const { top, bottom } = rectAt(place);
     const edge = screen.getBoundingClientRect().top;
-    if (top < edge + FIND_ROOM || bottom > edge + screen.clientHeight) return false;
+    if (top < edge + barRoom(screen.clientWidth) || bottom > edge + screen.clientHeight)
+      return false;
     return boxesAround(elementOf(place), screen).every((box) => {
       const frame = box.getBoundingClientRect();
       return top >= frame.top - 1 && bottom <= frame.bottom + 1;
@@ -493,14 +494,15 @@ export function pageFinder(host: PageHost): PageFind {
         }
       }
       if (seen) return;
+      const room = barRoom(screen.clientWidth);
       if (!readable(place)) {
-        const down = Math.max(FIND_ROOM, screen.clientHeight * LAND_AT);
+        const down = Math.max(room, screen.clientHeight * LAND_AT);
         screen.scrollTop += rectAt(place).top - screen.getBoundingClientRect().top - down;
       }
       // Its lines are as tall as the editor guesses until it draws them there.
       if ('code' in part) {
         part.code.dispatch({
-          effects: EditorView.scrollIntoView(at, { y: 'nearest', yMargin: FIND_ROOM }),
+          effects: EditorView.scrollIntoView(at, { y: 'nearest', yMargin: room }),
         });
       }
     },
