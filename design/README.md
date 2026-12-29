@@ -329,15 +329,17 @@ where the action's target is.
   while its words show.
 - **A command with nothing to say refuses with an empty reason.** A command only some controls
   offer, such as one of a box's notes, gives `''` from `enabled` where none offers it: a key bound
-  to it then does nothing, and nothing says so. So does one whose dimmed label says it all, as Back
-  and Forward do with nowhere to go: their menu rows dim with no reason under them. And so does Go
-  to view with focus already where the middle view puts it and nothing there to close: each middle
-  view says where its focus goes (`holds`) and what `Esc` closes there (`escape`), without closing
-  it. The palette and keyboard shortcuts' "Here" leave out a command that refuses, so a command that
-  can't act where it's asked refuses from `enabled`, not only in `run`, and neither lists it: a tab
-  by its place with no tab there, or with that tab on screen; `j` in Recent with no rows; Open pull
-  request with none highlighted. Only what Lo can't know until the command runs, as whether the
-  clipboard holds a link, is left to `run` to say.
+  to it then does nothing, and nothing says so. So does Go to view with focus already where the
+  middle view puts it and nothing there to close: each middle view says where its focus goes
+  (`holds`) and what `Esc` closes there (`escape`), without closing it. Any other with a key gives a
+  reason. Where its label, dimmed, says it all, as Back's does with nowhere to go, it's declared
+  `why: 'key'`: its key gives the reason, and its menu row and controls dim with none. One asked for
+  on something it doesn't act on needs none of its own: the command engine says what to go to first,
+  from its `targets`. The palette and keyboard shortcuts' "Here" leave out a command that refuses,
+  so a command that can't act where it's asked refuses from `enabled`, not only in `run`, and
+  neither lists it: a tab by its place with no tab there, or with that tab on screen; `j` in Recent
+  with no rows; Open pull request with none highlighted. Only what Lo can't know until the command
+  runs, as whether the clipboard holds a link, is left to `run` to say.
 - **Anything with a right-click menu has a `⋯` button.** `MoreButton` goes inside the element whose
   right-click opens the menu, at the end of its row (before a chevron that opens or closes the row,
   as on a thread's card), and opens that same menu under itself (`openMenuUnder`), so the two can
@@ -649,42 +651,44 @@ that floats.
   presses nothing. A caller adds no key of its own for either button. A button that deletes is
   `danger`, in every dialog. The body stays put through all four. The button that leaves reads
   "Cancel" until something is sent, "Close" after a failure or beside an action that only `looks`,
-  as "Check again" does, and "Done" once it has worked; the main button reads its `label`, then
-  `working`, then "Try again", or the action's `again` ("Check again" for a result that isn't
-  known), and isn't there at all for `again: null`, where there's nothing to do but close. Its fill
-  is its `tone` only while it can be pressed for its action or does it: "Try again" and "Done" are
-  always the standard primary. What went wrong goes in `problem`, above the foot. From the moment
-  something is sent until GitHub answers, it's `working`, and nothing leaves it: Cancel is dimmed,
-  with `stays` as its tooltip, and `Esc` and a click outside refuse. An action's `busy` is at work
-  while it can still be left, as while it's checked before it's sent, or while "Check again" looks.
-  With `asks`, what a press sends as the dialog says it, a press made while it's checked counts: the
-  button says `pressed` ("Merging…") at once, and it goes as the check ends if `asks` is still the
-  same. With `keeps` instead, every press runs `onRun` as it was drawn at the press, checked or not,
-  for a caller that holds it itself, as the merge panel does. `onOpenChange` hears how the dialog
-  was left: by `Esc` and the button that leaves, or a press outside, which takes nothing back.
-  `widest` holds the room of its widest label from the first draw, and `other` is a button before
-  the one that leaves ("Open #265"). Dimmed, with why (`disabled`), it calls the action's
-  `onRefused` when it's pressed, or its key is: a dialog with fields marks those that stop it
-  (`invalid`), and focuses the first. `landing` is where focus goes as it closes, where what had it
-  is gone, as a row it deleted is. A `Problem` in the body is red once the action failed, and amber
-  where the action is `unconfirmed`: what was sent may have gone through and Lo can't tell, as when
-  GitHub's answer was lost, so nothing is known to have failed. Set it where that's so, never by the
-  button's words: "Check again" also looks again for something missing, as GitHub CLI, which has
-  failed. `ProblemTone` gives the body's `Problem` the dialog's tone, and a foot of its own sets the
-  tone on its `Problem`. A dialog whose list changes as it's used, as Keyboard shortcuts' does as
-  you type, takes `tall`: it stays at the height a dialog can be, and its list scrolls inside, so it
-  never changes height. One that's part of the view, as Submit review is, hangs from the header
-  control that opens it (`over`): no scrim, the view behind it live, and its buttons beside its
-  title, the main one over that control, so a second click in the same place presses it. A double
-  click doesn't, however slow, nor any click within 350 ms of it coming up, nor `⌘⏎` doubled where
-  it opened the dialog: the second comes before what the first brought up could be read. One that
-  opens by itself (`unasked`) takes no `⌘⏎` in that time, whatever was pressed before. Its
-  `description` is the line over both, so what the main button acts on is read before it, and keeps
-  its height with nothing to say. What comes in later grows it downward and moves no button, and its
-  `Problem` is first in its body, beside them. It comes with the Pop move. `onStep` is what `⇥` and
-  `⇧⇥` choose next, from a text field in it too, as a review's verdict; there `⌘]` and `⌘[` indent.
-  Every question Lo asks is a `Dialog` but one: whether to trust a repo is main's own native dialog,
-  since what runs in the window could answer a question the window draws.
+  as "Check again" does, and "Done" once it has worked. A caller that knows whether what was sent
+  can still be stopped says which with `leaves`; hung from the header, the button has room for
+  either. The main button reads its `label`, then `working`, then "Try again", or the action's
+  `again` ("Check again" for a result that isn't known), and isn't there at all for `again: null`,
+  where there's nothing to do but close. Its fill is its `tone` only while it can be pressed for its
+  action or does it: "Try again" and "Done" are always the standard primary. What went wrong goes in
+  `problem`, above the foot. From the moment something is sent until GitHub answers, it's `working`,
+  and nothing leaves it: Cancel is dimmed, with `stays` as its tooltip, and `Esc` and a click
+  outside refuse. An action's `busy` is at work while it can still be left, as while it's checked
+  before it's sent, or while "Check again" looks. With `asks`, what a press sends as the dialog says
+  it, a press made while it's checked counts: the button says `pressed` ("Merging…") at once, and it
+  goes as the check ends if `asks` is still the same. With `keeps` instead, every press runs `onRun`
+  as it was drawn at the press, checked or not, for a caller that holds it itself, as the merge
+  panel does. `onOpenChange` hears how the dialog was left: by `Esc` and the button that leaves, or
+  a press outside, which takes nothing back. `widest` holds the room of its widest label from the
+  first draw, and `other` is a button before the one that leaves ("Open #265"). Dimmed, with why
+  (`disabled`), it calls the action's `onRefused` when it's pressed, or its key is: a dialog with
+  fields marks those that stop it (`invalid`), and focuses the first. `landing` is where focus goes
+  as it closes, where what had it is gone, as a row it deleted is. A `Problem` in the body is red
+  once the action failed, and amber where the action is `unconfirmed`: what was sent may have gone
+  through and Lo can't tell, as when GitHub's answer was lost, so nothing is known to have failed.
+  Set it where that's so, never by the button's words: "Check again" also looks again for something
+  missing, as GitHub CLI, which has failed. `ProblemTone` gives the body's `Problem` the dialog's
+  tone, and a foot of its own sets the tone on its `Problem`. A dialog whose list changes as it's
+  used, as Keyboard shortcuts' does as you type, takes `tall`: it stays at the height a dialog can
+  be, and its list scrolls inside, so it never changes height. One that's part of the view, as
+  Submit review is, hangs from the header control that opens it (`over`): no scrim, the view behind
+  it live, and its buttons beside its title, the main one over that control, so a second click in
+  the same place presses it. A double click doesn't, however slow, nor any click within 350 ms of it
+  coming up, nor `⌘⏎` doubled where it opened the dialog: the second comes before what the first
+  brought up could be read. One that opens by itself (`unasked`) takes no `⌘⏎` in that time,
+  whatever was pressed before. Its `description` is the line over both, so what the main button acts
+  on is read before it, and keeps its height with nothing to say. What comes in later grows it
+  downward and moves no button, and its `Problem` is first in its body, beside them. It comes with
+  the Pop move. `onStep` is what `⇥` and `⇧⇥` choose next, from a text field in it too, as a
+  review's verdict; there `⌘]` and `⌘[` indent. Every question Lo asks is a `Dialog` but one:
+  whether to trust a repo is main's own native dialog, since what runs in the window could answer a
+  question the window draws.
 - **`Popover`** is a small panel beside what it's about: a status item's details, a picker. Give it
   its `trigger`, or an `anchor` when a key opens it. One that opens unasked, as an offer, takes
   `takeFocus={false}`, so focus stays where the reader is until they go to it.
@@ -754,7 +758,8 @@ that floats.
   next takes it away, or four seconds do. It's a toast only where no bar can say it: in a tab with
   none, under a dialog's scrim, with several reasons, or with a button for what to do instead. What
   GitHub refused of something already sent isn't one: its card or its box says so, or a toast where
-  that isn't on screen, as the reader may be elsewhere by then.
+  that isn't on screen, as the reader may be elsewhere by then. It says what a press took back too,
+  where the view only goes back to how it was: "Cancelled your approval".
 - **`ToastStack`** shows results at the bottom right, above the status bar: three at most, four
   seconds each, paused under the pointer or focus, and while the reader is in another window. One
   with an action or Details stays eight seconds, and stays while its Details is open. A toast is one
@@ -875,10 +880,11 @@ Every action has a key; see `keyboard.md` for the rules and focus, and section 1
 - One window, a tab per PR (a whole stack in one tab). Rows top to bottom: tab strip
   (`lo-tabbar-h`), PR header, banners, body, status bar (`lo-statusbar-h`).
 - A PR's tab is its mark, the state's ball or the spinner, then its repository, number, stack's
-  count and title. As it narrows, the title is cut short first, then the repository's name, each to
-  a few letters; then the count goes, the number, and last the repository. So the narrowest tab
-  still says what the PR is about, and its tooltip the rest. Without a title yet, it keeps its
-  number.
+  count and title. As it narrows, the title is cut short first, then the repository's name. The
+  count goes and then the repository once the title would have less than 64 px, but the number only
+  once it would have less than 20, so the narrowest tab keeps a number of up to six digits: the
+  number tells two tabs of one repository apart, and the first letters of their titles don't. The
+  tab's tooltip says the rest. Without a title yet, it keeps its number.
 - The tabs' order is the reader's: only a drag or a move changes it. Those that don't fit fold into
   "N more", whose rows have the tab's mark and words. The strip shows the tab on screen always: one
   from further along is drawn in its last place, and keeps its own in the order.

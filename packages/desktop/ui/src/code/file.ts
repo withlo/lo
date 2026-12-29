@@ -56,6 +56,7 @@ import { codeEditor } from './editor.ts';
 import { docFinder, findRoom, hearFind } from './find.ts';
 import { type FileTokens, highlighting, lineStarts, tokensChanged } from './highlight.ts';
 import { columnAt, type HintAt, hintRanges, hintsOf, sameHintList } from './hints.ts';
+import { keepsFocus } from './keepfocus.ts';
 import { LAND_AT, LAND_ROOM, landLine } from './landing.ts';
 import {
   addCodeEditor,
@@ -171,6 +172,7 @@ class WholeFile implements FileView {
             EditorView.scrollHandler.of((editor, range) => this.#scrollOwn(editor, range)),
           ),
           codeEditor(init.nonce, () => this.#tell()),
+          keepsFocus(),
           EditorView.contentAttributes.of({ 'aria-label': init.path }),
           lineNumbers({ formatNumber: (line) => (this.#count === 0 ? '' : String(line)) }),
           marking((doc, first, last) => this.#marks(doc, first, last)),

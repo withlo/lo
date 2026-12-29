@@ -136,6 +136,12 @@ test('the window opens on a fresh data folder, on Recent pull requests alone, in
     ).toBe('no-drag');
 
     const fonts = await page.evaluate(async () => {
+      // Asked for with no code on screen, so none is ever drawn without them.
+      await document.fonts.ready;
+      const italics = [...document.fonts].filter(
+        ({ family, style }) => /Fragment Mono/.test(family) && style === 'italic',
+      );
+      const italic = italics.map((face) => face.status);
       const ui = await document.fonts.load('13px "Host Grotesk"');
       const mono = await document.fonts.load('12.5px "Fragment Mono"');
       const files = performance
@@ -145,6 +151,7 @@ test('the window opens on a fresh data folder, on Recent pull requests alone, in
       return {
         ui: ui.map((face) => face.status),
         mono: mono.map((face) => face.status),
+        italic,
         files: files.every((name) => name.startsWith('lo-app://app/assets/')),
         family: getComputedStyle(document.body.querySelector('.lo-app') ?? document.body)
           .fontFamily,
@@ -152,6 +159,7 @@ test('the window opens on a fresh data folder, on Recent pull requests alone, in
     });
     expect(fonts.ui).toContain('loaded');
     expect(fonts.mono).toContain('loaded');
+    expect(fonts.italic).toContain('loaded');
     expect(fonts.files).toBe(true);
     expect(fonts.family).toMatch(/^"Host Grotesk"/);
     // It opens the box to open a pull request with.

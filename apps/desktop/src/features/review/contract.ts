@@ -251,6 +251,12 @@ export function holdsUnseen(unseen: number): string {
 /** Why a review can't go from here: GitHub leaves out a comment that would go with it. */
 export const CANT_READ = 'Couldn’t read every comment in your pending review';
 
+/** What's said of an approval the reader took back before it left. */
+export const CANCELLED_APPROVAL = 'Cancelled your approval';
+
+/** What's said of what the reader cancelled once it had left. */
+export const HAD_GONE = 'It had already gone.';
+
 /** What the button says that opens the pull request on github.com, where that review can go. */
 export const SUBMIT_THERE = 'Submit it on GitHub';
 

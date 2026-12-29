@@ -407,6 +407,10 @@ export function pageFinder(host: PageHost): PageFind {
       // Scrolled away from it, or it's gone: the top of the screen.
       return topPlace(all);
     },
+    follow({ part: index, at }) {
+      const part = read()[index];
+      return () => part && placeOf({ part, at }, read());
+    },
     keep() {
       const was = on;
       const screen = host.scroller();
@@ -554,7 +558,7 @@ function inEditor(node: globalThis.Node): boolean {
   return element?.closest('.cm-editor') != null;
 }
 
-/** Where the match at `place` was is among `parts` now, if what it was in is still there. */
+/** Where `place` was is among `parts` now, if what it was in is still there. */
 function placeOf({ part, at }: PagePlace, parts: readonly PagePart[]): FindPlace | undefined {
   if ('code' in part) {
     const index = parts.findIndex((each) => 'code' in each && each.code === part.code);

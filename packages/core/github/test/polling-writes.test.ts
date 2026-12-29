@@ -39,6 +39,7 @@ import {
   type AnyReadKind,
   type ReadKind,
 } from '../src/poll/reads.ts';
+import { took } from '../src/poll/took.ts';
 import { readPullSummary, type PullSummary } from '../src/pulls.ts';
 import type { RepoRef } from '../src/refs.ts';
 import type { CommentId, ReviewWrite, Sent } from '../src/review-writes.ts';
@@ -56,6 +57,9 @@ const slowCheck = (what: string) => (what === 'PullRequestCheck' ? 9000 : undefi
 
 /** A write that GitHub takes at once. */
 const taken = () => Promise.resolve('taken');
+
+/** A write whose answer never came. */
+const neverAnswered = () => Promise.reject(new Error('its answer was lost'));
 
 test('what was pressed has the queue to itself as Lo quits', async () => {
   const r = recorded();
@@ -139,6 +143,18 @@ const slowly = () => new Promise<void>((resolve) => setTimeout(resolve, 300));
 function mark(t: Polling): Promise<void> {
   return t.poller.writeChanging([pr(1)], slowly, { changes: ['details'] });
 }
+
+test('a write has another ahead of it while one is under way or in line, not for the second after it', async () => {
+  const t = await Polling.start('writes_ahead', recorded());
+  expect(t.poller.writesAhead()).toBe(false);
+  const [first, second] = [mark(t), mark(t)];
+  await t.runUntil(0.1);
+  expect(t.poller.writesAhead()).toBe(true);
+  await t.finish(first);
+  expect(t.poller.writesAhead()).toBe(true);
+  await t.finish(second);
+  expect(t.poller.writesAhead()).toBe(false);
+});
 
 /** A comment on #1, which changes what `kinds` read. */
 function commented(t: Polling, ...kinds: AnyReadKind[]): Promise<void> {
@@ -572,6 +588,24 @@ function stacked(r: readonly Interaction[]): Interaction {
   };
 }
 
+test('a write whose answer says it changed nothing yet has nothing read again, and one that failed does', async () => {
+  const t = await Polling.start('write_taken', recorded());
+  void t.poller.setOpen(pr(1));
+  await t.run();
+  await t.runUntil(5);
+  t.requests();
+  const changes = vi.fn<() => 'nothing'>(() => 'nothing');
+  await t.finish(t.poller.writeChanging([pr(1)], taken, { changes }));
+  await t.run();
+  expect(changes).toHaveBeenCalledWith('taken');
+  expect(t.requests()).toEqual([]);
+
+  await t.runUntil(6);
+  await t.finish(outcome(t.poller.writeChanging([pr(1)], neverAnswered, { changes })));
+  await t.run();
+  expect(t.requests()).toEqual(log([6, 'GET /pulls/1 (since)'], [6, 'PullRequestCheck']));
+});
+
 test('a stack write reads each pull request and their repository again', async () => {
   const r = recorded();
   const t = await Polling.start('stack_write_invalidates', [...recorded(), stacked(r)]);
@@ -668,6 +702,40 @@ test('a stack write while the cache loads has what it held read again', async ()
     log([5, 'POST /stacks'], [8, 'GET /pulls/2 (since)'], [8, 'StackNeighbours']),
   );
   expect(t.poller.openPullRequests(PLAYGROUND)?.value.pullRequests[0]?.title).toBe('Stacked');
+});
+
+test('what a write’s answer says while the cache loads is kept with the rest', async () => {
+  const t = await Polling.start('laid_while_loading', recorded());
+  const kind: ReadKind<string> = { name: 'Shown', watched: [] };
+  let there = 'before';
+  const show = () => t.poller.readCached(pr(1), kind, () => Promise.resolve(there));
+  void t.poller.setOpen(pr(1));
+  void show();
+  await t.runUntil(5);
+  // Lo starts again, and the cache takes three seconds to answer.
+  const get = t.cache.get.bind(t.cache);
+  const slow = vi.spyOn(t.cache, 'get').mockImplementation(async (login, target, name) => {
+    const entry = await get(login, target, name);
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    return entry;
+  });
+  await t.restart();
+  void t.poller.setOpen(pr(1));
+  void show();
+  await t.run();
+  const write = t.poller.writeChanging([pr(1)], () => Promise.resolve((there = 'after')), {
+    changes: [kind],
+    took: () => [took(kind, () => 'after')],
+  });
+  await t.finish(write);
+  await t.runUntil(30);
+  expect(t.poller.cachedRead(pr(1), kind)?.value).toBe('after');
+  slow.mockRestore();
+  await t.restart();
+  void t.poller.setOpen(pr(1));
+  const shown = show();
+  await t.run();
+  expect((await shown)?.value).toBe('after');
 });
 
 test('a retarget reads the base first in its own turn', async () => {

@@ -95,11 +95,23 @@ const threadsShow = vi.hoisted(() => ({ mode: 'between' as 'beside' | 'between' 
 vi.mock('./mode.ts', () => ({ threadsMode: () => threadsShow.mode }));
 
 const said = vi.hoisted(() => ({ pull: undefined as unknown }));
-vi.mock('../../tab/window/shared.ts', async (original) => ({
-  ...(await original<typeof TabShared>()),
-  pullOf: () => said.pull,
-  runOf: () => undefined,
+/** Where the boxes open in each view are, which comes back with the tab's place. */
+const openIn = vi.hoisted(() => ({
+  state: undefined as { set(view: string, places: unknown): void } | undefined,
 }));
+vi.mock('../../tab/window/shared.ts', async (original) => {
+  const shared = await original<typeof TabShared>();
+  return {
+    ...shared,
+    tabState<T, K = never>(initial: () => T, saved?: TabShared.Saved<T, K>) {
+      const state = shared.tabState(initial, saved);
+      if (saved?.part === 'box') openIn.state = state;
+      return state;
+    },
+    pullOf: () => said.pull,
+    runOf: () => undefined,
+  };
+});
 
 const overview = vi.hoisted(() => ({
   /** The blocks drawn, by their keys. */
@@ -272,6 +284,8 @@ afterEach(() => {
 
 test('while Lo is still checking the overview, the box says so, not that the draft is under its block', async () => {
   overview.has.set(KEY, 'unknown');
+  // Its box was open as the tab went.
+  openIn.state!.set(VIEW, [draft().place]);
   takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [draft()] });
   const { box } = await drawBox();
   expect(box.textContent).toContain('Checking overview…');
@@ -323,7 +337,7 @@ test('the draft it shows stays, with its text and focus, while the overview goes
   expect(block.texts).toEqual([]);
 });
 
-test('once the timeline goes, a draft it showed opens under its block, though the block was drawn first', async () => {
+test('once the timeline goes, a draft it showed has its mark on its block, though the block was drawn first', async () => {
   overview.has.set(KEY, false);
   takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [draft()] });
   const { unmount } = await drawBox();
@@ -332,10 +346,12 @@ test('once the timeline goes, a draft it showed opens under its block, though th
   restoreBlock(block.writing);
   await overviewChanged();
   expect(block.texts).toEqual([]);
+  expect(block.marks).toEqual([]);
   unmount();
   await settle();
   expect(drawn?.dismissed).toBe(true);
-  expect(block.texts).toEqual(['On the pull request']);
+  expect(block.texts).toEqual([]);
+  expect(block.marks).toMatchObject([{ words: 'line 7', shown: false }]);
 });
 
 /**

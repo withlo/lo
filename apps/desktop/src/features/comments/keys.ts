@@ -23,8 +23,8 @@
 // checked for clashes, and never run or offered by the registry, nor changed by the keymap file.
 // What the buttons in a box's notes do is also on its frame's right-click menu, and in the palette
 // while focus is in the box, each only where the box offers it, without a key of its own. Where the
-// kept drafts are, those the diff took down open that no box has taken since, the palette says, as a
-// click on the status bar's note for them does.
+// kept drafts are, those the diff on screen has no place for, the palette says, as a click on the
+// status bar's count of them does.
 // A new comment's box on lines in the diff changes its lines from its head's lines button, whose
 // menu has them, or by key, in the box: `⌘⌥↓` and `⌘⌥↑` add and remove a last line, and with `⇧`
 // a first, each taking the next line that way that takes a comment. They're Lo's, not the editor's,
@@ -173,12 +173,12 @@ export default defineCommands(
       when: { scope: 'diff', mode: 'normal' },
     },
     /**
-     * Beside lines, on a line a draft's mark is on, its box opened again, as a click on its own
-     * mark does: on a thread's, `⏎` shows the thread, the draft in it.
+     * On a line a draft's mark is on, its box opened again, as a click on its own mark does: beside
+     * lines, on a thread's, `⏎` shows the thread, the draft in it.
      */
     openDraft: {
       label: 'Open draft',
-      control: 'a draft’s own mark beside lines',
+      control: 'a draft’s own mark beside its lines',
       group: 'Comments',
       keys: ['enter'],
       targets: ['draft'],
@@ -319,6 +319,16 @@ export default defineCommands(
       targets: ['thread'],
       when: { scope: ['thread', 'threads'] },
       menu: { on: 'thread', order: 60 },
+    },
+    /** Copies the link to the comment `openOnGithub` opens. In the diff, `yl` is the line's link. */
+    copyLink: {
+      label: 'Copy link',
+      description: 'To the comment the keyboard is on, or the thread.',
+      group: 'Tabs',
+      keys: ['y l'],
+      targets: ['thread'],
+      when: { scope: ['thread', 'threads'] },
+      menu: { on: 'thread', order: 55 },
     },
     /** Drops the box's draft, and the box, as its "Discard draft" does. */
     discard: {
@@ -510,9 +520,9 @@ export default defineCommands(
       toggle: 'switch',
     },
     /**
-     * Says where each kept draft is, one the diff took down open that no box has taken since, and
-     * when it opens, as a click on the status bar's note for them does: the pull request on
-     * screen's, or the tab's that Settings' list of kept drafts names.
+     * Lists the kept drafts, those the diff on screen has no place for, each of which opens where it
+     * was written, as a click on the status bar's count of them does: the pull request on screen's, or
+     * the tab's that Settings' list of kept drafts names.
      */
     keptDrafts: {
       label: 'Show kept drafts',

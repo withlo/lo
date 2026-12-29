@@ -23,7 +23,7 @@ import {
 } from './comments/contract.ts';
 import type { PrepareInput } from './comments/jobs.ts';
 import { reply } from './comments/window/acts.ts';
-import { comment, keptAway } from './comments/window/boxes.ts';
+import { comment, keptAway, openKeptDraft } from './comments/window/boxes.ts';
 import comments from './comments/window/index.ts';
 import type * as CommentsMain from './comments/window/main.ts';
 import { shownAt } from './comments/window/threads.ts';
@@ -306,7 +306,7 @@ const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
  * drawn as that ends, which the next goes on from.
  */
 async function settled(): Promise<void> {
-  for (let turn = 0; turn < 2; turn++) {
+  for (let time = 0; time < 2; time++) {
     await act(async () => {
       for (let round = 0; round < 4; round++)
         await new Promise((resolve) => setTimeout(resolve, 5));
@@ -490,10 +490,10 @@ function drawnUnseen(): Promise<void> {
   });
 }
 
-/** Has `type` happen on the page, as the reader's pointer, wheel or input method has it. */
-function reader(type: string, of: Record<string, unknown> = {}): void {
+/** Has `event` happen on the page, as the reader's pointer, wheel or input method has it. */
+function reader(event: string, of: Record<string, unknown> = {}): void {
   const on = document.activeElement ?? document.body;
-  act(() => void on.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), of)));
+  act(() => void on.dispatchEvent(Object.assign(new Event(event, { bubbles: true }), of)));
 }
 
 /** Once the note over the diff at `host` says `text`, or nothing. */
@@ -771,6 +771,7 @@ test('the note stops saying the push waits for a comment as another is read', as
   await noteSays(host, undefined);
   act(() => mainAt(R6, FILES));
   await noteSays(host, 'r6 waits for your comment');
+  expect(boxes(host)).toMatchObject([{ text: 'Why?' }]);
 });
 
 test('a push ready while another tab was on screen waits for the comment all the same', async () => {
@@ -1022,6 +1023,41 @@ test('a revision asked for by name comes though it waits for a comment, and is s
   // Asked for again meanwhile, the first was given up.
   expect(first).toHaveBeenCalledWith(undefined);
   expect(keptAway.get(TAB.id)).toHaveLength(1);
+});
+
+test('a draft closed on a line the push doesn’t have is a kept draft from the frame the push shows in, and opens from the list where it was written', async () => {
+  const { host } = await opened();
+  await commentOn(0, 20);
+  type('Why?');
+  pressIn(host.querySelector('[data-lo-scope="box"] .cm-content'), { key: 'Escape' });
+  await settled();
+  expect(boxes(host)).toEqual([]);
+  const counted: [number, string | undefined][] = [];
+  onTestFinished(
+    keptAway.subscribe(() => counted.push([keptAway.get(TAB.id).length, onScreen(host).head])),
+  );
+  loads()();
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+  expect(counted).toEqual([[1, R5]]);
+  const [kept] = keptAway.get(TAB.id);
+  expect(kept?.where).toMatch(/^a\.ts · line 20/);
+  act(() => openKeptDraft(TAB.id, kept!.box));
+  await settled();
+  expect(bridge.calls.findLast(([channel]) => channel === 'revisions.compare')?.[1]).toEqual({
+    id: TAB.id,
+    from: null,
+    to: R4,
+  });
+  expect(keptAway.get(TAB.id)).toHaveLength(1);
+  act(() => mainAt(R4, FILES));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R4 });
+  expect(boxes(host)).toEqual([{ text: 'Why?', focused: true }]);
+  expect(counted).toEqual([
+    [1, R5],
+    [0, R4],
+  ]);
 });
 
 test('a place of the revision on screen shows there, and the push goes on waiting', async () => {

@@ -915,8 +915,11 @@ describe('folds', () => {
     expect(collapsed()).toBe(2);
     shown.fold(onLine('a', 'old', 12), 'close');
     expect(collapsed()).toBe(3);
+    expect(shown.canFold(onHeader('a', 'new'), 'file')).toBe(true);
     shown.fold(onLine('a', 'new', 1), 'file');
     expect(collapsed()).toBe(0);
+    // Whole, it has no more to open.
+    expect(shown.canFold(onLine('a', 'new', 1), 'file')).toBe(false);
     shown.fold(onHeader('a', 'new'), 'toggle');
     expect(notes()).toEqual(['Expand file']);
     shown.fold(onLine('a', 'new', 3), 'toggle');
@@ -3952,6 +3955,24 @@ describe('files on their way', () => {
     },
   );
 
+  test('`]t` says when it stops short at a header, and when the reader leaves it', () => {
+    for (const comes of [false, true]) {
+      const strayed = vi.fn<NonNullable<DiffEvents['strayed']>>();
+      const shown = onTheWay({ ...events(), strayed });
+      shown.reveal(onLine('b', 'new', 10));
+      strayed.mockClear();
+      pressJump(shown, 'thread', 1);
+      expect(shown.probe.cursor()?.at).toEqual(onHeader('a', 'new'));
+      // Waiting there for its lines is no more of a move.
+      if (!comes) pressJump(shown, 'thread', 1);
+      expect(strayed.mock.calls).toEqual([['short']]);
+      if (comes) shown.setLines([brought(a)]);
+      vimIn('After').keys('j');
+      expect(strayed.mock.calls).toEqual([['short'], ['moved']]);
+      closeView(shown);
+    }
+  });
+
   test('from the arrows in its header, with the cursor in another file, the change waits there too', async () => {
     for (const [by, line] of [
       [1, 5],
@@ -4266,7 +4287,7 @@ describe('gaps', () => {
     // The line under the cursor wasn't drawn again: what's on screen didn't move.
     expect(lineOf('e 26')).toBe(drawn);
     shown.setLayout('inline');
-    expect(shown.probe.cursor()?.at).toEqual(onLine('e', 'new', 26, 0));
+    expect(shown.probe.cursor()?.at).toEqual(onLine('e', 'new', 26, 2));
   });
 
   test('the whole file comes in one update of each editor, with its decorations', () => {
@@ -4433,6 +4454,7 @@ describe('gaps', () => {
     const other = { old: eOld, new: eOld.map((each, index) => (index === 4 ? `${each}!` : each)) };
     shown.setLines([{ id: 'e', lines: other }]);
     expect(notes()).toEqual(['Comparing…']);
+    expect(shown.canFold(onHeader('e', 'new'), 'file')).toBe(true);
     shown.fold(onHeader('e', 'new'), 'file');
     shown.setDiff('e', diffOf(other));
     expect(runs()).toEqual([]);
@@ -5001,6 +5023,11 @@ function layer(): HTMLElement {
   return parent!.querySelector<HTMLElement>('.lo-threadpop')!;
 }
 
+/** What the mark of a draft on a file says, in its header. */
+function fileDraft(): string | null | undefined {
+  return parent!.querySelector('.lo-diffhead__bubble[data-draft]')?.getAttribute('aria-label');
+}
+
 /** The bubble in the threads' lane of the new side. */
 function newBubble(): HTMLElement {
   const content = parent!.querySelector('.cm-content[aria-label="After"]')!;
@@ -5501,17 +5528,19 @@ describe('writing beside lines', () => {
     },
   );
 
-  test('with room for two sides gone and back, the box stays open in its popover, focus in it', async () => {
+  test('with room for two sides gone and back, or the layout changed, the box stays open in its popover, focus in it', async () => {
     const sizes = observers();
     const shown = open(events(), { threads: 'beside', tight: 'inline' });
     shown.setThreads([], plain().render, { popover: slotted().render });
     const on = composerEvents();
     shown.compose(at('a', 'new', 7), 'Half a thought', on);
-    for (const [width, layout] of [
-      [800, 'inline'],
-      [1000, 'split'],
+    for (const [change, layout] of [
+      [() => setWidth(sizes, 800), 'inline'],
+      [() => setWidth(sizes, 1000), 'split'],
+      [() => shown.setLayout('inline', { tight: 'inline' }), 'inline'],
+      [() => shown.setLayout('split', { tight: 'inline' }), 'split'],
     ] as const) {
-      setWidth(sizes, width);
+      change();
       // A popover with no lines to be by goes just after.
       await Promise.resolve();
       expect(shown.probe.layout).toBe(layout);
@@ -5669,12 +5698,34 @@ describe('writing beside lines', () => {
     expect(shown.openDraft(at('a', 'new', 6))).toBe(true);
     expect(shown.openDraft(at('a', 'new', 5))).toBe(false);
     expect(opened).toEqual(['draft']);
-    // Between lines nothing draws it, and no line is a draft's.
+    // Between lines too.
     shown.setThreadsMode('between');
-    expect(lane('After')).toEqual([]);
+    expect(lane('After')).toEqual([
+      's0 mid-edge muted, tick s0 muted',
+      's0 edge-edge muted',
+      's0 edge-mark muted, muted Draft · lines 4–6',
+    ]);
+    expect(newBubble().dataset.command).toBe(viewControls.draft);
     shown.reveal(onLine('a', 'new', 6));
-    expect(shown.keyState().target).not.toHaveProperty('draft');
-    expect(shown.openDraft(at('a', 'new', 6))).toBe(false);
+    expect(shown.keyState().target).toMatchObject({ at: at('a', 'new', 6), draft: true });
+    expect(shown.openDraft(at('a', 'new', 6))).toBe(true);
+    expect(opened).toEqual(['draft', 'draft']);
+  });
+
+  test('between lines, a draft closed in a thread, or on a file, is on the thread’s mark, or the file’s header', () => {
+    const shown = open(events(), { threads: 'between' });
+    shown.setThreads([ranged('one', at('a', 'new', 8), undefined)], plain().render, {});
+    const drafts = [
+      { at: { thread: 'one' }, words: '', open: () => undefined },
+      { at: { file: 'a' }, words: 'file', open: () => undefined },
+    ];
+    shown.setDrafts(drafts);
+    expect(lane('After')).toEqual(['amber Unresolved thread · line 8 · draft']);
+    expect(fileDraft()).toBe('Draft · file');
+    // Its box open under the header is its sign.
+    shown.setDrafts([{ ...drafts[1]!, shown: true }]);
+    expect(fileDraft()).toBeUndefined();
+    expect(lane('After')).toEqual(['amber Unresolved thread · line 8']);
   });
 
   test('in a cell with a draft’s stem or bubble beside a thread’s stem, the pointer means the thread', () => {
@@ -6797,31 +6848,18 @@ describe('peeks', () => {
     expect(parent!.querySelector('.lo-diffpeek')).toBeNull();
   });
 
-  test('with focus in it, the layout changing takes the cursor to its line, as a jump', () => {
+  test('with focus in it, the layout changing leaves focus there, and the cursor on its line', async () => {
     const on = events();
     const shown = open(on);
     shown.reveal(onLine('a', 'new', 4, 2));
     shown.focus();
     shown.peek(at('a', 'new', 8), definition());
-    on.cursor.mockClear();
-    shown.setLayout('inline');
-    expect(document.activeElement).toBe(parent!.querySelector('.lo-diffpeek'));
-    expect(on.jumped).toHaveBeenLastCalledWith(onLine('a', 'new', 4), onLine('a', 'new', 8));
-    expect(on.cursor).toHaveBeenLastCalledWith(onLine('a', 'new', 8, 0));
-    // On its line already, it's no jump.
-    shown.setLayout('split');
-    expect(on.jumped).toHaveBeenCalledTimes(1);
-  });
-
-  test('the cursor already on its unchanged line, inline, is no jump as the layout changes', () => {
-    const on = events();
-    const shown = open(on, { layout: 'inline' });
-    shown.reveal(onLine('a', 'new', 3));
-    shown.focus();
-    shown.peek(at('a', 'old', 3), definition());
-    shown.setLayout('split');
-    expect(document.activeElement).toBe(parent!.querySelector('.lo-diffpeek'));
-    expect(shown.probe.cursor()?.at).toEqual(onLine('a', 'old', 3, 0));
+    for (const layout of ['inline', 'split'] as const) {
+      shown.setLayout(layout);
+      await Promise.resolve();
+      expect(document.activeElement).toBe(parent!.querySelector('.lo-diffpeek'));
+      expect(shown.probe.cursor()?.at).toEqual(onLine('a', 'new', 4, 2));
+    }
     expect(on.jumped).not.toHaveBeenCalled();
   });
 
@@ -6980,6 +7018,17 @@ function boxed(top: number) {
   };
 }
 
+/** Has the editors' text laid out from the top of `page`'s box, less the scroll. */
+function laidOut(page: ReturnType<typeof boxed>): void {
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    if (this.classList.contains('lo-diffview')) return new DOMRect(0, page.box.top, 800, 600);
+    if (this.classList.contains('cm-content')) {
+      return new DOMRect(0, page.box.top - page.dom().scrollTop, 400, 4000);
+    }
+    return new DOMRect();
+  });
+}
+
 describe('its place on the page', () => {
   afterEach(() => {
     for (const undo of restore.splice(0)) undo();
@@ -7027,16 +7076,7 @@ describe('its place on the page', () => {
   test('moves down with a banner coming, rather than put the cursor’s row out of its top', () => {
     const watch = observers();
     const page = boxed(0);
-    // The editors' text is laid out from the box's top, less the scroll.
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
-      this: Element,
-    ) {
-      if (this.classList.contains('lo-diffview')) return new DOMRect(0, page.box.top, 800, 600);
-      if (this.classList.contains('cm-content')) {
-        return new DOMRect(0, page.box.top - page.dom().scrollTop, 400, 4000);
-      }
-      return new DOMRect();
-    });
+    laidOut(page);
     open();
     page.frame();
     page.frame();
@@ -7054,6 +7094,28 @@ describe('its place on the page', () => {
     page.box.top = 34;
     watch.resize(page.dom(), 566, 800);
     expect(page.dom().scrollTop).toBe(234);
+  });
+
+  test('gone down with a banner, stays where it is on the page as the reader goes on and it leaves', () => {
+    const watch = observers();
+    const page = boxed(0);
+    laidOut(page);
+    open();
+    page.frame();
+    page.frame();
+    page.frame();
+    page.box.top = 34;
+    watch.resize(page.dom(), 566, 800);
+    expect(page.dom().scrollTop).toBe(0);
+    page.dom().scrollTop = 200;
+    page.dom().dispatchEvent(new Event('scroll'));
+    // The banner's first frame of going takes no more than that.
+    page.box.top = 33;
+    watch.resize(page.dom(), 567, 800);
+    expect(page.dom().scrollTop).toBe(199);
+    page.box.top = 0;
+    watch.resize(page.dom(), 600, 800);
+    expect(page.dom().scrollTop).toBe(166);
   });
 
   test('first seen under a banner still opening, follows its box until it’s still, with no scroll', () => {

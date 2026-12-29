@@ -890,6 +890,16 @@ test('a merge that would take layers below with it must name them', async () => 
   expect(submittedOf(bottomSent).kind).toBe('accepted');
 });
 
+/** A poller that sends each write at once through `client`, and tells `took` what it changed. */
+function writing(client: GithubClient, took: MergeWriter['took']): MergeWriter {
+  return {
+    writeChanging: (_targets, write) => write(client),
+    readOnce: (read) => read(client),
+    writeSpacing: 0,
+    took,
+  };
+}
+
 /** What a merge past the rules was confirmed for, which its rules now are, or aren't. */
 function bypassing(names: boolean): Bypass {
   return { login: 'rozed-bot', known: undefined, names: () => names };
@@ -942,6 +952,37 @@ test('a merge right after an approval reads again until github counts it, then g
   expect(await reads(3)).toBe(3);
   // It goes after a while all the same: GitHub says what it lacks.
   expect(await reads(100)).toBe(5);
+});
+
+test('a merge given up on while github doesn’t count the approval yet waits no longer, and never goes', async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  const { snapshot, rules, sha } = gated();
+  const { client, fetch } = replaying([noStack(25), pullRead(25, GATED), snapshot, rules]);
+  const given = new AbortController();
+  const why = new Error('It was taken back.');
+  let gone = false;
+  const merging = mergeAsyncOn(
+    writing(client, () => undefined),
+    new PullRef('rozed-dev', 'e2e', 25),
+    direct(sha, 'SQUASH', GATED),
+    {
+      counted: { login: 'rozed-bot', known: undefined, counts: () => false },
+      signal: given.signal,
+      going: () => (gone = true),
+    },
+  );
+  let failed: unknown;
+  merging.catch((error: unknown) => (failed = error));
+  // Read once, it waits a second before it reads again.
+  await vi.advanceTimersByTimeAsync(500);
+  given.abort(why);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(failed).toBe(why);
+  const asked = requests(fetch).length;
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(requests(fetch)).toHaveLength(asked);
+  expect(gone).toBe(false);
 });
 
 test('a merge past the rules reads them with the rest, and goes only while it bypasses what was confirmed', async () => {
@@ -1000,18 +1041,25 @@ test('a merge past the rules reads them with the rest, and goes only while it by
     expect(refusal(stopped).refusal).toBe(why);
     expect(requests(fetch).toSorted()).toEqual(read.length === 0 ? [] : asked.toSorted());
   }
-  // Bypassing something else, it leaves the merge facts kept as it read them, to ask again from.
+  // Bypassing something else, it leaves the merge facts kept as it read them, to ask again from, and
+  // all of the pull request is read again. Taken, it has changed nothing yet.
   for (const same of [false, true]) {
     const { client } = replaying([...reads, takes]);
     const kept: unknown[] = [];
+    let changed: unknown;
     const writer: MergeWriter = {
-      writeChanging: (_targets, write) => write(client),
-      readOnce: (read) => read(client),
-      writeSpacing: 0,
-      took: (_pull, changes) => kept.push(...changes.map(({ change }) => change(undefined))),
+      ...writing(client, (_pull, changes) => {
+        kept.push(...changes.map(({ change }) => change(undefined)));
+      }),
+      async writeChanging(_targets, write, { changes }) {
+        const answered = await write(client);
+        changed = typeof changes === 'function' ? changes(answered) : changes;
+        return answered;
+      },
     };
     await attempt(mergeAsyncOn(writer, pull, request, { bypass: bypassing(same) }));
     expect(kept).toEqual(same ? [] : [named]);
+    expect(changed).toBe(same ? 'nothing' : 'all');
   }
   // Nor does one go over a layer it doesn't name, which it can't.
   const over = stack(48, true, [

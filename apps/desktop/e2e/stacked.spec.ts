@@ -79,7 +79,7 @@ const REPO = '/repos/rozed-dev/e2e';
  */
 async function answerFor(origin: string, url: string, refs: Refs): Promise<Response | undefined> {
   // The replay server serves GitHub's REST API under /api.
-  const path = url.replace(/^\/api\//, '/').replace(/\?.*$/, '');
+  const [path = '', query = ''] = url.replace(/^\/api\//, '/').split('?');
   const prefix = /^\/repos\/rozed-dev\/e2e\/git\/matching-refs\/(lo\/.*)$/.exec(path)?.[1];
   if (prefix !== undefined) {
     const listed = Object.entries(refs)
@@ -104,10 +104,9 @@ async function answerFor(origin: string, url: string, refs: Refs): Promise<Respo
         truncated: false,
       });
     }
-    if (path === `${REPO}/git/blobs/${blobId(each.text)}`) {
-      return new Response(Buffer.from(each.text), {
-        headers: { 'content-type': 'application/octet-stream' },
-      });
+    if (path === `${REPO}/contents/artifact.md` && query === `ref=${each.sha}`) {
+      const content = Buffer.from(each.text).toString('base64');
+      return Response.json({ type: 'file', path: 'artifact.md', encoding: 'base64', content });
     }
     if (path === `${REPO}/commits/${each.sha}`) {
       const who = { name: 'rozed-bot', email: 'bot@example.com', date: '2026-11-25T09:30:00Z' };
