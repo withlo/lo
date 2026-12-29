@@ -236,6 +236,25 @@ function popup(inert: boolean): HTMLElement {
   return list;
 }
 
+/** Presses the pointer on `on` and lets go, there or over `off`, once `takes`, if anything, took focus. */
+function press(on: Element, takes?: HTMLElement, off = on): void {
+  on.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  takes?.focus();
+  off.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+}
+
+/** `writing`'s view beside the code, in the window's middle, which a press on nothing focuses. */
+function besideCode() {
+  const at = writing();
+  const code = drawn('diff');
+  taken.push(setMiddle(code.middle));
+  const around = document.createElement('main');
+  around.tabIndex = -1;
+  around.append(at.box, code.box, at.panel);
+  document.body.append(around);
+  return { ...at, code, around };
+}
+
 describe('focus that comes back to a view', () => {
   it('is where it was in it, as a panel closes, and then the view’s own on Esc', () => {
     const at = writing();
@@ -261,11 +280,55 @@ describe('focus that comes back to a view', () => {
     at.writing.focus();
     // A click on nothing in the view takes focus from the box, as the browser does.
     at.writing.blur();
-    at.box.click();
+    press(at.box);
     const own = vi.fn<() => void>();
     focusAgain(at.box, own);
     expect(own).toHaveBeenCalledOnce();
     expect(document.activeElement).toBe(document.body);
+  });
+
+  it('is the view pressed on nothing in, for a key pressed next, and no box of either view', () => {
+    const at = besideCode();
+    at.writing.focus();
+    press(at.code.box, at.around);
+    expect(here()?.view).toBe('diff');
+    keysToFront();
+    expect(document.activeElement).toBe(at.code.box);
+    // The box has it again as the reader goes back to its view.
+    expect(focusMiddleIn(at.box)).toBe(true);
+    expect(document.activeElement).toBe(at.writing);
+    press(at.box, at.around);
+    keysToFront();
+    expect(document.activeElement).toBe(at.box);
+    // Selecting words, let go outside the view.
+    at.writing.focus();
+    press(at.box, at.around, at.panel);
+    keysToFront();
+    expect(document.activeElement).toBe(at.box);
+    // A press that takes no focus leaves it where it is.
+    at.writing.focus();
+    press(at.code.box);
+    keysToFront();
+    expect(document.activeElement).toBe(at.writing);
+  });
+
+  it('is the box again after a press on its edge, or on its words, for a key pressed next', () => {
+    const at = besideCode();
+    const heading = at.writing.appendChild(document.createElement('span'));
+    const text = at.writing.appendChild(document.createElement('div'));
+    text.tabIndex = -1;
+    text.getBoundingClientRect = () => new DOMRect(0, 0, 100, 20);
+    for (const on of [at.writing, heading]) {
+      text.focus();
+      press(on, at.around);
+      keysToFront();
+      expect(document.activeElement).toBe(text);
+    }
+    // Though the reader was in the view beside it since.
+    at.code.focus();
+    press(heading, at.around);
+    keysToFront();
+    expect(document.activeElement).toBe(text);
   });
 
   it('is there for a key pressed on the window around it, but not in a box scrolled out of sight', () => {
