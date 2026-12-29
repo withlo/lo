@@ -71,6 +71,7 @@ import type { TrunkRuleList } from '../trunk-rules.ts';
 import type { CacheEntry, PollCache } from './cache.ts';
 import {
   backoff,
+  hasPlenty,
   interval,
   isOnScreen,
   pollConfig,
@@ -418,6 +419,8 @@ const HOUR = 60 * 60_000;
  * for what someone may have done on github.com meanwhile: a minute.
  */
 const ELSEWHERE_FOR = 60_000;
+/** How long after Lo left the front the pull requests in tabs behind are still read as they change. */
+const BEHIND_FOR = 3 * 60_000;
 /**
  * How long after a push the details are read once more: GitHub says nowhere when it's done going over
  * the files' viewed marks, so those it gave with the push may be from before it.
@@ -628,6 +631,11 @@ function hasNews(state: PullState, read: ReadState): boolean {
   return had !== undefined && had < (changedAt(state) ?? had);
 }
 
+/** Whether `read`, of `state`'s pull request, is from before what `check`, or GitHub since, says of it. */
+function isOutOfDate(state: PullState, read: ReadState, check: PullRequestCheck): boolean {
+  return read.stamp !== stamp(check, read.kind.watched) || hasNews(state, read);
+}
+
 /**
  * The check `read` goes by, of `state`'s pull request: the latest, but nothing for one that goes
  * early while GitHub has said since that the pull request changed.
@@ -645,6 +653,14 @@ let readIds = 0;
 function nextReadId(): number {
   readIds += 1;
   return readIds;
+}
+
+/** What's still to read of a pull request in a tab behind that changed ({@link Poller.#nextBehind}). */
+interface Behind {
+  /** When its check is due, by the monotonic clock: nothing once that's in. */
+  readonly checkAt: number | undefined;
+  /** The reads the check found out of date, but for those that have run since. */
+  readonly reads: Set<ReadState>;
 }
 
 interface PullState {
@@ -687,6 +703,8 @@ interface PullState {
   runsUnknown?: string | undefined;
   /** The check that says the details changed, until they're fetched. */
   detailsDue?: PullRequestCheck | undefined;
+  /** What's still to read of it while its tab is behind, once GitHub said that it changed. */
+  behind?: Behind | undefined;
   /**
    * When the details first had a push to its head or its base, by the monotonic clock, until they've
    * been read {@link MARKS_SETTLE_AFTER} later.
@@ -830,11 +848,12 @@ type Job =
    */
   | { kind: 'runs'; pull: PullRef; commit: string }
   /**
-   * The open pull request: a free conditional GET, and the 1-point check that says what else changed.
-   * The tab's own read of it as it opens stands in for the GET ({@link PullState.opening}).
+   * The open pull request, or another that changed: a free conditional GET, and the 1-point check that
+   * says what else changed. The tab's own read of it as it opens stands in for the GET
+   * ({@link PullState.opening}).
    */
   | { kind: 'open'; pull: PullRef; written: number }
-  /** The open pull request's details, once its poll found that they changed. */
+  /** A pull request's details, once its poll found that they changed. */
   | { kind: 'details'; pull: PullRef; check: PullRequestCheck; written: number }
   /** Another watched pull request: the conditional GET alone. */
   | { kind: 'watched'; pull: PullRef }
@@ -849,7 +868,7 @@ type Job =
       /** The repository's count of writes when the poll was chosen. */
       written: number;
     }
-  /** A read {@link Poller.readCached} keeps for the open pull request. */
+  /** A read {@link Poller.readCached} keeps for a pull request. */
   | { kind: 'read'; pull: PullRef; read: ReadJob };
 
 type Outcome =
@@ -900,6 +919,9 @@ interface Due {
    */
   readonly forced: boolean;
 }
+
+/** One of those of a pull request itself. */
+type PullJob = Pick<Due, 'job' | 'at' | 'priority'>;
 
 /** A poll under way, or waiting for its first request's place. */
 interface Run {
@@ -1000,12 +1022,12 @@ async function settle<T>(promise: Promise<T>): Promise<Settled<T>> {
  * Polls GitHub for one account: the open pull request every 10 s while Lo is in front and every
  * 20 s while it's on screen behind another window, with a glance every few seconds between at
  * whether it changed, or another of its check runs finished; other watched pull requests every
- * 30 s; the stacks of a repository with a tab on screen, or lately, every 2 minutes; and everything
- * every 5 minutes while Lo isn't on screen. Each poll asks first whether anything changed, with
- * requests that are free when nothing did, and fetches details only when what they say did. Every
- * poll that's due starts, and its requests wait for their places in the account's
- * {@link RequestQueue}: those of the pull request on screen before the rest, slowed or paused by the
- * rate limit and backed off while offline.
+ * 30 s, each read again in the background once it changed; the stacks of a repository with a tab on
+ * screen, or lately, every 2 minutes; and everything every 5 minutes while Lo isn't on screen. Each
+ * poll asks first whether anything changed, with requests that are free when nothing did, and fetches
+ * details only when what they say did. Every poll that's due starts, and its requests wait for their
+ * places in the account's {@link RequestQueue}: those of the pull request on screen before the rest,
+ * slowed or paused by the rate limit and backed off while offline.
  *
  * The app says where Lo is for the person at the computer ({@link Poller.setPresence}), which pull
  * requests are in tabs ({@link Poller.watch}) and which tab is active ({@link Poller.setOpen}).
@@ -1578,7 +1600,8 @@ export class Poller {
    *
    * While `pull` is the open pull request, `request` runs once its check is in: when Lo has nothing
    * yet, when a field the kind watches in the check is no longer what it was when it was read, and,
-   * like the details, on the 5-minute refresh while Lo is on screen. For a kind that can be held to
+   * like the details, on the 5-minute refresh while Lo is on screen. In a tab behind, it runs once a
+   * poll found `pull` changed, when a field the kind watches did. For a kind that can be held to
    * the check afterwards ({@link ReadKind.agrees}), the first run goes beside the first check, and
    * the refresh doesn't wait for one.
    * `request` is given the value Lo has, so it can ask GitHub whether that changed, and each request
@@ -1747,9 +1770,9 @@ export class Poller {
 
   /**
    * What decides `pull`'s merge, read once, in the account's queue, whether or not the poller watches
-   * `pull`: it keeps its reads only for pull requests in tabs, and runs them only for the one on
-   * screen, so what must hear of any other, such as a write's lost answer, asks here. `known`, read
-   * before, makes rules that didn't change free.
+   * `pull`: it keeps its reads only for pull requests in tabs, and runs them for the one on screen,
+   * or once another changed, so what must hear of any other, such as a write's lost answer, asks
+   * here. `known`, read before, makes rules that didn't change free.
    */
   mergeFactsOnce(pull: PullRef, known?: MergeFacts, signal?: AbortSignal): Promise<MergeFacts> {
     return this.readOnce((client) => readMergeFacts(client, pull, this.#login, known), signal);
@@ -2990,7 +3013,43 @@ export class Poller {
       const limit: RateLimitState = pressed > schedule.served ? { kind: 'normal' } : rateLimit;
       poll(schedule, 'stacks', job, priority, at, limit);
     }
+    const next = this.#nextBehind(due, now);
+    if (next) add(next);
     return due;
+  }
+
+  /**
+   * What's read next, if anything, of the pull requests in tabs behind that GitHub said changed, so
+   * that they're up to date once shown: the check, the details if that says they changed, then the
+   * reads it found out of date. One at a time over all of them, once nothing of `due` that the reader
+   * looks at or waits for is due at `now`; and none while less than half of a rate limit is left,
+   * GitHub is out of reach, or Lo has been out of front for a while. Then it's read once it's shown.
+   */
+  #nextBehind(due: readonly Due[], now: number): Due | undefined {
+    const wall = this.#config.now();
+    const front = this.#presence === 'front' ? wall : (this.#leftAt ?? wall);
+    if (this.#offline || wall - front >= BEHIND_FOR) return undefined;
+    if (!hasPlenty(this.#limits, wall, this.#config)) return undefined;
+    if (due.some(({ at, priority }) => at <= now && priority() !== 'background')) return undefined;
+    const taken = new Set(due.map(({ key }) => key));
+    const all: PullJob[] = [];
+    for (const state of this.#pulls.values()) {
+      const { pull, behind: left, written } = state;
+      if (left === undefined || this.#open?.equals(pull) || state.loading.length > 0) continue;
+      if (left.checkAt !== undefined) {
+        const priority = () => (this.#open?.equals(pull) ? 'foreground' : 'background');
+        all.push({ job: { kind: 'open', pull, written }, at: left.checkAt, priority });
+      } else {
+        all.push(...this.#detailsJobs(state, now));
+        for (const read of state.reads.values()) {
+          if (left.reads.has(read)) all.push(...this.#readJobs(state, read, now));
+        }
+      }
+    }
+    const [next] = all
+      .filter(({ job }) => !taken.has(keyOf(job)))
+      .toSorted((one, other) => one.at - other.at);
+    return next && { ...next, key: keyOf(next.job), ticket: 0, forced: false };
   }
 
   /**
@@ -3124,66 +3183,71 @@ export class Poller {
   /**
    * What else is due of `state`'s pull request at some point. Of the open one, its details, when a
    * check said they changed, and its reads; of another, only a read someone waits on, as a merge
-   * does, wherever the reader has gone since they pressed it.
+   * does, wherever the reader has gone since they pressed it, but for what's read of it once it
+   * changed ({@link Poller.#nextBehind}).
+   */
+  #pullJobs(state: PullState, now: number): PullJob[] {
+    const { pull, reads } = state;
+    const { rateLimit } = this.#status;
+    if (interval('open', this.#presence, rateLimit, this.#config) === undefined) return [];
+    const shown = this.#open?.equals(pull) === true;
+    return [
+      ...(shown ? this.#detailsJobs(state, now) : []),
+      ...[...reads.values()]
+        .filter((read) => shown || isWaitedOn(read))
+        .flatMap((read) => this.#readJobs(state, read, now)),
+    ];
+  }
+
+  /** The poll of `state`'s pull request's details, if a check said they changed. */
+  #detailsJobs(state: PullState, now: number): PullJob[] {
+    const { pull, detailsDue: check, detailsWritten: written } = state;
+    if (check === undefined) return [];
+    const priority = () => {
+      if (!this.#open?.equals(pull)) return 'background';
+      // Nothing can be written to it before Lo has them.
+      return state.details === undefined ? 'foreground' : 'next';
+    };
+    return [{ job: { kind: 'details', pull, check, written }, at: now, priority }];
+  }
+
+  /**
+   * The next run of `read`, one of `state`'s pull request's, if it's due at some point.
    *
    * Before the first check is in, only what the reader waits longest for goes, beside it: the reads
    * that can be held to that check afterwards ({@link Poller.#runsUnchecked}). So does what's early,
    * before one that has what GitHub said changed.
    */
-  #pullJobs(state: PullState, now: number): Pick<Due, 'job' | 'at' | 'priority'>[] {
-    const config = this.#config;
-    const { pull, detailsDue, detailsWritten: written } = state;
-    if (interval('open', this.#presence, this.#status.rateLimit, config) === undefined) return [];
-    const shown = () => this.#open?.equals(pull) === true;
-    const jobs: Pick<Due, 'job' | 'at' | 'priority'>[] = [];
-    if (detailsDue !== undefined && shown()) {
-      jobs.push({
-        job: { kind: 'details', pull, check: detailsDue, written },
-        at: now,
-        priority: () => {
-          if (!shown()) return 'background';
-          // Nothing can be written to it before Lo has them.
-          return state.details === undefined ? 'foreground' : 'next';
-        },
-      });
-    }
+  #readJobs(state: PullState, read: ReadState, now: number): PullJob[] {
+    const { pull } = state;
+    const { kind, run, generation, writes } = read;
+    const { name, watched, early } = kind;
+    if (read.loading) return [];
+    const check = checkFor(state, read);
+    if (check === undefined && !this.#runsUnchecked(pull, read)) return [];
+    const at = this.#readDue(state, read, check, now);
+    if (at === undefined) return [];
+    const job: ReadJob = {
+      name,
+      run,
+      known: read.afresh ? undefined : read.value,
+      stamp: check && stamp(check, watched),
+      dated: early ? changedAt(state) : undefined,
+      generation,
+      written: writes.length,
+    };
     const first = this.#refreshes.get(pull.key)?.first ?? [];
-    for (const [name, read] of state.reads) {
-      if (read.loading || !(shown() || isWaitedOn(read))) continue;
-      const check = checkFor(state, read);
-      if (check === undefined && !this.#runsUnchecked(pull, read)) continue;
-      const at = this.#readDue(state, read, check, now);
-      if (at === undefined) continue;
-      const known = read.afresh ? undefined : read.value;
-      const { run, generation, writes } = read;
-      jobs.push({
-        job: {
-          kind: 'read',
-          pull,
-          read: {
-            name,
-            run,
-            known,
-            stamp: check && stamp(check, read.kind.watched),
-            dated: read.kind.early ? changedAt(state) : undefined,
-            generation,
-            written: writes.length,
-          },
-        },
-        at,
-        priority: () => {
-          if (isWaitedOn(read)) return 'foreground';
-          if (!shown()) return 'background';
-          // Changed by a write someone looks for the result of, or due when Lo said it would try it
-          // again.
-          const changed = read.writes.length !== read.after;
-          if (changed || read.retryAt !== undefined) return 'foreground';
-          if (read.value === undefined && read.first !== undefined) return priorityNow(read.first);
-          return first.includes(name) ? 'foreground' : 'next';
-        },
-      });
-    }
-    return jobs;
+    const priority = () => {
+      if (isWaitedOn(read)) return 'foreground';
+      if (!this.#open?.equals(pull)) return 'background';
+      // Changed by a write someone looks for the result of, or due when Lo said it would try it
+      // again.
+      const changed = writes.length !== read.after;
+      if (changed || read.retryAt !== undefined) return 'foreground';
+      if (read.value === undefined && read.first !== undefined) return priorityNow(read.first);
+      return first.includes(name) ? 'foreground' : 'next';
+    };
+    return [{ job: { kind: 'read', pull, read: job }, at, priority }];
   }
 
   /**
@@ -3507,9 +3571,12 @@ export class Poller {
     const apart = job.kind === 'read' || job.kind === 'details' || glance;
     const schedule = apart ? undefined : this.#schedule(target);
     if (job.kind === 'read') {
-      const read = this.#pulls.get(job.pull.key)?.reads.get(job.read.name);
-      if (read) {
-        // Whatever came of it, a run someone may have waited on is over: what follows are polls.
+      const state = this.#pulls.get(job.pull.key);
+      const read = state?.reads.get(job.read.name);
+      if (state && read) {
+        // Whatever came of it, it isn't tried again in a tab behind until something else changes.
+        state.behind?.reads.delete(read);
+        // A run someone may have waited on is over: what follows are polls.
         read.first = undefined;
         // And one that started after the read was last made due, or changed, has been tried.
         const { generation, written } = job.read;
@@ -3585,6 +3652,8 @@ export class Poller {
         }
         this.#failures.set(target.key, { message, details: job.kind === 'details' });
         schedule?.polled(now, ticket);
+        const state = job.kind === 'open' ? this.#pulls.get(target.key) : undefined;
+        if (state) state.behind = undefined;
         this.#emit({ kind: 'failed', target, error: detail });
       }
     }
@@ -3776,7 +3845,8 @@ export class Poller {
         // asked for does. It has everything else, such as a push.
         const overtaken = outcome.written !== state.written;
         const summary = takeSummary(state, asked, sent.wall);
-        const changedCheck = sameJson(state.latestCheck, check) ? undefined : check;
+        const { latestCheck: last } = state;
+        const changedCheck = sameJson(last, check) ? undefined : check;
         if (changedCheck) state.latestCheck = check;
         state.threads.resolve(check.reviewThreads.totalCount);
         for (const [name, read] of state.reads) {
@@ -3792,13 +3862,19 @@ export class Poller {
         const known = state.summary?.value.head.sha;
         const other = changedCheck?.headRefOid === known ? undefined : changedCheck?.headRefOid;
         see(target, [summary?.head.sha, other]);
+        // In a tab behind, only what changed is read again.
+        const shown = this.#open?.equals(target) === true;
+        const news = last !== undefined && (changedCheck ?? state.behind) !== undefined;
+        const changed = [...state.reads.values()].filter((read) => isOutOfDate(state, read, check));
+        state.behind = !shown && news ? { checkAt: undefined, reads: new Set(changed) } : undefined;
         // On screen, and unless the rate limit is very low, details older than `detailsMaxAge`, or
         // from right after a push, are fetched again whatever the check says.
         const old =
-          state.check === undefined ||
-          (this.#refreshesDetails() &&
-            (wall - state.check.fetchedAt >= this.#config.detailsMaxAge ||
-              sent.at >= (state.pushedAt ?? Infinity) + MARKS_SETTLE_AFTER));
+          shown &&
+          (state.check === undefined ||
+            (this.#refreshesDetails() &&
+              (wall - state.check.fetchedAt >= this.#config.detailsMaxAge ||
+                sent.at >= (state.pushedAt ?? Infinity) + MARKS_SETTLE_AFTER)));
         if (state.details && !outdated && !old) {
           // Nothing they say changed: the details are current as of then.
           state.details.fetchedAt = Math.max(state.details.fetchedAt, sent.wall);
@@ -3873,6 +3949,11 @@ export class Poller {
         noteSeen(state, seen);
         const taken = this.#takeSummaryAlone(state, asked, sent.wall, wall);
         if (taken.length === 0) touch(SUMMARY);
+        else if (state.details) {
+          // On screen before, it's read again too, once all of GitHub's servers have the change.
+          const checkAt = this.#config.monotonic() + CHANGE_LANDS_WITHIN;
+          state.behind = { checkAt: state.behind?.checkAt ?? checkAt, reads: new Set() };
+        }
         return [...taken, ...writes];
       }
       case 'repo': {

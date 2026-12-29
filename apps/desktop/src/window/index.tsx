@@ -9,6 +9,7 @@ import { featureViews, startFeatures } from './features.ts';
 import { client } from './ipc.ts';
 import { failViewsLoudly, Slots } from './slots.tsx';
 import { Window } from './Window.tsx';
+import { goOnWriting } from './writing.ts';
 
 // Zod would otherwise try compiling its parsers with `new Function`, which the window's content
 // security policy blocks.
@@ -31,6 +32,8 @@ client(app)
 listenForBackground();
 // The registry listens before any feature starts, so it sees every key.
 startCommands();
+// After a crash, what's typed goes on into the box it was typed in, and runs no command.
+goOnWriting();
 startFeatures();
 
 const root = document.getElementById('root');

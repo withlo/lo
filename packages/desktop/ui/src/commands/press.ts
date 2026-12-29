@@ -81,6 +81,15 @@ export function answering(): number | undefined {
 }
 
 /**
+ * For what came up now by itself: says whether the press being answered, or one now, came before it
+ * had been there for {@link SEEN}, and so was for what was there before.
+ */
+export function cameUp(): () => boolean {
+  const came = now();
+  return () => (answering() ?? now()) - came < SEEN;
+}
+
+/**
  * Whether `event` is the key that sends on `system`, `⌘⏎` on macOS and Ctrl+⏎ on Linux: never while
  * an input method composes, whose text isn't in the field until it's committed.
  */

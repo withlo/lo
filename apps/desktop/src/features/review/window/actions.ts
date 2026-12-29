@@ -14,6 +14,7 @@
 
 import { sameLogin } from '@lo/github';
 import type { Composer } from '@lo/ui/code';
+import { z } from 'zod';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import { Answers } from '../../../window/answers.ts';
@@ -28,6 +29,12 @@ import {
 } from '../../../window/commands/notices.tsx';
 import { inputsSoFar } from '../../../window/inputs.ts';
 import { savesIn } from '../../../window/saving.ts';
+import {
+  noteWriting,
+  type TypedMeanwhile,
+  writingBefore,
+  type Written,
+} from '../../../window/writing.ts';
 import { SHOW_COMMENT } from '../../comments/contract.ts';
 import {
   type Attachable,
@@ -62,6 +69,7 @@ import {
 import {
   IN_A_LAYER,
   refusedAtOnce,
+  reviewEvent,
   SIGN_IN,
   SUBMIT_THERE,
   UPLOADING,
@@ -316,13 +324,17 @@ function openerOf(event: ReviewEventRow): Element | null {
  * Opens the submit dialog on view `tab`, its verdict `event`: `A` and the header's "Approve…" on
  * Approve, and `⌘⏎`, "Submit review…" and the status item on Comment, so a comment typed in haste
  * never approves. It's there at once, with the summary as it stands, for the revision on screen, or
- * for `on`, the one a review was for that comes `back` as it didn't go. On one that waits to go, it
- * shows that.
+ * for `on`, the one a review was for that comes `back` as it didn't go, or that it was for as the window
+ * went, where it opens `again`. On one that waits to go, it shows that.
  */
 export function openDialog(
   tab: PullTab,
   event: ReviewEventRow,
-  { on = shownOn(tab.id), back }: { on?: string | undefined; back?: boolean } = {},
+  {
+    on = shownOn(tab.id),
+    back,
+    again,
+  }: { on?: string | undefined; back?: boolean; again?: boolean } = {},
 ): void {
   const view = tab.id;
   if (reviewStore.getState().dialog) return;
@@ -341,9 +353,61 @@ export function openDialog(
       text: box.state.text,
       tried: false,
       back,
+      again,
     },
   });
   readKept(view, true);
+}
+
+/** What {@link noteWriting} has the dialog's summary by. */
+const SUMMARY = 'summary';
+
+/** Which dialog is open, as the window's page tells the one after it. */
+const writtenDialog = z.strictObject({
+  view: z.string(),
+  event: reviewEvent,
+  on: z.string().optional(),
+});
+
+/** The dialog that was open as the window's last page went, until it's open again. */
+let coming:
+  { readonly at: z.output<typeof writtenDialog>; readonly typed: TypedMeanwhile } | undefined;
+
+/**
+ * Notes the dialog while it's open, for the window's page to open again if this one goes, as in a crash,
+ * and has the one the last page had open again as its pull request is drawn. Returns a function that
+ * stops noting it.
+ */
+export function followDialog(): () => void {
+  coming = writingBefore(SUMMARY, writtenDialog);
+  return reviewStore.subscribe(({ dialog }) => {
+    const at = dialog && { view: dialog.view, event: dialog.event, on: dialog.on };
+    noteWriting(SUMMARY, at, true);
+  });
+}
+
+/** The tab {@link openAgain} opens the dialog on once main has said its summary. */
+let waiting: PullTab | undefined;
+
+/**
+ * Tab `tab`'s header is drawn: the dialog the last page had open on it opens again, as it was, once main
+ * has `said` its summary, for what's typed meanwhile to go after that.
+ */
+export function openAgain(tab: PullTab, said = summaryBox(tab.id).known): void {
+  if (coming?.at.view !== tab.id) return;
+  waiting = said ? undefined : tab;
+  if (!said || canSubmit(tab.id) !== true) return;
+  openDialog(tab, coming.at.event, { on: coming.at.on, again: true });
+}
+
+/**
+ * The summary of the dialog on view `view` is drawn, as `composer`: it takes focus, with what was typed
+ * while it was on its way back after a crash.
+ */
+export function writeIn(view: string, composer: Written): void {
+  if (coming?.at.view === view) coming.typed.goesIn(composer);
+  coming = undefined;
+  composer.focus();
 }
 
 /**
@@ -383,6 +447,7 @@ export function readKept(view: string, opens = false): void {
       }
       // A file on its way into it since its last tab closed changes it: it's read as it opens.
       if (opens || !uploadsIn(kept.summary?.text ?? '')) takeKept(view, kept);
+      if (waiting?.id === view) openAgain(waiting, true);
     })
     .catch((error: unknown) => {
       // Why this view can't submit at all: the reason alone, as its control would say it.

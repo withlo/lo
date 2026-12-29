@@ -50,9 +50,11 @@ import {
   activeTab,
   dialogs,
   floating,
+  onActiveTab,
   onClosing,
   onFront,
   onSwitch,
+  onViewsShown,
   right,
   showTabOf,
   status,
@@ -101,6 +103,7 @@ import {
   filesWritten,
   focusAgainIn,
   frameWith,
+  goOnInBox,
   joinReview,
   keepBoxesOf,
   keepsDiff,
@@ -115,6 +118,7 @@ import {
   movingToFile,
   noDiff,
   noteFocusIn,
+  noteSoon,
   offering,
   openDraftsBetween,
   reopenAll,
@@ -226,7 +230,8 @@ function free(target: ThreadKeyTarget): true | string {
 
 /**
  * Whether `change` can be made on `target`, as `check` says, and to the comment it names, where a
- * right-click on one or its `⋯` named it: one that isn't yours is dimmed in its menu, with why.
+ * right-click on one or its `⋯` named it, or to your newest in the thread it names: where that isn't
+ * yours, or none there is, it's dimmed in the menu, with why.
  */
 function onComment(change: 'edit' | 'delete', check: (target: ThreadKeyTarget) => true | string) {
   return (target: ThreadKeyTarget): true | string => {
@@ -552,6 +557,10 @@ export default {
       if (left !== undefined) noteFocusIn(left);
       if (came !== undefined) focusAgainIn(came);
     });
+    // The box being written in, for the page that takes this one's place after a crash.
+    onViewsShown(noteSoon);
+    onActiveTab(noteSoon);
+    goOnInBox();
     main().subscribe('drafts', takeDrafts);
     main().subscribe('joined', takeJoined);
     main().subscribe('uploads', takeProgress);
