@@ -33,6 +33,7 @@ import {
   defineCommands,
   type HeaderTarget,
   holdRegistry,
+  KEY_EVENT,
   type KeySource,
   type LineTarget,
   listen,
@@ -1206,6 +1207,11 @@ const harness = {
    */
   layout(layout: DiffLayout, tight?: DiffLayout): void {
     view().setLayout(layout, { tight });
+  },
+  /** Shows the view in `layout`, as `gi` does: a key of Lo's, which the view hears of first. */
+  layoutOnKey(layout: DiffLayout): void {
+    document.activeElement?.dispatchEvent(new Event(KEY_EVENT, { bubbles: true }));
+    view().setLayout(layout);
   },
   /**
    * The layout drawn, the room for two sides the view says its box has, and that room each time it
