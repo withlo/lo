@@ -129,9 +129,10 @@ export function rereadThreads(view: string): Promise<void> {
 /**
  * Shows thread `thread` of tab `tab` in the diff, as following a link to code does: a jump, with
  * focus in the code, in the diff of the revision it's on where the one on screen doesn't show it.
+ * From a list beside the code, focus `stays` there, as it does in the threads panel.
  */
-export function goToThread(tab: PullTab, thread: string): void {
-  enterThread(tab, thread);
+export function goToThread(tab: PullTab, thread: string, stays?: boolean): void {
+  enterThread(tab, thread, stays);
 }
 
 /**
