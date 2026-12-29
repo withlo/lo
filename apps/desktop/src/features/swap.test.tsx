@@ -287,7 +287,7 @@ const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
  * drawn as that ends, which the next goes on from.
  */
 async function settled(): Promise<void> {
-  for (let turn = 0; turn < 2; turn++) {
+  for (let time = 0; time < 2; time++) {
     await act(async () => {
       for (let round = 0; round < 4; round++)
         await new Promise((resolve) => setTimeout(resolve, 5));
@@ -470,10 +470,10 @@ function drawnUnseen(): Promise<void> {
   });
 }
 
-/** Has `type` happen on the page, as the reader's pointer, wheel or input method has it. */
-function reader(type: string, of: Record<string, unknown> = {}): void {
+/** Has `event` happen on the page, as the reader's pointer, wheel or input method has it. */
+function reader(event: string, of: Record<string, unknown> = {}): void {
   const on = document.activeElement ?? document.body;
-  act(() => void on.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), of)));
+  act(() => void on.dispatchEvent(Object.assign(new Event(event, { bubbles: true }), of)));
 }
 
 /** Once the note over the diff at `host` says `text`, or nothing. */
@@ -751,6 +751,7 @@ test('the note stops saying the push waits for a comment as another is read', as
   await noteSays(host, undefined);
   act(() => mainAt(R6, FILES));
   await noteSays(host, 'r6 waits for your comment');
+  expect(boxes(host)).toMatchObject([{ text: 'Why?' }]);
 });
 
 test('a push ready while another tab was on screen waits for the comment all the same', async () => {

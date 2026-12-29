@@ -19,6 +19,11 @@ function say(type: string, of: Record<string, unknown> = {}): void {
   document.body.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), of));
 }
 
+/** Presses `j`, as a key held down goes on doing where `repeat` is set. */
+function press(repeat: boolean): void {
+  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', bubbles: true, repeat }));
+}
+
 test('a press is under way until the click it ends in, or until it’s let go where the page doesn’t hear', () => {
   const heard = vi.fn<() => void>();
   const stop = onHands(heard);
@@ -69,8 +74,6 @@ test('what’s on screen moves while the wheel turns, and while a key is held, w
   expect(handsMove()).toBe(false);
 
   const stop = listen(window, createRegistry([], 'mac'));
-  const press = (repeat: boolean) =>
-    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', bubbles: true, repeat }));
   press(false);
   expect(handsMove()).toBe(false);
   press(true);
