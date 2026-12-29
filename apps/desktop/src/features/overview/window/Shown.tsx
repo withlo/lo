@@ -21,6 +21,7 @@ import type {
   Walkthrough as WalkthroughNode,
 } from '@lo/artifact';
 import { ago, Button, HintButton, swapIn } from '@lo/ui';
+import { commandsChanged } from '@lo/ui/commands';
 import { Figure, type PartLink } from '@lo/ui/figures';
 import { generationOf, MarkdownBlocks, secureLink, useRendering } from '@lo/ui/markdown';
 import {
@@ -37,7 +38,6 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
-  useReducer,
   useRef,
   useState,
   type Ref,
@@ -230,9 +230,8 @@ function partTarget(target: FigurePart['target']): OverviewTarget | undefined {
  * before the overview's blocks have drawn, so they ask again once they have.
  */
 function OutlineFoot({ drawing }: { drawing: boolean }) {
-  const [, askAgain] = useReducer((count: number) => count + 1, 0);
   useLayoutEffect(() => {
-    if (!drawing) askAgain();
+    if (!drawing) commandsChanged();
   }, [drawing]);
   return (
     // Buttons for the mouse: the keys they show are the keyboard's way, so `Tab` passes them.
