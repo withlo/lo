@@ -994,11 +994,10 @@ test('in a file closed around the cursor, keys act on its header, not on the lin
   await press('z', 'a');
   expect(drawnFor(TAB.id)!.view.keyState().target).toMatchObject({ kind: 'header' });
   expect(await press('y', 'y')).not.toContain('tab.copy');
-  // Its draft stays closed: a click on its mark in the header opens it.
+  // `⏎` opens the file, and its draft stays closed: a click on its mark in the header opens that.
   await press('Enter');
   expect(boxes(host)).toEqual([]);
   // Open again, they act on the line it was on all along.
-  await press('z', 'a');
   expect(onScreen(host).line).toBe(20);
   expect(await press('y', 'y')).toContain('tab.copy');
   await press('z', 'a');
