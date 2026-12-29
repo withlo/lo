@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { TOOLTIP_DELAY } from '@lo/ui';
-import { NO_TARGET } from '@lo/ui/commands';
+import { findScope, NO_TARGET, scopesOver } from '@lo/ui/commands';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -189,9 +189,15 @@ describe('opening the finder', () => {
     await open();
     const foot = [...document.querySelectorAll('kbd')].map((key) => key.parentElement?.textContent);
     expect(foot).toEqual(
-      expect.arrayContaining(['Show in diff⏎', 'Open whole file⌘⏎', 'Changed files only⇥']),
+      expect.arrayContaining(['Show in diff⏎', 'Open whole file⌥⏎', 'Changed files only⇥']),
     );
     expect(document.querySelector('input[aria-label="Go to file"]')).not.toBeNull();
+  });
+
+  it('has a key scope of its own, in a palette’s, so what’s kept out of palettes stays out', async () => {
+    await open();
+    const scope = findScope(document.querySelector('input[aria-label="Go to file"]'));
+    expect([scope.name, ...scopesOver(scope)]).toEqual(['finder', 'palette']);
   });
 
   it('is refused where there’s no pull request on screen', () => {
@@ -307,7 +313,7 @@ describe('searching', () => {
       closeFinder();
     });
     act(() => finderClosed());
-    act(() => showState({ ...TREE, at: null, listing: { kind: 'loading' }, changes: null }));
+    act(() => states.set(TAB.id, undefined));
     answers['tree.find'] = () => ({ query: '', at: null, found: [], total: 0 });
     act(() => {
       registry().run('tree.find', NO_TARGET);
@@ -365,9 +371,8 @@ describe('Tab', () => {
     expect(document.body.textContent).toContain('No changed files match “read”');
   });
 
-  it('does nothing while the finder is shut, as in the other palettes', () => {
+  it('does nothing while the finder is shut', () => {
     expect(registry().run('tree.findChanged', NO_TARGET)).toBe(true);
-    expect(registry().run('tree.findWhole', NO_TARGET)).toBe(true);
     expect(finderStore.getState().changedOnly).toBe(false);
     expect(notice()).toBeUndefined();
     expect(dialog()).toBeNull();
@@ -388,7 +393,7 @@ describe('going to a file', () => {
     await open();
     choose('parser.ts');
     await vi.waitFor(() => expect(dialog()).toBeNull());
-    expect(diff).toHaveBeenCalledWith(TAB.id, 'src/parser.ts', { text: 'src/parser.ts' });
+    expect(diff).toHaveBeenCalledWith(TAB.id, 'src/parser.ts', { text: 'src/parser.ts' }, false);
     // The tree has its folder open and its keyboard on the file.
     expect(focus.get(TAB.id)).toBe('src/parser.ts');
     expect(choices.get(TAB.id).opened.has('src')).toBe(true);
@@ -412,7 +417,7 @@ describe('going to a file', () => {
     await open();
     choose('README.md');
     await vi.waitFor(() => expect(dialog()).toBeNull());
-    expect(whole).toHaveBeenCalledWith(TAB.id, 'README.md', { text: 'README.md' });
+    expect(whole).toHaveBeenCalledWith(TAB.id, 'README.md', { text: 'README.md' }, false);
   });
 
   it('refuses an unchanged file until the whole-file view exists, with a reason', async () => {
@@ -425,7 +430,7 @@ describe('going to a file', () => {
     });
   });
 
-  it('opens the highlighted file whole with ⌘⏎, changed or not', async () => {
+  it('opens the highlighted file whole with ⌥⏎, changed or not', async () => {
     const whole = vi.fn<(tab: string, file: string, path: TreePath) => void>();
     onTestFinished(onShowFile('whole', whole));
     await open();
@@ -435,7 +440,7 @@ describe('going to a file', () => {
       registry().run('tree.findWhole', NO_TARGET);
     });
     await vi.waitFor(() => expect(dialog()).toBeNull());
-    expect(whole).toHaveBeenCalledWith(TAB.id, 'src/format.ts', { text: 'src/format.ts' });
+    expect(whole).toHaveBeenCalledWith(TAB.id, 'src/format.ts', { text: 'src/format.ts' }, false);
   });
 
   it('opens a file whole by the path main found, however long, with no row of it in the tree', async () => {
@@ -454,11 +459,11 @@ describe('going to a file', () => {
         registry().run('tree.findWhole', NO_TARGET);
       });
       await vi.waitFor(() => expect(dialog()).toBeNull());
-      expect(whole).toHaveBeenLastCalledWith(TAB.id, `\0#${path.digest}`, path);
+      expect(whole).toHaveBeenLastCalledWith(TAB.id, `\0#${path.digest}`, path, false);
     }
   });
 
-  it('refuses ⌘⏎ with a reason while no whole-file view can show the file', async () => {
+  it('refuses ⌥⏎ with a reason while no whole-file view can show the file', async () => {
     await open();
     await vi.waitFor(() => expect(options()[0]?.hasAttribute('data-highlighted')).toBe(true));
     act(() => {

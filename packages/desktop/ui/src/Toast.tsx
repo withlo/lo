@@ -2,6 +2,7 @@ import { cva } from 'class-variance-authority';
 import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 
 import { Button } from './Button.tsx';
+import { useClearOfBox } from './clear.ts';
 import { Collapse } from './Collapse.tsx';
 import { Glyphs, Icon } from './Icon.tsx';
 import type { IconName } from './icons.ts';
@@ -92,7 +93,10 @@ export function Toast({
   const { more: opener, shown, open } = useDetails(details);
   useEffect(() => onDetails?.(open), [open, onDetails]);
   return (
-    <div className="grid w-toast-w toast items-start rounded-md bg-bg-overlay text-fg shadow-pop text-ui">
+    <div
+      data-lo-toast=""
+      className="grid w-toast-w toast items-start rounded-md bg-bg-overlay text-fg shadow-pop text-ui"
+    >
       <span className={icon({ tone })}>{mark ?? <Icon name={ICONS[tone]} size={14} />}</span>
       <div className="line-clamp-3 min-w-0 font-semibold wrap-anywhere">
         {typeof title === 'string' ? <Glyphs text={title} size={14} /> : title}
@@ -196,8 +200,9 @@ export interface ToastStackProps {
 /**
  * Where toasts float, at the bottom right of the window above its status bar: up to three, the
  * newest lowest. Each stays four seconds of its own, or eight with a button or Details, which stop
- * while the pointer or focus is on it or its Details is open, and a fourth sends the oldest away. One comes by making its room and rising into it, and
- * goes by fading and giving the room back.
+ * while the pointer or focus is on it, its Details is open, or the reader is in another window, and
+ * a fourth sends the oldest away. One comes by making its room and rising into it, and goes by
+ * fading and giving the room back. They keep clear of the comment box being written in: `clear.ts`.
  *
  * The region is always there, and isn't atomic, so a screen reader hears each toast as it comes
  * and not the others again.
@@ -232,8 +237,18 @@ export function ToastStack({ toasts, onDismiss, waiting }: ToastStackProps) {
     for (const id of overIds.split(' ').filter(Boolean)) dismiss.current(decodeURIComponent(id));
   }, [overIds]);
   const hidden = new Set(over.map((toast) => toast.id));
+  const away = useAway();
+  const region = useRef<HTMLDivElement>(null);
+  const clear = useClearOfBox(region);
   return (
-    <div className="toast-floating">
+    <div
+      ref={region}
+      className="toast-floating"
+      onPointerLeave={clear}
+      onBlur={({ currentTarget, relatedTarget }) => {
+        if (!currentTarget.contains(relatedTarget)) clear();
+      }}
+    >
       <div role="status" aria-atomic="false" className="flex flex-col">
         {drawn.current.map((toast) => (
           <Collapse
@@ -252,6 +267,7 @@ export function ToastStack({ toasts, onDismiss, waiting }: ToastStackProps) {
               id={toast.id}
               times={shown.current.get(toast.id)?.times ?? 1}
               time={toastTime(toast)}
+              stopped={away}
               onDone={dismiss}
             >
               {(hold) => (
@@ -277,25 +293,52 @@ export function ToastStack({ toasts, onDismiss, waiting }: ToastStackProps) {
 }
 
 /**
- * A toast's place in the stack, which counts its `time` while the pointer and focus are off it and
- * its Details is closed, and starts it again each time the toast is shown again (`times`).
- * `children` draws the toast, given what holds it while its Details is open.
+ * Whether the reader is in another window, or away, as at the lock screen: they're in this one from
+ * the start, until focus leaves it, and again as it comes back, or anything here is pressed.
+ */
+function useAway(): boolean {
+  const [away, setAway] = useState(false);
+  useEffect(() => {
+    // Focus that goes into a frame of this one leaves it too, and stays in the document.
+    const leaves = () => setAway(!document.hasFocus());
+    const comes = () => setAway(false);
+    window.addEventListener('blur', leaves);
+    window.addEventListener('focus', comes);
+    // Before anything here can keep them to itself.
+    window.addEventListener('pointerdown', comes, true);
+    window.addEventListener('keydown', comes, true);
+    return () => {
+      window.removeEventListener('blur', leaves);
+      window.removeEventListener('focus', comes);
+      window.removeEventListener('pointerdown', comes, true);
+      window.removeEventListener('keydown', comes, true);
+    };
+  }, []);
+  return away;
+}
+
+/**
+ * A toast's place in the stack, which counts its `time` while the pointer and focus are off it, its
+ * Details is closed and it isn't `stopped`, and starts it again each time the toast is shown again
+ * (`times`). `children` draws the toast, given what holds it while its Details is open.
  */
 function Timed({
   id,
   times,
   time,
+  stopped,
   onDone,
   children,
 }: {
   id: string;
   times: number;
   time: number;
+  stopped: boolean;
   onDone: { readonly current: (id: string) => void };
   children: (hold: (open: boolean) => void) => ReactNode;
 }) {
   const [held, setHeld] = useState({ pointer: false, focus: false, details: false });
-  const paused = held.pointer || held.focus || held.details;
+  const paused = stopped || held.pointer || held.focus || held.details;
   const left = useRef(time);
   const counted = useRef(times);
   useEffect(() => {

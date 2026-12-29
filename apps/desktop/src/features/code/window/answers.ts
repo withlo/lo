@@ -309,7 +309,7 @@ export function lineIn(lines: Lines | undefined, line: number): string | undefin
  */
 export function groupsOf(
   answers: readonly CodeAnswer[],
-  texts: ReadonlyMap<number, string>,
+  texts: ReadonlyMap<number, Lines>,
 ): ReferencesGroup[] {
   const groups = new Map<string, { key: string; path: string; rows: ReferenceRow[] }>();
   answers.forEach((answer, index) => {
@@ -318,7 +318,7 @@ export function groupsOf(
       group = { key: answer.path, path: answer.path, rows: [] };
       groups.set(answer.path, group);
     }
-    const text = lineIn(answer.lines, answer.line) ?? texts.get(index);
+    const text = lineIn(answer.lines ?? texts.get(index), answer.line);
     const { name } = answer;
     const key = answerKey(answer, index);
     group.rows.push(
@@ -336,20 +336,19 @@ export function groupsOf(
 }
 
 /**
- * The texts `lines`, read around answer `index`, give the answers in the same file whose lines
- * they hold and that came without, by their places in the list.
+ * `lines`, read around answer `index`, for each of the answers in the same file whose line they hold
+ * and that came without, by their places in the list.
  */
 export function textsFrom(
   answers: readonly CodeAnswer[],
   index: number,
   lines: Lines,
-): Map<number, string> {
+): Map<number, Lines> {
   const path = answers[index]?.path;
-  const found = new Map<number, string>();
+  const found = new Map<number, Lines>();
   answers.forEach((answer, at) => {
     if (answer.path !== path || answer.lines) return;
-    const text = lineIn(lines, answer.line);
-    if (text !== undefined) found.set(at, text);
+    if (lineIn(lines, answer.line) !== undefined) found.set(at, lines);
   });
   return found;
 }

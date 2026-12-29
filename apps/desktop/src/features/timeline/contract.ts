@@ -1,7 +1,7 @@
 // A pull request's timeline: its description, and everything that happened to it since, as GitHub
 // lists it, with its labels, reviewers, assignees and draft state beside the description. Main
-// reads them the first time the window shows a view's timeline, through the account's poller, which
-// keeps them current from then on; the window draws them as the timeline's rows.
+// reads them once a view's tab comes on screen, whatever it opens on, through the account's poller,
+// which keeps them current from then on; the window draws them as the timeline's rows.
 
 import { z } from 'zod';
 
@@ -217,6 +217,11 @@ export const timelineView = z.strictObject({
    * to try again, so the timeline offers none, and says no time.
    */
   stalled: z.boolean(),
+  /**
+   * It takes the place of the first one GitHub gave, which was from before something: what it adds
+   * was there as the reader came, so it's put on screen at once, and none of it is new.
+   */
+  amends: z.boolean().optional(),
 });
 export type TimelineView = z.output<typeof timelineView>;
 
@@ -241,13 +246,15 @@ export type SidebarView = z.output<typeof sidebarView>;
 export const contract = defineContract('timeline', {
   requests: {
     /**
-     * Reads view `id`'s timeline and what goes beside its description, the first time the window
-     * shows it, and keeps them current from then on, as the account's poller reads them again; and
-     * answers with what main has now, which `timeline` and `sidebar` then keep up to date. Fails as
-     * `missing` for no such view.
+     * Reads view `id`'s timeline and what goes beside its description, the first time it's asked
+     * to, and keeps them current from then on, as the account's poller reads them again; and answers
+     * with what main has now, which `timeline` and `sidebar` then keep up to date. The first read
+     * goes ahead of polls once the reader waits on it (`waited`), as while it's on screen, and
+     * behind what's on screen before. Once it is on screen (`shown`), its description's HTML is read
+     * beside it. Fails as `missing` for no such view.
      */
     show: {
-      input: z.strictObject({ id: tabId }),
+      input: z.strictObject({ id: tabId, waited: z.boolean(), shown: z.boolean() }),
       reply: reply<{ timeline: TimelineView; sidebar: SidebarView }>(),
     },
     /**

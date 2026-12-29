@@ -4,15 +4,17 @@ import { IpcError } from '../../../ipc/contract.ts';
 import { fileKey, type TreePath } from '../../tree/contract.ts';
 import type { FileVersions, WholeText } from '../contract.ts';
 import { fileLink } from './links.ts';
+import { nearby } from './carried.ts';
 import {
   changeAt,
   changedIn,
+  openedAt,
+  type Opened,
   pathIn,
   readAgain,
   readOf,
   reads,
   readWhole,
-  tooLargeReason,
   versionOf,
   wholeFrom,
   type WholeWork,
@@ -217,6 +219,43 @@ describe('the version of a file shown whole', () => {
   });
 });
 
+/** `src/a.ts` as it's opened at its third line in another revision, which has `near` around it. */
+const openedNear = (near: Opened['ask']['near']): Opened => ({
+  key: 'k',
+  id: 'f0',
+  path: { text: 'src/a.ts' },
+  version: 'new',
+  marked: { from: 3, to: 4 },
+  ask: {
+    at: { kind: 'line', at: { file: 'f0', side: 'new', line: 3, column: 2 } },
+    near,
+    focus: true,
+    count: 1,
+  },
+});
+
+describe('a file opened at a line of another revision', () => {
+  const WAS = ['one', 'two', 'three', 'four'];
+
+  it('has its cursor and its marks where that line is now', () => {
+    const open = openedAt(openedNear(nearby(WAS, 3)), ['zero', ...WAS]);
+    expect(open.ask.at).toEqual({
+      kind: 'line',
+      at: { file: 'f0', side: 'new', line: 4, column: 2 },
+    });
+    expect(open.marked).toEqual({ from: 4, to: 5 });
+    // Once there, it's of the file as it's read.
+    expect(openedAt(open, ['zero', 'and more', ...WAS])).toBe(open);
+  });
+
+  it('is as it was asked for, at the revision it’s of, or with nothing to find it by', () => {
+    const same = openedNear(nearby(WAS, 3));
+    expect(openedAt(same, WAS)).toBe(same);
+    const unknown = openedNear(undefined);
+    expect(openedAt(unknown, ['zero', ...WAS])).toBe(unknown);
+  });
+});
+
 describe('a file’s page on GitHub', () => {
   const pull = { owner: 'rozed-dev', repo: 'e2e', number: 78 };
 
@@ -231,19 +270,5 @@ describe('a file’s page on GitHub', () => {
     expect(fileLink(pull, HEAD, { text: 'caf�', hex: '636166e9' })).toBe(
       `https://github.com/rozed-dev/e2e/blob/${HEAD}/caf%E9`,
     );
-  });
-});
-
-describe('a file too large to show', () => {
-  it('says which limit it is over, in MB', () => {
-    expect(tooLargeReason({ kind: 'size', size: 60 * 1024 ** 2 })).toBe(
-      'It’s 60 MB, over the 50 MB limit.',
-    );
-    // Just over the limit, it never reads as the limit itself.
-    expect(tooLargeReason({ kind: 'size', size: 50 * 1024 ** 2 + 1 })).toBe(
-      'It’s 50.1 MB, over the 50 MB limit.',
-    );
-    expect(tooLargeReason({ kind: 'size', size: null })).toBe('It’s over the 50 MB limit.');
-    expect(tooLargeReason({ kind: 'longLine' })).toBe('It has a line over 1 MB long.');
   });
 });

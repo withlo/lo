@@ -24,29 +24,41 @@ function setup(
   const ran: Ran[] = [];
   const errors: [unknown, string][] = [];
   const refused: [string, string][] = [];
-  let time = 0;
+  /** Each command asked for, and then, where it only brought back what it acts on, that. */
+  const asked: string[] = [];
+  /** The keys that were no sequence, and where. */
+  const none: string[] = [];
+  /** The characters typed in code that nothing there takes, and where. */
+  const unused: string[] = [];
   const registry = new Registry({
     system: options.system ?? 'mac',
     commands: options.commands ?? testCommands(ran),
     ...(options.here ? { here: options.here } : {}),
-    now: () => time,
     onError: (error, command) => errors.push([error, command?.id ?? 'view']),
     onRefused: (reason, id) => refused.push([reason, id]),
+    onNoSequence: (strokes, where, _within, onThread) =>
+      none.push(
+        `${keyLabels(strokes, 'mac').join('')} in ${where}${onThread ? ', on a thread' : ''}`,
+      ),
+    onNoKey: (stroke, where, _within, onThread) =>
+      unused.push(
+        `${keyLabels([stroke], 'mac').join('')} in ${where}${onThread ? ', on a thread' : ''}`,
+      ),
+    onAsked: ({ id }) => asked.push(id),
+    onBroughtBack: ({ id }) => asked.push(`${id} brought back`),
   });
-  /** Presses each key, written in Lo's notation, at `where`, 10 ms apart. */
+  /** Presses each key, written in Lo's notation, at `where`. */
   const press = (keys: readonly string[], where: KeyPlace, repeat = false) =>
     keys.map((text) => {
-      time += 10;
       const strokes = systemStrokes(parseKeys(text), registry.system);
       return registry.handle({ strokes, repeat, composing: false }, where).kind;
     });
   /** Presses one key read as each of `strokes`, as `eventStrokes` reads a layout's keys. */
   const pressRead = (strokes: readonly string[], where: KeyPlace) => {
-    time += 10;
     const read = strokes.map((text) => systemStrokes(parseKeys(text), registry.system)[0]!);
     return registry.handle({ strokes: read, repeat: false, composing: false }, where).kind;
   };
-  return { registry, ran, errors, refused, press, pressRead };
+  return { registry, ran, errors, refused, none, unused, asked, press, pressRead };
 }
 
 describe('a target out of sight', () => {
@@ -95,6 +107,7 @@ describe('a target out of sight', () => {
     const bring = (what: 'line' | 'thread') => () => {
       brought.push(what);
       view.away = undefined;
+      return true;
     };
     view.away = {
       // The file on screen, a.ts's line 90 at the top, once the line isn't.
@@ -106,14 +119,31 @@ describe('a target out of sight', () => {
   }
 
   test('is brought back by a key on it, which acts at the next press', () => {
-    const { press, ran, refused, brought, at } = scrolledAway('line', 'thread');
+    const { press, ran, refused, asked, brought, at } = scrolledAway('line', 'thread');
     press(['c'], at);
     expect(ran).toEqual([]);
     expect(refused).toEqual([]);
     expect(brought).toEqual(['line']);
+    expect(asked).toEqual(['diff.comment', 'diff.comment brought back']);
     press(['c'], at);
     expect(ran.map(([id]) => id)).toEqual(['diff.comment']);
     expect(brought).toEqual(['line']);
+    expect(asked.slice(2)).toEqual(['diff.comment']);
+  });
+
+  test('is acted on at once where nothing moves to bring it back, as with it covered where it is', () => {
+    const { press, ran, asked, view, at } = scrolledAway();
+    const tried: string[] = [];
+    const still = (what: string) => () => {
+      tried.push(what);
+      return false;
+    };
+    view.away = { line: still('line'), thread: still('thread') };
+    press(['c', 'enter', 'c'], at);
+    expect(tried).toEqual(['line', 'thread', 'line']);
+    const each = ['diff.comment', 'sight.open', 'diff.comment'];
+    expect(ran.map(([id]) => id)).toEqual(each);
+    expect(asked).toEqual(each);
   });
 
   test('is brought back by a key only a thread has, too', () => {
@@ -141,7 +171,7 @@ describe('a target out of sight', () => {
 
   test('on a line with no thread, a key on a thread brings the line back, to say so there', () => {
     const { registry, brought } = scrolledAway();
-    const away = { line: () => void brought.push('line') };
+    const away = { line: () => brought.push('line') > 0 };
     expect(registry.run('sight.resolve', { ...place(4), away }, undefined, true)).toBe('');
     expect(brought).toEqual(['line']);
   });
@@ -173,13 +203,35 @@ describe('a target out of sight', () => {
 
   test('is brought back by a key in a thread’s popover, scrolled away with focus in it', () => {
     const { registry, ran, brought } = scrolledAway();
-    const away = { thread: () => void brought.push('popover') };
+    const away = { thread: () => brought.push('popover') > 0 };
     const target = { kind: 'thread', thread: 't1' } as const;
     expect(registry.run('sight.resolve', { ...target, away }, undefined, true)).toBe('');
     expect(brought).toEqual(['popover']);
     expect(registry.run('sight.resolve', target, undefined, true)).toBe(true);
     expect(ran).toEqual([['sight.resolve', target]]);
   });
+
+  const under = place(4);
+  test.each([
+    { kind: 'thread', thread: 't1', on: under },
+    { kind: 'note', at: { file: 'a.ts', side: 'new', line: 4 } },
+  ] as const)(
+    'is brought back by a key on the line or its file in a $kind’s popover, scrolled away too',
+    (target) => {
+      const { registry, ran, brought } = scrolledAway();
+      const back = () => brought.push('popover') > 0;
+      const away = { thread: back, line: back };
+      for (const id of ['diff.comment', 'sight.fold']) {
+        expect([id, registry.run(id, { ...target, away }, undefined, true)]).toEqual([id, '']);
+        expect([id, registry.run(id, target, undefined, true)]).toEqual([id, true]);
+      }
+      expect(brought).toEqual(['popover', 'popover']);
+      expect(ran).toEqual([
+        ['diff.comment', under],
+        ['sight.fold', under],
+      ]);
+    },
+  );
 
   test('is brought back by the palette and the app menu too', () => {
     const { registry, ran, view, target, brought } = scrolledAway('line');
@@ -209,8 +261,8 @@ describe('running a command', () => {
 
   test('says why it didn’t run', () => {
     const { registry, ran } = setup();
-    expect(registry.run('diff.reply', place(4))).toBe('Reply doesn’t apply here.');
-    expect(registry.run('diff.comment', { kind: 'none' })).toBe('Comment doesn’t apply here.');
+    expect(registry.run('diff.reply', place(4))).toBe('Go to a thread first');
+    expect(registry.run('diff.comment', { kind: 'none' })).toBe('Go to a line first');
     expect(registry.run('vim.down', place(1))).toBe('Line down is Vim’s.');
     expect(registry.run('diff.nope', place(1))).toBe('There’s no command called diff.nope.');
     expect(ran).toEqual([]);
@@ -365,6 +417,34 @@ describe('keys', () => {
     expect(errors.map(([, id]) => id)).toEqual(['diff.markViewed']);
   });
 
+  test('a character no one takes in a code view with no Vim is told of, but not one held or typed', () => {
+    const { unused, none, press } = setup();
+    const view = new FakeView();
+    view.target = { ...place(4), thread: 't1' };
+    // With Vim it's Vim's to take or leave.
+    expect(press(['r', 'j'], scope('file', view))).toEqual(['pass', 'pass']);
+    expect(unused).toEqual([]);
+    view.plain = true;
+    // `j` is the view's own.
+    expect(press(['r', 'j', 'down', 'cmd+r'], scope('file', view))).toEqual([
+      'pass',
+      'pass',
+      'pass',
+      'pass',
+    ]);
+    expect(unused).toEqual(['r in file, on a thread']);
+    press(['r'], scope('file', view), true);
+    view.mode = 'insert';
+    press(['r'], scope('box', view, 'editable'));
+    view.mode = 'normal';
+    press(['r'], scope('timeline'));
+    expect(unused).toHaveLength(1);
+    view.target = place(5);
+    press(['r', ']', 'x'], scope('file', view));
+    expect(unused.slice(1)).toEqual(['r in file']);
+    expect(none).toEqual([']x in file']);
+  });
+
   test('in a code view with no Vim, a motion’s key runs it, from a header as from a line', () => {
     const { registry, ran, refused, press } = setup();
     const view = new FakeView();
@@ -378,7 +458,7 @@ describe('keys', () => {
     expect(ran).toEqual([['diff.nextFile', header]]);
     expect(refused).toEqual([]);
     // Asked for any other way, it acts on what it's declared to.
-    expect(registry.run('diff.nextFile', header)).toBe('Next file doesn’t apply here.');
+    expect(registry.run('diff.nextFile', header)).toBe('Go to a line first');
   });
 
   test('a held key goes back to the code view when the next doesn’t complete a sequence', () => {
@@ -437,6 +517,21 @@ describe('keys', () => {
       pressRead(['å', 'alt+a'], scope('box', Object.assign(new FakeView(), { mode: 'insert' }))),
     ).toBe('pass');
     expect(ran).toHaveLength(2);
+  });
+
+  test('Esc ends what’s selected in a code view from its text, and comes back to that from the rest', () => {
+    const back = defineCommands('code', {
+      back: { label: 'Back to the code', group: 'View', keys: ['esc'], when: { scope: 'diff' } },
+    });
+    const { asked, press } = setup({ commands: [...commandsOf(back)] });
+    const view = new FakeView();
+    const state = view.keyState();
+    view.keyState = () => ({ ...state, plain: true, selects: true });
+    expect(press(['esc'], scope('diff', view, 'editable'))).toEqual(['pass']);
+    expect(asked).toEqual([]);
+    // With focus on the line numbers, say.
+    expect(press(['esc'], scope('diff', view))).toEqual(['stop']);
+    expect(asked).toEqual(['code.back']);
   });
 
   test('a code view that can’t say its state gets no keys, and Lo’s chords still run', () => {
@@ -509,13 +604,20 @@ describe('keys', () => {
       ).toEqual([['broken', 'view']]);
     });
 
-    test('a key held anywhere else is dropped after a second', () => {
-      const { registry, ran, press } = setup();
+    test('a key held anywhere else waits as long, and the next never runs alone', () => {
+      const { registry, ran, none, press } = setup();
       press(['z'], scope('tree'));
-      vi.advanceTimersByTime(1000);
+      vi.advanceTimersByTime(60_000);
+      expect(registry.isPending()).toBe(true);
+      expect(press(['R'], scope('tree'))).toEqual(['stop']);
+      expect(ran.map(([id]) => id)).toEqual(['tree.openAll']);
+      press(['z'], scope('tree'));
+      vi.advanceTimersByTime(60_000);
+      // `e` marks a file viewed there.
+      expect(press(['e'], scope('tree'))).toEqual(['stop']);
+      expect(ran).toHaveLength(1);
+      expect(none).toEqual(['ze in tree']);
       expect(registry.isPending()).toBe(false);
-      expect(press(['R'], scope('tree'))).toEqual(['pass']);
-      expect(ran).toEqual([]);
     });
   });
 

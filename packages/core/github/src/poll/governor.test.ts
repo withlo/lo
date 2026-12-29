@@ -3,6 +3,7 @@ import { expect, test } from 'vitest';
 import { RateLimits } from '../rate-limit.ts';
 import {
   backoff,
+  hasPlenty,
   interval,
   pollConfig,
   rateLimitState,
@@ -42,6 +43,21 @@ test('slows under 20 percent and polls only the open pr under 5', () => {
   expect(state([['graphql', 250]])).toEqual({ kind: 'slowed', low: low('graphql', 250) });
   expect(state([['graphql', 249]])).toEqual({ kind: 'openOnly', low: low('graphql', 249) });
   expect(state([['core', 1]])).toEqual({ kind: 'openOnly', low: low('core', 1) });
+});
+
+test('there’s plenty with half of every limit left, or once it resets', () => {
+  const plenty = (pairs: [string, number][], now = RESET - 600) =>
+    hasPlenty(limits(pairs), at(now), pollConfig());
+  expect(plenty([])).toBe(true);
+  expect(plenty([['graphql', 2500]])).toBe(true);
+  expect(plenty([['graphql', 2499]])).toBe(false);
+  // REST has less left than GraphQL.
+  const mixed: [string, number][] = [
+    ['core', 2499],
+    ['graphql', 5000],
+  ];
+  expect(plenty(mixed)).toBe(false);
+  expect(plenty(mixed, RESET)).toBe(true);
 });
 
 test('pauses until the reset when used up', () => {
@@ -116,14 +132,22 @@ test('intervals by tier presence and rate limit', () => {
   expect(seconds('open', 'front', normal)).toBe(10);
   expect(seconds('open', 'shown', normal)).toBe(20);
   expect(seconds('open', 'away', normal)).toBe(300);
-  expect(seconds('watched', 'front', normal)).toBe(120);
-  expect(seconds('watched', 'shown', normal)).toBe(120);
+  expect(seconds('watched', 'front', normal)).toBe(30);
+  expect(seconds('watched', 'shown', normal)).toBe(30);
   expect(seconds('watched', 'away', normal)).toBe(300);
+  expect(seconds('stacks', 'front', normal)).toBe(120);
+  expect(seconds('stacks', 'away', normal)).toBe(300);
+  // Whether the open one changed is asked more often still, but only while someone can see it.
+  expect(seconds('glance', 'front', normal)).toBe(3);
+  expect(seconds('glance', 'shown', normal)).toBe(10);
+  expect(seconds('glance', 'away', normal)).toBeUndefined();
 
   const slowed: RateLimitState = { kind: 'slowed', low: low('core', 900) };
   expect(seconds('open', 'front', slowed)).toBe(20);
   expect(seconds('open', 'shown', slowed)).toBe(40);
-  expect(seconds('watched', 'front', slowed)).toBe(240);
+  expect(seconds('watched', 'front', slowed)).toBe(60);
+  expect(seconds('stacks', 'front', slowed)).toBe(240);
+  expect(seconds('glance', 'front', slowed)).toBe(6);
   expect(seconds('open', 'away', slowed)).toBe(600);
 
   const openOnly: RateLimitState = { kind: 'openOnly', low: low('core', 100) };
@@ -131,6 +155,8 @@ test('intervals by tier presence and rate limit', () => {
   expect(seconds('open', 'shown', openOnly)).toBe(120);
   expect(seconds('open', 'away', openOnly)).toBe(300);
   expect(seconds('watched', 'front', openOnly)).toBeUndefined();
+  expect(seconds('stacks', 'front', openOnly)).toBeUndefined();
+  expect(seconds('glance', 'front', openOnly)).toBeUndefined();
 
   const paused: RateLimitState = {
     kind: 'paused',

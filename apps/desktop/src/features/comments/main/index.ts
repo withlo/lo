@@ -7,22 +7,19 @@
 // `comments.reviews`, and the submit dialog's summary, kept with the drafts and offered as
 // `comments.drafts` (`./summary.ts`), for submitting a review; and the images in posts, and
 // avatars, which the window loads only on the image scheme, served here from GitHub's image hosts
-// (`./images.ts`) with what's kept of them (`./wiring.ts`), and the videos in posts, a part at a
-// time on the media scheme (`./videos.ts`).
+// (`./images.ts`), and the videos in posts, a part at a time on the media scheme (`./videos.ts`).
+// Posts' HTML and images are kept from run to run (`./wiring.ts`).
 // An image or a video in a post is fetched, and kept, as the account its pull request's tab acts
 // as, whose token goes only to GitHub's address for an attachment. And the files attached to
 // comments, uploaded as the window hands them over (`./uploads.ts`).
 
-import { join } from 'node:path';
-
-import { IMAGES_FOLDER } from '@lo/git';
-import { attachmentTarget } from '@lo/github';
+import { attachmentTarget, PullRef } from '@lo/github';
 import { app, net, session } from 'electron';
 
 import { readImageAddress } from '../../../ipc/images.ts';
 import { readVideoAddress } from '../../../ipc/media.ts';
-import { githubSettings } from '../../../main/environment.ts';
-import { defineFeature } from '../../../main/features.ts';
+import { catchesUp, githubSettings } from '../../../main/environment.ts';
+import { defineFeature, type FeatureContext } from '../../../main/features.ts';
 import { netFetch } from '../../../main/fetch.ts';
 import { windowPartition } from '../../../main/policy.ts';
 import { quitLeft } from '../../../main/quitting.ts';
@@ -38,19 +35,20 @@ import { comparisons } from '../../revisions/service.ts';
 import { clearing, settings } from '../../settings/service.ts';
 import { openAgain, tabs } from '../../tab/service.ts';
 import { contract } from '../contract.ts';
-import { bodies, drafts, reviews } from '../service.ts';
+import { bodies, drafts, type KeptBodies, reviews } from '../service.ts';
 import { threads as threadsSetting, vim } from '../settings.ts';
-import { readBodies } from './bodies.ts';
+import { Ahead, type BodiesSources, keptBodies, readAhead, readBodies } from './bodies.ts';
 import { CommentableReads } from './commentable.ts';
 import { DraftStore } from './drafts.ts';
 import { Landing } from './landing.ts';
+import { PressedStore } from './pressed.ts';
 import { IMAGE_LIMITS, ImageError } from './images.ts';
 import { Signatures } from './signatures.ts';
 import { summaries } from './summary.ts';
 import { ThreadReads } from './threads.ts';
 import { Uploads } from './uploads.ts';
 import { VideoError, Videos } from './videos.ts';
-import { startImages, type ServedImages } from './wiring.ts';
+import { startKept, type Kept } from './wiring.ts';
 import { Writer } from './writer.ts';
 
 /**
@@ -73,9 +71,11 @@ let writer: Writer | undefined;
 let commentable: CommentableReads | undefined;
 let store: DraftStore | undefined;
 let uploads: Uploads | undefined;
-let served: ServedImages | undefined;
+let keeping: Kept | undefined;
 /** The addresses GitHub signed in the posts read last, for the images and videos in them. */
 const signatures = new Signatures();
+/** Descriptions' HTML read before the window could ask for it. */
+const ahead = new Ahead();
 const stops: (() => void)[] = [];
 
 /** What `start` made, for a handler: the window asks nothing before main has started. */
@@ -84,26 +84,37 @@ function started<T>(made: T | undefined): T {
   return made;
 }
 
+/** What reading posts' HTML needs of the other features. */
+function bodiesSources({ use }: Pick<FeatureContext<typeof contract>, 'use'>): BodiesSources {
+  return {
+    pull: (view) => use(tabs).pull(view),
+    poller: (login) => use(github).poller(login),
+    signatures,
+    renderings: started(keeping).renderings,
+    ahead,
+  };
+}
+
+/** Posts' HTML as the window gets it. */
+const forWindow = ({ description, bodies: posts }: KeptBodies) => ({
+  description: description ?? null,
+  posts: [...posts].map(([id, html]) => ({ id, html })),
+});
+
 export default defineFeature(contract, {
   uses: [github, tabs, comparisons, settings, clearing],
   provide: (context) => [
     provides(bodies, {
-      read: (id, posts, options) =>
-        readBodies(
-          {
-            pull: (view) => context.use(tabs).pull(view),
-            poller: (login) => context.use(github).poller(login),
-            signatures,
-          },
-          id,
-          posts,
-          options,
-        ),
+      kept: (id, asked) => keptBodies(bodiesSources(context), id, asked),
+      read: (id, asked) => readBodies(bodiesSources(context), id, asked),
+      ahead: (id) => readAhead(bodiesSources(context), id),
     }),
     // For the submit dialog: your pending review, a turn among the writes, and its summary.
     provides(reviews, {
       current: (id) => reads?.current(id) ?? { threads: undefined, review: undefined },
-      inTurn: (id, write) => started(writer).inTurn(id, write),
+      inTurn: (...asked) => started(writer).inTurn(...asked),
+      goesWith: (login, pull, ...asked) => started(writer).goesWith({ login, pull }, ...asked),
+      uploading: (login, pull) => started(store).reviewWaits(login, pull),
     }),
     provides(
       drafts,
@@ -112,47 +123,60 @@ export default defineFeature(contract, {
   ],
   handlers: {
     async bodies({ id, posts, description }, { use }) {
-      const read = await use(bodies).read(id, posts, { description });
-      return {
-        description: read.description ?? null,
-        posts: [...read.bodies].map(([post, html]) => ({ id: post, html })),
-        gone: read.gone,
-      };
+      const read = await use(bodies).read(id, { posts, description: description ?? undefined });
+      return { ...forWindow(read), gone: read.gone };
     },
-    sizes: () => started(served).sizes(),
-    current: ({ id }) => ({
-      ...(reads?.current(id) ?? { threads: undefined, review: undefined }),
-      drafts: writer?.draftsOf(id),
-    }),
-    reread({ id }) {
-      reads?.reread(id);
+    kept: async ({ id, posts, description }, { use }) =>
+      forWindow(await use(bodies).kept(id, { posts, description: description ?? undefined })),
+    sizes: () => started(keeping).sizes(),
+    current: ({ id }) =>
+      reads?.current(id) ?? { threads: undefined, turn: undefined, review: undefined },
+    currentReview: ({ id }) => reads?.current(id).review,
+    currentDrafts: ({ id }) => writer?.draftsOf(id),
+    async reread({ id }) {
+      await reads?.reread(id);
     },
-    draft({ id, as, place, text, home, on }) {
-      started(writer).save(id, as, place, text, home, on);
+    draft({ id, as, place, text, home, on, moves: heard, ...saved }) {
+      started(writer).save(id, as, place, text, home, on, { ...saved, heard });
     },
-    discard({ id, as, place }) {
-      started(writer).discard(id, as, place);
+    discard({ id, as, place, moves: heard }) {
+      started(writer).discard(id, as, place, heard);
     },
-    openAgain: ({ id, as }, { use }) => openAgain(use(tabs), started(writer).wrote(id, as)),
+    openAgain(asked, { use }) {
+      if ('id' in asked) {
+        return openAgain(use(tabs), started(writer).wrote(asked.id, asked.as));
+      }
+      const { owner, repo, number } = asked.pull;
+      return openAgain(use(tabs), { login: asked.as, pull: new PullRef(owner, repo, number) });
+    },
+    unsaid: () => started(writer).unsaid(),
+    unsaidActs: () => started(writer).unsaidActs(),
+    saidActs({ acts }) {
+      for (const { pull, as, node } of acts) {
+        const { owner, repo, number } = pull;
+        started(writer).saidAct({ login: as, pull: new PullRef(owner, repo, number) }, node);
+      }
+    },
     commentable: ({ id, on, path, previous }) => started(commentable).read(id, on, path, previous),
     numbered: ({ id, place, on }) => started(writer).numbered(id, place, on),
-    send: ({ id, as, place, text, how, moves: heard, on, send }, { use }) =>
+    send: ({ id, as, place, text, how, moves: heard, on, goes, send }, { use }) =>
       started(writer).keeping(
         id,
         as,
         place,
         text,
+        goes,
         () =>
           use(tabs).sending(id, as, () =>
-            started(writer).send(id, place, text, how, { heard, on, send }),
+            started(writer).send(id, place, text, how, { heard, on, goes, send }),
           ),
-        on,
+        { on, heard },
       ),
     check({ id, place }) {
       started(writer).check(id, place);
     },
-    checkAct({ id, node }) {
-      started(writer).checkAct(id, node);
+    checkAct({ id, node }, _context, { page }) {
+      started(writer).checkAct(id, node, page);
     },
     attachable: ({ id }) => started(uploads).check(id),
     upload({ id, as, upload, name, bytes }, { use }) {
@@ -167,13 +191,13 @@ export default defineFeature(contract, {
     editing: ({ id, as, place, base }, { use }) =>
       use(tabs).sending(id, as, () => started(writer).editing(id, place, base)),
     edit: ({ id, as, place, text }, { use }) =>
-      started(writer).keeping(id, as, place, text, () =>
+      started(writer).keeping(id, as, place, text, 'alone', () =>
         use(tabs).sending(id, as, () => started(writer).edit(id, place, text)),
       ),
-    resolve: ({ id, as, thread, resolved }, { use }) =>
-      use(tabs).sending(id, as, () => started(writer).resolve(id, thread, resolved)),
-    remove: ({ id, as, thread, comment, asked }, { use }) =>
-      use(tabs).sending(id, as, () => started(writer).remove(id, thread, comment, asked)),
+    resolve: ({ id, as, thread, resolved }, { use }, { page }) =>
+      use(tabs).sending(id, as, () => started(writer).resolve(id, thread, resolved, page)),
+    remove: ({ id, as, thread, comment, asked }, { use }, { page }) =>
+      use(tabs).sending(id, as, () => started(writer).remove(id, thread, comment, asked, page)),
   },
   start({ use, publish, database, cacheFolder }) {
     use(settings).declare(vim);
@@ -195,14 +219,17 @@ export default defineFeature(contract, {
       view: (id) => service.pull(id),
       written: (id, login) => service.written(id, login),
       drafts: kept,
+      pressed: new PressedStore(database),
       publish: (view) => publish('drafts', view),
       publishActs: (view) => publish('acts', view),
+      undone: () => publish('undone', {}),
       publishJoined: (view) => publish('joined', view),
       found: (login, pull) => reads?.renamed(login, pull),
       landing,
       takeStart: (id) => service.takeStart(id),
       log: (line) => log(`writing: ${line}`),
       ahead: async (login) => (await use(github).client(login)).githubAhead(),
+      catchesUp: catchesUp({ packaged: app.isPackaged, env: process.env }),
     });
     writer = writing;
     uploads = new Uploads({
@@ -231,7 +258,7 @@ export default defineFeature(contract, {
         const from = old.head === now.base ? null : old.head;
         return { key, from, replayed: old.base !== now.base };
       },
-      publishThreads: (view) => publish('threads', view),
+      publishThreads: (sent) => publish('threads', sent),
       publishReview: (view) => publish('review', view),
       sends: {
         named: (login, pull, rows) => writing.named(login, pull, rows),
@@ -285,17 +312,17 @@ export default defineFeature(contract, {
       },
       signatures,
     };
-    served = startImages({
+    keeping = startKept({
       asking: { ...asking, fetch },
       database,
-      folder: join(cacheFolder, IMAGES_FOLDER),
+      cacheFolder,
       github: use(github),
       clearing: use(clearing),
       changed: (bot) => publish('bots', bot),
       measured: (image) => publish('measured', image),
       log,
     });
-    const { images } = served;
+    const { images } = keeping;
     const windowSession = session.fromPartition(windowPartition);
     stops.push(
       serveImages(windowSession, async (address): Promise<ServedImage | undefined> => {
@@ -344,7 +371,7 @@ export default defineFeature(contract, {
     uploads = undefined;
     commentable = undefined;
     // What an account removed just now had fetched goes before Lo does.
-    await served?.stop();
-    served = undefined;
+    await keeping?.stop();
+    keeping = undefined;
   },
 });

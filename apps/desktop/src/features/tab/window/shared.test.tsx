@@ -6,6 +6,7 @@ import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from '
 import { LOADING_DELAY_MS } from '@lo/ui';
 import { NO_TARGET } from '@lo/ui/commands';
 
+import { setMiddle } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
 import type { Tab } from '../contract.ts';
 import { viewFocus } from './layout.ts';
@@ -17,6 +18,7 @@ import {
   onClosed,
   onPullView,
   onTabSwitch,
+  onViewsShown,
   openedOn,
   pullOf,
   setViewsShown,
@@ -24,10 +26,13 @@ import {
   showInstead,
   showMiddle,
   showTabOf,
+  stillChoosing,
   tabState,
   useActiveTab,
+  usePostMedia,
   useRunLayers,
   useTabState,
+  waitLeft,
   type PullView,
 } from './shared.ts';
 import { showPull, showTabs } from './store.ts';
@@ -77,6 +82,27 @@ describe('the tab on screen', () => {
   });
 });
 
+describe('a wait for a first read', () => {
+  it('counts from the view’s first coming on screen, and shows nothing at least', () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    showTabs({ tabs: [fd, bat], active: 'fd' });
+    vi.advanceTimersByTime(400);
+    expect(waitLeft('fd', 1_000)).toBe(600);
+    // Not on screen yet, it begins now.
+    expect(waitLeft('bat', 1_000)).toBe(1_000);
+    showTabs({ tabs: [fd, bat], active: 'bat' });
+    vi.advanceTimersByTime(400);
+    showTabs({ tabs: [fd, bat], active: 'fd' });
+    expect(waitLeft('fd', 1_000)).toBe(LOADING_DELAY_MS);
+    expect(waitLeft('bat', 1_000)).toBe(600);
+    // Closed and opened again, it begins anew.
+    showTabs({ tabs: [bat], active: 'bat' });
+    showTabs({ tabs: [fd, bat], active: 'fd' });
+    expect(waitLeft('fd', 1_000)).toBe(1_000);
+  });
+});
+
 /** View `id` as main says it. */
 const viewSaid = (id: string): PullView => ({
   id,
@@ -102,6 +128,23 @@ describe('a view of a pull request', () => {
     stop();
     showPull(viewSaid('fd'));
     expect(heard).toHaveBeenCalledTimes(2);
+  });
+});
+
+/** Whether a post in view `tab` loads its picture and its video, from the tab's account. */
+function Media({ tab }: { tab: string }) {
+  const { images, videos } = usePostMedia(tab);
+  const at = 'https://github.com/user-attachments/assets/2b7f1c1e-0a51-4d0b-9f6a-3c1a7f3b8a10';
+  return [images(at), videos(at)].map((address) => (address === undefined ? 'link' : 'drawn'));
+}
+
+describe('a view the window stopped on twice', () => {
+  it('loads none of its posts’ pictures and videos, until it’s drawn whole again', () => {
+    showTabs({ tabs: [fd, bat], active: 'fd', without: { fd: 'media' } });
+    const [stopped, other] = [render(<Media tab="fd" />), render(<Media tab="bat" />)];
+    expect([stopped.text(), other.text()]).toEqual(['linklink', 'drawndrawn']);
+    act(() => showTabs({ tabs: [fd, bat], active: 'fd' }));
+    expect(stopped.text()).toBe('drawndrawn');
   });
 });
 
@@ -341,15 +384,35 @@ describe('the middle views', () => {
     setViewsShown('fd', ['overview.view']);
     const handler = showingMiddle('overview.view');
     expect(handler.checked?.(NO_TARGET)).toBe(false);
+    expect(stillChoosing('fd')).toBe(true);
     expect(showMiddle('fd', 'overview.view')).toBe(true);
     expect(chosen).toBe(true);
     expect(handler.checked?.(NO_TARGET)).toBe(true);
+    expect(stillChoosing('fd')).toBe(false);
     // A tab that opened on another view has chosen: it's on the overview as it's shown there.
     chosen = false;
     panels.set('fd', { middle: 'overview.view', opened: 'diff.view' });
     expect(handler.checked?.(NO_TARGET)).toBe(true);
+    expect(stillChoosing('fd')).toBe(false);
     expect(showMiddle('fd', 'overview.view')).toBe(true);
     expect(chosen).toBe(false);
+  });
+
+  it('are told as a tab first draws them, and each time it draws others', () => {
+    showTabs({ tabs: [fd, bat], active: 'fd' });
+    const heard: [string, readonly string[]][] = [];
+    const stop = onViewsShown((tab, ids) => heard.push([tab, ids]));
+    setViewsShown('fd', ['overview.view']);
+    setViewsShown('fd', ['overview.view']);
+    setViewsShown('fd', ['overview.view', 'diff.view']);
+    setViewsShown('bat', ['diff.view']);
+    stop();
+    setViewsShown('bat', ['timeline.view']);
+    expect(heard).toEqual([
+      ['fd', ['overview.view']],
+      ['fd', ['overview.view', 'diff.view']],
+      ['bat', ['diff.view']],
+    ]);
   });
 
   it('have the view switch go to the timeline at once where the tab goes there by itself before its wait shows', () => {
@@ -407,6 +470,71 @@ function drawTwo() {
   });
   return { main, reading, code, note, panel };
 }
+
+/** The tab `fd` on screen on `ids`, each drawn in its place with something to take focus, and a tree. */
+function onViews(...ids: string[]) {
+  showTabs({ tabs: [fd, bat], active: 'fd' });
+  const { ids: were, choosing } = middleIds;
+  Object.assign(middleIds, { ids: ['overview.view', 'diff.view', 'timeline.view'], choosing: [] });
+  panels.set('fd', { middle: ids[0], opened: ids[0] });
+  setViewsShown('fd', ids);
+  const main = document.createElement('main');
+  main.setAttribute('data-lo-middle', '');
+  main.tabIndex = -1;
+  const views = document.createElement('div');
+  views.setAttribute('data-lo-views', '');
+  const tree = document.createElement('div');
+  tree.tabIndex = -1;
+  document.body.append(tree, main);
+  main.append(views);
+  const stops = ids.map((id) => {
+    const view = document.createElement('div');
+    view.setAttribute('data-lo-middle-view', id);
+    const own = document.createElement('div');
+    own.tabIndex = -1;
+    view.append(own);
+    views.append(view);
+    return setMiddle({
+      focus: () => own.focus(),
+      root: () => own,
+      holds: (focused) => focused === own,
+      here: () => undefined,
+    });
+  });
+  onTestFinished(() => {
+    for (const stop of stops) stop();
+    main.remove();
+    tree.remove();
+    Object.assign(middleIds, { ids: were, choosing });
+  });
+  tree.focus();
+  const on = () => {
+    const { activeElement } = document;
+    if (activeElement === tree) return 'tree';
+    if (activeElement === main) return 'nowhere';
+    return activeElement?.parentElement?.getAttribute('data-lo-middle-view');
+  };
+  return { on, press: (id: string) => void showingMiddle(id).run(NO_TARGET) };
+}
+
+describe('the key of a view', () => {
+  it('goes to one on screen already, from a panel or the view beside it, and shows nothing else', () => {
+    const { on, press } = onViews('timeline.view', 'diff.view');
+    for (const id of ['timeline.view', 'diff.view', 'timeline.view']) {
+      press(id);
+      expect(on()).toBe(id);
+    }
+    expect(panels.get('fd').middle).toBe('timeline.view');
+  });
+
+  it('has one that comes in place of the only one on screen take the keyboard as it’s drawn', () => {
+    const { on, press } = onViews('timeline.view');
+    press('diff.view');
+    expect(panels.get('fd').middle).toBe('diff.view');
+    // For the view that comes to take.
+    expect(on()).toBe('nowhere');
+  });
+});
 
 describe('focus nowhere in particular', () => {
   it('goes to the view with focus, of two side by side', () => {

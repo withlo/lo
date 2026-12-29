@@ -21,6 +21,7 @@ import { useStore } from 'zustand';
 import { registry, useKeys } from '../../../window/commands/registry.ts';
 import { explain } from '../../../window/explain.ts';
 import { useAccounts } from '../../accounts/window/shared.ts';
+import type { Blocked, Preview } from '../contract.ts';
 import {
   boxClosed,
   boxStore,
@@ -39,7 +40,7 @@ import {
 } from './box.ts';
 import type { Row } from './listing.ts';
 import { LinkNote } from './Note.tsx';
-import { StateIcon, Viewed } from './PullParts.tsx';
+import { Account, PERSON, StateIcon, Viewed } from './PullParts.tsx';
 import {
   blockedLine,
   blockedWords,
@@ -55,9 +56,6 @@ function labels(keys: string): string[] {
   const { system } = registry();
   return keyLabels(systemStrokes(parseKeys(keys), system), system);
 }
-
-/** An account, as the box draws one beside its name. */
-const PERSON = <Icon name="user-round" size={14} className="text-fg-muted" />;
 
 /** The icon of each way on from a pull request that can't be opened. */
 const WAYS: Readonly<Record<BlockedWay['kind'], IconName>> = {
@@ -101,7 +99,7 @@ function messageFor(state: BoxState, on: Row | undefined): ReactNode {
   const { typed, opening, error } = state;
   const preview = currentPreview(state);
   // A pull request's tab is there at once; the browser may take a moment.
-  if (opening && preview?.kind === 'web') return <Waiting>Opening link…</Waiting>;
+  if (opening && preview && inBrowser(preview)) return <Waiting>Opening link…</Waiting>;
   if (error !== undefined) {
     return (
       <Failed
@@ -146,8 +144,8 @@ function messageFor(state: BoxState, on: Row | undefined): ReactNode {
       );
     }
     case 'blocked': {
-      // Its row says all there is to say of one that doesn't exist.
-      if (preview.why.kind === 'missing') return undefined;
+      // Its row says all there is to say of one that doesn't exist, or of an issue.
+      if (saysAll(preview.why)) return undefined;
       const { title, reason } = blockedWords(preview.why, preview);
       return (
         <div className="min-w-0 flex-1">
@@ -159,6 +157,16 @@ function messageFor(state: BoxState, on: Row | undefined): ReactNode {
       preview satisfies never;
       return undefined;
   }
+}
+
+/** Whether what the box has in it opens in the browser: a link that isn't a pull request's, or an issue. */
+function inBrowser(preview: Preview): boolean {
+  return preview.kind === 'web' || (preview.kind === 'blocked' && preview.why.kind === 'issue');
+}
+
+/** Whether the row of a pull request the box can't open, for `why`, says all there is to say of it. */
+function saysAll(why: Blocked): boolean {
+  return why.kind === 'missing' || why.kind === 'issue';
 }
 
 /**
@@ -191,16 +199,6 @@ function Failed({
         }
       />
     </div>
-  );
-}
-
-/** An account beside its icon, as a fact at a row's end. */
-function Account({ login }: { login: string }) {
-  return (
-    <span className="flex items-center gap-4">
-      {PERSON}
-      {login}
-    </span>
   );
 }
 
@@ -265,8 +263,8 @@ function RowView({
   return (
     <>
       <StateIcon state={pull.state} />
-      {/* What says a repository has no such number names both. */}
-      {blocked?.why.kind !== 'missing' && name}
+      {/* What says a repository has no such number, or that it's an issue's, names both. */}
+      {!(blocked && saysAll(blocked.why)) && name}
       {blocked ? (
         <span className="min-w-0 truncate text-fg-muted">
           {blockedLine(blocked.why, repo, pull.number)}
@@ -321,6 +319,7 @@ export function OpenBox() {
   return (
     <Palette<Row>
       open={state.open}
+      unseen={!state.shown}
       onOpenChange={(next) => {
         if (!next) closeBox();
       }}

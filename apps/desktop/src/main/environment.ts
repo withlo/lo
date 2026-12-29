@@ -313,15 +313,27 @@ export function pollEvery(options: { packaged: boolean; env: Environment }): num
 }
 
 /**
- * How often Lo lists each watched repository's open pull requests, and reads the pull requests it
- * watches off screen, in milliseconds, from `LO_WATCHED_POLL_MS` in a build run from source, in
- * place of 2 minutes. A list looks up the merged pull requests the last one left out, so a test
- * needn't wait minutes for those either. Nothing keeps Lo's own. A packaged build ignores it.
+ * How often Lo reads the stack of the pull request on screen, in place of 2 minutes, and the pull
+ * requests it watches off screen, in place of 30 s, in milliseconds, from `LO_WATCHED_POLL_MS` in a
+ * build run from source. The stack's read looks up the merged pull requests the last one left out,
+ * so a test needn't wait minutes for those either. Nothing keeps Lo's own. A packaged build ignores
+ * it.
  */
 export function watchedEvery(options: { packaged: boolean; env: Environment }): number | undefined {
   const wait = options.env.LO_WATCHED_POLL_MS;
   if (options.packaged || wait === undefined) return undefined;
   return milliseconds('LO_WATCHED_POLL_MS', wait);
+}
+
+/**
+ * How long after GitHub's answer to a comment was lost only a read made then says it didn't post, in
+ * milliseconds, from `LO_CATCHES_UP_MS` in a build run from source, in place of 30 s, so a test of one
+ * that went nowhere needn't wait that long; nothing to keep Lo's own. A packaged build ignores it.
+ */
+export function catchesUp(options: { packaged: boolean; env: Environment }): number | undefined {
+  const wait = options.env.LO_CATCHES_UP_MS;
+  if (options.packaged || wait === undefined) return undefined;
+  return milliseconds('LO_CATCHES_UP_MS', wait);
 }
 
 /**

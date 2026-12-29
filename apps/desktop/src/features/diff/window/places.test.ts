@@ -10,9 +10,10 @@ import { defineCommands, handlers, KEY_EVENT, listen, Registry } from '@lo/ui/co
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import type * as TabShared from '../../tab/window/shared.ts';
+import { showFile } from '../../tree/window/shared.ts';
 import type { DiffState, FileVersions } from '../contract.ts';
 import { keyOf, Loader } from './loader.ts';
-import { goToThread, keepPlaces, showPlace, showThread } from './places.ts';
+import { goToThread, keepPlaces, showPlace, showThread, showTreeFiles } from './places.ts';
 import type * as Tabs from './tabs.ts';
 import { wantedIn } from './wanted.ts';
 import { opened } from './whole.ts';
@@ -61,6 +62,8 @@ vi.mock('./tabs.ts', async (original) => ({
   ...(await original<typeof Tabs>()),
   loaderOf: () => seen.loader,
   drawnFor: () => seen.drawn,
+  filesDrawn: () => undefined,
+  givesWay: () => false,
   revealWhenDrawn: (_tab: string, reveal: unknown) => {
     seen.reveals.push(reveal);
   },
@@ -120,6 +123,7 @@ function loader(): Loader {
     moves: never,
     highlight: never,
     order: () => [],
+    writing: () => false,
     log: () => undefined,
   });
   seen.loader = made;
@@ -265,10 +269,44 @@ describe('showPlace', () => {
   });
 });
 
-/** The diff drawn beside a reading view, which says what was asked of it. */
-function drawnDiff() {
+describe('a file the tree asks for', () => {
+  const parser = keyOf(changed('src/parser.ts'));
+
+  it('shows with focus left in the tree, or as the tree goes to its code, there', () => {
+    const diff = loader();
+    diff.take(state([changed('src/parser.ts')]));
+    showTreeFiles();
+    const target = { kind: 'file', file: idOf(diff, 'src/parser.ts') };
+    showFile('diff', 't1', parser);
+    showFile('diff', 't1', parser, true);
+    expect(seen.reveals).toEqual([
+      { target, focus: false, top: true },
+      { target, focus: true, top: true },
+    ]);
+    // Drawn already.
+    const asked = drawnDiff([target.file]);
+    seen.beside = false;
+    showFile('diff', 't1', parser);
+    expect(asked).toEqual(['top file']);
+    showFile('diff', 't1', parser, true);
+    expect(asked).toEqual(['top file', 'top file', 'focus']);
+  });
+
+  it('goes to the code of one shown whole too', () => {
+    loader();
+    showTreeFiles();
+    showFile('whole', 't1', 'README.md');
+    expect(opened.get('t1')).toMatchObject({ key: 'README.md', ask: { focus: false } });
+    showFile('whole', 't1', 'README.md', true);
+    expect(opened.get('t1')).toMatchObject({ key: 'README.md', ask: { focus: true } });
+  });
+});
+
+/** The diff drawn beside a reading view, with the files `order` in it, which says what was asked. */
+function drawnDiff(order: readonly string[] = []) {
   const asked: string[] = [];
   seen.drawn = {
+    order,
     toTop: () => asked.push('top file'),
     view: {
       reveal: (at: { kind: string }) => asked.push(`reveal ${at.kind}`),
@@ -334,6 +372,13 @@ describe('with code beside', () => {
     seen.inView = true;
     showThread('t1', 'T1', 'now');
     expect(asked).toEqual(['open T1', 'show T1', 'land thread', 'focus']);
+    // From a list there, as the timeline, focus stays in it: now, and once the diff is drawn anew.
+    asked.length = 0;
+    showThread('t1', 'T1', 'both', undefined, true);
+    expect(asked).toEqual(['open T1', 'show T1', 'land thread']);
+    expect(wantedIn('t1')).toEqual({ kind: 'thread', thread: 'T1', focus: false });
+    // It's a jump all the same.
+    expect(seen.recorded).toHaveLength(3);
   });
 
   it('asks a diff not on screen for a thread, with focus in the code for a link, not a follow', () => {
@@ -348,6 +393,42 @@ describe('with code beside', () => {
     seen.inView = false;
     showThread('t1', 'T3', 'now');
     expect(wantedIn('t1')).toEqual({ kind: 'thread', thread: 'T3', focus: false });
+  });
+
+  it('tells what’s asked of a thread there as it shows, once, and has it wait until then', () => {
+    let told = 0;
+    const reply = { shown: () => void (told += 1), ours: () => false };
+    const waits = { kind: 'thread', thread: 'T1', focus: false, asked: reply };
+    // Not on screen.
+    showThread('t1', 'T1', 'now', reply);
+    expect(wantedIn('t1')).toEqual(waits);
+    expect(told).toBe(0);
+    const seenThere = drawnDiff();
+    showThread('t1', 'T1', 'now', reply);
+    expect(seenThere.slice(0, 2)).toEqual(['open T1', 'show T1']);
+    expect(told).toBe(1);
+    // Shown now, and again if the diff is drawn anew.
+    showThread('t1', 'T1', 'both', reply);
+    expect(told).toBe(2);
+    expect(wantedIn('t1')).toEqual({ kind: 'thread', thread: 'T1', focus: false });
+    // On screen, yet to place it.
+    seen.drawn = { view: { openThread: () => false } };
+    expect(showThread('t1', 'T1', 'now', reply)).toBe(true);
+    expect(wantedIn('t1')).toEqual(waits);
+    expect(showThread('t1', 'T2', 'now')).toBe(false);
+    expect(told).toBe(2);
+  });
+
+  it('shows a thread the diff on screen hasn’t got in the one that loads, and one no diff has nowhere', () => {
+    seen.drawn = { held: true, view: { openThread: () => false } };
+    expect(showThread('t1', 'T1', 'now')).toBe(true);
+    expect(wantedIn('t1')).toEqual({ kind: 'thread', thread: 'T1', focus: false });
+    // As a link to it does, with focus in the code.
+    expect(goToThread('t1', 'T2', 'go')).toBe(true);
+    expect(wantedIn('t1')).toEqual({ kind: 'thread', thread: 'T2', focus: true });
+    seen.drawn = { held: false, view: { openThread: () => false } };
+    expect(showThread('t1', 'T3', 'now')).toBe(false);
+    expect(goToThread('t1', 'T3', 'go')).toBe(false);
   });
 
   it('follows to a thread, opening only the last asked for, once a key that repeats comes up', () => {

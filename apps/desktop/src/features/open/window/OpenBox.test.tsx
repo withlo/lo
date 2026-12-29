@@ -134,6 +134,47 @@ function rows(): (string | null)[] {
   return [...document.querySelectorAll('[role="option"]')].map((row) => row.textContent);
 }
 
+/** The box, whether it shows or not. */
+function popup(): Element | null {
+  return document.querySelector('[data-lo-scope="palette"]');
+}
+
+/** How many of the box and the scrim behind it don't show yet. */
+function unseen(): number {
+  return document.querySelectorAll('[data-unseen]').length;
+}
+
+describe('the open box as it opens', () => {
+  it('has focus from the press, and shows once it has its first rows, the first one highlighted', async () => {
+    const { promise, resolve } = Promise.withResolvers<string>();
+    answers['open.clipboard'] = () => promise;
+    answers['open.open'] = () => ({ kind: 'tab', id: 't1' });
+    const field = await render('');
+    expect(document.activeElement).toBe(field);
+    expect(unseen()).toBe(2);
+    expect(rows()).toEqual([]);
+    resolve('https://github.com/rozed-dev/e2e/pull/78');
+    await settle();
+    expect(unseen()).toBe(0);
+    expect(rows()).toEqual(['e2e #78From clipboard', LATELY]);
+    expect(popup()?.querySelector('[data-highlighted]')?.textContent).toBe('e2e #78From clipboard');
+    expect(popup()?.textContent).toContain('Open #78');
+  });
+
+  it('shows at once as it’s typed in', async () => {
+    answers['open.clipboard'] = () => new Promise(() => {});
+    const field = await render('');
+    act(() => {
+      Reflect.set(HTMLInputElement.prototype, 'value', 'retry', field);
+      field.dispatchEvent(
+        new InputEvent('input', { bubbles: true, inputType: 'insertText', data: 'y' }),
+      );
+    });
+    expect(unseen()).toBe(0);
+    expect(rows()).toEqual([LATELY]);
+  });
+});
+
 describe('the open box’s rows', () => {
   it('are the pull requests Lo knows, and then those GitHub’s search finds for words', async () => {
     await render('');
@@ -217,6 +258,15 @@ describe('the open box’s rows', () => {
     await render('e2e#8');
     expect(rows()).toEqual(['e2e has no #8']);
     expect(document.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('say of a number that’s an issue’s that it is, and what ⏎ does with it', async () => {
+    const lacks = { kind: 'blocked', owner: 'rozed-dev', repo: 'e2e', number: 8 } as const;
+    answers['open.look'] = (): Preview => ({ ...lacks, why: { kind: 'issue' } });
+    await render('e2e#8');
+    expect(rows()).toEqual(['e2e #8 is an issue']);
+    expect(document.body.textContent).toContain('Open on GitHub');
+    expect(said()).toBeUndefined();
   });
 
   it('have what helps with one that can’t be opened under it, and why under them all', async () => {

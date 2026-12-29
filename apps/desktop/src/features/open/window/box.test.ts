@@ -2,15 +2,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { installBridge } from '../../../window/test/bridge.ts';
+import { TITLE_LIMIT } from '../../tab/contract.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { Found, FoundPull, Preview, RecentPull } from '../contract.ts';
 import { openedLinks } from './actions.ts';
 import {
   boxClosed,
   boxStore,
+  CLIPBOARD_WAIT,
   closeBox,
   currentPreview,
-  highlight,
   LOOK_AFTER,
   namesShared,
   openBox,
@@ -104,17 +105,6 @@ function asked(channel: string): unknown[] {
   return bridge.calls.filter(([each]) => each === channel).map(([, input]) => input);
 }
 
-/** What waits for the window's next frame, by its number. */
-const waiting = new Map<number, FrameRequestCallback>();
-let frames = 0;
-
-/** Draws the window's next frame. */
-function frame(): void {
-  const due = [...waiting.values()];
-  waiting.clear();
-  for (const each of due) each(0);
-}
-
 /** Has #80 opened lately, unless a test says others were. */
 function lately(...pulls: RecentPull[]): void {
   recentStore.setState({ rows: pulls, query: '', chosen: undefined });
@@ -123,19 +113,12 @@ function lately(...pulls: RecentPull[]): void {
 beforeEach(() => {
   front.tab = undefined;
   lately(recent(80));
-  vi.stubGlobal('requestAnimationFrame', (each: FrameRequestCallback) => {
-    waiting.set(++frames, each);
-    return frames;
-  });
-  vi.stubGlobal('cancelAnimationFrame', (each: number) => waiting.delete(each));
 });
 
 afterEach(() => {
   closeBox();
   boxClosed();
   openedLinks.clear();
-  waiting.clear();
-  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -183,92 +166,97 @@ function enter(id?: string): void {
   openListed(row);
 }
 
-describe('the open box as it opens', () => {
-  it('lists the pull requests opened lately in its first frame, and what’s typed among them', () => {
-    lately(recent(80), recent(3, 'Lexer'));
-    answering({ 'open.clipboard': slowClipboard().read });
-    openBox();
-    expect(ids()).toEqual(['#80', '#3']);
-    typeText('lex');
-    expect(ids()).toEqual(['#3']);
-  });
+/** Whether the box shows, and the rows it lists. */
+function drawn(): { shown: boolean; rows: string[] } {
+  return { shown: boxStore.getState().shown, rows: ids() };
+}
 
-  it('puts the clipboard’s first when main says it within a frame, and under the others later', async () => {
+describe('the open box as it opens', () => {
+  it('shows once main has read the clipboard, whose pull request is first, or isn’t there', async () => {
+    lately(recent(80), recent(3, 'Lexer'));
     const copied = slowClipboard();
     answering({ 'open.clipboard': copied.read });
     openBox();
-    frame();
+    recentStore.setState({ rows: [recent(80), recent(3, 'Lexer'), recent(4)] });
+    expect(drawn()).toEqual({ shown: false, rows: [] });
     copied.comes(E2E);
     await settle();
-    expect(ids()).toEqual(['#78', '#80']);
+    expect(drawn()).toEqual({ shown: true, rows: ['#78', '#80', '#3', '#4'] });
     // Known by its name alone, since GitHub isn't asked about it before it opens.
     expect(rows()[0]).toMatchObject({ note: 'clipboard', reading: false, pull: { title: null } });
     expect(asked('open.look')).toEqual([]);
 
+    answering({});
+    openBox();
+    await settle();
+    expect(drawn()).toEqual({ shown: true, rows: ['#80', '#3', '#4'] });
+  });
+
+  it('waits no longer than a moment, and lists the clipboard’s in no list that shows', async () => {
+    vi.useFakeTimers();
     const late = slowClipboard();
     answering({ 'open.clipboard': late.read });
     openBox();
-    frame();
-    frame();
+    vi.advanceTimersByTime(CLIPBOARD_WAIT - 1);
+    expect(drawn()).toEqual({ shown: false, rows: [] });
+    vi.advanceTimersByTime(1);
+    expect(drawn()).toEqual({ shown: true, rows: ['#80'] });
     late.comes(E2E);
     await settle();
-    expect(ids()).toEqual(['#80', '#78']);
+    recentStore.setState({ rows: [recent(80), recent(3)] });
+    expect(drawn()).toEqual({ shown: true, rows: ['#80', '#3'] });
+    // Typed over and taken out, it's another list.
+    typeText('80');
+    typeText('');
+    expect(drawn()).toEqual({ shown: true, rows: ['#78', '#80', '#3'] });
   });
 
-  it('puts it under the others once the reader has moved to another row, or typed', async () => {
+  it('shows at once with text in it, or as it’s typed in', async () => {
     lately(recent(80), recent(3, 'Lexer'));
-    const moved = slowClipboard();
-    answering({ 'open.clipboard': moved.read });
-    openBox();
-    highlight('rozed-dev/e2e#80');
-    highlight('rozed-dev/e2e#3');
-    moved.comes(E2E);
-    await settle();
-    expect(ids()).toEqual(['#80', '#3', '#78']);
-
-    const typed = slowClipboard();
-    answering({ 'open.clipboard': typed.read });
+    const copied = slowClipboard();
+    answering({ 'open.clipboard': copied.read, 'open.search': () => answer() });
+    openBox('lex');
+    expect(drawn()).toEqual({ shown: true, rows: ['#3'] });
     openBox();
     typeText('lex');
-    typed.comes(E2E);
+    expect(drawn()).toEqual({ shown: true, rows: ['#3'] });
+    copied.comes(E2E);
     await settle();
-    expect(ids()).toEqual(['#3']);
+    expect(drawn()).toEqual({ shown: true, rows: ['#3'] });
   });
 
-  it('opens the clipboard’s on ⏎ pressed at once, waiting a frame for it and no longer', async () => {
+  it('opens on ⏎ pressed before it shows what it shows first', async () => {
+    vi.useFakeTimers();
     const copied = slowClipboard();
     const opens = { 'open.open': () => ({ kind: 'tab', id: 't1' }) };
     answering({ ...opens, 'open.clipboard': copied.read });
     openBox();
-    enter();
+    submit();
+    submit();
     expect(asked('open.open')).toEqual([]);
     copied.comes(E2E);
     await settle();
     expect(asked('open.open')).toEqual([{ text: E2E }]);
 
-    const late = slowClipboard();
-    answering({ ...opens, 'open.clipboard': late.read });
-    openBox();
-    enter();
-    frame();
-    frame();
-    await settle();
-    const e80 = 'https://github.com/rozed-dev/e2e/pull/80';
-    expect(asked('open.open')).toEqual([{ text: e80, chose: { login: 'rozed-bot' } }]);
-  });
-
-  it('waits for the clipboard’s with no row to open, too', async () => {
-    lately();
-    const copied = slowClipboard();
-    answering({
-      'open.clipboard': copied.read,
-      'open.open': () => ({ kind: 'tab', id: 't1' }),
-    });
+    answering({ ...opens, 'open.clipboard': slowClipboard().read });
     openBox();
     submit();
-    copied.comes(E2E);
+    vi.advanceTimersByTime(CLIPBOARD_WAIT);
     await settle();
-    expect(asked('open.open')).toEqual([{ text: E2E }]);
+    const e80 = 'https://github.com/rozed-dev/e2e/pull/80';
+    const heading = { title: 'Change 80', state: 'open' };
+    expect(asked('open.open')).toEqual([{ text: e80, chose: { login: 'rozed-bot' }, heading }]);
+
+    // Closed before it shows, or typed in since, it opens nothing.
+    answering(opens);
+    openBox();
+    submit();
+    closeBox();
+    openBox();
+    submit();
+    typeText('3');
+    await settle();
+    expect(asked('open.open')).toEqual([]);
   });
 });
 
@@ -397,6 +385,19 @@ describe('the open box', () => {
     expect(boxStore.getState().open).toBe(true);
   });
 
+  it('opens a number that’s an issue’s on GitHub', async () => {
+    front.tab = { kind: 'pull', id: 't1', owner: 'rozed-dev', repo: 'e2e', number: 1 };
+    const issue: Preview = { ...restricted, repo: 'e2e', number: 78, why: { kind: 'issue' } };
+    answering({ 'open.look': () => issue, 'open.open': () => ({ kind: 'browser' }) });
+    openBox('78');
+    await settle();
+    expect(rows().map(rowAction)).toEqual(['Open on GitHub']);
+    enter();
+    await settle();
+    expect(asked('open.open')).toEqual([{ text: 'https://github.com/rozed-dev/e2e/issues/78' }]);
+    expect(boxStore.getState().open).toBe(false);
+  });
+
   it('only says why on ⏎ just as main says it can’t open one, with what helps in rows under it', async () => {
     const hidden: Preview = {
       ...restricted,
@@ -449,13 +450,15 @@ describe('the open box', () => {
     // A second press as it opens opens nothing more.
     openListed(as);
     await settle();
-    expect(asked('open.open')).toEqual([{ text: E2E }]);
+    // Its tab shows what the row said of it, until GitHub says.
+    const heading = { title: 'Change 78', state: 'open' };
+    expect(asked('open.open')).toEqual([{ text: E2E, heading }]);
     expect(boxStore.getState().open).toBe(false);
     openBox();
     await settle();
     openListed({ ...row, pull: { ...row.pull, login: 'a' } });
     await settle();
-    expect(asked('open.open').at(-1)).toEqual({ text: E2E, chose: { login: 'a' } });
+    expect(asked('open.open').at(-1)).toEqual({ text: E2E, chose: { login: 'a' }, heading });
     openBox();
     await settle();
     openListed(as);
@@ -463,7 +466,35 @@ describe('the open box', () => {
     expect(asked('open.open').at(-1)).toEqual({
       text: E2E,
       chose: { login: 'b', remember: 'repo' },
+      heading,
     });
+  });
+
+  it('hands on what main said of a link, and nothing before it has, or without both a title and a state', async () => {
+    const looks = Promise.withResolvers<Preview>();
+    answering({
+      'open.look': () => looks.promise,
+      'open.open': () => ({ kind: 'refused', why: 'cameBack' }),
+    });
+    openBox(E2E);
+    await settle();
+    submit();
+    await settle();
+    expect(asked('open.open')).toEqual([{ text: E2E }]);
+    looks.resolve(pull);
+    await settle();
+    enter();
+    await settle();
+    expect(asked('open.open').at(-1)).toMatchObject({
+      heading: { title: 'A title', state: 'open' },
+    });
+    const row = { kind: 'pull', id: 'rozed-dev/e2e#78', reading: false } as const;
+    openListed({ ...row, pull: { ...found(78), state: null } });
+    await settle();
+    openListed({ ...row, pull: found(78, 'x'.repeat(TITLE_LIMIT + 1)) });
+    await settle();
+    const alone = { text: E2E, chose: { login: 'rozed-bot' } };
+    expect(asked('open.open').slice(-2)).toEqual([alone, alone]);
   });
 
   it('opens GitHub’s page for asking an organization to approve Lo from its row, and nothing else', async () => {

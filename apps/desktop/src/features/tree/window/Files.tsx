@@ -3,7 +3,7 @@
 // only some of the files can show.
 
 import { EmptyState, FileTree, FileTreePanel, Skeleton, type FileTreeRow } from '@lo/ui';
-import { keyLabels, setScopeSource, type Target } from '@lo/ui/commands';
+import { keyLabels, setScopeSource } from '@lo/ui/commands';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 
 import { currentMenu, openMenu } from '../../../window/commands/menus.tsx';
@@ -13,6 +13,7 @@ import { changeSetting, useSetting } from '../../settings/window/shared.ts';
 import { useBlocked, useTabState, type PullTab } from '../../tab/window/shared.ts';
 import { fileKey, type TreeState } from '../contract.ts';
 import { mode as modeSetting } from '../settings.ts';
+import { keyTarget } from './actions.ts';
 import { type FileThreads, useCounts } from './counts.ts';
 import { model as modelOf, type Row } from './model.ts';
 import { main } from './main.ts';
@@ -23,13 +24,17 @@ import {
   catchUp,
   choices,
   diffHeld,
-  drawnRows,
+  drawnTree,
   focus,
   folders,
+  isUnread,
   onScreen,
+  outdated,
+  place,
   reveal,
   shown,
   states,
+  useStateHere,
 } from './store.ts';
 
 /** The first key `id` has now, as this system shows it, if it has one. */
@@ -114,13 +119,6 @@ function noteOf(state: TreeState | undefined, omitted: number): ReactNode {
   ));
 }
 
-/** The target a key in the tree acts on: the file the keyboard is on, or nothing on a folder. */
-export function treeTarget(tab: string): Target {
-  const key = focus.get(tab);
-  const row = shown.get(tab)?.rows.find((each) => each.key === key);
-  return row?.kind === 'file' ? { kind: 'file', file: row.key } : { kind: 'none' };
-}
-
 /** Skeleton rows, while the files are on their way. */
 function Loading() {
   return (
@@ -143,13 +141,19 @@ export function Files({
 }) {
   // Key caps follow the keymap file.
   useKeys();
-  const state = useTabState(states, tab.id);
-  const sent = useTabState(folders, tab.id);
+  // While the diff holds the view it drew, the tree goes on with the files it listed with it, so
+  // neither drops to what the next is still working out: the next come in together.
+  const state = useStateHere(tab.id);
+  const diffHolds = useTabState(diffHeld, tab.id);
+  const lastFolders = useTabState(folders, tab.id);
+  const holding = useTabState(drawnTree, tab.id, (tree) => (diffHolds ? tree : undefined));
+  const sent = holding?.folders ?? lastFolders;
   const chosen = useTabState(choices, tab.id);
   const mode = useSetting(modeSetting);
   const focused = useTabState(focus, tab.id);
   const current = useTabState(onScreen, tab.id);
   const revealed = useTabState(reveal, tab.id);
+  const old = useTabState(outdated, tab.id);
 
   useEffect(() => {
     if (states.get(tab.id) === undefined) catchUp(tab.id);
@@ -192,7 +196,7 @@ export function Files({
     (tree: HTMLDivElement | null) => {
       element.current = tree;
       stop.current?.();
-      stop.current = tree ? setScopeSource(tree, { target: () => treeTarget(tab.id) }) : undefined;
+      stop.current = tree ? setScopeSource(tree, { target: () => keyTarget(tab.id) }) : undefined;
     },
     [tab.id],
   );
@@ -208,16 +212,13 @@ export function Files({
     [model, hits, counts],
   );
   const viewedCount = useViewedCount(tab.id);
-  const loading = !state || (state.listing.kind === 'loading' && state.changes === null);
+  const loading = !state || isUnread(state);
   // A pull request the tab can't show has no files to wait for.
   const none = useBlocked(tab.id);
-  // While the diff holds the view it drew, the tree holds the rows it drew with it, taking no
-  // input, so neither drops to what the next is still working out: the next come in together.
-  const diffHolds = useTabState(diffHeld, tab.id);
   useLayoutEffect(() => {
-    if (!diffHolds && !loading) drawnRows.set(tab.id, { rows, comparing: hits !== undefined });
-  });
-  const holding = diffHolds ? drawnRows.get(tab.id) : undefined;
+    if (diffHolds || loading) return;
+    drawnTree.set(tab.id, { state, folders: sent });
+  }, [diffHolds, loading, tab.id, state, sent]);
 
   return (
     <FileTreePanel
@@ -228,25 +229,26 @@ export function Files({
       changedOnly={chosen.changedOnly}
       onChangedOnly={(changedOnly) => choices.update(tab.id, (now) => ({ ...now, changedOnly }))}
       changedOnlyKeys={keyOf('tree.changedOnly')}
-      waiting={loading && !holding}
+      waiting={loading}
       note={noteOf(state, model?.omitted ?? 0)}
     >
-      {none ? null : loading && !holding ? (
+      {none ? null : loading ? (
         <Loading />
       ) : (
         <FileTree
           treeRef={treeRef}
           data-lo-scope="tree"
-          data-lo-held={holding ? true : undefined}
-          aria-busy={holding ? true : undefined}
-          inert={holding !== undefined}
+          data-lo-held={holding || old ? true : undefined}
+          aria-busy={holding || old ? true : undefined}
           aria-label={mode === 'review' ? 'Changed files in review order' : 'Files'}
-          rows={holding?.rows ?? rows}
+          rows={rows}
           empty={<EmptyState fit="panel" icon="file-diff" title="No files changed" />}
-          comparing={holding?.comparing ?? hits !== undefined}
+          comparing={hits !== undefined}
           focused={focused}
           current={current}
           reveal={revealed}
+          place={place.get(tab.id)}
+          onPlace={(at) => place.set(tab.id, at)}
           onRowClick={(key, twisty) => {
             // The row clicked is the keyboard's, in the tree, as a press on it focuses it; a click
             // that came without one, as a screen reader's, focuses it too.

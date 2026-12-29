@@ -1,25 +1,33 @@
 // How the window words a merge status: the header's line for each kind, the panel's head and
-// reasons, and the methods; and a GitHub stack's merge, as one, and a chain's, a layer at a time.
+// reasons, and the methods; and a GitHub stack's merge, as one, a chain's, a layer at a time, and one
+// that your approval goes before.
 
 import { expect, test } from 'vitest';
 
 import type {
+  Approval,
+  Blocker,
   JobView,
   MergeState,
   MoveStatus,
   Named,
+  Offer,
   Placement,
+  PlanKind,
   Progress,
   QueuePlace,
   Together,
 } from '../contract.ts';
 import { NO_OFFERS, jobOf } from './test/states.ts';
 import {
+  cancelledMerge,
   cantAutoMerge,
   cantMerge,
   cantOverride,
+  cantShip,
   chainSteps,
   confirmLabel,
+  couldntCancel,
   doneLine,
   headerLine,
   layerLine,
@@ -39,8 +47,11 @@ import {
   refusalText,
   rowPage,
   rowsOf,
+  shipSteps,
+  shipWarning,
   shownMethod,
   skipsOf,
+  stays,
   steppedMethod,
   thenGoes,
   type Said,
@@ -68,6 +79,7 @@ function state(change: Partial<MergeState> = {}): MergeState {
     action: { kind: 'merge', methods: ['MERGE', 'SQUASH', 'REBASE'], method: 'SQUASH' },
     auto: { kind: 'notPossible', reason: 'ready' },
     override: { kind: 'notPossible', reason: 'nothingToSkip' },
+    ship: { kind: 'notPossible', reason: 'own' },
     afterPush: 'noReview',
     picked: 'SQUASH',
     methods: { merge: true, squash: true, rebase: true },
@@ -274,7 +286,7 @@ test('the panel has a row for each reason, checks of a state together with their
   ]);
   expect(rows[1]?.nextThread).toBe(true);
   expect(rows[2]?.detail).toBe('1 more approval, and 1 from a code owner: @rozed-bot.');
-  // `o` opens a reason's page, or its first check's run.
+  // `gx` opens a reason's page, or its first check's run.
   expect(rows[0] && rowPage(rows[0])).toBe(RUN);
   expect(rows[3] && rowPage(rows[3])).toBeUndefined();
   expect(panelHead(GATED)).toEqual({
@@ -331,6 +343,7 @@ test('commits it may take from a pull request Lo couldn’t read are said once t
     { commits: 'read' },
     { commits: 'unread', place: above },
     { commits: 'unread', place: { kind: 'convert', offer: 'x' } },
+    { commits: 'unread', place: { kind: 'unread', why: 'x', details: null, tries: 1 } },
     { commits: 'unread', place: null },
     { commits: 'unread', verdict: 'merged' },
   ];
@@ -366,9 +379,21 @@ test('the panel’s head says which revision merges into what, and as whom', () 
     after: 'as rozed-bot',
   });
   // Held until Lo has checked it, it says what it does then.
-  expect(thenGoes('merge', goes)).toEqual({ before: 'Then merges r5 into', after: 'as rozed-bot' });
-  expect(thenGoes('enqueue', goes).before).toBe('Then adds r5 to the merge queue for');
-  expect(thenGoes('autoMerge', goes).before).toBe('Then turns on auto-merge into');
+  const then = (kind: PlanKind, approves?: 'first' | 'alone') =>
+    thenGoes({ kind, base: 'main', approves }, goes);
+  expect(then('merge')).toEqual({
+    before: 'Then merges r5 into',
+    branch: 'main',
+    after: 'as rozed-bot',
+  });
+  expect(then('enqueue').before).toBe('Then adds r5 to the merge queue for');
+  expect(then('autoMerge').before).toBe('Then turns on auto-merge into');
+  expect(then('merge', 'first').before).toBe('Then approves and merges r5 into');
+  expect(then('autoMerge', 'alone')).toEqual({
+    before: 'Then approves r5',
+    branch: undefined,
+    after: 'as rozed-bot',
+  });
   expect(panelHead(state())).toEqual({
     kind: 'ready',
     verdict: 'Ready to merge',
@@ -1008,4 +1033,170 @@ test('a code owner’s approval the rules require is named, though GitHub asked 
   expect(gated(0, true)).toBe('e4/gated requires a code owner’s approval.');
   // The title, "Review required", says the rest.
   expect(gated(0, false)).toBeUndefined();
+});
+
+/** What approving and merging #138 names, with `change`. */
+function shipping(change: Partial<Offer> = {}, approval: Partial<Approval> = {}): Offer {
+  return {
+    key: '00000000-0000-4000-8000-000000000004',
+    login: 'rozed-bot',
+    kind: 'merge',
+    method: 'SQUASH',
+    base: 'main',
+    head: 'a'.repeat(40),
+    named: null,
+    together: null,
+    commits: 'read',
+    approval: { again: false, comments: null, summary: false, alone: false, ...approval },
+    ...change,
+  };
+}
+
+/** What's left once you've approved: `ci` running, and with `more`, others' approvals. */
+function remaining(more: number): NonNullable<Offer['named']> {
+  const ci: Blocker = { kind: 'check', check: { name: 'ci', state: 'running', url: null } };
+  const others: Blocker = { kind: 'approvals', more, codeOwners: [], codeOwnerRule: false };
+  return {
+    blockers: more > 0 ? [others, ci] : [ci],
+    unchecked: [],
+    partial: false,
+    afterPush: 'keepsApprovals',
+    queue: { required: false, method: null },
+  };
+}
+
+/** The steps of approving r5 and merging #138 as `offer` names them, each with its detail. */
+function steps(offer: Offer): [string, string | undefined][] {
+  return shipSteps(offer, 138, 'r5').map(({ title, detail }) => [title, detail]);
+}
+
+test('approving and merging is a step for each: the approval with what goes with it, then what follows', () => {
+  expect(steps(shipping())).toEqual([
+    ['Approve r5.', undefined],
+    ['Merge #138 into main.', undefined],
+  ]);
+  expect(steps(shipping({}, { again: true, comments: 2, summary: true }))[0]).toEqual([
+    'Approve r5 again.',
+    'Your summary and 2 pending comments go with it.',
+  ]);
+  expect(steps(shipping({}, { comments: 1 }))[0]?.[1]).toBe('1 pending comment goes with it.');
+  expect(steps(shipping({}, { summary: true }))[0]?.[1]).toBe('Your summary goes with it.');
+
+  // What it waits for once you've approved, others' approvals among it.
+  const waits = shipping({ kind: 'autoMerge', named: remaining(1) });
+  expect(steps(waits)[1]?.[0]).toBe(
+    'Merge #138 into main once it has 1 more approval and ci passes.',
+  );
+  const ready = shipping({ kind: 'whenReady', base: 'e4/queued', named: remaining(0) });
+  expect(steps(ready)[1]?.[0]).toBe('Add #138 to the merge queue for e4/queued once ci passes.');
+  // On already, the rest is GitHub's.
+  const on = shipping({ kind: 'autoMerge', named: remaining(0) }, { alone: true });
+  expect(steps(on)[1]).toEqual(['Merge #138 into main once ci passes.', 'Auto-merge is on.']);
+  const queued = shipping({ kind: 'enqueue' }, { alone: true });
+  expect(steps(queued)[1]).toEqual(['Merge #138 into main.', 'It’s in the merge queue.']);
+
+  const after = [{ pr: 139, from: 'chain-1', to: 'main' }];
+  const chain: Together = { kind: 'chain', before: null, after, needsRebase: [139] };
+  expect(steps(shipping({ together: chain })).map(([title]) => title)).toEqual([
+    'Approve r5.',
+    'Merge #138 into main.',
+    'Move #139 onto main.',
+  ]);
+});
+
+test('it warns of a push after your approval only where auto-merge Lo turns on would merge it', () => {
+  const waits = shipping({ kind: 'autoMerge', named: remaining(0) });
+  expect(shipWarning(waits)).toBe(
+    'A commit pushed before it merges will merge with the same approvals. While Lo is open, auto-merge turns off if a commit is pushed after your approval.',
+  );
+  expect(shipWarning(shipping())).toBeUndefined();
+  expect(shipWarning(shipping({ kind: 'autoMerge', named: remaining(0) }, { alone: true }))).toBe(
+    undefined,
+  );
+  const asks = { ...remaining(0), afterPush: 'newApproval' } as const;
+  expect(shipWarning(shipping({ kind: 'autoMerge', named: asks }))).toBeUndefined();
+});
+
+test('it says why it can’t approve and merge, but nothing while that’s read again', () => {
+  const why = (reason: Extract<MergeState['ship'], { kind: 'notPossible' }>['reason']) =>
+    cantShip(state({ ship: { kind: 'notPossible', reason } }), 138, WHO);
+  expect(why('approved')).toBe('rozed-bot already approved #138');
+  expect(why('cantApprove')).toBe('rozed-bot can’t approve #138');
+  expect(why('elsewhere')).toBe('Your pending review is on another revision');
+  expect(why('noAutoMerge')).toBe(
+    'rozed-dev/e2e doesn’t allow auto-merge, or rozed-bot can’t merge',
+  );
+  expect(why('unread')).toBeUndefined();
+  const unread = { ship: { kind: 'notPossible', reason: 'unread' } } as const;
+  expect(cantShip(state({ ...unread, incomplete: 'checksCutShort' }), 138)).toBe(
+    '#138 has over 1,000 checks',
+  );
+  const blockers: Blocker[] = [
+    { kind: 'approvals', more: 1, codeOwners: [], codeOwnerRule: false },
+    { kind: 'conflicts' },
+  ];
+  const blocked = { ship: { kind: 'notPossible', reason: 'blocked' }, blockers } as const;
+  expect(cantShip(state({ verdict: 'blocked', ...blocked }), 138)).toBe('Conflicts with main');
+  const where = { kind: 'where', why: '#137 would merge too' } as const;
+  expect(cantShip(state({ ship: where }), 138)).toBe(where.why);
+});
+
+test('your approval that went first is said with how what followed it ended', () => {
+  const done = (now: JobView['state'], change: Partial<JobView> = {}) =>
+    job(now, { approval: 'done', ...change });
+  const refusal = { kind: 'failed', text: 'No.', rules: [], until: null, newer: null };
+  expect(doneLine(done({ kind: 'merged' }))).toBe('Approved and merged #138');
+  expect(doneLine(done({ kind: 'enqueued' }))).toBe('Approved #138 and added it to merge queue');
+  expect(doneLine(done({ kind: 'autoMergeOn' }))).toBe('Approved #138 and turned on auto-merge');
+  // It was on, or in the queue, before.
+  for (const kind of ['enqueued', 'autoMergeOn'] as const) {
+    expect(doneLine(done({ kind }, { already: true }))).toBe('Approved #138');
+  }
+  const refused = { kind: 'refused', refusal } as const;
+  // Held, and refused before it went.
+  expect(outcomeTitle(job(refused, { approval: 'waits' }))).toBe('Couldn’t approve #138');
+  const never = { kind: 'notSent', why: 'Couldn’t check it in time.' } as const;
+  expect(outcomeTitle(job(never, { approval: 'waits' }))).toBe('#138 not approved');
+  expect(outcomeTitle(done(refused))).toBe('Approved #138, but couldn’t merge it');
+  expect(outcomeTitle(done(never))).toBe('Approved #138, but couldn’t merge it');
+  expect(outcomeTitle(done(refused, { kind: 'whenReady' }))).toBe(
+    'Approved #138, but couldn’t turn on auto-merge',
+  );
+  expect(outcomeTitle(job(refused, { approval: 'failed' }))).toBe('Couldn’t approve #138');
+  const lost = { why: 'approval', text: '', askAgain: true, shows: null } as const;
+  expect(outcomeTitle(job({ kind: 'unknown', ...lost }, { approval: 'unknown' }))).toBe(
+    'Approval not confirmed',
+  );
+});
+
+/** What's said of a press with `change`, cancelled before it merged anything, and once all of it had left. */
+function cancels(change: Partial<JobView>): string[] {
+  const press = jobOf({ kind: 'sending' }, change);
+  return [cancelledMerge(press), couldntCancel(press)];
+}
+
+test('a press that’s cancelled is named by what follows the approval, or as that where nothing does', () => {
+  expect(cancels({})).toEqual(['Cancelled the merge of #138', 'Couldn’t cancel the merge of #138']);
+  expect(cancels({ kind: 'enqueue' })).toEqual([
+    'Cancelled adding #138 to the merge queue',
+    'Couldn’t cancel adding #138 to the merge queue',
+  ]);
+  for (const kind of ['autoMerge', 'whenReady'] as const) {
+    expect(cancels({ kind })).toEqual([
+      'Didn’t turn on auto-merge for #138',
+      'Couldn’t cancel turning on auto-merge for #138',
+    ]);
+  }
+  for (const kind of ['enqueue', 'autoMerge'] as const) {
+    expect(cancels({ kind, already: true })).toEqual([
+      'Cancelled the approval of #138',
+      'Couldn’t cancel the approval of #138',
+    ]);
+  }
+});
+
+test('what stays of a press that’s cancelled is named by its number: a base branch it moved, or may have', () => {
+  const moved = { pr: 138, to: 'main' };
+  expect(stays({ ...moved, sure: true })).toBe('#138’s base branch is now main.');
+  expect(stays({ ...moved, sure: false })).toBe('#138’s base branch move isn’t confirmed.');
 });

@@ -1,29 +1,69 @@
 // What a view's threads panel lists: main's threads once their openings are read, so a row is never
 // drawn without its words and never moves as they come.
 
+import { lineRefText } from '@lo/review';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { ReviewView, ThreadCommentRow, ThreadRow, ThreadsView } from '../contract.ts';
+import type * as Revisions from '../../revisions/window/shared.ts';
+import { setViewsShown } from '../../tab/window/shared.ts';
+import type {
+  ReviewView,
+  ThreadCommentRow,
+  ThreadRow,
+  ThreadsSent,
+  ThreadsView,
+} from '../contract.ts';
+import { type Act, acting } from './asked.ts';
 import { excerptOf } from './excerpts.ts';
 import { type Going, SENT_KEPT, sentId } from './outbox.ts';
 import {
+  catchUp,
   drawThreadsWith,
+  hearThreads,
   held,
+  layActs,
   layComment,
+  layPosting,
   liftComment,
   liftComments,
   listed,
   onReview,
+  pendingOf,
+  placedIn,
+  refsIn,
   takeReview,
   takeThreads,
   threadOfReview,
+  threadOn,
+  whenThreadsCome,
 } from './threads.ts';
+
+/** The head each view has on screen, by its id. */
+const heads = vi.hoisted(() => new Map<string, string>());
+/** The heads of the pull request's revisions, from r1 on. */
+const revised = vi.hoisted(() => [] as string[]);
+vi.mock('../../revisions/window/shared.ts', async (original) => ({
+  ...(await original<typeof Revisions>()),
+  headOnScreen: (tab: string) => heads.get(tab),
+  revisionLabel: (_view: unknown, head: string) =>
+    revised.includes(head) ? `r${revised.indexOf(head) + 1}` : undefined,
+}));
 
 /** The reads of openings the background process was asked for, to answer when a test says. */
 const reads: { bodies: string[]; answer: () => void; fail: () => void }[] = [];
 
+/** What main answers each time it's asked what it has of a view, in turn. */
+const answers: Promise<{ threads: ThreadsView; turn: number }>[] = [];
+/** How many times it was asked. */
+let asked = 0;
+
 vi.mock('./main.ts', () => ({
-  main: () => ({ current: () => Promise.resolve({}) }),
+  main: () => ({
+    current: () => {
+      asked += 1;
+      return answers.shift() ?? Promise.resolve({});
+    },
+  }),
   commentsJobs: () => ({
     excerpts: ({ bodies }: { bodies: string[] }) =>
       new Promise<string[]>((resolve, reject) => {
@@ -85,6 +125,16 @@ function view(id: string, threads: ThreadRow[], status: ThreadsView['status'] = 
   return { id, status, threads, missing: 0, compared: null, problem: null } satisfies ThreadsView;
 }
 
+/** Sending `turn` of view `id`'s `threads`, going on from sending `after`. */
+function sending(
+  id: string,
+  turn: number,
+  after: number | null,
+  threads: ThreadsSent['threads'],
+): ThreadsSent {
+  return { ...view(id, []), threads, turn, after };
+}
+
 /** Lets the asks that are due go to the background process. */
 async function due(): Promise<void> {
   await vi.advanceTimersByTimeAsync(1);
@@ -93,6 +143,8 @@ async function due(): Promise<void> {
 beforeEach(() => {
   vi.useFakeTimers();
   reads.length = 0;
+  answers.length = 0;
+  asked = 0;
 });
 
 afterEach(() => {
@@ -247,6 +299,235 @@ function counted(id: string): number {
   return review?.kind === 'pending' ? review.comments : 0;
 }
 
+/** Line `line` of the newer side of the one file drawn. */
+const newLine = (line: number) => ({ file: 'd0', side: 'new', line });
+
+/** The comparison `key`, of the revision with head `from` and a newer one. */
+const compared = (key: string, from: string) => ({ key, from, replayed: false });
+
+describe('a diff on screen that isn’t of the newest push', () => {
+  const [WAS, NOW] = ['a'.repeat(40), 'b'.repeat(40)];
+  const files = [{ id: 'd0', key: 'src/a.ts', path: 'src/a.ts', old: 'src/a.ts', since: false }];
+  const whole = { comparison: null, compareFrom: null, start: null, files };
+  /** Where thread `id` of view `id` goes in the whole pull request's diff at `at`. */
+  const lineAt = (id: string, at: string) =>
+    placedIn(id, { ...whole, at }).threads.map((t) => t.at);
+
+  it('has its threads where they were on it, though GitHub moves them on, or says they’re outdated', () => {
+    const id = fresh();
+    const older = { ...thread('T1', 'First'), writtenOn: 'c'.repeat(40), originalLine: 2 };
+    takeThreads(view(id, [{ ...older, currentOn: WAS, line: 5 }]));
+    takeThreads(view(id, [{ ...older, currentOn: NOW, line: 8 }]));
+    expect(lineAt(id, WAS)).toEqual([newLine(5)]);
+    expect(lineAt(id, NOW)).toEqual([newLine(8)]);
+    takeThreads(view(id, [{ ...older, currentOn: older.writtenOn, line: null, outdated: true }]));
+    expect(lineAt(id, WAS)).toEqual([newLine(5)]);
+    expect(lineAt(id, older.writtenOn)).toEqual([newLine(2)]);
+    // On one it never was on, it's nowhere.
+    expect(lineAt(id, 'd'.repeat(40))).toEqual([]);
+  });
+
+  it('has a line’s first unresolved thread for a key there, or else its first, by where they’re drawn', () => {
+    const id = fresh();
+    const on = { currentOn: NOW, writtenOn: NOW };
+    const rows = [
+      { ...thread('done', 'First'), ...on, resolved: true },
+      { ...thread('open', 'Second'), ...on },
+      { ...thread('other', 'Third'), ...on, resolved: true, line: 9, originalLine: 9 },
+    ];
+    takeThreads(view(id, rows));
+    lineAt(id, NOW);
+    expect(threadOn(id, { file: 'd0', side: 'new', line: 5 })).toBe('open');
+    expect(threadOn(id, { file: 'd0', side: 'new', line: 9 })).toBe('other');
+    expect(threadOn(id, { file: 'd0', side: 'new', line: 6 })).toBeUndefined();
+    expect(threadOn(id, { file: 'd0', side: 'old', line: 5 })).toBeUndefined();
+  });
+
+  it('has them there still after many pushes, as while its tab is behind another', () => {
+    const id = fresh();
+    heads.set(id, WAS);
+    const older = { ...thread('T1', 'First'), writtenOn: 'c'.repeat(40), originalLine: 2 };
+    takeThreads(view(id, [{ ...older, currentOn: WAS, line: 5 }]));
+    for (let push = 1; push <= 20; push++) {
+      const on = push.toString(16).padStart(40, '0');
+      takeThreads(view(id, [{ ...older, currentOn: on, line: 5 + push }]));
+    }
+    expect(lineAt(id, WAS)).toEqual([newLine(5)]);
+    expect(lineAt(id, '14'.padStart(40, '0'))).toEqual([newLine(25)]);
+  });
+
+  it('has its comparison’s older side still, though main’s threads come with the next', () => {
+    const id = fresh();
+    const [first, second] = ['1'.repeat(40), '2'.repeat(40)];
+    const rows = [first, second].map((on, nth) => ({
+      ...thread(`T${nth}`, 'On that one'),
+      currentOn: on,
+      writtenOn: on,
+      line: nth + 5,
+      originalLine: nth + 5,
+    }));
+    const placedAs = (comparison: string) =>
+      placedIn(id, { ...whole, at: NOW, comparison }).threads.map((t) => [t.id, t.at]);
+    takeThreads({ ...view(id, rows), compared: compared('one', first) });
+    takeThreads({ ...view(id, rows), compared: compared('two', second) });
+    expect(placedAs('one')).toEqual([['T0', { file: 'd0', side: 'old', line: 5 }]]);
+    expect(placedAs('two')).toEqual([['T1', { file: 'd0', side: 'old', line: 6 }]]);
+  });
+});
+
+describe('what a thread is on, for what names it away from its lines', () => {
+  const [R3, R4] = ['3'.repeat(40), '4'.repeat(40)];
+  const [R1, R2] = ['1'.repeat(40), '2'.repeat(40)];
+  const files = [{ id: 'd0', key: 'src/a.ts', path: 'src/a.ts', old: 'src/a.ts', since: false }];
+  /** Threads written on r3 that r4 moved on, which waits to be loaded. */
+  const moved = { writtenOn: R3, currentOn: R4 };
+  const rows: ThreadRow[] = [
+    { ...thread('one', ''), ...moved, line: 4, originalLine: 2 },
+    {
+      ...thread('many', ''),
+      ...moved,
+      line: 9,
+      startLine: 7,
+      originalLine: 5,
+      originalStartLine: 3,
+    },
+    { ...thread('removed', ''), ...moved, side: 'LEFT', line: 31, originalLine: 30 },
+    // Not in r3's diff: written since, and on a file that isn't in it.
+    { ...thread('since', ''), writtenOn: R4, currentOn: R4, line: 12, originalLine: 12 },
+    { ...thread('elsewhere', ''), ...moved, path: 'src/b.ts', line: 6, originalLine: 1 },
+    { ...thread('outdated', ''), outdated: true, currentOn: null, writtenOn: R1, line: null },
+  ];
+
+  beforeEach(() => void revised.splice(0, revised.length, R1, R2, R3, R4));
+
+  /** What each of `threads` is on, with view `id`'s diff drawn at r3 and middle views `ids` shown. */
+  const said = (threads: ThreadRow[], ids: string[], from?: string) => {
+    const id = fresh();
+    const comparison = from === undefined ? null : 'key';
+    const compares = from === undefined ? null : compared('key', from);
+    takeThreads({ ...view(id, threads), compared: compares });
+    placedIn(id, { at: R3, comparison, compareFrom: null, start: null, files });
+    setViewsShown(id, ids);
+    return threads.map((row) => lineRefText(refsIn(id)(row)));
+  };
+
+  it('is said as the diff on screen numbers it, or, where that doesn’t have it, as GitHub does', () => {
+    const inDiff = [
+      'Line 2',
+      'Lines 3–5',
+      'Line 30, removed',
+      'Line 12 · r4',
+      'Line 6 · r4',
+      'Line 5 · r1',
+    ];
+    expect(said(rows, ['diff.view'])).toEqual(inDiff);
+    // Beside a reading view, and with a file shown whole from it.
+    expect(said(rows, ['timeline.view', 'diff.view'])).toEqual(inDiff);
+    expect(said(rows, ['diff.whole'])).toEqual(inDiff);
+  });
+
+  it('is said as GitHub does with no code on screen', () => {
+    expect(said(rows, ['timeline.view'])).toEqual([
+      'Line 4',
+      'Lines 7–9',
+      'Line 31, removed',
+      'Line 12',
+      'Line 6',
+      'Line 5 · r1',
+    ]);
+  });
+
+  it('is said between two revisions by the older one’s own lines where it’s on those', () => {
+    const older = { writtenOn: R2, originalLine: 8, originalStartLine: 6, startLine: 20, line: 22 };
+    const threads = [
+      { ...thread('was', ''), ...older, currentOn: R4 },
+      { ...thread('now', ''), ...older, currentOn: R3 },
+      // On the base, which neither column shows.
+      { ...thread('removed', ''), ...older, currentOn: R3, side: 'LEFT' as const },
+    ];
+    expect(said(threads, ['diff.view'], R2)).toEqual([
+      'Lines 6–8 · r2',
+      'Lines 20–22',
+      'Lines 20–22, removed',
+    ]);
+  });
+});
+
+describe('the threads main sends as they change', () => {
+  /** The views what follows new threads ran for, each time it did. */
+  let came: string[] = [];
+
+  beforeEach(() => {
+    came = [];
+    whenThreadsCome((id) => came.push(id));
+  });
+
+  it('are put together with those it names, which stay the rows they were', () => {
+    const id = fresh();
+    const [first, second] = [thread('T1', 'First'), thread('T2', 'Second')];
+    hearThreads(sending(id, 1, null, [first, second]));
+    const third = thread('T3', 'Third');
+    hearThreads(sending(id, 4, 1, [third, 'T1']));
+    expect(came).toEqual([id, id]);
+    const rows = held.get(id).threads?.threads;
+    expect(rows).toHaveLength(2);
+    expect(rows?.[0]).toBe(third);
+    expect(rows?.[1]).toBe(first);
+    expect(asked).toBe(0);
+  });
+
+  it('are asked for whole once one was missed, and again if another came meanwhile', async () => {
+    const id = fresh();
+    const answer = Promise.withResolvers<{ threads: ThreadsView; turn: number }>();
+    answers.push(answer.promise);
+    // Main sent the first before the window was there.
+    hearThreads(sending(id, 2, 1, ['T1']));
+    expect(held.get(id).threads).toBeUndefined();
+    // It answered as of that one, and has sent another since.
+    hearThreads(sending(id, 3, 2, ['T1', thread('T2', 'Second')]));
+    expect([asked, came]).toEqual([1, []]);
+    const latest = view(id, [thread('T1', 'First'), thread('T2', 'Second')]);
+    answers.push(Promise.resolve({ threads: latest, turn: 3 }));
+    answer.resolve({ threads: view(id, [thread('T1', 'First')]), turn: 2 });
+    await due();
+    expect([asked, came]).toEqual([2, [id, id]]);
+    expect(held.get(id).threads).toBe(latest);
+    // One that comes after what main answered since says nothing new.
+    hearThreads(sending(id, 3, 2, ['T1']));
+    expect(held.get(id).threads).toBe(latest);
+    hearThreads(sending(id, 4, 3, ['T2']));
+    expect(shown(id)).toEqual(['T2']);
+    expect(came).toEqual([id, id, id]);
+  });
+
+  it('are asked for whole where one was missed, though the next names only threads the window has', async () => {
+    const id = fresh();
+    hearThreads(sending(id, 1, null, [thread('T1', 'First'), thread('T2', 'Second')]));
+    // The one missed had T1 as it was edited.
+    const latest = view(id, [thread('T1', 'First, edited')]);
+    answers.push(Promise.resolve({ threads: latest, turn: 3 }));
+    hearThreads(sending(id, 3, 2, ['T1']));
+    expect(shown(id)).toEqual(['T1', 'T2']);
+    await due();
+    expect(asked).toBe(1);
+    expect(held.get(id).threads).toBe(latest);
+  });
+
+  it('are followed by the same where one was missed while the window was asking already', async () => {
+    const id = fresh();
+    const answer = Promise.withResolvers<{ threads: ThreadsView; turn: number }>();
+    answers.push(answer.promise);
+    // As the diff asks, drawn before main said anything of them.
+    catchUp(id);
+    hearThreads(sending(id, 2, 1, ['T1']));
+    expect([asked, came]).toEqual([1, []]);
+    answer.resolve({ threads: view(id, [thread('T1', 'First')]), turn: 2 });
+    await due();
+    expect([asked, came]).toEqual([1, [id]]);
+    expect(shown(id)).toEqual(['T1']);
+  });
+});
+
 describe('threads with a comment the reader sent', () => {
   let drawn: string[] = [];
 
@@ -370,6 +651,210 @@ describe('threads with a comment the reader sent', () => {
   });
 });
 
+/** Whether each thread the window shows of view `id` is resolved, by its ID. */
+function resolvedIn(id: string): (readonly [string, boolean])[] | undefined {
+  return held.get(id).threads?.threads.map((each) => [each.id, each.resolved] as const);
+}
+
+describe('threads with a change the reader asked', () => {
+  const RESOLVE: Act = {
+    thread: 'T1',
+    comment: null,
+    change: 'resolve',
+    stands: 'sending',
+    since: 0,
+  };
+
+  it('show it from the press, drawn at once, and are main’s own once those do', () => {
+    const drawn: string[] = [];
+    drawThreadsWith((id) => drawn.push(id));
+    const id = fresh();
+    const read = view(id, [thread('T1', ''), thread('T2', '')]);
+    takeThreads(read);
+    layActs(id, new Map([['T1', RESOLVE]]));
+    expect(resolvedIn(id)).toEqual([
+      ['T1', true],
+      ['T2', false],
+    ]);
+    expect(drawn).toEqual([id]);
+    const done = view(id, [{ ...thread('T1', ''), resolved: true }, thread('T2', '')]);
+    takeThreads(done);
+    expect(held.get(id).threads).toBe(done);
+    // Lifted, as it's done with, it draws nothing again.
+    layActs(id, new Map());
+    expect(held.get(id).threads).toBe(done);
+    expect(drawn).toEqual([id]);
+  });
+
+  it('show one GitHub took until they’re read again, whatever they say then', () => {
+    const id = fresh();
+    takeThreads(view(id, [thread('T1', '')]));
+    layActs(id, new Map([['T1', { ...RESOLVE, done: true }]]));
+    expect(resolvedIn(id)).toEqual([['T1', true]]);
+    takeThreads(view(id, [thread('T1', '')]));
+    expect(resolvedIn(id)).toEqual([['T1', false]]);
+    expect(acting.get(id).size).toBe(0);
+  });
+
+  it('are main’s own again once a sending of them says each is as it was', () => {
+    const id = fresh();
+    const [first, second] = [thread('T1', 'First'), thread('T2', 'Second')];
+    hearThreads(sending(id, 1, null, [first, second]));
+    layActs(id, new Map([['T1', { ...RESOLVE, done: true }]]));
+    hearThreads(sending(id, 2, 1, ['T1', 'T2']));
+    expect(held.get(id).threads?.threads).toEqual([first, second]);
+    expect(acting.get(id).size).toBe(0);
+  });
+
+  it('are changed by the time what follows how changes stand hears of it', () => {
+    const id = fresh();
+    takeThreads(view(id, [thread('T1', '')]));
+    const heard: unknown[] = [];
+    const stop = acting.subscribe(() => heard.push(resolvedIn(id)));
+    layActs(id, new Map([['T1', RESOLVE]]));
+    layActs(id, new Map([['T1', { ...RESOLVE, stands: 'notDone' }]]));
+    stop();
+    expect(heard).toEqual([[['T1', true]], [['T1', false]]]);
+  });
+});
+
+/** Thread `id`, its one comment in the pending review `review`. */
+function waiting(id: string, review: string, sent?: string): ThreadRow {
+  return { ...thread(id, id), comments: [{ ...comment(id), state: 'PENDING', review, sent }] };
+}
+
+/** Whether the comment of each thread the window shows of view `id` is pending, by its thread. */
+function pendingIn(id: string): (readonly [string, boolean])[] | undefined {
+  return held
+    .get(id)
+    .threads?.threads.map((each) => [each.id, each.comments[0]?.state === 'PENDING'] as const);
+}
+
+describe('threads with a pending review the reader submitted', () => {
+  it('post its comments from the press, those on their way into it too, and have them pending again if it didn’t go', () => {
+    const drawn: string[] = [];
+    drawThreadsWith((id) => drawn.push(id));
+    const id = fresh();
+    takeThreads(view(id, [thread('T1', ''), waiting('T2', 'R1')]));
+    takeReview(pending(id, 1));
+    layComment(id, going('one'));
+    expect(counted(id)).toBe(2);
+    drawn.length = 0;
+    layPosting(id, { id: 'R1', stands: 'going' });
+    const rows = ['T1', 'T2', sentId('one')];
+    expect(pendingIn(id)).toEqual(rows.map((row) => [row, false]));
+    expect(held.get(id).review?.review).toEqual({ kind: 'none' });
+    expect(drawn).toEqual([id]);
+    layPosting(id, undefined);
+    expect(pendingIn(id)).toEqual(rows.map((row) => [row, row !== 'T1']));
+    expect(counted(id)).toBe(2);
+    expect(drawn).toEqual([id, id]);
+  });
+
+  it('keep them posted until main’s say so, though read before GitHub had it', () => {
+    const id = fresh();
+    takeThreads(view(id, [waiting('T1', 'R1')]));
+    takeReview(pending(id, 1));
+    layPosting(id, { id: 'R1', stands: 'going' });
+    layPosting(id, { id: 'R1', stands: 'taken', made: 'R1' });
+    takeThreads(view(id, [waiting('T1', 'R1')]));
+    takeReview(pending(id, 1));
+    expect(pendingIn(id)).toEqual([['T1', false]]);
+    expect(counted(id)).toBe(0);
+    const posted = view(id, [thread('T1', '')]);
+    takeThreads(posted);
+    expect(held.get(id).threads).toBe(posted);
+  });
+
+  it('count a comment sent after it in the next one', () => {
+    const id = fresh();
+    takeThreads(view(id, [waiting('T1', 'R1')]));
+    takeReview(pending(id, 1));
+    layPosting(id, { id: 'R1', stands: 'going' });
+    layComment(id, going('two'));
+    expect(pendingIn(id)).toEqual([
+      ['T1', false],
+      [sentId('two'), true],
+    ]);
+    expect(held.get(id).review?.review).toMatchObject({ id: sentId('two'), comments: 1 });
+    layPosting(id, { id: 'R1', stands: 'taken', made: 'R1' });
+    const next = { kind: 'pending', id: 'R2', commit: null, comments: 1 } as const;
+    takeReview({ id, review: next, sent: ['two'] });
+    expect(held.get(id).review?.review).toEqual(next);
+  });
+
+  it('know it by its first comment’s send until GitHub names it, and never take the next one for it', () => {
+    const id = fresh();
+    const named = sentId('one');
+    takeThreads(view(id, []));
+    takeReview({ id, review: { kind: 'none' } });
+    layComment(id, going('one'));
+    layPosting(id, { id: named, stands: 'going' });
+    expect(pendingIn(id)).toEqual([[named, false]]);
+    expect(counted(id)).toBe(0);
+    // GitHub had the comment, and was read, before the review went.
+    takeThreads(view(id, [waiting('T1', 'R1', 'one')]));
+    takeReview(pending(id, 1, ['one']));
+    expect(pendingIn(id)).toEqual([['T1', false]]);
+    expect(counted(id)).toBe(0);
+    // Its answer lost, a comment starts the next, which main reads before it finds the review.
+    layPosting(id, { id: named, stands: 'checking' });
+    const next = { kind: 'pending', id: 'R2', commit: null, comments: 1 } as const;
+    takeReview({ id, review: next, sent: ['one', 'two'] });
+    expect(held.get(id).review?.review).toEqual(next);
+    layPosting(id, { id: named, stands: 'taken', made: 'R1' });
+    expect(held.get(id).review?.review).toEqual(next);
+  });
+
+  it('keep what went with it from the press, though nobody knew for a while whether it did', () => {
+    const id = fresh();
+    takeThreads(view(id, [waiting('T1', 'R1', 'one')]));
+    takeReview(pending(id, 1));
+    layPosting(id, { id: 'R1', stands: 'going' });
+    layPosting(id, { id: 'R1', stands: 'unknown' });
+    expect(pendingIn(id)).toEqual([['T1', true]]);
+    // Sent since, it's in the same review as far as GitHub says, and wasn't in it at the press.
+    takeThreads(view(id, [waiting('T1', 'R1', 'one'), waiting('T2', 'R1', 'two')]));
+    takeReview(pending(id, 2));
+    layPosting(id, { id: 'R1', stands: 'checking' });
+    expect(pendingIn(id)).toEqual([
+      ['T1', false],
+      ['T2', true],
+    ]);
+    expect(held.get(id).review?.review).toMatchObject({ id: 'R1', comments: 1 });
+    // It went after all, late, with both.
+    layPosting(id, { id: 'R1', stands: 'taken', made: 'R1' });
+    expect(pendingIn(id)).toEqual([
+      ['T1', false],
+      ['T2', false],
+    ]);
+    expect(counted(id)).toBe(0);
+  });
+
+  it('settle it anew at another press, and by its ID alone once GitHub’s answer names it', () => {
+    const id = fresh();
+    takeThreads(view(id, [waiting('T1', 'R1', 'one')]));
+    takeReview(pending(id, 1));
+    layPosting(id, { id: 'R1', stands: 'going' });
+    layPosting(id, { id: 'R1', stands: 'unknown' });
+    layComment(id, going('two'));
+    layComment(id, going('three'));
+    layPosting(id, { id: 'R1', stands: 'going' });
+    expect(pendingIn(id)?.map(([, isPending]) => isPending)).toEqual([false, false, false]);
+    layPosting(id, { id: 'R1', stands: 'taken', made: 'R1' });
+    // GitHub had the third only once the review was gone, so it started the next.
+    const rows = ['one', 'two', 'three'].map((send) =>
+      waiting(send, send === 'three' ? 'R2' : 'R1', send),
+    );
+    takeThreads(view(id, rows));
+    expect(pendingIn(id)).toEqual([
+      ['one', false],
+      ['two', false],
+      ['three', true],
+    ]);
+  });
+});
+
 /** A thread with one comment, written at `at`, that came with review `review`. */
 function written(id: string, review: string | null, at: string) {
   const made = thread(id, id);
@@ -408,4 +893,23 @@ describe('the thread a review’s first comment is in', () => {
     expect(threadOfReview(threads, 'PRR_gone')).toBeUndefined();
     expect(threadOfReview([], 'PRR_1')).toBeUndefined();
   });
+
+  it('is that of the comment sent from here that it was counted under, until GitHub names it', () => {
+    const threads = [takenAs('T_1', 'one'), takenAs('T_2', 'two')];
+    expect(threadOfReview(threads, sentId('two'))).toBe('T_2');
+  });
+});
+
+it('the comments of your pending review are the ones only you see yet, replies among them', () => {
+  const mine = (body: string): ThreadCommentRow => ({
+    ...comment(body),
+    author: 'Rozed-Bot',
+    state: 'PENDING',
+  });
+  const threads = [
+    { ...thread('T1', 'a'), comments: [comment('a'), mine('b')] },
+    { ...thread('T2', 'c'), comments: [mine('c'), { ...mine('d'), author: 'jun-park' }] },
+    { ...thread('T3', 'e'), comments: [{ ...mine('e'), author: null }] },
+  ];
+  expect(pendingOf(threads, 'rozed-bot')).toEqual(['C_b', 'C_c']);
 });

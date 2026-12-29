@@ -34,11 +34,12 @@ export function scrollPane(element: Element): HTMLElement | null {
  * `scrollIntoView`, which scrolls every box around the element, the window's shell among them.
  *
  * An element under a pinned header gets a `scroll-margin-top` the height of the header, and this
- * keeps clear of it.
+ * keeps clear of it. Says whether the pane scrolled for it, by a pixel at least.
  */
-export function reveal(element: Element, options: RevealOptions = {}): void {
+export function reveal(element: Element, options: RevealOptions = {}): boolean {
   const block = options.block ?? 'nearest';
   const pane = scrollPane(element);
+  const from = pane?.scrollTop ?? 0;
   if (pane) {
     const box = element.getBoundingClientRect();
     const frame = pane.getBoundingClientRect();
@@ -71,6 +72,38 @@ export function reveal(element: Element, options: RevealOptions = {}): void {
     if (to !== pane.scrollTop) pane.scrollTop = to;
   }
   if (options.land ?? block !== 'nearest') land(element);
+  return pane !== null && Math.abs(pane.scrollTop - from) >= 1;
+}
+
+/** How far a key goes in a list: to an end of it, or a page on or back. */
+export type Paging = 'top' | 'bottom' | 'pageDown' | 'pageUp';
+
+/** How much of a page stays on screen as the next one comes, in pixels, to read on from. */
+const KEPT = 48;
+
+/**
+ * Scrolls the pane of `rows`, a list's in order, as `to` says, and nothing else, and says which row
+ * the keyboard goes to with it, so it's never left out of sight: at an end, the last or the first;
+ * otherwise the first that starts in the upper half of the page, or else the one that covers its top,
+ * as a comment taller than the pane does, which a page at a time reads through.
+ */
+export function pageList(rows: readonly HTMLElement[], to: Paging): HTMLElement | undefined {
+  const on = to === 'bottom' || to === 'pageDown';
+  const end = on ? rows.at(-1) : rows[0];
+  const pane = end && scrollPane(end);
+  if (!pane) return end;
+  const most = pane.scrollHeight - pane.clientHeight;
+  // What a header pinned over the rows covers, as `reveal` keeps clear of it.
+  const pinned = Number.parseFloat(getComputedStyle(end).scrollMarginTop) || 0;
+  const page = Math.max(pane.clientHeight - pinned - KEPT, pane.clientHeight / 2);
+  if (to === 'top' || to === 'bottom') pane.scrollTop = on ? most : 0;
+  else pane.scrollTop += on ? page : -page;
+  if (on ? pane.scrollTop >= most - 1 : pane.scrollTop < 1) return end;
+  const top = pane.getBoundingClientRect().top + pane.clientTop + pinned;
+  const middle = top + pane.clientHeight / 2;
+  const tops = rows.map((row) => row.getBoundingClientRect().top);
+  const starts = rows.find((_, index) => tops[index]! >= top && tops[index]! < middle);
+  return starts ?? rows.findLast((_, index) => tops[index]! < top) ?? end;
 }
 
 /** Where something is on the page, from its top to its bottom. */
@@ -99,6 +132,17 @@ export const SHOW_EVENT = 'lo-show';
  */
 export function askToShow(from: Element, shown: Shown): void {
   from.dispatchEvent(new CustomEvent<Shown>(SHOW_EVENT, { bubbles: true, detail: shown }));
+}
+
+/** The event {@link askToOpen} sends to what it asks for. */
+export const OPEN_EVENT = 'lo-open';
+
+/**
+ * Asks for `panel`, which is hidden for another shown in its place, as a tab's is, to be the one
+ * shown. It is by the time this returns.
+ */
+export function askToOpen(panel: Element): void {
+  panel.dispatchEvent(new CustomEvent(OPEN_EVENT, { bubbles: true }));
 }
 
 /**

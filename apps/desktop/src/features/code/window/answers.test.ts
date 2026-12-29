@@ -198,7 +198,8 @@ describe('the references panel', () => {
   ];
 
   it('groups references by file, in the order they come, the name marked in each line', () => {
-    const groups = groupsOf(answers, new Map([[2, '  return lines.map((line: Line) => line);']]));
+    const read = { from: 5, text: ['', '  return lines.map((line: Line) => line);', '}'] };
+    const groups = groupsOf(answers, new Map([[2, read]]));
     expect(groups.map((group) => [group.path, group.rows.map((row) => row.line)])).toEqual([
       ['src/format.ts', [1, 6]],
       ['src/parser.ts', [2]],
@@ -220,8 +221,8 @@ describe('the references panel', () => {
   it('fills the lines of the references in the same file that a read around one holds', () => {
     const read = { from: 1, text: ['a', 'b', 'c', 'd', 'e', 'f  Line'] };
     // The first came with its line, and the second is in another file.
-    expect(textsFrom(answers, 2, read)).toEqual(new Map([[2, 'f  Line']]));
-    expect(textsFrom(answers, 1, read)).toEqual(new Map([[1, 'b']]));
+    expect(textsFrom(answers, 2, read)).toEqual(new Map([[2, read]]));
+    expect(textsFrom(answers, 1, read)).toEqual(new Map([[1, read]]));
   });
 });
 

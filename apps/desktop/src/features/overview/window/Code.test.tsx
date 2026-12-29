@@ -2,7 +2,8 @@
 // An overview's code blocks and walkthrough steps, with main answered by a stand-in bridge: a
 // block asks for its file once it knows where it is, draws its code once it's all in, as the pull
 // request's diff of it when it changed it, near the screen; far from it, it draws once, in turn,
-// for its height, and lets its code go, keeping its room. Blocks on one file read and diff it once.
+// for its height, and lets its code go, keeping its room, for when its tab is back on screen too, as
+// long as its code would be as high. Blocks on one file read and diff it once.
 // Near the screen as the overview is first laid out, a block draws before it's seen. One that
 // couldn't be read says why; one that doesn't resolve offers, in its head, to find a file of the
 // name it gave; and a walkthrough's step shows its file whole, its lines marked.
@@ -10,6 +11,7 @@
 import type { CodeRange, CodeState, Excerpt } from '@lo/artifact';
 import { parseArtifact } from '@lo/artifact';
 import { diffText } from '@lo/diff';
+import type { RenderThread, ThreadsMode, ThreadView } from '@lo/ui/code';
 import { OverviewDocument } from '@lo/ui/overview';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -18,11 +20,11 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished,
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
 import type { LocalState } from '../../tab/contract.ts';
-import type { BlockText } from '../contract.ts';
+import type { BlockText, FileSinceText } from '../contract.ts';
 import type { CodeRead } from './checking.ts';
 import { ExcerptBlock, WalkthroughBlock, type CodeContext } from './Code.tsx';
 import { drawing, FirstDrawContext } from './drawing.ts';
-import { writingBlocksOf } from './threaded.ts';
+import { blockThreadsWith, changed, writingBlocksOf } from './threaded.ts';
 
 const findFile = vi.hoisted(() => vi.fn<(name: string) => void>());
 
@@ -36,6 +38,13 @@ const copy = vi.hoisted(() => ({ local: undefined as LocalState | undefined }));
 vi.mock(import('../../tab/window/shared.ts'), async (original) => ({
   ...(await original()),
   useLocalCopy: () => copy.local,
+}));
+/** Whether the find bar is open over the overview. */
+const search = vi.hoisted(() => ({ on: false }));
+
+vi.mock(import('../../find/window/shared.ts'), async (original) => ({
+  ...(await original()),
+  useSearching: () => search.on,
 }));
 /** How many times files were diffed. */
 const diffs = vi.hoisted(() => ({ count: 0 }));
@@ -56,8 +65,23 @@ vi.mock(import('../../diff/window/shared.ts'), async (original) => ({
   },
 }));
 
-/** What main answers for each file, by its path. */
+/** How many times a code block's code was drawn. */
+const drawings = vi.hoisted(() => ({ count: 0 }));
+
+vi.mock(import('@lo/ui/code'), async (original) => {
+  const real = await original();
+  return {
+    ...real,
+    createExcerptView: (...given) => {
+      drawings.count += 1;
+      return real.createExcerptView(...given);
+    },
+  };
+});
+
+/** What main answers for each file, by its path, and for what changed in it since. */
 const texts = new Map<string, BlockText>();
+const since = new Map<string, FileSinceText>();
 
 const bridge = installBridge({
   'app.info': () => ({ nonce: 'n' }),
@@ -65,6 +89,11 @@ const bridge = installBridge({
     const path: unknown = Reflect.get(Object(input), 'path');
     const found = typeof path === 'string' ? texts.get(path) : undefined;
     if (!found) throw new Error(`No text for ${String(path)}.`);
+    return found;
+  },
+  'overview.sinceFile': (input) => {
+    const found = since.get(String(Reflect.get(Object(input), 'path')));
+    if (!found) throw new Error('No file.');
     return found;
   },
 });
@@ -146,7 +175,9 @@ beforeAll(() => {
 beforeEach(() => {
   vi.stubGlobal('IntersectionObserver', Observer);
   texts.clear();
+  since.clear();
   copy.local = undefined;
+  search.on = false;
   bridge.calls.length = 0;
 });
 
@@ -163,6 +194,7 @@ const CHANGED = '2'.repeat(40);
 /** Where a stack's layer's own changes start, and a push after `COMMIT`. */
 const LAYER = '3'.repeat(40);
 const PUSHED = '4'.repeat(40);
+const LATER = '5'.repeat(40);
 
 type Ready = Extract<LocalState, { kind: 'ready' }>;
 
@@ -203,8 +235,11 @@ function contextOf(state: CodeState, read: CodeRead = { kind: 'read', commit: CO
 
 const RESOLVED: CodeState = { state: 'resolved' };
 
+/** What a test draws, which it can draw again. */
+type Page = HTMLElement & { again: (node: ReactNode) => void };
+
 /** Draws `node` on the page, until the test ends. */
-function draw(node: ReactNode): HTMLElement & { again: (node: ReactNode) => void } {
+function draw(node: ReactNode): Page {
   const host = document.createElement('div');
   host.className = 'lo-app';
   document.body.append(host);
@@ -237,12 +272,108 @@ function blockOf(lines: number): ReactNode {
   return <ExcerptBlock node={excerpt('src/a.ts', 1, lines)} context={contextOf(RESOLVED)} />;
 }
 
+/** The first two lines of `src/a.ts` and of `src/b.ts`, a block each. */
+function twoBlocks(): ReactNode {
+  return (
+    <>
+      <ExcerptBlock node={excerpt('src/a.ts', 1, 2)} context={contextOf(RESOLVED)} />
+      <ExcerptBlock node={excerpt('src/b.ts', 1, 2)} context={contextOf(RESOLVED)} />
+    </>
+  );
+}
+
+/** The first two lines of `src/a.ts`, as a block, with `head` on screen. */
+function pushedTo(head: string): ReactNode {
+  const context = { ...contextOf(RESOLVED), head };
+  return <ExcerptBlock node={excerpt('src/a.ts', 1, 2)} context={context} />;
+}
+
+/** What the flag of the block on `page` says, while it has one. */
+function flagOf(page: Page): string | null | undefined {
+  return page.querySelector('[data-lo-code-flag]')?.textContent;
+}
+
 /** `src/a.ts`, whose second line was `was` where the pull request's changes start. */
 function changedFrom(was: string): BlockText {
   return {
     kind: 'text',
     text: 'one\nTWO\n',
     base: { kind: 'changed', path: 'src/a.ts', text: `one\n${was}\n` },
+  };
+}
+
+/** Lays every block's code out `width` pixels wide, which a test may change, and 90 high. */
+function laidOut(): { width: number } {
+  const size = { width: 640 };
+  const layout = vi.spyOn(Element.prototype, 'getBoundingClientRect');
+  layout.mockImplementation(function (this: Element) {
+    const code = this.matches('.lo-codeblock__body, [data-lo-code]');
+    return code ? new DOMRect(0, 0, size.width, 90) : new DOMRect();
+  });
+  onTestFinished(() => layout.mockRestore());
+  return size;
+}
+
+/** Has every line of code drawn with `rule` as well, until the test ends. */
+function styled(rule: string): void {
+  const style = document.createElement('style');
+  style.textContent = `.lo-codeblock__space .cm-line { ${rule} }`;
+  document.head.append(style);
+  onTestFinished(() => style.remove());
+}
+
+/** Waits until the block on `page`, far from the screen, has its height and holds no code. */
+async function hasRoom(page: Page): Promise<void> {
+  await until(() => page.querySelector('[data-lo-code="measured"]') !== null);
+}
+
+/**
+ * Shows `node`, a block, far from the screen, as its tab comes on screen again, and says how many
+ * times its code was drawn for its height.
+ */
+async function backFar(page: Page, node = blockOf(2)): Promise<number> {
+  const before = drawings.count;
+  page.again(null);
+  page.again(node);
+  place(false);
+  await hasRoom(page);
+  return drawings.count - before;
+}
+
+/** A thread's card, which says only its id. */
+const card: RenderThread = (host, thread) => {
+  host.textContent = thread.id;
+  return { update() {}, destroy() {} };
+};
+
+/** Has threads by `ids` on every block's second line, shown as `mode` says, until the test ends. */
+function threaded(mode: ThreadsMode = 'between'): (...ids: string[]) => void {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  let on: readonly string[] = [];
+  const stop = blockThreadsWith({
+    threadsOn: ({ file }) =>
+      on.map((id): ThreadView => ({
+        id,
+        at: { file, side: 'new', line: 2 },
+        open: true,
+        version: 1,
+      })),
+    settled: () => true,
+    render: () => card,
+    mode: () => mode,
+    drawn() {},
+  });
+  onTestFinished(stop);
+  return (...ids) => {
+    on = ids;
+    act(() => changed(tab));
   };
 }
 
@@ -308,12 +439,7 @@ describe('a code block', () => {
   it('draws once far from the screen, in turn, for its height, then lets its code go', async () => {
     texts.set('src/a.ts', { kind: 'text', text: 'a\nb\n', base: { kind: 'same' } });
     texts.set('src/b.ts', { kind: 'text', text: 'c\nd\n', base: { kind: 'same' } });
-    const page = draw(
-      <>
-        <ExcerptBlock node={excerpt('src/a.ts', 1, 2)} context={contextOf(RESOLVED)} />
-        <ExcerptBlock node={excerpt('src/b.ts', 1, 2)} context={contextOf(RESOLVED)} />
-      </>,
-    );
+    const page = draw(twoBlocks());
     place(false);
     const bodies = [...page.querySelectorAll('[data-lo-code]')];
     await until(() => bodies.every((body) => body.getAttribute('data-lo-code') === 'measured'));
@@ -328,6 +454,151 @@ describe('a code block', () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     expect(asked()).toHaveLength(2);
+  });
+
+  it('draws in turn and stays while the overview is searched, however far, and says when it isn’t in', async () => {
+    texts.set('src/a.ts', { kind: 'text', text: 'a\nb\n', base: { kind: 'same' } });
+    texts.set('src/b.ts', { kind: 'text', text: 'c\nd\n', base: { kind: 'same' } });
+    const page = draw(twoBlocks());
+    const bodies = [...page.querySelectorAll('[data-lo-code]')];
+    const all = (state: string) =>
+      bodies.every((body) => body.getAttribute('data-lo-code') === state);
+    place(false);
+    await until(() => all('measured'));
+    expect(page.querySelectorAll('[data-lo-unsearched="code"]')).toHaveLength(2);
+    search.on = true;
+    page.again(twoBlocks());
+    await until(() => all('drawn'));
+    expect(page.querySelector('[data-lo-unsearched]')).toBeNull();
+    // Gone past, each stays drawn, and holds up no other's turn.
+    const views = [...page.querySelectorAll('.cm-editor')];
+    place(true);
+    place(false);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect([...page.querySelectorAll('.cm-editor')]).toEqual(views);
+    search.on = false;
+    page.again(twoBlocks());
+    await until(() => all('measured'));
+  });
+
+  it('keeps the height it had while its tab was away, and draws its code there once it’s near', async () => {
+    laidOut();
+    texts.set('src/a.ts', changedFrom('two'));
+    const page = draw(null);
+    expect(await backFar(page)).toBe(1);
+
+    // From its first frame, it has the room it had until its code is laid out in it, so nothing
+    // around it moves: the only change to that is that it goes.
+    page.again(null);
+    page.again(blockOf(2));
+    const body = page.querySelector<HTMLElement>('.lo-codeblock__body')!;
+    expect(body.style.minHeight).toBe('90px');
+    const rooms: [string, boolean][] = [];
+    const watch = new MutationObserver(() => {
+      rooms.push([body.style.minHeight, page.querySelector('[data-lo-code] .cm-editor') !== null]);
+    });
+    watch.observe(body, { attributes: true, attributeFilter: ['style'] });
+    const before = drawings.count;
+    place(false);
+    await hasRoom(page);
+    expect(drawings.count).toBe(before);
+    place(true);
+    await until(() => body.style.minHeight === '');
+    await until(() => rooms.length > 0);
+    watch.disconnect();
+    expect(rooms).toEqual([['', true]]);
+    expect(drawnLines(page)).toEqual(['one', 'two', 'TWO']);
+    // Gone from near the screen, it's as high too.
+    expect(await backFar(page)).toBe(0);
+  });
+
+  it.each<[string, (size: { width: number }) => void]>([
+    [
+      'its width',
+      (size) => {
+        size.width = 500;
+      },
+    ],
+    ['the window’s zoom', () => vi.stubGlobal('devicePixelRatio', 1.25)],
+    ['the size of code', () => styled('font-size: 15px')],
+    ['the face of code', () => styled('font-family: monospace')],
+    ['how high a line of code is', () => styled('line-height: 24px')],
+    [
+      'where the pull request’s changes start',
+      () => {
+        copy.local = ready(CHANGED);
+      },
+    ],
+  ])('draws for its height once more when %s is another', async (_, change) => {
+    const size = laidOut();
+    copy.local = ready(START);
+    texts.set('src/a.ts', changedFrom('two'));
+    const page = draw(null);
+    await backFar(page);
+    expect(await backFar(page)).toBe(0);
+    change(size);
+    expect(await backFar(page)).toBe(1);
+    expect(await backFar(page)).toBe(0);
+  });
+
+  it('says from the start which of its lines a push changed, and draws once more for a newer one', async () => {
+    laidOut();
+    texts.set('src/a.ts', { kind: 'text', text: 'one\ntwo\n', base: { kind: 'same' } });
+    since.set('src/a.ts', {
+      kind: 'changed',
+      path: 'src/a.ts',
+      pushed: true,
+      texts: { old: 'one\ntwo\n', new: 'one\nTWO\n' },
+    });
+    const page = draw(null);
+    expect(await backFar(page, pushedTo(PUSHED))).toBe(1);
+    page.again(null);
+    page.again(pushedTo(PUSHED));
+    expect(flagOf(page)).toContain('Line 2 changed');
+    expect(await backFar(page, pushedTo(PUSHED))).toBe(0);
+
+    page.again(null);
+    page.again(pushedTo(LATER));
+    expect(flagOf(page)).toBeUndefined();
+    expect(await backFar(page, pushedTo(LATER))).toBe(1);
+  });
+
+  it('draws for its height each time while a thread is between its lines, and as one comes or goes', async () => {
+    laidOut();
+    const on = threaded();
+    texts.set('src/a.ts', changedFrom('two'));
+    const page = draw(null);
+    await backFar(page);
+    expect(await backFar(page)).toBe(0);
+    // While it's away, and then while its code isn't drawn.
+    page.again(null);
+    on('one');
+    expect(await backFar(page)).toBe(1);
+    expect(await backFar(page)).toBe(1);
+    on();
+    await until(() => page.querySelector('[data-lo-code="measured"]') === null);
+    await hasRoom(page);
+    expect(await backFar(page)).toBe(0);
+    const before = drawings.count;
+    on('two');
+    await until(() => drawings.count > before);
+    await hasRoom(page);
+    expect(drawings.count - before).toBe(1);
+  });
+
+  it.each<[string, ThreadsMode, number]>([
+    ['beside its lines', 'beside', 2],
+    ['between the file’s other lines', 'between', 1],
+  ])('is as high with a thread %s', async (_, mode, lines) => {
+    laidOut();
+    const on = threaded(mode);
+    texts.set('src/a.ts', changedFrom('two'));
+    const page = draw(null);
+    on('one');
+    await backFar(page, blockOf(lines));
+    expect(await backFar(page, blockOf(lines))).toBe(0);
   });
 
   it('reads and diffs a file once for every block on it', async () => {

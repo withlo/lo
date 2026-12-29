@@ -35,8 +35,9 @@
  * {@link GithubError}.
  *
  * Lo never sends a write again by itself. A write that failed may still have been done, when its
- * answer was lost or GitHub's server failed ({@link GithubError.mayHavePosted}): before offering to
- * send it again, the UI checks whether it was, against what the write's read-back brings.
+ * answer was lost, GitHub's server failed, or GitHub answered nothing and no error
+ * ({@link GithubError.mayHavePosted}): before offering to send it again, the UI checks whether it
+ * was, against what the write's read-back brings.
  */
 
 import type { GithubClient } from './client.ts';
@@ -167,7 +168,7 @@ export type ReviewWriteRefusal =
    * since the Unix epoch.
    */
   | { refusal: 'paused'; until: number }
-  /** GitHub answered nothing, or refused with an empty message where that means nothing else. */
+  /** GitHub refused with an empty message, where that means nothing else, or left the thread as it was. */
   | { refusal: 'unexplained' }
   /** Any other refusal, in GitHub's words, such as a blank comment's. */
   | { refusal: 'other'; message: string };
@@ -275,6 +276,8 @@ export interface Now {
   readonly reply?: { readonly thread: string; readonly comment: ReviewThreadComment } | undefined;
   /** The thread it resolved or unresolved, without its comments. */
   readonly fields?: ThreadFieldsFragment | undefined;
+  /** That it resolved the thread `thread`, or unresolved it, where the answer leaves the thread out. */
+  readonly resolved?: { readonly thread: string; readonly resolved: boolean } | undefined;
   /** The comment it edited. */
   readonly edited?: ReviewThreadComment | undefined;
   /** The comment it deleted, in a thread or on the pull request itself, with the review it took with it. */
@@ -342,10 +345,12 @@ export interface Sent {
   commit?: string | undefined;
   /**
    * For a line thread GitHub put on another head than the one planned, or on one it didn't name,
-   * that Lo couldn't take back out: `head` is the one it's on, when GitHub named it. It's in your
-   * pending review there, where its lines may hold other code, so the UI flags it.
+   * that Lo didn't take back out: `head` is the one it's on, when GitHub named it. It's in your
+   * pending review there, where its lines may hold other code, so the UI flags it. `unsure` when its
+   * delete was sent and may have been done: it's there or it isn't, so its text is kept until a read
+   * says.
    */
-  landedOn?: { head: string | undefined } | undefined;
+  landedOn?: { head: string | undefined; unsure: boolean } | undefined;
   /** What the pull request holds now, by the same answer. */
   now?: Now | undefined;
 }
@@ -440,7 +445,8 @@ async function addReview(
   const answer = await mutate(client, AddPullRequestReviewDocument, variables, empty);
   if ('refusal' in answer) return answer;
   const review = answer.data.addPullRequestReview?.pullRequestReview;
-  if (!review) return UNEXPLAINED;
+  if (!review)
+    throw GithubError.saidNothing(`${variables.event == null ? 'started' : 'posted'} the review`);
   const comment = (review.comments.nodes ?? []).find((node) => node != null)?.id;
   const threads = variables.threads;
   const thread = Array.isArray(threads) ? threads.length > 0 : threads != null;
@@ -479,12 +485,16 @@ async function addThread(
   const review = variables.pullRequestReviewId;
   const answer = await mutate(client, AddPullRequestReviewThreadDocument, variables, UNEXPLAINED);
   if ('refusal' in answer) return answer;
+  const added = answer.data.addPullRequestReviewThread;
+  if (!added) throw GithubError.saidNothing('added the comment');
   // GitHub's refusal of a line outside the diff: no thread, and no error. It refuses a review
   // that's no longer pending the same way.
-  const thread = answer.data.addPullRequestReviewThread?.thread;
-  if (!thread) return refusedIn(client, review, { refusal: 'notInDiff' });
+  const { thread } = added;
+  if (!thread) {
+    return { refusal: (await isOver(client, review)) ? 'gone' : 'notInDiff' };
+  }
   const comment = (thread.comments.nodes ?? []).find((node) => node != null);
-  const now = answer.data.addPullRequestReviewThread?.now;
+  const { now } = added;
   const [first] = now?.comments.nodes ?? [];
   let made: Now | undefined;
   if (now && first) {
@@ -516,11 +526,15 @@ async function reply(
     UNEXPLAINED,
   );
   if ('refusal' in answer) return answer;
-  const comment = answer.data.addPullRequestReviewThreadReply?.comment;
-  // As a thread's: a review that's no longer pending.
-  if (!comment) return review === undefined ? UNEXPLAINED : refusedIn(client, review, UNEXPLAINED);
+  const added = answer.data.addPullRequestReviewThreadReply;
+  const comment = added?.comment;
+  if (!comment) {
+    // As a thread's: a review that's no longer pending.
+    if (added && review !== undefined && (await isOver(client, review))) return { refusal: 'gone' };
+    throw GithubError.saidNothing('added the reply');
+  }
   const joined = comment.pullRequestReview?.id;
-  const now = answer.data.addPullRequestReviewThreadReply?.now;
+  const { now } = added;
   let made: Now | undefined;
   if (now) {
     // A reply posted at once is a review too, but not one the timeline has.
@@ -540,26 +554,17 @@ async function reply(
 }
 
 /**
- * The refusal of a thread or a reply GitHub answered with `null`, sent to the review `review`:
- * `gone` when the review is no longer pending, and otherwise `pending`, what the `null` means while
- * it is. When its state can't be read, `pending`.
+ * Whether the review `review`, which GitHub answered a thread or a reply sent to it with `null`, is
+ * no longer pending, which is why. When its state can't be read, that isn't known, so no.
  */
-async function refusedIn(
-  client: GithubClient,
-  review: string,
-  pending: ReviewWriteRefusal,
-): Promise<ReviewWriteRefusal> {
+async function isOver(client: GithubClient, review: string): Promise<boolean> {
   try {
     const { node } = await client.graphql(ReviewStateDocument, { id: review });
-    if (!node) return { refusal: 'gone' };
+    if (!node) return true;
     const { __typename: typename } = node;
-    return typename === 'PullRequestReview' && 'state' in node && node.state === 'PENDING'
-      ? pending
-      : { refusal: 'gone' };
+    return typename !== 'PullRequestReview' || !('state' in node) || node.state !== 'PENDING';
   } catch (error) {
-    if (error instanceof GithubError && error.detail.kind === 'notFound')
-      return { refusal: 'gone' };
-    return pending;
+    return error instanceof GithubError && error.detail.kind === 'notFound';
   }
 }
 
@@ -600,7 +605,7 @@ async function submitReview(
   });
   if ('refusal' in answer) return answer;
   const review = answer.data.submitPullRequestReview?.pullRequestReview;
-  if (!review) return UNEXPLAINED;
+  if (!review) throw GithubError.saidNothing('submitted the review');
   const now = answer.data.submitPullRequestReview?.now;
   return {
     review: review.id,
@@ -635,8 +640,10 @@ export async function resolveThread(
     if ('refusal' in answer) return answer;
     made = answer.data.unresolveReviewThread;
   }
-  if (made?.thread?.isResolved !== resolved) return UNEXPLAINED;
-  return { now: made.now ? { fields: made.now } : undefined };
+  if (!made?.thread)
+    throw GithubError.saidNothing(`${resolved ? 'resolved' : 'unresolved'} the thread`);
+  if (made.thread.isResolved !== resolved) return UNEXPLAINED;
+  return { now: made.now ? { fields: made.now } : { resolved: { thread, resolved } } };
 }
 
 /** Replaces `comment`'s text with `body`. Never sent again by itself ({@link GithubError.mayHavePosted}). */
@@ -654,7 +661,7 @@ export async function editComment(
     );
     if ('refusal' in answer) return answer;
     const made = answer.data.updatePullRequestReviewComment;
-    if (!made?.pullRequestReviewComment) return UNEXPLAINED;
+    if (!made?.pullRequestReviewComment) throw GithubError.saidNothing('edited the comment');
     return { now: made.now ? { edited: made.now } : undefined };
   }
   const answer = await mutate(
@@ -665,7 +672,7 @@ export async function editComment(
   );
   if ('refusal' in answer) return answer;
   const made = answer.data.updateIssueComment;
-  if (!made?.issueComment) return UNEXPLAINED;
+  if (!made?.issueComment) throw GithubError.saidNothing('edited the comment');
   return { now: made.now ? { changed: commentItem(made.now) } : undefined };
 }
 
@@ -684,7 +691,7 @@ export async function deleteComment(client: GithubClient, comment: CommentId): P
     );
     if ('refusal' in answer) return answer;
     const made = answer.data.deletePullRequestReviewComment;
-    if (!made) return UNEXPLAINED;
+    if (!made) throw GithubError.saidNothing('deleted the comment');
     const from = made.now;
     if (!from) return { now: { deleted: [deleted] } };
     if (from.state === 'PENDING')
@@ -697,7 +704,8 @@ export async function deleteComment(client: GithubClient, comment: CommentId): P
   }
   const answer = await mutate(client, DeleteIssueCommentDocument, { id: comment.id }, UNEXPLAINED);
   if ('refusal' in answer) return answer;
-  return answer.data.deleteIssueComment ? { now: { deleted: [deleted] } } : UNEXPLAINED;
+  if (!answer.data.deleteIssueComment) throw GithubError.saidNothing('deleted the comment');
+  return { now: { deleted: [deleted] } };
 }
 
 /**
@@ -715,7 +723,10 @@ export async function deletePendingReview(
     UNEXPLAINED,
   );
   if ('refusal' in answer) return answer;
-  return answer.data.deletePullRequestReview?.pullRequestReview ? undefined : UNEXPLAINED;
+  if (!answer.data.deletePullRequestReview?.pullRequestReview) {
+    throw GithubError.saidNothing('deleted the review');
+  }
+  return undefined;
 }
 
 /**
@@ -736,7 +747,7 @@ export async function addConversationComment(
   if ('refusal' in answer) return answer;
   const made = answer.data.addComment;
   const comment = made?.commentEdge?.node?.id;
-  if (comment === undefined) return UNEXPLAINED;
+  if (comment === undefined) throw GithubError.saidNothing('added the comment');
   const now = made?.now?.node;
   return { comment, now: now ? { item: commentItem(now) } : undefined };
 }

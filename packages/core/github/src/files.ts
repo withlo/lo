@@ -4,7 +4,7 @@
  * patches until the local copy is ready (`docs/design.md`, "Before the copy is ready").
  */
 
-import { GITHUB_URLS, type GithubClient } from './client.ts';
+import type { GithubClient } from './client.ts';
 import { GithubError } from './errors.ts';
 import { isRecord } from './graphql.ts';
 import { parsePatch, type Patch } from './patch.ts';
@@ -157,25 +157,28 @@ function unexpected(message: string): GithubError {
   return new GithubError({ kind: 'decode', message });
 }
 
-/** One page of a pull request's files, and where the next one is. */
+/** One page of a pull request's files, and where the others are. */
 export interface FilesPage {
-  files: PullFile[];
+  readonly files: PullFile[];
   /** The next page's URL, from the `Link` header, or nothing on the last page. */
-  next: string | undefined;
+  readonly next: string | undefined;
+  /** The last page's URL, or nothing on the last page. */
+  readonly last: string | undefined;
 }
 
-/**
- * The REST path of the first page of the pull request's files, 100 a page. Later pages are at
- * each page's {@link FilesPage.next}.
- */
-export function filesPath(pull: PullRef): string {
-  return `${pull.restPath()}/files?per_page=${FILES_PER_PAGE}`;
+/** The REST path of page `page` of the pull request's files, 100 a page. */
+function filesPath(pull: PullRef, page: number): string {
+  const first = `${pull.restPath()}/files?per_page=${FILES_PER_PAGE}`;
+  return page === 1 ? first : `${first}&page=${page}`;
 }
 
 /** A pull request's files, as far as they were read. */
 export interface PullFiles {
   files: PullFile[];
-  /** The head commit GitHub listed them at, when their links say ({@link filesHead}). */
+  /**
+   * The head commit GitHub listed them at, when their links say ({@link filesHead}): not where every
+   * one was deleted, or there's none.
+   */
   head: string | undefined;
   /**
    * Why reading stopped with pages left, if it did. GitHub's own limit of {@link MAX_FILES} can
@@ -205,125 +208,105 @@ export interface ReadFiles {
 /** Every page GitHub lists. */
 export const ALL_PAGES: ReadFiles = { maxPages: MAX_PAGES, keepRequests: 0 };
 
-/**
- * One page of a pull request's files: `path` is {@link filesPath}, or the previous page's
- * {@link FilesPage.next}.
- */
-export async function pullFilesPage(client: GithubClient, path: string): Promise<FilesPage> {
+/** The page of a pull request's files at `path`. */
+async function filesPage(client: GithubClient, path: string): Promise<FilesPage> {
   const response = await client.send('GET', path);
   // A response may carry several `Link` headers; `Headers` joins them into the one list they are.
+  const link = response.header('link') ?? '';
   return {
     files: response.json(readDiffEntries),
-    next: nextLink(response.header('link') ?? ''),
+    next: linkTo(link, 'next'),
+    last: linkTo(link, 'last'),
   };
 }
 
-/** Every file of the pull request GitHub lists, up to its 3,000, page by page. */
+/**
+ * The first page of the pull request's files, read before Lo knows the head it's at, for
+ * {@link readPullFiles} to begin with: nothing where `limits` leave no request for it.
+ */
+export async function firstFilesPage(
+  client: GithubClient,
+  pull: PullRef,
+  limits: ReadFiles,
+): Promise<FilesPage | undefined> {
+  if (requestsLeft(client.rateLimits(), limits.keepRequests, new Date()) <= 0) return undefined;
+  return filesPage(client, filesPath(pull, 1));
+}
+
+/** Every file of the pull request GitHub lists, up to its 3,000. */
 export async function pullFiles(client: GithubClient, pull: PullRef): Promise<PullFile[]> {
   return (await readPullFiles(client, pull, ALL_PAGES)).files;
 }
 
 /**
- * The pull request's files, page by page, as far as `limits` allow. To read each page in its turn
- * in a request queue, pass a client gated by the queue ({@link GithubClient.gated}).
+ * The pull request's files, as far as `limits` allow. With `count`, how many it changes as GitHub
+ * last said, every page those take is asked for at once; without, the first page is, and then all the
+ * others it says there are. Where the last of them says there are more, as after a push, those are
+ * read too. `first` is the first page, read already, or on its way: it's asked for here only where
+ * that comes to nothing, and the others don't wait for it. To read each page in its turn in a
+ * request queue, pass a client gated by the queue ({@link GithubClient.gated}).
  */
 export async function readPullFiles(
   client: GithubClient,
   pull: PullRef,
   limits: ReadFiles,
+  count = 0,
+  first?: Promise<FilesPage | undefined>,
 ): Promise<PullFiles> {
-  const files: PullFile[] = [];
-  const pages = new Pages(pull, { maxPages: limits.maxPages, api: client.urls.api });
-  for (let path = pages.nextPath(); path !== undefined; path = pages.nextPath()) {
-    if (fewLeft(client.rateLimits(), limits.keepRequests, new Date())) {
-      pages.stop('rateLimit');
+  // GitHub lists no more than its 30 pages, whatever a link says.
+  const most = Math.min(limits.maxPages, MAX_PAGES);
+  const mayRead = () => requestsLeft(client.rateLimits(), limits.keepRequests, new Date());
+  // The first page takes no request of what's left where it's been asked for.
+  const left = Math.max(mayRead(), 0) + (first ? 1 : 0);
+  const said = Math.min(Math.max(Math.ceil(count / FILES_PER_PAGE), 1), most, left);
+  if (said <= 0) return { files: [], head: undefined, cutShort: 'rateLimit' };
+  const known = Array.from({ length: said }, (_, at) => filesPath(pull, at + 1));
+  const pages = await Promise.all(
+    known.map(async (path, at) => {
+      const begun = at === 0 && first ? await first : undefined;
+      return begun ?? filesPage(client, path);
+    }),
+  );
+  let cutShort: CutShort | undefined;
+  for (let page = pages.at(-1); page?.next !== undefined; page = pages.at(-1)) {
+    const next = client.url(page.next);
+    const wanted = Math.min(Math.max(pageIn(page.last) ?? 0, pages.length + 1), most);
+    const more = Math.min(wanted - pages.length, mayRead());
+    if (more <= 0) {
+      if (wanted > pages.length) cutShort = 'rateLimit';
+      else if (most < MAX_PAGES) cutShort = 'pages';
       break;
     }
-    const page = await pullFilesPage(client, path);
-    files.push(...page.files);
-    pages.read(page.next);
+    const from = pages.length + 1;
+    const rest = Array.from({ length: more }, (_, at) => pageAt(next, from + at));
+    pages.push(...(await Promise.all(rest.map((path) => filesPage(client, path)))));
   }
-  return { files, head: filesHead(files), cutShort: pages.cutShort };
+  const files = pages.flatMap((page) => page.files);
+  return { files, head: filesHead(files), cutShort };
+}
+
+/** Which page of a list `url` is. */
+function pageIn(url: string | undefined): number | undefined {
+  if (url === undefined || !URL.canParse(url)) return undefined;
+  const page = Number(new URL(url).searchParams.get('page'));
+  return Number.isSafeInteger(page) ? page : undefined;
+}
+
+/** Where page `page` is of the list `url` is another page of. */
+function pageAt(url: string, page: number): string {
+  const at = new URL(url);
+  at.searchParams.set('page', String(page));
+  return at.href;
 }
 
 /**
- * Whether no more than `keep` of the REST API's requests are left, as `limits` last heard, unless
- * the window has reset since.
+ * How many of the REST API's requests may go before no more than `keep` are left, as `limits` last
+ * heard: any number once the window has reset since.
  */
-function fewLeft(limits: RateLimits, keep: number, now: Date): boolean {
+export function requestsLeft(limits: RateLimits, keep: number, now: Date): number {
   const core = limits.core();
-  return core !== undefined && core.remaining <= keep && resetTime(core).getTime() > now.getTime();
-}
-
-/**
- * Where the next page of a pull request's files is, for a caller that reads them one page at a
- * time.
- */
-export class Pages {
-  #next: string | undefined;
-  #read = 0;
-  readonly #maxPages: number;
-  readonly #api: string;
-  #cutShort: CutShort | undefined;
-
-  /**
-   * Reads no more than `maxPages`, and never more than GitHub lists. `api` is GitHub's API
-   * address, where a link's full URL and the path alone name the same page.
-   */
-  constructor(pull: PullRef, options: { maxPages?: number; api?: string } = {}) {
-    this.#next = filesPath(pull);
-    this.#maxPages = Math.min(options.maxPages ?? MAX_PAGES, MAX_PAGES);
-    this.#api = options.api ?? GITHUB_URLS.api;
-  }
-
-  /** The path or URL of the next page to read, or nothing once every page is read. */
-  nextPath(): string | undefined {
-    return this.#next;
-  }
-
-  /**
-   * Takes the {@link FilesPage.next} of the page just read. A link past the last page to read is
-   * ignored, and one back to the same page is an error rather than a loop.
-   */
-  read(next: string | undefined): void {
-    this.#read++;
-    if (
-      next !== undefined &&
-      this.#next !== undefined &&
-      this.#onTheApi(next) === this.#onTheApi(this.#next)
-    ) {
-      throw new GithubError({
-        kind: 'inconsistent',
-        message: `page ${this.#read} of the files links to itself`,
-      });
-    }
-    this.#next = next;
-    if (this.#read >= this.#maxPages) {
-      // GitHub lists no more than its 30 pages, whatever a link says.
-      this.#stopWith(this.#maxPages < MAX_PAGES ? 'pages' : undefined);
-    }
-  }
-
-  /** Stops reading, with pages left if there are any. */
-  stop(why: CutShort): void {
-    this.#stopWith(why);
-  }
-
-  #stopWith(why: CutShort | undefined): void {
-    if (this.#next === undefined) return;
-    this.#next = undefined;
-    this.#cutShort ??= why;
-  }
-
-  /** Why reading stopped with pages left, if it did. */
-  get cutShort(): CutShort | undefined {
-    return this.#cutShort;
-  }
-
-  /** `path` as a path on GitHub's API: a full URL there and the path alone name the same page. */
-  #onTheApi(path: string): string {
-    return path.startsWith(this.#api) ? path.slice(this.#api.length) : path;
-  }
+  if (core === undefined || resetTime(core).getTime() <= now.getTime()) return Infinity;
+  return core.remaining - keep;
 }
 
 /**
@@ -331,12 +314,17 @@ export class Pages {
  * `<https://api.github.com/repositories/1/pulls/2/files?page=2>; rel="next", <…>; rel="last"`.
  */
 export function nextLink(header: string): string | undefined {
+  return linkTo(header, 'next');
+}
+
+/** The URL `header`, a `Link` header, gives for the page that's `rel` to this one. */
+function linkTo(header: string, rel: 'next' | 'last'): string | undefined {
   for (const link of header.split(',')) {
     const [target = '', ...params] = link.trim().split(';');
     if (params.length === 0) continue;
     const url = target.trim();
     if (url.length < 2 || !url.startsWith('<') || !url.endsWith('>')) continue;
-    const isNext = params.some((param) => {
+    const names = params.some((param) => {
       const equals = param.indexOf('=');
       if (equals < 0) return false;
       const [name, value] = [param.slice(0, equals).trim(), param.slice(equals + 1).trim()];
@@ -345,10 +333,10 @@ export function nextLink(header: string): string | undefined {
         value
           .replace(/^"+|"+$/g, '')
           .split(' ')
-          .includes('next')
+          .includes(rel)
       );
     });
-    if (isNext) return url.slice(1, -1);
+    if (names) return url.slice(1, -1);
   }
   return undefined;
 }

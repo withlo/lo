@@ -3,7 +3,10 @@ import { GithubError } from './errors.ts';
 /** How many items a page asks for: GitHub's maximum. */
 export const PAGE_SIZE = 100;
 
-/** Follows a GraphQL connection's pages, refusing a cursor that doesn't move the paging on. */
+/**
+ * Follows a GraphQL connection's pages, refusing a cursor that doesn't move the paging on, and a
+ * list that never ends.
+ */
 export class Pager {
   readonly #what: string;
   readonly #cursors = new Set<string>();
@@ -31,13 +34,14 @@ export class Pager {
     this.#cursors.add(endCursor);
     this.#pages += 1;
     if (this.#pages > this.#maxPages) {
-      throw inconsistent(`more pages of ${what} than their count allows`);
+      throw inconsistent(`GitHub still had ${what} left after ${this.#maxPages} pages of them`);
     }
     return endCursor;
   }
 }
 
-function inconsistent(message: string): GithubError {
+/** GitHub's answers don't fit together, as `message` says. */
+export function inconsistent(message: string): GithubError {
   return new GithubError({ kind: 'inconsistent', message });
 }
 

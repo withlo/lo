@@ -10,6 +10,7 @@
 
 import {
   isAround,
+  isListOld,
   openPullRequest,
   overviewRefNumbers,
   PUSH_HISTORY,
@@ -48,14 +49,14 @@ import {
 
 import type { PullState } from '../../tab/contract.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
-import type { Offer, StackState, StackView } from '../contract.ts';
+import type { Note, Offer, StackState, StackView } from '../contract.ts';
 import type { CommitsKnown, Forest as SharedForest, LayerAt } from '../service.ts';
 import type { Found } from './conversion.ts';
 import type { Dismissible } from './dismissed.ts';
 import { runOf, type Run } from './runs.ts';
 import { ownStart, planStart } from './starts.ts';
 import { viewOf, type Landed, type Shown, type ViewInput } from './view.ts';
-import { calloutText, reasonsText, type CalloutKind } from './words.ts';
+import { calloutText, CHECKING_STACK, reasonsText, type CalloutKind } from './words.ts';
 
 /** A pull request's tab, as the finder follows it. */
 export interface FinderTab {
@@ -397,6 +398,7 @@ export class StackFinder {
     const found = this.#forest(poller, repo);
     if (!listed || !found) return undefined;
     const { list, stacks, trunks } = found;
+    const { every: listEvery, listing } = poller.listSchedule();
     // Named as GitHub names it now, as the tabs in it have it.
     const repository =
       [...this.#followed.values()].find(
@@ -407,7 +409,8 @@ export class StackFinder {
       trunks,
       defaultBranch: list.defaultBranch,
       listedAt: listed.fetchedAt,
-      listEvery: poller.listSchedule().every,
+      listEvery,
+      listing,
       whole: !list.truncated,
       covers: (number) => isAround(list, number),
       commits: (pull, below = []) =>
@@ -672,9 +675,14 @@ export class StackFinder {
         followed.own = own;
         owns.push([tab.id, own]);
       }
+      const again = tab.onScreen && poller && listed && this.#isReadAgain(poller, listed);
+      const more: Note[] = [
+        ...(again ? [{ kind: 'checking' as const, text: CHECKING_STACK }] : []),
+        ...(plan?.note ? [plan.note] : []),
+      ];
       const view =
-        plan?.note && out.view.kind === 'stack'
-          ? { ...out.view, notes: [...out.view.notes, plan.note] }
+        more.length > 0 && out.view.kind === 'stack'
+          ? { ...out.view, notes: [...out.view.notes, ...more] }
           : out.view;
       followed.callout = out.callout;
       const offered = this.#offered(tab, view, out.callout, plan?.offer ?? null);
@@ -711,6 +719,19 @@ export class StackFinder {
     }
     for (const [id, commit] of owns) this.#options.ownStart?.(id, commit);
     for (const [id, commit] of starts) this.#options.compareFrom(id, commit);
+  }
+
+  /**
+   * Whether `listed` is too old for a merge to go by, as when its tab is shown again after a while, so
+   * `poller` reads it again now.
+   */
+  #isReadAgain(
+    poller: FinderPoller,
+    { fetchedAt: listedAt }: Cached<OpenPullRequestList>,
+  ): boolean {
+    const { every: listEvery, listing } = poller.listSchedule();
+    if (!listing || poller.status().offline) return false;
+    return isListOld({ listedAt, listEvery }, this.#now());
   }
 
   /**
@@ -765,7 +786,8 @@ export class StackFinder {
       return;
     }
     if (!tab.onScreen || !poller) {
-      // Nothing reads them off screen; coming back asks again, to start from a newer read.
+      // Off screen, only a change to the pull request reads them; coming back asks again, to start
+      // from a newer read.
       if (followed.asked) followed.asked.again = true;
       return;
     }

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { explain } from '../../../window/explain.ts';
 import type { Blocked } from '../contract.ts';
-import { blockedWords, wayLabel, webWords } from './words.ts';
+import { blockedLine, blockedWords, wayLabel, webWords } from './words.ts';
 
 const pull = { owner: 'rozed-dev', repo: 'e2e', number: 9999 };
 
@@ -48,6 +48,11 @@ describe('blockedWords', () => {
       reason: 'rozed-dev/e2e has no #9999.',
       ways: [],
     });
+  });
+
+  it('says an issue’s number is one', () => {
+    expect(blockedLine({ kind: 'issue' }, 'e2e', 9999)).toBe('e2e #9999 is an issue');
+    expect(blockedWords({ kind: 'issue' }, pull).title).toBe('rozed-dev/e2e#9999 is an issue');
   });
 
   it('has the ways on for each reason, as their rows name them', () => {

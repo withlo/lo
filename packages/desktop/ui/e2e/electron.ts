@@ -11,7 +11,12 @@ import { fileURLToPath } from 'node:url';
 
 import { onOwnDisplay } from '@lo/testing/display';
 import { Scanner } from '@tailwindcss/oxide';
-import { _electron as electron, test as base, type ElectronApplication } from '@playwright/test';
+import {
+  _electron as electron,
+  test as base,
+  type ElectronApplication,
+  type Page,
+} from '@playwright/test';
 // Imported from Node, the electron package is the path to its binary, whatever its types say.
 import electronPackage from 'electron';
 import { build } from 'vite';
@@ -263,4 +268,20 @@ async function drawn(app: ElectronApplication): Promise<void> {
     FIRST_FRAME_LIMIT,
   );
   if (timeout > 0) info.setTimeout(timeout + Math.ceil(performance.now() - from));
+}
+
+/**
+ * Has the page draw in the app's own typeface, for a test of what's measured to the pixel: Lo's
+ * stylesheet names its files by a path this page, built elsewhere, doesn't have them at.
+ */
+export async function inTheAppsFont(page: Page): Promise<void> {
+  const file = '@fontsource-variable/host-grotesk/files/host-grotesk-latin-wght-normal.woff2';
+  await page.evaluate(
+    async (url) => {
+      const face = new FontFace('Host Grotesk', `url("${url}")`, { weight: '300 800' });
+      document.fonts.add(await face.load());
+      await window.waits.frames('drawn in the app’s font', 2);
+    },
+    new URL(`../node_modules/${file}`, import.meta.url).href,
+  );
 }

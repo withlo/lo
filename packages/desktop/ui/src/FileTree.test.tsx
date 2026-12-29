@@ -1,10 +1,17 @@
 // @vitest-environment jsdom
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { buildCss, hasRule } from '../scripts/stylesheet.ts';
 import { cleanUp, click, render, rerender } from '../test/dom.ts';
-import { FileTree, FileTreePanel, type FileTreeRow } from './FileTree.tsx';
+import {
+  FileTree,
+  FileTreePanel,
+  isRowOnScreen,
+  ROW_HEIGHT,
+  type FileTreePlace,
+  type FileTreeRow,
+} from './FileTree.tsx';
 
 afterEach(cleanUp);
 
@@ -51,6 +58,26 @@ function fileRow(name: string): FileTreeRow & { kind: 'file' } {
   return { kind: 'file', key: name, name, depth: 0, entry: 'file' };
 }
 
+/** `f0` to `f39`'s rows, under `first`'s. */
+function fortyFiles(...first: readonly string[]): FileTreeRow[] {
+  return [...first, ...Array.from({ length: 40 }, (_, at) => `f${at}`)].map(fileRow);
+}
+
+/** The classes of the viewed marks on `row`. */
+function balls(row: FileTreeRow): string[] | null {
+  return renderToStaticMarkup(<FileTree rows={[row]} />).match(/class="[^"]*\bball\b[^"]*"/g);
+}
+
+/** How far the tree in `host` is scrolled, in pixels. */
+function scrolledTo(host: HTMLElement): number {
+  return host.querySelector('[role="tree"]')!.scrollTop;
+}
+
+/** A file's row under this many others. */
+function filesAbove(count: number, name: string): FileTreeRow[] {
+  return [...Array.from({ length: count }, (_, at) => `a${at}.ts`), name].map(fileRow);
+}
+
 function markup(): string {
   return renderToStaticMarkup(
     <FileTreePanel
@@ -67,6 +94,16 @@ function markup(): string {
 }
 
 describe('FileTree', () => {
+  it('says which rows are on its screen, whether or not they’re drawn', () => {
+    const tree = document.createElement('div');
+    // Not laid out, it can't say one isn't.
+    expect(isRowOnScreen(tree, 300)).toBe(true);
+    Object.defineProperty(tree, 'clientHeight', { value: ROW_HEIGHT * 10 });
+    tree.scrollTop = ROW_HEIGHT * 100.75;
+    const on = [100, 101, 109, 110, 111].filter((at) => isRowOnScreen(tree, at));
+    expect(on).toEqual([101, 109, 110]);
+  });
+
   it('draws folders, chains, counts and the marks of each change', () => {
     const html = markup();
     expect(html).toContain('role="tree"');
@@ -85,6 +122,13 @@ describe('FileTree', () => {
     expect(html).toContain('aria-current="true"');
     expect(html).toContain('1 / 3');
     expect(html).toContain('Only the changed files show.');
+  });
+
+  it('keeps the viewed mark’s place on a changed file until GitHub has said it, so its other marks don’t move', () => {
+    const changed = { ...fileRow('a.ts'), change: 'modified' } as const;
+    expect(balls(changed)).toEqual(['class="invisible ball"']);
+    expect(balls({ ...changed, viewed: 'unviewed' })).toEqual(['class="ball"']);
+    expect(balls(fileRow('a.ts'))).toBeNull();
   });
 
   it('marks the files that changed between two revisions compared, and steps the others back', () => {
@@ -129,6 +173,72 @@ describe('FileTree', () => {
     expect(b).toContain('aria-label="1 resolved thread"');
     expect(b).not.toContain('data-open');
     expect(c).not.toContain('thread');
+  });
+
+  it('keeps the row it was asked to bring into view there as rows come above it, until the reader moves in it', () => {
+    const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get');
+    height.mockReturnValue(ROW_HEIGHT * 10);
+    onTestFinished(() => height.mockRestore());
+    const reveal = { key: 'z.ts', count: 1 };
+    const tree = (above: number) => <FileTree rows={filesAbove(above, 'z.ts')} reveal={reveal} />;
+    const host = render(tree(20));
+    const scroller = host.querySelector('[role="tree"]')!;
+    // At the foot of the ten rows there's room for.
+    expect(scroller.scrollTop).toBe(ROW_HEIGHT * 11);
+    rerender(host, tree(35));
+    expect(scroller.scrollTop).toBe(ROW_HEIGHT * 26);
+    scroller.dispatchEvent(new Event('wheel', { bubbles: true }));
+    rerender(host, tree(50));
+    expect(scroller.scrollTop).toBe(ROW_HEIGHT * 26);
+  });
+
+  it('opens where it was left, and otherwise with the file it marks in view, and says where it is as rows come above', () => {
+    const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get');
+    height.mockReturnValue(ROW_HEIGHT * 10);
+    onTestFinished(() => height.mockRestore());
+    const at = vi.fn<(place: FileTreePlace) => void>();
+    const tree = (
+      first: string[],
+      place?: FileTreePlace,
+      reveal?: { key: string; count: number },
+    ) => (
+      <FileTree
+        rows={fortyFiles(...first)}
+        current="f30"
+        place={place}
+        reveal={reveal}
+        onPlace={at}
+      />
+    );
+    const reveal = { key: 'f3', count: 2 };
+    const left = render(tree([], { row: 'f12', past: 5, reveals: 2 }, reveal));
+    expect(scrolledTo(left)).toBe(ROW_HEIGHT * 12 + 5);
+    rerender(left, tree(['a', 'b'], undefined, reveal));
+    expect(scrolledTo(left)).toBe(ROW_HEIGHT * 14 + 5);
+    expect(at).toHaveBeenLastCalledWith({ row: 'f12', past: 5, reveals: 2 });
+    // Asked for a row since, it opens with that in view.
+    const asked = render(tree([], { row: 'f12', past: 5, reveals: 1 }, reveal));
+    expect(scrolledTo(asked)).toBe(ROW_HEIGHT * 3);
+    // The row at the top is gone, or it was never left: the file it marks is.
+    const gone = render(tree([], { row: 'gone', past: 5 }));
+    expect(scrolledTo(gone)).toBe(ROW_HEIGHT * 21);
+    expect(scrolledTo(render(tree([])))).toBe(ROW_HEIGHT * 21);
+    // Left at its very top, it's there again, and what comes there shows.
+    const top = render(tree([], { past: 0 }));
+    expect(scrolledTo(top)).toBe(0);
+    expect(at).toHaveBeenLastCalledWith({ row: undefined, past: 0, reveals: undefined });
+    rerender(top, tree(['a']));
+    expect(scrolledTo(top)).toBe(0);
+    expect(scrolledTo(render(tree([], { past: 0, reveals: 1 }, reveal)))).toBe(0);
+    expect(scrolledTo(render(tree([], { past: 0 }, { key: 'f30', count: 1 })))).toBe(
+      ROW_HEIGHT * 21,
+    );
+    // Drawn before its rows come, it's been left nowhere yet.
+    at.mockClear();
+    const none = render(<FileTree rows={[]} current="f30" onPlace={at} />);
+    expect(at).not.toHaveBeenCalled();
+    rerender(none, tree([]));
+    expect(scrolledTo(none)).toBe(ROW_HEIGHT * 21);
   });
 
   it('draws again only the rows that changed, each with what it says now', () => {

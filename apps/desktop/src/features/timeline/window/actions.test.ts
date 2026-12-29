@@ -1,10 +1,28 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
+import { installBridge } from '../../../window/test/bridge.ts';
+import type * as Diff from '../../diff/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
-import { isExpanded, keptRow, revealHidden, stillHidden, toggleRow } from './actions.ts';
+import {
+  enterRow,
+  isExpanded,
+  keptRow,
+  linkOf,
+  revealHidden,
+  stillHidden,
+  toggleRow,
+  whyNotEnter,
+  whyNoLink,
+} from './actions.ts';
 import type { ForcePush, Row } from './rows.ts';
 import { expandedRows, focusedRows } from './store.ts';
+
+const shown = vi.hoisted(() => [] as string[]);
+vi.mock('../../diff/window/shared.ts', async (original) => ({
+  ...(await original<typeof Diff>()),
+  showDiff: (tab: string) => shown.push(tab),
+}));
 
 const TAB: PullTab = { kind: 'pull', id: 't1', owner: 'rozed-dev', repo: 'e2e', number: 23 };
 
@@ -14,6 +32,7 @@ const HIDDEN: Row = {
   id: 'IC_1',
   author: { login: 'mona', type: 'User' },
   at: '2026-11-06T12:00:00Z',
+  edited: undefined,
   body: 'Spam',
   url: 'https://github.com/rozed-dev/e2e/pull/23#issuecomment-1',
   byAuthor: false,
@@ -65,12 +84,36 @@ const TWICE: Extract<Row, { kind: 'forcePush' }> = {
   kind: 'forcePush',
   key: 'c1',
   also: ['c2'],
-  actor: 'ravi-k',
+  actor: { login: 'ravi-k', type: 'User' },
   branch: 'head',
   pushes: [forced('a'), forced('b')],
   commits: [],
   ...forced('b'),
 };
+
+describe('⏎ on a force-push', () => {
+  const timeline = { tab: TAB, rows: [TWICE], list: () => null };
+
+  it('compares the revisions before and after it in the diff, as its "Compare" does', () => {
+    const bridge = installBridge({ 'revisions.compare': () => undefined });
+    const compare = {
+      from: { number: 2, head: 'a'.repeat(40) },
+      to: { number: 3, head: 'b'.repeat(40) },
+    };
+    const row: Row = { ...TWICE, compare };
+    expect(whyNotEnter(row, timeline)).toBeUndefined();
+    enterRow(row, timeline);
+    expect(shown).toEqual([TAB.id]);
+    const { from, to } = compare;
+    expect(bridge.calls).toEqual([
+      ['revisions.compare', { id: TAB.id, from: from.head, to: to.head }],
+    ]);
+  });
+
+  it('says there’s nothing to show where the revisions can’t be compared', () => {
+    expect(whyNotEnter(TWICE, timeline)).toBe('No comments from this event');
+  });
+});
 
 describe('toggleRow', () => {
   it('keeps what the reader expanded as an older one joins it, and collapses it by either', () => {
@@ -116,6 +159,38 @@ function rows(...keys: string[]): Row[] {
   return keys.map((key) => ({ kind: 'older', key, count: 1, reading: false }) satisfies Row);
 }
 
+describe('linkOf', () => {
+  it('is the pull request’s page for a review just submitted, and what’s under it, until GitHub gives it one', () => {
+    const review: Row = {
+      kind: 'review',
+      key: 'PRR_1',
+      id: 'PRR_1',
+      author: { login: 'rozed-bot', type: 'User' },
+      at: '2026-11-06T12:00:00Z',
+      edited: undefined,
+      body: 'Ship it.',
+      url: '',
+      verdict: 'approved',
+      dismissed: false,
+      revision: 2,
+      hidden: false,
+      comments: 3,
+    };
+    const waiting: Row = { kind: 'thread', key: 'PRR_1/0', url: '', also: [], line: undefined };
+    const unread: Row = { kind: 'unread', key: 'PRR_1/unread', url: '', count: 2 };
+    const page = 'https://github.com/rozed-dev/e2e/pull/23';
+    expect([review, waiting, unread].map((row) => linkOf(TAB, row))).toEqual([page, page, page]);
+    const url = `${page}#pullrequestreview-1`;
+    expect([review, unread].map((row) => linkOf(TAB, { ...row, url }))).toEqual([url, url]);
+    // There's none of its own to copy until then, nor ever for an event GitHub gives none.
+    expect([review, waiting, unread].map(whyNoLink)).toEqual(Array(3).fill('Sending…'));
+    expect([review, unread].map((row) => whyNoLink({ ...row, url }))).toEqual(
+      Array(2).fill(undefined),
+    );
+    expect(whyNoLink(TWICE)).toBe('No link to this event');
+  });
+});
+
 describe('keptRow', () => {
   it('keeps the row the keyboard is on, and once it goes, its neighbour, never the first row', () => {
     const before = rows('description', 'c1', 'c2', 'c3');
@@ -131,5 +206,16 @@ describe('keptRow', () => {
     expect(keptRow(rows('c2', 'c3'), [...rows('description'), TWICE, ...rows('c3')], 'c2')).toBe(
       'c1',
     );
+  });
+
+  it('leaves a line under a review to another of the review’s, or to the review', () => {
+    // Its last thread deleted, then its only one.
+    expect(keptRow(rows('r', 'r/t1', 'r/t2', 'c3'), rows('r', 'r/t1', 'c3'), 'r/t2')).toBe('r/t1');
+    expect(keptRow(rows('r', 'r/t1', 'c3'), rows('r', 'c3'), 'r/t1')).toBe('r');
+    // Comments that couldn't be read are: the first that came, or the review where none did.
+    const unread: Row = { kind: 'unread', key: 'r/unread', url: 'https://github.com/r', count: 2 };
+    const before = [...rows('r', 'r/t1'), unread, ...rows('c3')];
+    expect(keptRow(before, rows('r', 'r/t1', 'r/t2', 'r/t3', 'c3'), 'r/unread')).toBe('r/t2');
+    expect(keptRow(before, rows('r', 'r/t1', 'c3'), 'r/unread')).toBe('r');
   });
 });

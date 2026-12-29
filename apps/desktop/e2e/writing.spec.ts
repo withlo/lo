@@ -19,7 +19,8 @@
 // typed, its draft is whole, and the note that says so opens it. With GitHub slow to answer, a
 // box opens at its key all the same, and gives the keys back as its comment is sent; two sent one
 // after the other, as `app_comments_two` recorded, are on their lines and in the count of the review
-// before GitHub has answered either, and the second joins the review the first starts.
+// before GitHub has answered either, and the second joins the review the first starts. A window that
+// crashes as one is sent comes back by itself on the same line, and the comment goes once.
 
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -38,11 +39,13 @@ import {
 import {
   appEnvironment,
   appFolder,
+  crash,
   dataFolder,
   DIFF_FIRST,
   DIFF_FIRST_BETWEEN,
   DIFF_FIRST_VIM,
   expect,
+  inWindow,
   KEYCHAIN,
   sendAgain,
   test as base,
@@ -203,16 +206,28 @@ async function namedUnder(page: Page, path: string, line: number): Promise<numbe
   return (await idsUnder(page, path, line)).filter((id) => !id.startsWith('sent:')).length;
 }
 
-/** Where the diff's cursor is: a file's path, and its side and line, or `header`. */
+/** In the page: where the diff's cursor is, a file's path, and its side and line, or `header`. */
+function cursorNow(): string | undefined {
+  const diff = window.loDiff;
+  const spot = diff?.probe.cursor()?.at;
+  if (!spot) return undefined;
+  const file = spot.kind === 'line' ? spot.at.file : spot.file;
+  const path = diff?.files.find((each) => each.id === file)?.path;
+  return spot.kind === 'line' ? `${path} ${spot.at.side} ${spot.at.line}` : `${path} header`;
+}
+
+/** Where the diff's cursor is, as {@link cursorNow} says it. */
 function cursor(page: Page): Promise<string | undefined> {
-  return page.evaluate(() => {
-    const diff = window.loDiff;
-    const spot = diff?.probe.cursor()?.at;
-    if (!spot) return undefined;
-    const file = spot.kind === 'line' ? spot.at.file : spot.file;
-    const path = diff?.files.find((each) => each.id === file)?.path;
-    return spot.kind === 'line' ? `${path} ${spot.at.side} ${spot.at.line}` : `${path} header`;
-  });
+  return page.evaluate(cursorNow);
+}
+
+/** Puts the cursor on src/backoff.ts's header, on the newer side, from anywhere in the diff. */
+async function onHeader(page: Page): Promise<void> {
+  await expect(async () => {
+    if ((await cursor(page))?.includes(' old ')) await page.keyboard.press('Tab');
+    for (const key of ['g', 'g', ']', 'f']) await page.keyboard.press(key);
+    expect(await cursor(page)).toBe('src/backoff.ts header');
+  }).toPass({ timeout: 30_000 });
 }
 
 /**
@@ -227,11 +242,7 @@ async function onLineTwo(page: Page): Promise<void> {
       { timeout: 20_000 },
     )
     .toBe(true);
-  await expect(async () => {
-    if ((await cursor(page))?.includes(' old ')) await page.keyboard.press('Tab');
-    for (const key of ['g', 'g', ']', 'f']) await page.keyboard.press(key);
-    expect(await cursor(page)).toBe('src/backoff.ts header');
-  }).toPass({ timeout: 30_000 });
+  await onHeader(page);
   await page.keyboard.press('j');
   await page.keyboard.press('j');
   await expect.poll(() => cursor(page)).toBe('src/backoff.ts new 2');
@@ -239,6 +250,10 @@ async function onLineTwo(page: Page): Promise<void> {
 
 /** The comment boxes in the diff. */
 const boxes = (page: Page) => page.locator('[data-lo-diff] .lo-diffcomposer');
+
+/** The mark of a draft on line `line`, with no thread there. */
+const draftMark = (page: Page, line: number) =>
+  page.getByRole('button', { name: `Draft · line ${line}`, exact: true });
 
 /**
  * How far below src/backoff.ts's new line 1 its line 10 is drawn, to the pixel: it grows as
@@ -455,7 +470,7 @@ test.describe('a comment GitHub has made, its answer yet to come', () => {
     const tab = await open(page);
     const drafts = async () =>
       JSON.stringify(
-        await page.evaluate((id) => window.lo.invoke('comments.current', { id }), tab),
+        await page.evaluate((id) => window.lo.invoke('comments.currentDrafts', { id }), tab),
       );
     await onLineTwo(page);
     await page.keyboard.press('c');
@@ -649,7 +664,7 @@ test.describe('when the connection drops once a comment has gone', () => {
       .poll(
         async () =>
           JSON.stringify(
-            await page.evaluate((id) => window.lo.invoke('comments.current', { id }), tab),
+            await page.evaluate((id) => window.lo.invoke('comments.currentDrafts', { id }), tab),
           ),
         { timeout: 20_000 },
       )
@@ -657,6 +672,110 @@ test.describe('when the connection drops once a comment has gone', () => {
     // The comment stays where it was sent from, and says so.
     await expect(page.getByRole('dialog', { name: /line 2/ })).toContainText('Checking…');
     expect(front.operations.filter((name) => name === 'AddPullRequestReview')).toHaveLength(1);
+  });
+});
+
+/** In the page: how many of GitHub's threads line 2 of src/backoff.ts has, and the boxes open. */
+function onLineTwoNow(): { threads: number; boxes: number } {
+  const diff = window.loDiff;
+  const id = diff?.files.find((each) => each.path === 'src/backoff.ts')?.id;
+  const threads = (diff?.threads() ?? []).filter(
+    ({ at, id: thread }) =>
+      'line' in at && at.file === id && at.line === 2 && !thread.startsWith('sent:'),
+  );
+  return { threads: threads.length, boxes: document.querySelectorAll('.lo-diffcomposer').length };
+}
+
+test.describe('when the window crashes as a comment is sent', () => {
+  // A trace is of the page that goes.
+  test.use({ cassette: 'app_comments_write', slow: 'AddPullRequestReview', traced: false });
+
+  test('it’s back by itself on the same line, saying so, and the comment goes to GitHub once', async ({
+    app,
+    page,
+    front,
+  }) => {
+    test.setTimeout(90_000);
+    await open(page);
+    await onLineTwo(page);
+    // Kept once the reader rests there.
+    await expect
+      .poll(() => page.evaluate(async () => JSON.stringify(await window.lo.invoke('tab.list'))))
+      .toContain(String.raw`\"line\":2}`);
+    await page.keyboard.press('c');
+    await expect(boxes(page)).toHaveCount(1);
+    await page.keyboard.type(COMMENT);
+    await page.keyboard.press(`${cmd}+Enter`);
+    await expect.poll(() => front.operations).toContain('AddPullRequestReview');
+    await crash(app);
+
+    await expect
+      .poll(() => inWindow(app, () => document.body.innerText))
+      .toContain('Lo’s window crashed and reloaded');
+    await expect
+      .poll(() => inWindow(app, cursorNow), { timeout: 20_000 })
+      .toBe('src/backoff.ts new 2');
+    // GitHub's answer finds the page that came back: the comment is GitHub's own thread.
+    await expect
+      .poll(() => inWindow(app, onLineTwoNow), { timeout: 20_000 })
+      .toEqual({ threads: 2, boxes: 0 });
+    expect(front.operations.filter((name) => name === 'AddPullRequestReview')).toHaveLength(1);
+  });
+});
+
+/** What the box that has focus says, or nothing where none has. */
+function writtenNow(): string | undefined {
+  return document.activeElement?.closest('.lo-diffcomposer .cm-content')?.textContent ?? undefined;
+}
+
+/** Presses `key` every 30 ms, whatever page the window has, or none, until what this gives is called. */
+async function holdOn(app: ElectronApplication, key: string): Promise<() => Promise<void>> {
+  await app.evaluate(async ({ BrowserWindow }, keyCode) => {
+    await new Promise((go) => setImmediate(go));
+    Reflect.set(globalThis, 'loHeld', true);
+    const timer = setInterval(() => {
+      if (Reflect.get(globalThis, 'loHeld') !== true) clearInterval(timer);
+      const contents = BrowserWindow.getAllWindows()[0]?.webContents;
+      if (!contents || contents.isCrashed()) return;
+      for (const type of ['keyDown', 'char', 'keyUp'] as const) {
+        contents.sendInputEvent({ type, keyCode });
+      }
+    }, 30);
+  }, key);
+  return () => app.evaluate(() => void Reflect.set(globalThis, 'loHeld', false));
+}
+
+test.describe('when the window crashes as a comment is typed', () => {
+  test.use({ cassette: 'app_comments_write', traced: false });
+
+  test('its box is open again with focus, and what’s typed until then goes in it, resolving nothing', async ({
+    app,
+    page,
+    front,
+  }) => {
+    test.setTimeout(90_000);
+    const tab = await open(page);
+    await onLineTwo(page);
+    await page.keyboard.press('c');
+    await expect(boxes(page)).toHaveCount(1);
+    await page.keyboard.type('Is two e');
+    await expect
+      .poll(() =>
+        page.evaluate(
+          async (id) => JSON.stringify(await window.lo.invoke('comments.currentDrafts', { id })),
+          tab,
+        ),
+      )
+      .toContain('Is two e');
+    // On a line with a thread, where `x` resolves it anywhere but in the box.
+    const letGo = await holdOn(app, 'x');
+    await crash(app);
+    await expect
+      .poll(() => inWindow(app, writtenNow), { timeout: 20_000 })
+      .toMatch(/^Is two ex{5,}$/);
+    await letGo();
+    expect(front.operations).not.toContain('ResolveReviewThread');
+    expect(await inWindow(app, onLineTwoNow)).toEqual({ threads: 1, boxes: 1 });
   });
 });
 
@@ -864,7 +983,7 @@ test.describe('between lines', () => {
     await expect(box.locator('.cm-content')).toHaveText('Both lines? Yes.');
   });
 
-  test('`c` on lines selected, `s` and a header’s `c` open their boxes; one kept with `Esc` is back after a restart, offline, sending nothing until it’s discarded', async ({
+  test('`c` on lines selected, `s` and a header’s `c` open their boxes; one kept with `Esc` is its mark after a restart, offline, which opens it, sending nothing until it’s discarded', async ({
     app,
     page,
     front,
@@ -887,24 +1006,28 @@ test.describe('between lines', () => {
     await expect.poll(() => cursor(page)).toBe('src/backoff.ts header');
     await page.keyboard.press('c');
     await closeEmpty(page, 'File');
-    for (const key of ['j', 'j']) await page.keyboard.press(key);
-    await expect.poll(() => cursor(page)).toBe('src/backoff.ts new 2');
+    // A line with no thread, whose mark is the draft's own.
+    for (const key of ['j', 'j', 'j']) await page.keyboard.press(key);
+    await expect.poll(() => cursor(page)).toBe('src/backoff.ts new 3');
     await page.keyboard.press('c');
     const kept = boxes(page);
     await expect(kept).toHaveCount(1);
-    // The box opens in view, all of it, with its controls for closing and discarding.
+    // The box opens in view, all of it, with its control for closing. The one for discarding comes
+    // with the first letter.
     await expect(kept).toBeInViewport({ ratio: 1 });
     await expect(kept.getByRole('button', { name: 'Close comment box' })).toBeVisible();
-    await expect(kept.getByRole('button', { name: 'Discard draft' })).toBeVisible();
+    await expect(kept.getByRole('button', { name: 'Discard draft' })).toBeHidden();
     await page.keyboard.type('Kept for later.');
-    // One `Esc` closes it, and keeps the draft.
+    await expect(kept.getByRole('button', { name: 'Discard draft' })).toBeVisible();
+    // One `Esc` closes it, and keeps the draft, whose mark is on its line.
     await page.keyboard.press('Escape');
     await expect(kept).toHaveCount(0);
+    await expect(draftMark(page, 3)).toBeVisible();
     // Saved on this computer, as the box closed.
     await expect
       .poll(async () =>
         JSON.stringify(
-          await page.evaluate((id) => window.lo.invoke('comments.current', { id }), tab),
+          await page.evaluate((id) => window.lo.invoke('comments.currentDrafts', { id }), tab),
         ),
       )
       .toContain('Kept for later.');
@@ -915,14 +1038,18 @@ test.describe('between lines', () => {
     const again = await launchOffline(front.origin, remote);
     try {
       const box = boxes(again.page);
-      await expect(box).toHaveCount(1, { timeout: 30_000 });
+      await expect(draftMark(again.page, 3)).toBeVisible({ timeout: 30_000 });
+      // It was closed, so it's closed still, until `⏎` on its line opens it.
+      await again.page.locator('[data-lo-diff] .cm-content[aria-label="After"]').focus();
+      await onHeader(again.page);
+      for (const key of ['j', 'j', 'j']) await again.page.keyboard.press(key);
+      await expect.poll(() => cursor(again.page)).toBe('src/backoff.ts new 3');
+      await expect(box).toHaveCount(0);
+      await again.page.keyboard.press('Enter');
+      await expect(box).toHaveCount(1);
       await expect(box).toContainText(/Draft from .+/);
       await expect(box.locator('.cm-content')).toHaveText('Kept for later.');
-      await expect
-        .poll(() =>
-          again.page.evaluate(() => document.activeElement?.closest('.lo-diffcomposer') === null),
-        )
-        .toBe(true);
+      await expect(box.locator('.cm-content')).toBeFocused();
       // Offline, its buttons are dimmed, saying why, and `⌘⏎` sends nothing: the draft stays.
       const add = box.getByRole('button', { name: /Add to review/ });
       await expect(add).toHaveAccessibleDescription('Offline', { timeout: 20_000 });
@@ -932,7 +1059,10 @@ test.describe('between lines', () => {
       await expect
         .poll(async () =>
           JSON.stringify(
-            await again.page.evaluate((id) => window.lo.invoke('comments.current', { id }), tab),
+            await again.page.evaluate(
+              (id) => window.lo.invoke('comments.currentDrafts', { id }),
+              tab,
+            ),
           ),
         )
         .toMatch(/"text":"Kept for later\.".*"sending":null/);
@@ -952,13 +1082,11 @@ test.describe('between lines', () => {
       await expect(box).toHaveCount(1);
       await expect(box.locator('.cm-content')).toHaveText('Kept for later.');
       await expect(discarded).toHaveCount(0);
-      // Emptied, the box has nothing to discard, and says so.
+      // Emptied, the box has nothing to discard.
       await box.locator('.cm-content').click();
       await again.page.keyboard.press(`${cmd}+a`);
       await again.page.keyboard.press('Backspace');
-      const discard = box.getByRole('button', { name: 'Discard draft' });
-      await expect(discard).toBeDisabled();
-      await expect(discard).toHaveAccessibleDescription('Nothing to discard');
+      await expect(box.getByRole('button', { name: 'Discard draft' })).toBeHidden();
     } finally {
       await again.app.close();
     }
@@ -984,7 +1112,7 @@ test('beside lines, `c` opens a box alone over the code, `Esc` leaves its draft�
   await expect(popover).toBeHidden();
   await expect(boxes(page)).toHaveCount(0);
   await expect.poll(() => cursor(page)).toBe('src/backoff.ts new 3');
-  const mark = page.getByRole('button', { name: 'Draft · line 3', exact: true });
+  const mark = draftMark(page, 3);
   await expect(mark).toBeVisible();
   expect(await lineGap(page)).toBe(before);
   // Its mark opens it again, with its words.
@@ -1025,7 +1153,7 @@ test('keys stay with the diff, and with a comment half written in it, through cl
     () => toggle.click(),
     () => toggle.click(),
     async () => {
-      await page.getByRole('button', { name: /whole pull request/ }).click();
+      await page.getByRole('button', { name: /base → r\d/ }).click();
       await expect(page.getByRole('dialog', { name: 'Compare revisions' })).toBeVisible();
       await page.keyboard.press('Escape');
     },

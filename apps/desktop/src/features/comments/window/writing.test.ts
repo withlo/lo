@@ -8,6 +8,7 @@ import { describe, expect, test } from 'vitest';
 import type { DrawnDiff, ThreadedFile } from '../../diff/window/shared.ts';
 import type { Commentable, DraftPlaceRow } from '../contract.ts';
 import {
+  actReason,
   actText,
   blockComment,
   blockWhere,
@@ -441,8 +442,24 @@ describe('a box’s notes', () => {
       'rozed-bot can’t unresolve this thread',
     );
     expect(actText({ kind: 'changed' }, 'delete')).toBe('This comment was edited elsewhere');
-    expect(actText({ kind: 'paused', until: 0 }, 'resolve')).toMatch(
+    expect(actText({ kind: 'posted' }, 'delete')).toBe('It was posted with your review');
+    expect(actText({ kind: 'replied' }, 'delete')).toBe('It has a reply now');
+    expect(actText({ kind: 'alone' }, 'delete')).toBe('The rest of its thread was deleted');
+    expect(actText({ kind: 'paused', until: Date.now() + 60_000 }, 'resolve')).toMatch(
       /^GitHub’s rate limit resets at [^.]+$/,
+    );
+    expect(actText({ kind: 'paused', until: 0 }, 'resolve')).toBe(
+      'GitHub’s rate limit was reached',
+    );
+  });
+
+  test('under what wasn’t done, that’s a sentence, GitHub’s own words as they came', () => {
+    expect(actReason({ kind: 'changed' }, 'delete')).toBe('This comment was edited elsewhere.');
+    expect(actReason({ kind: 'github', message: 'It broke.' }, 'resolve')).toBe('It broke.');
+    expect(actReason({ kind: 'busy' }, 'resolve')).toBe('Another change to it is on its way.');
+    expect(actReason({ kind: 'quit' }, 'resolve')).toBe('It wasn’t sent before Lo quit.');
+    expect(actReason({ kind: 'quit' }, 'resolve', undefined, 2)).toBe(
+      'They weren’t sent before Lo quit.',
     );
   });
 
@@ -451,9 +468,10 @@ describe('a box’s notes', () => {
     for (const sending of ['waiting', 'sending', 'checking'] as const) {
       expect(sendingNote(sending)).toBeUndefined();
     }
-    expect(sentLabel('sending', false)).toBe('Sending…');
-    expect(sentLabel('waiting', true)).toBe('Saving…');
-    expect(sentLabel('checking', false)).toBe('Checking…');
+    expect(sentLabel({ sending: 'sending', uploading: false }, false)).toBe('Sending…');
+    expect(sentLabel({ sending: 'waiting', uploading: false }, true)).toBe('Saving…');
+    expect(sentLabel({ sending: 'checking', uploading: false }, false)).toBe('Checking…');
+    expect(sentLabel({ sending: null, uploading: true }, false)).toBe('Uploading…');
   });
 
   test('known not to have posted, it offers to send it again; not known, only to check again', () => {

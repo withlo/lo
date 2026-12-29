@@ -39,7 +39,9 @@ import {
   afterPushOf,
   aloneOrBottom,
   autoActionOf,
+  couldntRead,
   overrideActionOf,
+  shipActionOf,
 } from './auto.ts';
 import type { Place } from './placing.ts';
 import { placementOf } from './together.ts';
@@ -188,6 +190,8 @@ export interface StatusInput {
   readonly facts: MergeFacts;
   /** What GitHub doesn't say: the head on screen, the method remembered, the local copy's answer. */
   readonly local: Local;
+  /** The account's verdict on the head that GitHub took and `facts` may be from before of. */
+  readonly verdict?: YourVerdict['event'] | undefined;
   /** When GitHub last confirmed it, in milliseconds since the Unix epoch. */
   readonly readAt: number;
   /** Why the last read since failed, while Lo can't read it again. */
@@ -222,19 +226,19 @@ export const NO_OFFERS: Offers = {
   merge: { kind: 'status' },
   autoMerge: { kind: 'status' },
   override: { kind: 'status' },
+  ship: { kind: 'status' },
 };
 
-/** Where it sits, as {@link placementOf} says it, or why the rules it would merge under aren't known. */
-function placedAs({ taking, onto }: Place): Placement {
-  return typeof onto === 'function'
-    ? placementOf(taking)
-    : { kind: 'refused', why: onto.why || 'GitHub returned an error.', again: false };
+/** Where it sits, as {@link placementOf} says it, or that the rules it would merge under aren't read. */
+function placedAs({ taking, onto, tries }: Place): Placement {
+  return placementOf(typeof onto === 'function' ? taking : { kind: 'unread', ...onto }, tries);
 }
 
 /** Where the pull request's merge stands, for the window to word. */
 export function stateOf({
   facts,
   local,
+  verdict,
   readAt,
   stale,
   stall,
@@ -253,9 +257,10 @@ export function stateOf({
   const checks = snapshot.requiredChecks;
   const turnOn = autoActionOf(snapshot);
   const bypass = overrideActionOf(snapshot, aboveStackBottom(facts));
-  // Neither takes anything with it, so where it sits may say no.
+  // Neither takes anything with it, so where it sits may say no, once Lo knows it.
   const elsewhere = (override: boolean) => {
-    const why = place && aloneOrBottom(place.where, pull.number, override);
+    if (!place || couldntRead(place, true)) return undefined;
+    const why = aloneOrBottom(place.where, pull.number, override);
     return why === undefined || why === '' ? undefined : ({ kind: 'where', why } as const);
   };
   return {
@@ -280,6 +285,7 @@ export function stateOf({
           : { kind: 'notPossible', reason: action.reason.kind },
     auto: (turnOn.kind === 'on' && elsewhere(false)) || turnOn,
     override: (bypass.kind === 'override' && elsewhere(true)) || bypass,
+    ship: shipActionOf(snapshot, pull.number, place),
     afterPush: afterPushOf(snapshot),
     picked: pickedMethod(snapshot) ?? null,
     methods: { ...snapshot.methods },
@@ -287,7 +293,9 @@ export function stateOf({
     unchecked: snapshot.uncheckedRules.map(uncheckedOf),
     base: text(rulesBase(facts)),
     queue: { required: queue.required, method: queue.method ?? null },
-    yours: yoursIn(snapshot, facts.login),
+    yours: verdict
+      ? { event: verdict, on: facts.pullRequest.head }
+      : yoursIn(snapshot, facts.login),
     approvedBy: latestReviews(snapshot)
       .filter((review) => review.counts && review.state === 'APPROVED')
       .map((review) => text(review.author)),
@@ -337,18 +345,4 @@ export function pagesOf(state: MergeState): Set<string> {
     }
   }
   return pages;
-}
-
-/**
- * `found`, what's in the way of `snapshot`'s merge as `@lo/review` gave it, as the contract takes
- * it: for approve and ship's steps, which name what they wait for or stop at.
- */
-export function blockersOf(
-  found: readonly ReviewBlocker[],
-  snapshot: MergeSnapshot,
-  facts: MergeFacts,
-  pull: StatusInput['pull'],
-): Blocker[] {
-  const url = pullPage(facts, pull.owner, pull.repo, pull.number);
-  return found.map((each) => blockerOf(each, snapshot, url));
 }

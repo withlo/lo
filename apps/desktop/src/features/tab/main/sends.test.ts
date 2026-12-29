@@ -32,6 +32,22 @@ describe('what a tab sends', () => {
     expect(sends.underWay([E2E])).toBeUndefined();
   });
 
+  it('says which pull request’s review waits in its repository, and in no other', async () => {
+    const { tabs } = tabSends();
+    const answer = Promise.withResolvers<undefined>();
+    const sent = tabs.sending(
+      't1',
+      'rozed-bot',
+      () => answer.promise,
+      () => 94,
+    );
+    const other = new RepoRef('rozed-dev', 'playground');
+    expect([tabs.waiting([other, E2E]), tabs.waiting([other])]).toEqual([94, undefined]);
+    answer.resolve(undefined);
+    await sent;
+    expect(tabs.waiting([E2E])).toBeUndefined();
+  });
+
   it('is refused, and never run, once the tab acts as another account, or as none', async () => {
     const { sends, acts, tabs } = tabSends();
     let ran = 0;

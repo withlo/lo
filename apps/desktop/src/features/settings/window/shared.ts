@@ -214,8 +214,8 @@ export function watchSetting<T>(setting: Setting<T>, listener: (value: T) => voi
 /**
  * Changes a setting from a key, the palette or the menu, where there's no row to say it on. Main
  * checks the value again and writes the file; the setting then follows through
- * {@link useSetting}. When it can't be changed, a toast says why nothing happened, and this
- * resolves `false`.
+ * {@link useSetting}. When it can't be changed, it says why nothing happened, and resolves
+ * `false`.
  */
 export async function changeSetting<T>(setting: Setting<T>, value: T): Promise<boolean> {
   const refusal = await setValue(setting, value);

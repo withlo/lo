@@ -6,7 +6,10 @@
 // so the window isn't left waiting for it. The poller reads them again only for the pull request
 // on screen, so a hidden view keeps what it had and catches up once it's shown. A view that acts as
 // nobody, or shows a run of a stack's layers, reads none. With them goes the comparison of
-// revisions the view shows, which says where its threads are. Nothing here calls Electron.
+// revisions the view shows, which says where its threads are. What's sent of them each time is what
+// changed (`../sendings.ts`). Nothing here calls Electron.
+
+import { isDeepStrictEqual } from 'node:util';
 
 import {
   type Cached,
@@ -32,13 +35,15 @@ import {
   type PendingReviewRow,
   type ReviewView,
   type ThreadRow,
+  type ThreadsSent,
   type ThreadsView,
 } from '../contract.ts';
+import { type AsOf, sendingOf } from '../sendings.ts';
 
 /** What the threads use of an account's poller: its two reads, its events and its status. */
 export interface ThreadsPoller extends Pick<
   Poller,
-  'reviewThreads' | 'pendingReview' | 'onEvent' | 'onChange' | 'status'
+  'reviewThreads' | 'pendingReview' | 'readAfresh' | 'onEvent' | 'onChange' | 'status'
 > {
   cachedRead<T>(pull: PullRef, kind: ReadKind<T>): Cached<T> | undefined;
 }
@@ -52,7 +57,7 @@ export interface ThreadReadsOptions {
   readonly onScreen: () => string | undefined;
   /** The comparison of revisions a view shows, if it shows one. */
   readonly compared: (id: string) => Compared | null;
-  readonly publishThreads: (view: ThreadsView) => void;
+  readonly publishThreads: (sent: ThreadsSent) => void;
   readonly publishReview: (view: ReviewView) => void;
   /** Which sends from Lo made what's read of a pull request, as an account. */
   readonly sends?: {
@@ -63,6 +68,9 @@ export interface ThreadReadsOptions {
   };
   readonly log: (line: string) => void;
 }
+
+/** The longest a read asked for again is waited on, in milliseconds. */
+const READ_WAIT = 30_000;
 
 /** A view followed: whose and which pull request, and what's been read of it. */
 interface Followed {
@@ -79,6 +87,8 @@ interface Followed {
   threadsRead: ReviewThreadList | undefined;
   reviewRead: PendingReviewRead | undefined;
   threads: ThreadsView;
+  /** Its threads as last sent, which the next sending goes on from. */
+  sent: AsOf | undefined;
   review: ReviewView;
   /** Whether `threads` are still those another account read, which the view acted as before. */
   carried: boolean;
@@ -93,13 +103,26 @@ function sameLogin(a: string | undefined, b: string | undefined): boolean {
   return a?.toLowerCase() === b?.toLowerCase();
 }
 
-/** Which sends made which of the comments in `threads`. */
+/** Which sends made which of the comments in `threads`, and which threads may be on other lines. */
 function namesIn(threads: readonly ThreadRow[]): string {
   return threads
-    .flatMap(({ comments }) =>
-      comments.flatMap(({ id, sent }) => (sent === undefined ? [] : `${id} ${sent}`)),
-    )
+    .flatMap(({ id: thread, baseMoved, comments }) => [
+      ...(baseMoved ? [thread] : []),
+      ...comments.flatMap(({ id, sent }) => (sent === undefined ? [] : `${id} ${sent}`)),
+    ])
     .join('\n');
+}
+
+/**
+ * `rows`, each that says what the thread did in `before` as the same object, which isn't sent
+ * again.
+ */
+function keeping(before: readonly ThreadRow[], rows: readonly ThreadRow[]): ThreadRow[] {
+  const had = new Map(before.map((row) => [row.id, row]));
+  return rows.map((row) => {
+    const was = had.get(row.id);
+    return was && isDeepStrictEqual(was, row) ? was : row;
+  });
 }
 
 /** Whether two comparisons are the same, or both none. */
@@ -204,6 +227,8 @@ function withoutYours(threads: readonly ThreadRow[]): ThreadRow[] {
 export class ThreadReads {
   readonly #options: ThreadReadsOptions;
   readonly #views = new Map<string, Followed>();
+  /** How many sendings of threads there have been, of every view's. */
+  #sendings = 0;
   #stopped = false;
 
   constructor(options: ThreadReadsOptions) {
@@ -212,8 +237,8 @@ export class ThreadReads {
 
   /**
    * Follows view `id` as it is now: a new pull request or account starts it afresh, keeping the
-   * threads of one switched to another account, and once it's on screen with the head GitHub gave,
-   * its reads are asked for. A closed view is let go.
+   * threads of one switched to another account, and once it's on screen, its reads are asked for. A
+   * closed view is let go.
    */
   follow(id: string): void {
     if (this.#stopped) return;
@@ -255,15 +280,8 @@ export class ThreadReads {
       this.#sendThreads(followed);
     }
     this.compared(id);
-    // Read for the first time once it's on screen at the head GitHub gave: a pull request GitHub
-    // never answered for has nothing to read.
-    if (
-      login !== undefined &&
-      !run &&
-      !followed.started &&
-      info.shown !== undefined &&
-      this.#options.onScreen() === id
-    ) {
+    // Read for the first time once it's on screen, before GitHub says which head it's at.
+    if (login !== undefined && !run && !followed.started && this.#options.onScreen() === id) {
       followed.started = true;
       void this.#watch(followed, login);
     }
@@ -280,14 +298,45 @@ export class ThreadReads {
   }
 
   /**
-   * Reads view `id`'s threads and pending review again now, as from the start, after a read that
-   * failed: a read that's working, or done, is left as it is.
+   * Reads view `id`'s threads again now: with its pending review and as from the start after a read
+   * that failed, and keeping what's held after one GitHub left something out of, which settles once
+   * that read has answered. A read that's working, or gave everything, is left as it is.
    */
-  reread(id: string): void {
+  async reread(id: string): Promise<void> {
     const followed = this.#views.get(id);
-    if (!followed || followed.threads.status !== 'failed') return;
-    this.#drop(id);
-    this.follow(id);
+    if (followed?.threads.status === 'failed') {
+      this.#drop(id);
+      this.follow(id);
+    } else if (followed?.poller && followed.threads.missing > 0) {
+      await this.#readAfresh(followed, followed.poller);
+    }
+  }
+
+  /**
+   * Has `poller` read `followed`'s threads again at once, whatever wait its failures set, and settles
+   * once that read has answered, however it went. The network, the token or the rate limit can keep
+   * it from answering, so it also settles once the poller can't read, and after half a minute.
+   */
+  async #readAfresh(followed: Followed, poller: ThreadsPoller): Promise<void> {
+    const { pull, login = '' } = followed;
+    if (stallOf(poller.status(), login) !== undefined) return;
+    const stops: (() => void)[] = [];
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, READ_WAIT);
+      stops.push(
+        () => clearTimeout(timer),
+        poller.onEvent((event) => {
+          const isRead =
+            event.kind === 'read' || event.kind === 'confirmed' || event.kind === 'readFailed';
+          if (isRead && event.name === REVIEW_THREADS.name && event.pull.equals(pull)) resolve();
+        }),
+        poller.onChange(() => {
+          if (stallOf(poller.status(), login) !== undefined) resolve();
+        }),
+      );
+      if (poller.readAfresh(pull, REVIEW_THREADS) === undefined) resolve();
+    });
+    for (const stop of stops) stop();
   }
 
   /**
@@ -312,10 +361,17 @@ export class ThreadReads {
     }
   }
 
-  /** What's held of view `id`'s threads and pending review now. */
-  current(id: string): { threads: ThreadsView | undefined; review: ReviewView | undefined } {
+  /**
+   * What's held of view `id`'s threads and pending review now, and the sending that said its
+   * threads.
+   */
+  current(id: string): {
+    threads: ThreadsView | undefined;
+    turn: number | undefined;
+    review: ReviewView | undefined;
+  } {
     const followed = this.#views.get(id);
-    return { threads: followed?.threads, review: followed?.review };
+    return { threads: followed?.threads, turn: followed?.sent?.turn, review: followed?.review };
   }
 
   /** Follows nothing more, and sends nothing more. */
@@ -344,6 +400,7 @@ export class ThreadReads {
         compared: null,
         problem: null,
       },
+      sent: undefined,
       review: { id, review: { kind: 'loading' } },
       carried: false,
     };
@@ -431,7 +488,8 @@ export class ThreadReads {
         if (!event.pull.equals(followed.pull)) return;
         if (event.name === REVIEW_THREADS.name) {
           const cached = poller.cachedRead(followed.pull, REVIEW_THREADS);
-          if (cached) this.#takeThreads(followed, cached.value);
+          const amends = event.kind === 'read' && event.amends;
+          if (cached) this.#takeThreads(followed, cached.value, amends);
         } else if (event.name === PENDING_REVIEW.name) {
           const cached = poller.cachedRead(followed.pull, PENDING_REVIEW);
           if (cached) this.#takeReview(followed, cached.value);
@@ -449,13 +507,15 @@ export class ThreadReads {
       case 'openPullRequests':
       case 'trunkRules':
       case 'failed':
+      case 'recovered':
         return;
       default:
         event satisfies never;
     }
   }
 
-  #takeThreads(followed: Followed, list: ReviewThreadList): void {
+  /** Takes `list`, the threads as last read, which `amends` the first ones read if that says so. */
+  #takeThreads(followed: Followed, list: ReviewThreadList, amends = false): void {
     if (followed.threadsRead === list) return;
     followed.threadsRead = list;
     followed.carried = false;
@@ -466,15 +526,17 @@ export class ThreadReads {
       missing: list.missing,
       problem: null,
       stall: undefined,
+      amends: amends || undefined,
     };
     this.#sendThreads(followed);
   }
 
-  /** The threads in `list` as `followed`'s view takes them. */
-  #rows({ login, pull }: Followed, list: ReviewThreadList): ThreadRow[] {
+  /** The threads in `list` as `followed`'s view takes them: those it has already as they are. */
+  #rows({ login, pull, threads }: Followed, list: ReviewThreadList): ThreadRow[] {
     const rows = threadRows(list);
     const { sends } = this.#options;
-    return sends && login !== undefined ? sends.named(login, pull, rows) : rows;
+    const named = sends && login !== undefined ? sends.named(login, pull, rows) : rows;
+    return keeping(threads.threads, named);
   }
 
   #takeReview(followed: Followed, read: PendingReviewRead): void {
@@ -504,8 +566,12 @@ export class ThreadReads {
   }
 
   #sendThreads(followed: Followed): void {
+    this.#sendings += 1;
+    const sent = sendingOf(followed.threads, this.#sendings, followed.sent);
+    // Counted whether or not it gets there: a window it didn't get to asks for them all.
+    followed.sent = { turn: sent.turn, threads: followed.threads.threads };
     try {
-      this.#options.publishThreads(followed.threads);
+      this.#options.publishThreads(sent);
     } catch (error) {
       this.#options.log(`sending the threads: ${describe(error)}`);
     }

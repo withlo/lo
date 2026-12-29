@@ -6,32 +6,37 @@
 // until its tree says. It shows its Markdown all the same when the window sent or saved its text,
 // or when no rendering is coming. Once it shows a tree, as when it's edited, that stays until the
 // next can take its place, drawn into the same elements. Its HTML is asked for as it comes near the
-// screen. The background process makes the tree, tried again when the process restarts, is busy or
-// doesn't answer; its images and videos load through main, as the view's account, and links open
-// through main.
+// screen, but not for text GitHub hasn't shown yet, as the reader's own on its way: what came would
+// be of the text GitHub still had. That shows from its Markdown from its first frame. Main says at
+// once what it kept of it. The background process makes the tree, tried again when the process
+// restarts, is busy or doesn't answer; its images and videos load through main, as the view's
+// account, and links open through main.
 
-import { mayHoldHtml } from '@lo/markdown';
+import { mayHoldHtml, type Plain } from '@lo/markdown';
 import { Skeleton, Swap } from '@lo/ui';
-import { Markdown, secureLink, type Followed } from '@lo/ui/markdown';
+import { Markdown, type Followed, type MarkdownExtension } from '@lo/ui/markdown';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { IpcError } from '../../../ipc/contract.ts';
-import { useServedMedia } from '../../../window/images.ts';
 import { followLink } from '../../open/window/shared.ts';
-import { useLogin } from '../../tab/window/shared.ts';
-import { HTML_LIMIT, MARKDOWN_LIMIT, type Rendered } from '../jobs.ts';
+import { usePostMedia } from '../../tab/window/shared.ts';
+import { MARKDOWN_LIMIT } from '../contract.ts';
+import { HTML_LIMIT, type Rendered } from '../jobs.ts';
 import type { PostRef } from './bodies.ts';
-import { commentsJobs } from './main.ts';
 import { watchNear } from './near.ts';
 import { isGoing } from './outbox.ts';
+import { SourceLink } from './SourceLink.tsx';
 import {
   bodies,
   type Drawn,
   drawnOf,
   keepDrawn,
+  keepWrittenTree,
+  renderedOf,
   treeOf,
   writtenDrawn,
   wroteHere,
+  wroteText,
 } from './store.ts';
 
 /** A pull request on github.com. */
@@ -46,12 +51,14 @@ export interface PostProps {
   readonly view: string;
   readonly post: PostRef;
   /**
-   * The ID it was drawn under until GitHub gave it its own, for one sent from here: drawn under
-   * either, it's the same post, whose elements stay.
+   * What it was drawn under until GitHub gave it its ID, for one sent from here: drawn under either,
+   * it's the same post, whose elements stay.
    */
   readonly was?: string | undefined;
   /** Its Markdown, as GitHub gave it with what was read about it. */
   readonly markdown: string;
+  /** That's what the reader wrote instead, which what was read doesn't show yet. */
+  readonly ahead?: boolean | undefined;
   /** The pull request it's on, which its references and relative links are read against. */
   readonly pull: PostPull;
   /**
@@ -88,12 +95,22 @@ function Waiting() {
   ));
 }
 
-/** Opens a link followed in a post: an `https` page through main, a pull request in its tab. */
-function follow(target: Followed): void {
-  if (target.kind !== 'web') return;
-  const url = secureLink(target.url);
-  if (url !== undefined) void followLink(url);
+/** Follows a link in a post: a pull request opens in its tab, and any other page through main. */
+function follow(target: Followed) {
+  return target.kind === 'web' ? followLink(target.url) : undefined;
 }
+
+/**
+ * How a post on view `view` draws the name over code it shows in place of a permalink to it: a link
+ * to its lines in the view's diff, where that has them.
+ */
+const inView = (view: string): MarkdownExtension<Plain> => ({
+  source: (from, link) => (
+    <SourceLink view={view} from={from}>
+      {link}
+    </SourceLink>
+  ),
+});
 
 /**
  * How a tree's job can fail and still work when tried again: the background process restarted, was
@@ -132,7 +149,14 @@ export function Post(props: PostProps) {
   return <Text key={`${props.view} ${props.was ?? id}`} {...props} id={id} />;
 }
 
-function Text({ view, id, markdown, pull, replaced }: PostProps & { readonly id: string }) {
+function Text({
+  view,
+  id,
+  markdown,
+  ahead = false,
+  pull,
+  replaced,
+}: PostProps & { readonly id: string }) {
   const element = useRef<HTMLDivElement>(null);
   // A post is the same post however its object was made.
   const post = useMemo<PostRef>(
@@ -140,6 +164,8 @@ function Text({ view, id, markdown, pull, replaced }: PostProps & { readonly id:
     [id],
   );
   const text = markdown.slice(0, MARKDOWN_LIMIT);
+  // GitHub may not have this text: a comment on its way, or an edit of one.
+  const early = ahead || isGoing(id);
   const { held, missing } = useHeld(view, post, text);
   const html = held !== undefined && held.html.length <= HTML_LIMIT ? held.html : null;
   const { owner, repo, number } = pull;
@@ -147,7 +173,8 @@ function Text({ view, id, markdown, pull, replaced }: PostProps & { readonly id:
   // as this card takes that one's place.
   const [made, setMade] = useState(() => keptFor(view, post, text));
   const [near, setNear] = useState(false);
-  const media = useServedMedia(view, useLogin(view));
+  const media = usePostMedia(view);
+  const extension = useMemo(() => inView(view), [view]);
   // What it couldn't make a tree of: from its HTML, it's made from its Markdown instead.
   const [failed, setFailed] = useState<Failed>({});
   const htmlFailed = failed.html?.html === html && failed.html?.markdown === text;
@@ -164,6 +191,8 @@ function Text({ view, id, markdown, pull, replaced }: PostProps & { readonly id:
 
   // Its tree, made anew from its HTML once that's there, or from its Markdown.
   useEffect(() => {
+    // The reader's own: GitHub's copy of it starts from the tree made here, wherever that's drawn.
+    if (early) wroteText(view, text);
     const kept = keptFor(view, post, text);
     if (kept && kept.html === from && kept.markdown === text) {
       keepDrawn(view, post, kept);
@@ -173,20 +202,18 @@ function Text({ view, id, markdown, pull, replaced }: PostProps & { readonly id:
     if (markdownFailed) return undefined;
     const stop = new AbortController();
     let again: ReturnType<typeof setTimeout> | undefined;
-    const page = `https://github.com/${owner}/${repo}/pull/${number}`;
+    const at = { owner, repo, number };
     // One the window just sent may have its tree on the way already.
     const making =
       from === null && wroteHere(view, text)
-        ? treeOf(text, { owner, repo, number })
-        : commentsJobs().render(
-            { html: from, markdown: text, repo: { owner, name: repo }, page },
-            { signal: stop.signal },
-          );
+        ? treeOf(text, at)
+        : renderedOf(text, at, { html: from, signal: stop.signal });
     making
       .then((rendered: Rendered) => {
         if (stop.signal.aborted) return;
         const next = { html: from, markdown: text, rendered };
         keepDrawn(view, post, next);
+        if (early) keepWrittenTree(view, text, rendered);
         setMade(next);
       })
       .catch((error: unknown) => {
@@ -209,7 +236,7 @@ function Text({ view, id, markdown, pull, replaced }: PostProps & { readonly id:
       stop.abort();
       clearTimeout(again);
     };
-  }, [view, post, from, text, markdownFailed, retry, owner, repo, number]);
+  }, [view, post, from, text, early, markdownFailed, retry, owner, repo, number]);
 
   // The tree of its text as it is now: one the window just saved is kept before the effect runs.
   const newest = made?.markdown === text ? made : keptFor(view, post, text);
@@ -222,16 +249,20 @@ function Text({ view, id, markdown, pull, replaced }: PostProps & { readonly id:
   // which showed until its card came, or no tree from that is coming: GitHub gave none, the read
   // failed, it's longer than Lo reads, or its tree couldn't be made.
   const wrote = useMemo(() => wroteHere(view, text), [view, text]);
-  const coming = !missing && !htmlFailed && (held === undefined || html !== null);
+  const coming = !early && !missing && !htmlFailed && (held === undefined || html !== null);
   const awaited = raw && coming && !wrote;
   // What it showed last stays until the next can take its place, as when it's edited: a tree, or
   // its text as it's written, which any newer tree or text takes the place of. That's what shows
-  // while there's no tree at all, and when one can't be made.
-  const [last, setLast] = useState<Rendered | string>();
-  const written = markdownFailed || typeof last !== 'object' ? text : undefined;
+  // while there's no tree at all, and when one can't be made. What it showed of GitHub's gives way
+  // to the reader's own at once.
+  const [last, setLast] = useState<{ readonly as: Rendered | string; readonly early: boolean }>();
+  const stays = early && last?.early === false ? undefined : last?.as;
+  const written = markdownFailed || typeof stays !== 'object' ? text : undefined;
   const next = awaited ? undefined : (now?.rendered ?? written);
-  if (next !== undefined && next !== last) setLast(next);
-  const shown = next ?? last;
+  if (next !== undefined && (next !== last?.as || early !== last?.early)) {
+    setLast({ as: next, early });
+  }
+  const shown = next ?? stays;
 
   // Whether it's on screen or near it, which asks for its HTML.
   useEffect(() => {
@@ -239,9 +270,8 @@ function Text({ view, id, markdown, pull, replaced }: PostProps & { readonly id:
     return own ? watchNear(own, setNear) : undefined;
   }, []);
   useEffect(() => {
-    // GitHub has no rendering of one it hasn't got yet.
-    if (near && !isGoing(id)) bodies.want(view, post, text);
-  }, [near, view, post, id, text]);
+    if (near && !early) bodies.want(view, post, text);
+  }, [near, view, post, early, text]);
 
   return (
     <div ref={element} data-lo-post={id} aria-busy={shown === undefined ? true : undefined}>
@@ -252,6 +282,7 @@ function Text({ view, id, markdown, pull, replaced }: PostProps & { readonly id:
           <Markdown
             tree={shown.tree}
             onFollow={follow}
+            extension={extension}
             {...media}
             replaced={replaced}
             className="lo-prose lo-prose--comment read-comment"

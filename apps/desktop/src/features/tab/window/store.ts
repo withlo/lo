@@ -13,7 +13,9 @@ import {
   type PullView,
   type Tab,
   type Tabs,
+  type Without,
 } from '../contract.ts';
+import { takePlaces } from './places.ts';
 import { forgetClosed, switching } from './switched.ts';
 
 export interface TabsState {
@@ -23,13 +25,16 @@ export interface TabsState {
   readonly active: string | undefined;
   /** There's a closed tab to reopen. */
   readonly closed?: true | undefined;
+  /** What a view is drawn without, by its id, where the window stopped on it more than once. */
+  readonly without?: Readonly<Record<string, Without>> | undefined;
 }
 
 export const tabsStore = createStore<TabsState>()(() => ({ tabs: [], active: undefined }));
 
-/** Shows the tabs main sent. */
-export function showTabs({ tabs, active, closed }: Tabs): void {
-  tabsStore.setState(closed === undefined ? { tabs, active } : { tabs, active, closed }, true);
+/** Shows the tabs main sent, each view new to the window from where main has the reader in it. */
+export function showTabs({ tabs, active, closed, places = {}, without }: Tabs): void {
+  takePlaces(tabs, places);
+  tabsStore.setState({ tabs, active, closed, without }, true);
 }
 
 /** The tab on screen in `state`, as main sent it. */
@@ -71,6 +76,19 @@ export function onFront(
     const open = left !== undefined && viewIds(next.tabs).includes(left);
     listener(open ? left : undefined, came, previous.active !== next.active);
   });
+}
+
+/** When each view of an open tab first came on screen, by its id. */
+const cameAt = new Map<string, number>();
+
+tabsStore.subscribe((next) => {
+  const came = activeOf(next)?.id;
+  if (came !== undefined && !cameAt.has(came)) cameAt.set(came, Date.now());
+});
+
+/** When view `id` first came on screen, or nothing where it hasn't. */
+export function firstOnScreen(id: string): number | undefined {
+  return cameAt.get(id);
 }
 
 /** A tab that isn't a pull request's and acts as an account: a repository's merge queue, or its glossary. */
@@ -141,6 +159,7 @@ function isOpen(id: string): boolean {
 tabsStore.subscribe((next) => {
   const open = new Set(viewIds(next.tabs));
   forgetClosed(open);
+  for (const id of cameAt.keys()) if (!open.has(id)) cameAt.delete(id);
   const { views, files, locals } = pullsStore.getState();
   const keep = <T>(map: ReadonlyMap<string, T>) => new Map([...map].filter(([id]) => open.has(id)));
   if ([...views.keys(), ...files.keys(), ...locals.keys()].every((id) => open.has(id))) return;

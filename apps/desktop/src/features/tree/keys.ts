@@ -1,13 +1,16 @@
 // The file tree's keys: `-` goes to the tree at the file on screen, and in the tree single keys act
 // on it: the tree or review order, changed files only, moving, as in the overview, with counts,
-// opening and closing folders, showing a file, and marking it viewed. A file's right-click menu
-// opens it whole, copies its path, opens it on GitHub or marks it viewed.
+// opening and closing folders, showing a file or going to its code, and marking it viewed. A file's
+// right-click menu opens it whole, copies its path, opens it on GitHub or marks it viewed.
 // `⌘P` finds any file in the repository by name, and in the finder `Tab` lists the changed files
-// only and `⌘⏎` opens the highlighted file whole.
+// only and `⌥⏎` opens the highlighted file whole.
 
 import { defineCommands, type When } from '@lo/ui/commands';
 
 const tree: When = { scope: 'tree' };
+
+/** In the file finder, a palette with keys of its own. */
+const finder: When = { scope: 'finder' };
 
 export default defineCommands(
   'tree',
@@ -21,6 +24,7 @@ export default defineCommands(
       label: 'Go to file…',
       group: 'Go',
       keys: ['cmd+p'],
+      opensField: true,
       bar: { menu: 'Go', section: 'find', order: 10 },
       overVim: true,
       when: { except: ['dialog', 'palette'] },
@@ -33,17 +37,17 @@ export default defineCommands(
       label: 'Changed files only',
       group: 'Go',
       keys: ['tab'],
-      when: { scope: 'palette' },
+      when: finder,
     },
     /**
      * In the file finder, opens the highlighted file whole, changed or not: `⏎` shows a changed
-     * file in the diff instead.
+     * file in the diff instead. Not `⌘⏎`, which only ever sends.
      */
     findWhole: {
       label: 'Open whole file',
       group: 'Go',
-      keys: ['cmd+enter'],
-      when: { scope: 'palette' },
+      keys: ['alt+enter'],
+      when: finder,
     },
     /**
      * Focuses the tree at the file on screen. In a code view `-` is Vim's line up, which `k` and
@@ -131,6 +135,15 @@ export default defineCommands(
       when: tree,
       repeat: true,
     },
+    /** On a file, shows it as `⏎` does, and goes to its code: held down to open folders, it stops there. */
+    enter: {
+      label: 'Go to code',
+      control: 'a click in the file’s code',
+      group: 'Go',
+      keys: ['l', 'right'],
+      targets: ['file'],
+      when: { scope: 'tree', on: 'file' },
+    },
     /** Closes a folder, or goes to the folder a row is in. */
     close: {
       label: 'Collapse folder',
@@ -198,5 +211,5 @@ export default defineCommands(
       menu: { on: 'file', order: 30 },
     },
   },
-  { scopes: ['tree'] },
+  { scopes: ['tree', 'finder'] },
 );

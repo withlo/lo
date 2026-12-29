@@ -18,7 +18,10 @@
 // its draft.
 
 import {
+  type BringBack,
+  type HeaderTarget,
   KEY_EVENT,
+  type LineTarget,
   SCOPE_ATTRIBUTE,
   setScopeSource,
   TAB_ATTRIBUTE,
@@ -27,11 +30,12 @@ import {
 } from '../commands/index.ts';
 import { whenSettled } from '../motion.ts';
 import { reveal } from '../reveal.ts';
-import type { PopoverContent, PopoverView, RenderPopover } from './api.ts';
-import { uncovered } from './sight.ts';
+import { uncovered } from '../sight.ts';
+import type { PopoverContent, PopoverView, Reading, RenderPopover } from './api.ts';
+import { endWords } from './single.ts';
 
 /** How long the pointer rests on a mark before its preview opens, in milliseconds. */
-export const REST = 500;
+export const REST = 200;
 
 /** Within this long of a preview closing, the next opens at once, in milliseconds. */
 export const AGAIN = 300;
@@ -41,6 +45,9 @@ export const AGAIN = 300;
  * closes: the room between them, the gap under the line, it crosses in less.
  */
 export const CROSS = 120;
+
+/** The move a popover comes and goes with. */
+const POP = 'move-pop';
 
 /** The gap between a popover and its lines. */
 const GAP = 4;
@@ -53,6 +60,9 @@ const FREE = 16;
 
 /** What opens over everything, from a popover too: a menu, or a dialog it asks in. */
 const OVER = '[role="menu"], [role="dialog"], [role="alertdialog"]';
+
+/** Marks what goes back to what's open in a code view, a popover too, which a press on it leaves open. */
+export const GOES_BACK = 'data-goes-back';
 
 /** A key pressed alone that's no key of its own, as `⌘` held for a click: it closes no preview. */
 const MODIFIERS: readonly string[] = ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Fn'];
@@ -243,6 +253,11 @@ export interface PopHost<At extends PopAt> {
    */
   target?(at: At, inside: Element | undefined): Target | undefined;
   /**
+   * The line it's open at, or the header, for a key on a line or its file: none where it's over code
+   * whose lines take none of those, as an overview's.
+   */
+  on?(at: At): LineTarget | HeaderTarget | undefined;
+  /**
    * Whether what it shows at `at` holds a comment box being written: only the box closing closes
    * it then, so a press outside leaves it be.
    */
@@ -287,24 +302,36 @@ export interface Popover<At extends PopAt> {
   hover(at: At | undefined): void;
   /** A click on `at`'s mark: pinned there, or closed if it was. Says whether it's pinned now. */
   clicked(at: At): boolean;
-  /** Pins it at `at`, the pane scrolled the least that shows it whole unless not `scroll`ed. */
-  pin(at: At, scroll?: boolean): void;
+  /**
+   * Pins it at `at`, the pane scrolled the least that shows it whole unless not `scroll`ed: just
+   * there where it's `still`, and otherwise with its Pop.
+   */
+  pin(at: At, scroll?: boolean, still?: boolean): void;
   /** Focus into it: on its first comment with `ring`, else on the popover itself. */
   focus(ring?: boolean): void;
+  /** Where the reader is in it. */
+  reading(): Reading;
+  /** They go on in it where `reading` said they were in another view's. */
+  goOn(reading: Reading): void;
   /** Closes it, the comment box in it first; focus in it goes to its line unless not `focus`. */
   close(focus?: boolean): void;
   /** Closes it at once, and takes down what it holds, built ahead or fading. */
   clear(): void;
+  /** It's just there: the Pop it may still be coming with ends now. */
+  still(): void;
   /** What it shows changed: drawn again, and placed again. */
   refresh(): void;
   /** What draws it changed: drawn anew. */
   redraw(): void;
   /** Placed again where it is, by its lines as they are now. */
   place(): void;
-  /** Whether any of thread `id`'s card in it can be seen. */
+  /** Whether any of the card of `id`, a thread or an overview note, in it can be seen. */
   shows(id: string): boolean;
-  /** Brings it back on screen as a key opens it, and thread `id`'s card in it in sight. */
-  bring(id: string): void;
+  /**
+   * Brings it back on screen as a key opens it, and the card of `id`, a thread or a note, in it in
+   * sight. Says whether that moved the card, by a pixel at least.
+   */
+  bring(id: string): boolean;
   /**
    * Moves it, pinned, to `at`, as the comment box in it goes to other lines: what it shows is drawn
    * again in place, so the box in it stays as it is, and it's placed under `at`'s lines, the pane
@@ -348,13 +375,15 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
   #leaving: (() => void) | undefined;
   /** Whether it's stepped aside, open, as while an end of its box's lines is dragged. */
   #aside = false;
+  /** What hears its comments drawn, for {@link goOn}. */
+  #waits: MutationObserver | undefined;
   readonly #stops: (() => void)[] = [];
   readonly #sized: ResizeObserver | undefined;
 
   constructor(host: PopHost<At>) {
     this.#host = host;
     this.dom = document.createElement('div');
-    this.dom.className = 'lo-threadpop move-pop';
+    this.dom.className = `lo-threadpop ${POP}`;
     this.dom.hidden = true;
     this.dom.tabIndex = -1;
     this.dom.setAttribute(SCOPE_ATTRIBUTE, 'thread');
@@ -392,7 +421,8 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
     const alone = (event: KeyboardEvent): void => {
       if (MODIFIERS.includes(event.key)) this.#lone = true;
     };
-    // The pane's scroll closes a preview, not a scroll of the comments in it.
+    // A wheel over the pane closes a preview, not one over the preview: that scrolls the comments in
+    // it, or once there's no more of them, the pane, which the preview goes with.
     const wheeled = (event: WheelEvent): void => {
       const { target } = event;
       if (this.#state !== 'preview' || (target instanceof Node && this.dom.contains(target)))
@@ -511,12 +541,13 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
   /**
    * Pins it at `at`, as a key opens it, unless it's pinned there already: the pane scrolls the
    * least that shows it whole. Not `scroll`ed, as for what opens with no input of the reader's, it
-   * goes where it has room on screen, as a preview does, and nothing on screen moves.
+   * goes where it has room on screen, as a preview does, and nothing on screen moves. `still`, it's
+   * just there, as one that goes on from another view is.
    */
-  pin(at: At, scroll = true): void {
+  pin(at: At, scroll = true, still = false): void {
     if (this.#at?.key === at.key && this.#state === 'pinned') return;
     clearTimeout(this.#rest);
-    this.#open(at, 'pinned', scroll);
+    this.#open(at, 'pinned', scroll, still);
   }
 
   /**
@@ -526,8 +557,46 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
    */
   focus(ring = true): void {
     const first = ring ? this.dom.querySelector<HTMLElement>('[data-comment]') : null;
-    const popover = this.dom.querySelector<HTMLElement>('[data-thread-pop]');
-    (first ?? popover ?? this.dom).focus({ preventScroll: true });
+    (first ?? this.#popover ?? this.dom).focus({ preventScroll: true });
+  }
+
+  reading(): Reading {
+    const on = document.activeElement?.closest<HTMLElement>('[data-comment]')?.dataset.comment;
+    return {
+      focus: this.hasFocus() ? (on ?? '') : undefined,
+      scrolled: this.#popover?.scrollTop ?? 0,
+    };
+  }
+
+  goOn(reading: Reading): void {
+    this.#waits?.disconnect();
+    if (this.#goesOn(reading)) return;
+    // The caller may draw its comments a moment later. Focus is on the popover until then.
+    if (reading.focus !== undefined) this.focus(false);
+    const { activeElement } = document;
+    this.#waits = new MutationObserver((_, waits) => {
+      const elsewhere = document.activeElement !== activeElement;
+      if (this.#state !== 'pinned' || elsewhere || this.#goesOn(reading)) waits.disconnect();
+    });
+    this.#waits.observe(this.dom, { childList: true, subtree: true });
+  }
+
+  /** Scrolls its comments and takes focus as {@link goOn} says. Says whether they're there. */
+  #goesOn({ focus, scrolled }: Reading): boolean {
+    const comments = [...this.dom.querySelectorAll<HTMLElement>('[data-comment]')];
+    if (comments.length === 0) return false;
+    const popover = this.#popover;
+    if (popover) popover.scrollTop = scrolled;
+    if (focus === undefined) return true;
+    const comment = comments.find((each) => each.dataset.comment === focus);
+    if (comment) comment.focus({ preventScroll: true });
+    else this.focus(false);
+    return true;
+  }
+
+  /** The popover the caller draws in it, whose comments scroll. */
+  get #popover(): HTMLElement | null {
+    return this.dom.querySelector<HTMLElement>('[data-thread-pop]');
   }
 
   /**
@@ -546,6 +615,8 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
     this.#aside = false;
     clearTimeout(this.#crossing);
     this.#host.shown(undefined);
+    // Before it fades: what's selected in it is in hand no longer.
+    endWords(this.dom);
     if (held && focus) this.#host.focusLine(at);
     this.dom.dataset.endingStyle = '';
     this.#leaving?.();
@@ -569,6 +640,12 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
     this.dom.hidden = true;
     delete this.dom.dataset.endingStyle;
     this.#drop();
+  }
+
+  still(): void {
+    if (this.#state === 'closed') return;
+    // Asked for, its style is worked out first, so a Pop that's to start with the next frame is here.
+    for (const pop of this.dom.getAnimations?.() ?? []) pop.finish();
   }
 
   /**
@@ -621,17 +698,25 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
     return uncovered(card.getBoundingClientRect(), card, screen);
   }
 
-  bring(id: string): void {
-    if (this.#state === 'closed' || !this.#at) return;
+  bring(id: string): boolean {
+    if (this.#state === 'closed' || !this.#at) return false;
+    const top = (): number => (this.#cardOf(id) ?? this.dom).getBoundingClientRect().top;
+    const from = top();
     this.move(this.#at);
     const card = this.#cardOf(id);
     if (card) reveal(card);
+    return Math.abs(top() - from) >= 1;
   }
 
-  /** Thread `id`'s card in it, if it draws one. */
+  /** The card in it of `id`, a thread or an overview note, if it draws one. */
   #cardOf(id: string): HTMLElement | undefined {
-    const cards = this.dom.querySelectorAll<HTMLElement>('[data-thread-id]');
-    return [...cards].find((card) => card.dataset.threadId === id);
+    const cards = this.dom.querySelectorAll<HTMLElement>('[data-thread-id], [data-note-key]');
+    return [...cards].find(({ dataset }) => (dataset.threadId ?? dataset.noteKey) === id);
+  }
+
+  /** What brings the card of `id` in it back in sight, as {@link bring} does, while it's out of it. */
+  #backTo(id: string): BringBack | undefined {
+    return this.open && !this.shows(id) ? () => this.bring(id) : undefined;
   }
 
   move(at: At): void {
@@ -686,6 +771,7 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
     clearTimeout(this.#crossing);
     clearTimeout(this.#keyed);
     this.#leaving?.();
+    this.#waits?.disconnect();
     this.#sized?.disconnect();
     for (const stop of this.#stops) stop();
     this.#drop();
@@ -722,10 +808,10 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
 
   /**
    * Opens it at `at`: placed, and whole, in the frame it's first seen in. Pinned, it's placed as a
-   * key opens it, with the least scroll, unless not `scroll`ed. One open on another line, holding
-   * a comment box, lets the box go first.
+   * key opens it, with the least scroll, unless not `scroll`ed. It comes with its Pop, unless
+   * it's `still`. One open on another line, holding a comment box, lets the box go first.
    */
-  #open(at: At, state: 'preview' | 'pinned', scroll = true): void {
+  #open(at: At, state: 'preview' | 'pinned', scroll = true, still = false): void {
     const lines = this.#host.lines(at);
     if (!lines || !this.#host.render(at)) return;
     if (this.#state !== 'closed' && this.#at && this.#at.key !== at.key) {
@@ -767,6 +853,7 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
       this.dom.hidden = true;
       void getComputedStyle(this.dom).display;
       this.dom.hidden = false;
+      if (still) this.still();
     }
     this.dom.style.visibility = '';
     this.#host.shown(at);
@@ -818,8 +905,8 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
     if (!(target instanceof Element) || this.dom.contains(target)) return;
     const x = event instanceof MouseEvent ? event.clientX : 0;
     if (this.#host.onMark({ target, clientX: x }, this.#at) || this.#host.holds(this.#at)) return;
-    // What it opened over everything, as its thread's menu, is its own.
-    if (target.closest(OVER) !== null) return;
+    // What it opened over everything, as its thread's menu, is its own, and what goes back to it too.
+    if (target.closest(`${OVER}, [${GOES_BACK}]`) !== null) return;
     this.close(false);
   }
 
@@ -866,13 +953,18 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
   /**
    * What a key in it acts on: the thread focus is in, or its first, and the comment the ring is
    * on, or what its view says it shows instead, as an overview note. The pane scrolls with focus
-   * still in it, so the thread says whether it's out of sight.
+   * still in it, so either says whether it's out of sight, and the line it's at with it.
    */
   #target(): Target {
     const active = document.activeElement;
     const inside = active instanceof Element && this.dom.contains(active) ? active : undefined;
     const other =
       this.#at && this.#state !== 'closed' ? this.#host.target?.(this.#at, inside) : undefined;
+    if (other?.kind === 'note') {
+      const first = this.dom.querySelector<HTMLElement>('[data-note-key]')?.dataset.noteKey;
+      const back = this.#backTo(other.note ?? first ?? '');
+      return back ? { ...other, away: { line: back } } : other;
+    }
     if (other) return other;
     const card = inside?.closest<HTMLElement>('[data-thread-id]');
     const thread =
@@ -882,7 +974,10 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
     const comment = inside?.closest<HTMLElement>('[data-comment]')?.dataset.comment;
     const target: ThreadTarget = { kind: 'thread', thread };
     if (comment !== undefined) target.comment = comment;
-    if (this.open && !this.shows(thread)) target.away = { thread: () => this.bring(thread) };
+    const on = this.#at && this.#host.on?.(this.#at);
+    if (on) target.on = on;
+    const back = this.#backTo(thread);
+    if (back) target.away = on ? { thread: back, line: back } : { thread: back };
     return target;
   }
 }
@@ -974,10 +1069,13 @@ class SharedPop {
 
 /**
  * Closes the popover the code views in `scroller` share, whichever of them has it open, as where it's
- * over another's line: the comment box in it first, keeping its draft.
+ * over another's line: the comment box in it first, keeping its draft. Says whether any had.
  */
-export function closeShared(scroller: HTMLElement): void {
-  sharedPops.get(scroller)?.pop.close();
+export function closeShared(scroller: HTMLElement): boolean {
+  const pop = sharedPops.get(scroller)?.pop;
+  if (!pop?.open) return false;
+  pop.close();
+  return true;
 }
 
 /** A view's handle on the popover it shares, which sees it only as it's at the view's lines. */
@@ -1024,12 +1122,20 @@ class SharedHandle<At extends PopAt> implements Popover<At> {
     return this.#shared.pop.clicked(this.#own(at));
   }
 
-  pin(at: At, scroll = true): void {
-    this.#shared.pop.pin(this.#own(at), scroll);
+  pin(at: At, scroll = true, still = false): void {
+    this.#shared.pop.pin(this.#own(at), scroll, still);
   }
 
   focus(ring = true): void {
     if (this.open) this.#shared.pop.focus(ring);
+  }
+
+  reading(): Reading {
+    return this.#shared.pop.reading();
+  }
+
+  goOn(reading: Reading): void {
+    if (this.open) this.#shared.pop.goOn(reading);
   }
 
   close(focus = true): void {
@@ -1038,6 +1144,10 @@ class SharedHandle<At extends PopAt> implements Popover<At> {
 
   clear(): void {
     if (this.#drawsHere()) this.#shared.pop.clear();
+  }
+
+  still(): void {
+    if (this.open) this.#shared.pop.still();
   }
 
   refresh(): void {
@@ -1052,8 +1162,8 @@ class SharedHandle<At extends PopAt> implements Popover<At> {
     return this.open && this.#shared.pop.shows(id);
   }
 
-  bring(id: string): void {
-    if (this.open) this.#shared.pop.bring(id);
+  bring(id: string): boolean {
+    return this.open && this.#shared.pop.bring(id);
   }
 
   place(): void {

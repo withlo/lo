@@ -198,9 +198,9 @@ test('a comparison asked for twice is made once and brings its gitattributes in 
     'set',
   ]);
   expect(f.git.count('fetch') - before.fetches).toBe(1);
-  // One with a limit of its own is made for whoever asked.
+  // One with a limit of its own is made for whoever asked, of what git said the first time.
   await expect(f.repo.compareRevisions(old, now, { maxBytes: 1024 })).resolves.toEqual(one);
-  expect(f.git.count('diff') - before.diffs).toBe(4);
+  expect(f.git.count('diff') - before.diffs).toBe(2);
 });
 
 test('listing downloads nothing and works offline', async () => {

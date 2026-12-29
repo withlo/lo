@@ -110,6 +110,29 @@ test('a very low rate limit says repositories arent listed', async () => {
   expect(t.poller.listSchedule()).toEqual({ every, listing: false });
 });
 
+test('a very low rate limit reads a list only for a merge someone pressed, once', async () => {
+  const low = withHeaders(at(recorded(), 6), rateLimit('core', 100, 3600));
+  const t = await Polling.start('open_only_pressed', withSecondAnswer(low));
+  /** The seconds at which it read a list since last asked. */
+  const lists = () =>
+    t.requests().flatMap(([secs, what]) => (what === 'StackNeighbours' ? [secs] : []));
+  void t.poller.watch(pr(2));
+  await t.run();
+  void t.poller.setOpen(pr(1));
+  await t.run();
+  await t.runUntil(20);
+  lists();
+  // By now it's too old to go by. Asked for by anything else, it waits for the reset.
+  await t.runUntil(300);
+  t.poller.listAgain(pr(1).repo);
+  await t.runUntil(310);
+  expect(lists()).toEqual([]);
+  t.poller.listAgain(pr(1).repo, { pressed: true });
+  await t.runUntil(1000);
+  expect(t.status().rateLimit.kind).toBe('openOnly');
+  expect(lists()).toEqual([310]);
+});
+
 test('a used up rate limit pauses polling until the reset', async () => {
   const r = recorded();
   const usedUp = withHeaders(at(r, 6), rateLimit('core', 0, 600));
@@ -226,17 +249,10 @@ test('an open only limit with nothing open wakes at the reset', async () => {
   await t.runUntil(3599);
   expect(t.requests()).toEqual([]);
   expect(t.status().rateLimit.kind).toBe('openOnly');
-  // The window resets at 3,600 s: everything is polled, and the banner goes.
+  // The window resets at 3,600 s: every pull request is polled, and the banner goes. Their
+  // repository's stacks aren't: no pull request of it has been on screen for an hour.
   await t.runUntil(3600);
-  expect(t.requests()).toEqual(
-    log(
-      [3600, 'GET /pulls/2 (since)'],
-      [3600, 'StackNeighbours'],
-      // Half an hour since the rulesets were read.
-      [3600, 'TrunkRules'],
-      [3600, 'GET /pulls/1 (since)'],
-    ),
-  );
+  expect(t.requests()).toEqual(log([3600, 'GET /pulls/2 (since)'], [3600, 'GET /pulls/1 (since)']));
   expect(t.status().rateLimit).toEqual({ kind: 'normal' });
 });
 
@@ -314,7 +330,6 @@ test('requests refused together are one refusal, then go one at a time, what the
     [63, 'StackNeighbours'],
     [64, 'PullRequest'],
     [65, 'TrunkRules'],
-    [66, 'StackNeighbours'],
   ]);
   // Ten minutes after the pause, several go at once again.
   await t.runUntil(700);
@@ -395,9 +410,12 @@ test('of two secondary refusals together, the longest wait holds', async () => {
   void t.poller.setOpen(pr(1));
   await t.runUntil(3);
   expect(t.status().rateLimit).toMatchObject({ kind: 'paused', until: wall(901) });
-  // And for ten minutes after that one, requests go one at a time.
+  // And for ten minutes after that one, requests go one at a time, a write too.
   refuses = false;
   t.requests();
+  expect(t.poller.writesAhead()).toBe(false);
+  await t.runUntil(901.5);
+  expect(t.poller.writesAhead()).toBe(true);
   await t.runUntil(903);
   expect(t.requests()).toEqual([
     [901, 'GET /pulls/1'],

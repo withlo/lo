@@ -1,21 +1,30 @@
 // Where the reader is in a timeline on screen, kept as rows come and go, and how far from the top it
 // is: the box at its end while they write in it, or while the list is scrolled to its end, so what
 // comes last shows above it; or else the row the keyboard is on, while it's on screen; or else the
-// first row on screen. Taken just before what main sent goes on screen, and put back once it's
-// drawn, so what the reader looks at stays where it is, and what changed above or below it moves
-// instead. It says too whether anything on screen would move, or change, as rows take the place of
-// those drawn, and which rows are on screen.
+// first row on screen. In a post that starts above the screen, it's by the part of it at the top.
+// Taken just before what main sent goes on screen, and put back once it's drawn, so what the reader
+// looks at stays where it is, and what changed above or below it moves instead; and kept as they
+// stop scrolling, to open the timeline there again. It says too whether anything on screen would
+// move, or change, as rows take the place of those drawn, and which rows are on screen.
 
 import { scrollWithEnd } from '@lo/ui';
+import { z } from 'zod';
 
+import { inputsSoFar } from '../../../window/inputs.ts';
+import { insideAt, insideSchema, insideTop } from '../../../window/inside.ts';
 import type { Changes } from './news.ts';
-import { keysIn } from './rows.ts';
+import { keysIn, type Row, rowNamed } from './rows.ts';
 
-/** A place in a timeline: what's kept in place, by its row's key or `box`, and how far down it is. */
-export interface ReadingPlace {
-  readonly key: string;
-  readonly offset: number;
-}
+/** A place in a timeline. */
+export const readingPlaceSchema = z.object({
+  /** What's kept in place: its row's key, or `box`. */
+  key: z.string(),
+  /** How far down it is. */
+  offset: z.number(),
+  /** Where the top of the screen is in the row's post, which starts above it. */
+  inside: insideSchema.optional(),
+});
+export type ReadingPlace = z.output<typeof readingPlaceSchema>;
 
 /** What a place is kept by: a row, by its key, or the box at the end. */
 const KEPT = 'li[data-key], [data-lo-timeline="box"]';
@@ -34,6 +43,19 @@ function elementOf(root: HTMLElement, key: string): Element | undefined {
   return undefined;
 }
 
+/** The row of `rows` drawn in `root` that `place` is at, or the box. */
+function rowOf(root: HTMLElement, place: ReadingPlace, rows: readonly Row[]): Element | undefined {
+  return elementOf(root, rowNamed(rows, place.key)?.key ?? place.key);
+}
+
+/** The post in `row`, if it has one. */
+function postIn(row: Element): Element | null {
+  return row.querySelector('[data-lo-post]');
+}
+
+/** How much of a post stays on screen, in pixels, where it's shorter than it was. */
+const LAST_SEEN = 40;
+
 /** How near the end, in pixels, a list scrolled there is, as a fraction of a pixel may be left. */
 const AT_END = 1;
 
@@ -41,7 +63,8 @@ const AT_END = 1;
  * Where the reader is in `root`, the timeline's scrolling element, the keyboard on the row
  * `keyboard`: the box at its end while focus is in it, or while `root` is scrolled to its end; or
  * else that row while it's on screen; or else the first row on screen, or the box, when it's all
- * there is. Nothing when nothing is.
+ * there is. A row whose post has all gone by above the screen counts only when it's all there is
+ * too. Nothing when nothing is.
  */
 export function readingPlace(
   root: HTMLElement,
@@ -57,32 +80,92 @@ export function readingPlace(
   const atEnd = root.scrollTop + root.clientHeight >= root.scrollHeight - AT_END;
   const writing = box?.contains(root.ownerDocument.activeElement) ?? false;
   const rows = elements.filter((element) => keyOf(element) !== 'box' && onScreen(element));
+  const read = rows.filter((row) => {
+    const post = postIn(row);
+    return !post || post.getBoundingClientRect().bottom > frame.top;
+  });
   const boxed = box && onScreen(box) ? box : undefined;
   const kept =
     (writing || atEnd ? boxed : undefined) ??
-    rows.find((element) => keyboard !== undefined && keyOf(element) === keyboard) ??
-    rows[0] ??
-    boxed;
+    read.find((element) => keyboard !== undefined && keyOf(element) === keyboard) ??
+    read[0] ??
+    boxed ??
+    rows[0];
   const key = kept && keyOf(kept);
   if (!kept || key === undefined) return undefined;
-  return { key, offset: kept.getBoundingClientRect().top - frame.top };
+  const offset = kept.getBoundingClientRect().top - frame.top;
+  const post = offset < 0 ? postIn(kept) : null;
+  const inside = post ? insideAt(post, frame.top) : undefined;
+  return { key, offset, ...(inside && { inside }) };
 }
 
 /**
- * Scrolls `root` so what `place` names is as far down as it was, with the room that was under it.
- * Nothing when it's gone, as a row deleted is.
+ * Where the reader leaves the timeline in `root`, to open it there again: as {@link readingPlace}
+ * has it, but in the post at the top of the screen if it's in one, since the posts on screen can be
+ * other heights by then.
  */
-export function keepPlace(root: HTMLElement, place: ReadingPlace): void {
-  const element = elementOf(root, place.key);
-  if (!element) return;
-  const offset = element.getBoundingClientRect().top - root.getBoundingClientRect().top;
-  const by = offset - place.offset;
+export function placeLeft(
+  root: HTMLElement,
+  keyboard: string | undefined,
+): ReadingPlace | undefined {
+  const top = readingPlace(root, undefined);
+  return top?.inside ? top : readingPlace(root, keyboard);
+}
+
+/**
+ * Scrolls `root`, which draws `rows`, so what `place` names is as far down as it was, with the room
+ * that was under it: a row that's in one with others since is found by that one. A place inside a
+ * post is found by its part there, or by the post where that part is gone, as once it was edited:
+ * no further than the post goes. Nothing when the row is gone, as one deleted is. Says whether it's
+ * the place: not in a post without that part.
+ */
+export function keepPlace(root: HTMLElement, place: ReadingPlace, rows: readonly Row[]): boolean {
+  const element = rowOf(root, place, rows);
+  if (!element) return true;
+  const post = place.inside && postIn(element);
+  const inside = place.inside && post ? insideTop(post, place.inside) : undefined;
+  const asFar = element.getBoundingClientRect().top - place.offset;
+  const end = post ? post.getBoundingClientRect().bottom - LAST_SEEN : asFar;
+  const by = (inside ?? Math.min(asFar, end)) - root.getBoundingClientRect().top;
   if (Math.abs(by) >= 0.5) scrollWithEnd(root, by);
+  return !post || inside !== undefined;
+}
+
+/**
+ * Opens the timeline in `root`, which draws `rows`, at `place`, where the reader left it. Its post
+ * can be drawn a moment after its row, and is another height until it is: the place is put back
+ * again once it's there, unless the reader has done something since. Returns whether that's still
+ * to come, and what stops waiting for it.
+ */
+export function openAt(
+  root: HTMLElement,
+  place: ReadingPlace,
+  rows: readonly Row[],
+): { coming(): boolean; stop(): void } {
+  const since = inputsSoFar();
+  let put = keepPlace(root, place, rows);
+  const coming = () => !put && inputsSoFar() === since;
+  const drawn = new MutationObserver(() => {
+    if (coming()) put = keepPlace(root, place, rows);
+    if (!coming()) drawn.disconnect();
+  });
+  const row = rowOf(root, place, rows);
+  if (row && coming()) drawn.observe(row, { childList: true, subtree: true });
+  return { coming, stop: () => drawn.disconnect() };
 }
 
 /** The box on screen of the row `key`, where `root` draws it. */
 function boxOf(root: HTMLElement, key: string): DOMRect | undefined {
   return root.querySelector(`li[data-key="${CSS.escape(key)}"]`)?.getBoundingClientRect();
+}
+
+/** The foot of the row `key`, where `root` draws it, and of the threads under it, for a review. */
+function footOf(root: HTMLElement, key: string): number | undefined {
+  const isUnder = (element: Element | null | undefined): element is HTMLElement =>
+    element instanceof HTMLElement && element.dataset['key']?.startsWith(`${key}/`) === true;
+  let last = root.querySelector(`li[data-key="${CSS.escape(key)}"]`);
+  while (isUnder(last?.nextElementSibling)) last = last.nextElementSibling;
+  return last?.getBoundingClientRect().bottom;
 }
 
 /**
@@ -101,7 +184,7 @@ export function movesNothing(root: HTMLElement, { under, changed, gone }: Change
     );
   };
   for (const key of under) {
-    const foot = key === undefined ? undefined : boxOf(root, key)?.bottom;
+    const foot = key === undefined ? undefined : footOf(root, key);
     if (foot === undefined || (foot > frame.top && foot < frame.bottom)) return false;
   }
   return (

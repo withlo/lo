@@ -22,13 +22,10 @@ import {
   checkUploads,
   clearStranded,
   insertUpload,
-  offNote,
   onUploadsOff,
   pickFiles,
-  uploadsHold,
   uploadsIn,
   uploadsOff,
-  type UploadsHold,
   whyNoAttach,
 } from './uploads.ts';
 
@@ -39,13 +36,9 @@ function useAttaching(box: Attachable): AttachState {
 
 /** What a box's frame shows of the files attached to it, and its foot's "Attach". */
 export interface BoxUploads {
-  /** Its notes of them: why the view takes none, the warning, what went from each, and refusals. */
+  /** Its notes of them: the warning, what went from each, and refusals. */
   readonly notes: CommentBoxNote[];
   readonly attach: CommentBoxAttach;
-  /**
-   * Why the comment isn't sent yet for its files: one is on its way in.
-   */
-  readonly hold: UploadsHold | undefined;
 }
 
 /**
@@ -54,8 +47,9 @@ export interface BoxUploads {
  */
 export function useUploads(box: Attachable, keys: readonly string[], text: string): BoxUploads {
   const state = useAttaching(box);
-  const off = useSyncExternalStore(onUploadsOff, () => uploadsOff(box.view));
-  // What "Attach" depends on besides: the view's account, its layers and whether it's offline.
+  // What "Attach" depends on: whether the view takes files, its account, its layers and whether it's
+  // offline.
+  useSyncExternalStore(onUploadsOff, () => uploadsOff(box.view));
   const pull = usePull(box.view);
   useRun(box.view);
   const login = pull?.acting?.kind === 'account' ? pull.acting.login : undefined;
@@ -67,10 +61,9 @@ export function useUploads(box: Attachable, keys: readonly string[], text: strin
   useEffect(() => {
     if (uploadsIn(text)) clearStranded(box);
   }, [box, text]);
-  const notes = [...(off === undefined ? [] : [offNote(off)]), ...state.notes];
   const why = whyNoAttach(box.view);
   return {
-    notes: notes.map((note) => ({
+    notes: state.notes.map((note) => ({
       key: note.key,
       tone: note.tone,
       title: note.title,
@@ -88,7 +81,6 @@ export function useUploads(box: Attachable, keys: readonly string[], text: strin
       why,
       onClick: () => pickFiles(box),
     },
-    hold: uploadsHold(box),
   };
 }
 

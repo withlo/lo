@@ -39,6 +39,7 @@ import {
   type AnyReadKind,
   type ReadKind,
 } from '../src/poll/reads.ts';
+import { took } from '../src/poll/took.ts';
 import { readPullSummary, type PullSummary } from '../src/pulls.ts';
 import type { RepoRef } from '../src/refs.ts';
 import type { CommentId, ReviewWrite, Sent } from '../src/review-writes.ts';
@@ -56,6 +57,9 @@ const slowCheck = (what: string) => (what === 'PullRequestCheck' ? 9000 : undefi
 
 /** A write that GitHub takes at once. */
 const taken = () => Promise.resolve('taken');
+
+/** A write whose answer never came. */
+const neverAnswered = () => Promise.reject(new Error('its answer was lost'));
 
 test('what was pressed has the queue to itself as Lo quits', async () => {
   const r = recorded();
@@ -140,6 +144,21 @@ function mark(t: Polling): Promise<void> {
   return t.poller.writeChanging([pr(1)], slowly, { changes: ['details'] });
 }
 
+test('a write has another ahead of it while one is under way or in line, not for the second after it', async () => {
+  const t = await Polling.start('writes_ahead', recorded());
+  expect(t.poller.writesAhead()).toBe(false);
+  const [first, second] = [mark(t), mark(t)];
+  await t.runUntil(0.1);
+  expect(t.poller.writesAhead()).toBe(true);
+  await t.finish(first);
+  expect(t.poller.writesAhead()).toBe(true);
+  // Under way by now, with none in line.
+  await t.runUntil(1.4);
+  expect(t.poller.writesAhead()).toBe(true);
+  await t.finish(second);
+  expect(t.poller.writesAhead()).toBe(false);
+});
+
 /** A comment on #1, which changes what `kinds` read. */
 function commented(t: Polling, ...kinds: AnyReadKind[]): Promise<void> {
   return t.poller.writeChanging([pr(1)], slowly, { changes: kinds });
@@ -165,9 +184,9 @@ test.for([
     await t.runUntil(5);
     pull.head = 'two';
     let secs = 5;
-    for (; t.poller.summary(pr(1))?.head.sha !== 'two'; secs += 0.1) await t.runUntil(secs);
+    for (; t.poller.check(pr(1))?.headRefOid !== 'two'; secs += 0.1) await t.runUntil(secs);
     expect(secs).toBeLessThan(9);
-    expect(t.poller.check(pr(1))?.headRefOid).toBe('two');
+    expect(t.poller.summary(pr(1))?.head.sha).toBe('two');
     await t.runUntil(secs + 2);
     expect(t.poller.cachedRead(pr(1), kind)?.value).toBe('at two');
     clearInterval(writing);
@@ -518,33 +537,29 @@ test('a write fetches what it changed again', async () => {
   await t.run();
   await t.runUntil(5);
   t.requests();
-  let write = postComment(t.poller);
+  await t.finish(postComment(t.poller));
   await t.run();
-  await t.finish(write);
-  await t.run();
-  // At once, and in full, although the check is the same.
+  // At once, and not its details, which a comment changes nothing of.
   expect(t.requests()).toEqual(
-    log(
-      [5, 'POST /issues/1/comments'],
-      [5, 'GET /pulls/1 (since)'],
-      [5, 'PullRequestCheck'],
-      [5, 'PullRequest'],
-    ),
+    log([5, 'POST /issues/1/comments'], [5, 'GET /pulls/1 (since)'], [5, 'PullRequestCheck']),
+  );
+
+  // A viewed mark changes those, though the check is the same.
+  await t.finish(mark(t));
+  await t.run();
+  expect(t.requests()).toEqual(
+    log([6, 'GET /pulls/1 (since)'], [6, 'PullRequestCheck'], [6, 'PullRequest']),
   );
 
   // Not watched, it's forgotten in the cache, so it's fetched in full when it's opened again.
   void t.poller.setOpen(undefined);
   t.poller.unwatch(pr(1));
-  await t.run();
-  write = postComment(t.poller);
-  await t.run();
-  await t.finish(write);
-  await t.run();
-  expect(t.requests()).toEqual(log([6, 'POST /issues/1/comments']));
+  await t.finish(mark(t));
+  expect(t.requests()).toEqual([]);
   void t.poller.setOpen(pr(1));
   await t.run();
   expect(t.requests().filter(([, what]) => what !== 'StackNeighbours')).toEqual(
-    log([6, 'GET /pulls/1 (since)'], [6, 'PullRequestCheck'], [6, 'PullRequest']),
+    log([7, 'GET /pulls/1 (since)'], [7, 'PullRequestCheck'], [7, 'PullRequest']),
   );
 });
 
@@ -576,6 +591,24 @@ function stacked(r: readonly Interaction[]): Interaction {
   };
 }
 
+test('a write whose answer says it changed nothing yet has nothing read again, and one that failed does', async () => {
+  const t = await Polling.start('write_taken', recorded());
+  void t.poller.setOpen(pr(1));
+  await t.run();
+  await t.runUntil(5);
+  t.requests();
+  const changes = vi.fn<() => 'nothing'>(() => 'nothing');
+  await t.finish(t.poller.writeChanging([pr(1)], taken, { changes }));
+  await t.run();
+  expect(changes).toHaveBeenCalledWith('taken');
+  expect(t.requests()).toEqual([]);
+
+  await t.runUntil(6);
+  await t.finish(outcome(t.poller.writeChanging([pr(1)], neverAnswered, { changes })));
+  await t.run();
+  expect(t.requests()).toEqual(log([6, 'GET /pulls/1 (since)'], [6, 'PullRequestCheck']));
+});
+
 test('a stack write reads each pull request and their repository again', async () => {
   const r = recorded();
   const t = await Polling.start('stack_write_invalidates', [...recorded(), stacked(r)]);
@@ -589,13 +622,12 @@ test('a stack write reads each pull request and their repository again', async (
   const made = await t.finish(write);
   expect('number' in made ? made.number : made).toBe(3);
   await t.run();
-  // At once, each pull request and the repository's open pull requests, the open one in full.
+  // At once, each pull request and the repository's open pull requests.
   expect(t.requests()).toEqual(
     log(
       [5, 'POST /stacks'],
       [5, 'GET /pulls/1 (since)'],
       [5, 'PullRequestCheck'],
-      [5, 'PullRequest'],
       [5, 'GET /pulls/2 (since)'],
       [5, 'StackNeighbours'],
     ),
@@ -675,6 +707,40 @@ test('a stack write while the cache loads has what it held read again', async ()
   expect(t.poller.openPullRequests(PLAYGROUND)?.value.pullRequests[0]?.title).toBe('Stacked');
 });
 
+test('what a write’s answer says while the cache loads is kept with the rest', async () => {
+  const t = await Polling.start('laid_while_loading', recorded());
+  const kind: ReadKind<string> = { name: 'Shown', watched: [] };
+  let there = 'before';
+  const show = () => t.poller.readCached(pr(1), kind, () => Promise.resolve(there));
+  void t.poller.setOpen(pr(1));
+  void show();
+  await t.runUntil(5);
+  // Lo starts again, and the cache takes three seconds to answer.
+  const get = t.cache.get.bind(t.cache);
+  const slow = vi.spyOn(t.cache, 'get').mockImplementation(async (login, target, name) => {
+    const entry = await get(login, target, name);
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    return entry;
+  });
+  await t.restart();
+  void t.poller.setOpen(pr(1));
+  void show();
+  await t.run();
+  const write = t.poller.writeChanging([pr(1)], () => Promise.resolve((there = 'after')), {
+    changes: [kind],
+    took: () => [took(kind, () => 'after')],
+  });
+  await t.finish(write);
+  await t.runUntil(30);
+  expect(t.poller.cachedRead(pr(1), kind)?.value).toBe('after');
+  slow.mockRestore();
+  await t.restart();
+  void t.poller.setOpen(pr(1));
+  const shown = show();
+  await t.run();
+  expect((await shown)?.value).toBe('after');
+});
+
 test('a retarget reads the base first in its own turn', async () => {
   const r = recorded();
   // GitHub's answer to #2, `stack-b` on `stack-a`, then to moving it onto `main`.
@@ -718,10 +784,8 @@ test('a write finishes when its caller stops waiting', async () => {
   await t.run();
   expect(t.requests()).toEqual(log([6, 'POST /issues/1/comments']));
   await t.runUntil(11);
-  // It finished: what it changed is fetched again.
-  expect(t.requests()).toEqual(
-    log([7, 'GET /pulls/1 (since)'], [7, 'PullRequestCheck'], [8, 'PullRequest']),
-  );
+  // It finished: what it changed is asked about again.
+  expect(t.requests()).toEqual(log([7, 'GET /pulls/1 (since)'], [7, 'PullRequestCheck']));
   expect((await write).ok).toBe(true);
 });
 
@@ -768,6 +832,24 @@ test('a write answers what it did when its follow-up throws', async () => {
     "a write's follow-up failed: Error: the follow-up failed",
     "a write's follow-up failed: Error: GitHub refused it",
   ]);
+});
+
+test('a write answers what it did when what to read again after it can’t be told', async () => {
+  const t = await Polling.start('again_throws', [comment(recorded())]);
+  const sent = t.poller.writeChanging(
+    [pr(1)],
+    (client) =>
+      client.write(
+        'POST',
+        '/repos/rozed-dev/playground/issues/1/comments',
+        JSON.stringify({ body: 'hi' }),
+        (json: unknown) => json,
+      ),
+    { changes: [], again: thrown },
+  );
+
+  expect(idOf(await t.finish(sent))).toBe(1);
+  expect(t.logs).toEqual(['following what changed: Error: the follow-up failed']);
 });
 
 test('a write that hits a rate limit pauses polling', async () => {
@@ -1347,7 +1429,7 @@ function pendingReviewThreads(count: number, pending: number): ReviewThreadList 
   return { nodes: unchecked<ReviewThread[]>(nodes), missing: 0 };
 }
 
-/** An empty timeline. */
+/** An empty timeline, as new as the check says PR #1's is. */
 const EMPTY_TIMELINE: PullRequestTimeline = {
   description: {
     author: undefined,
@@ -1358,7 +1440,7 @@ const EMPTY_TIMELINE: PullRequestTimeline = {
   items: [],
   leftOut: 0,
   count: 0,
-  shownUpdatedAt: '1970-01-01T00:00:00Z',
+  shownUpdatedAt: '2026-11-06T08:15:21Z',
   readInFullAt: '1970-01-01T00:00:00Z',
 };
 
@@ -1409,6 +1491,8 @@ async function reviewing(
   const t = await Polling.start(name, [...recorded(), ...answers], options);
   const runs = new ReviewRuns();
   void t.poller.setOpen(pr(1));
+  // Once its check is in, however slow, which the made-up reads aren't as it says.
+  await t.runUntil(9);
   keepReviewReads(t, runs, threads);
   await t.run();
   await t.runUntil(10);
@@ -1462,16 +1546,13 @@ test('an edit reads the threads again or the whole timeline', async () => {
 
 test('a write to a thread the check doesnt read reads the threads again', async () => {
   const r = recorded();
-  const resolved = (thread: string) =>
+  const answers = [
     mutation(
       at(r, 1),
       'ResolveReviewThread',
-      { threadId: thread },
-      { data: { resolveReviewThread: { thread: { id: thread, isResolved: true } } } },
-    );
-  const answers = [
-    resolved('PRRT_0'),
-    resolved('PRRT_100'),
+      { threadId: 'PRRT_100' },
+      { data: { resolveReviewThread: { thread: { id: 'PRRT_100', isResolved: true } } } },
+    ),
     mutation(
       at(r, 1),
       'DeletePullRequestReviewComment',
@@ -1497,15 +1578,7 @@ test('a write to a thread the check doesnt read reads the threads again', async 
   ];
   const { t, runs } = await reviewing('threads_past_the_check', answers, reviewThreads(101));
 
-  // The check reads the first 100 threads' state, so resolving one of them is left to it, which
-  // this replay doesn't change.
-  let resolve = t.poller.resolveThread(pr(1), 'PRRT_0', true);
-  await t.run();
-  await t.runUntil(20);
-  await t.finish(resolve);
-  expect(runs.threads).toBe(1);
-  // Past them, the threads are read again.
-  resolve = t.poller.resolveThread(pr(1), 'PRRT_100', true);
+  const resolve = t.poller.resolveThread(pr(1), 'PRRT_100', true);
   await t.run();
   await t.runUntil(30);
   await t.finish(resolve);
@@ -1576,6 +1649,8 @@ async function slowThreads(
   });
   let spent = 0;
   void t.poller.setOpen(pr(1));
+  // Once its check is in, which has none of its threads.
+  await t.run();
   void t.poller.readCached(pr(1), REVIEW_THREADS, async () => {
     const read = structuredClone(there.threads);
     for (let secs = 0; secs < takes; secs++) {
@@ -1889,6 +1964,30 @@ test('what a write answered is read again once, though the check after it says n
   expect([runs.threads, runs.pending]).toEqual([2, 1]);
 });
 
+test('a resolve github answers without its thread has it resolved, for the reader to take back', async () => {
+  const path = ['resolveReviewThread', 'now'];
+  const resolved = mutation(
+    at(recorded(), 1),
+    'ResolveReviewThread',
+    { threadId: 'PRRT_0' },
+    {
+      data: { resolveReviewThread: { thread: { id: 'PRRT_0', isResolved: true }, now: null } },
+      errors: [{ type: 'INTERNAL', path, message: 'Something went wrong.' }],
+    },
+  );
+  const { t, runs } = await reviewing('resolve_unsaid', [resolved], reviewThreads(1), {
+    delay: slowCheck,
+  });
+  expect(await t.finish(t.poller.resolveThread(pr(1), 'PRRT_0', true))).toBeUndefined();
+  expect(t.poller.cachedRead(pr(1), REVIEW_THREADS)?.value.nodes).toMatchObject([
+    { isResolved: true, viewerCanResolve: false, viewerCanUnresolve: true },
+  ]);
+  expect(runs.threads).toBe(1);
+  // Read again since, it's as GitHub has it.
+  await t.runUntil(20);
+  expect(runs.threads).toBe(2);
+});
+
 /** What a listener throws for a view that's gone. */
 function noView(): never {
   throw new Error('no such view');
@@ -1905,6 +2004,17 @@ test('a write github took answers as done though what hears of it throws', async
   // Whoever is told after it hears all the same.
   expect(heard).toContain('read');
   expect(t.logs).toContain('following what changed: Error: no such view');
+});
+
+test('a write github took answers as done though who sent it throws on hearing so', async () => {
+  const { t } = await reviewing(
+    'sender_throws',
+    [withReplyAnswered(at(recorded(), 1))],
+    reviewThreads(1),
+  );
+  expect(await t.finish(t.poller.sendReview(pr(1), REPLY, { made: noView }))).toMatchObject({
+    comment: 'PRRC_9',
+  });
 });
 
 test.for<[string, number, string, boolean]>([
@@ -2045,26 +2155,14 @@ test('a thread github put on a newer head reads the threads and your pending rev
     { id: 'PRRC_5' },
     { data: { deletePullRequestReviewComment: { pullRequestReview: { id: 'PRR_1' } } } },
   );
-  // Answered without saying it was deleted, and still there when Lo reads it.
+  // Answered without saying it was deleted.
   const notDeleted = mutation(
     at(r, 1),
     'DeletePullRequestReviewComment',
     { id: 'PRRC_6' },
     { data: { deletePullRequestReviewComment: null } },
   );
-  const stillThere = mutation(
-    at(r, 1),
-    'ReviewComment',
-    { comment: 'PRRC_6', thread: 'PRRT_6' },
-    { data: { comment: { __typename: 'PullRequestReviewComment', id: 'PRRC_6' }, thread: null } },
-  );
-  const answers = [
-    onNewerHead(5, 'PRRC_5'),
-    deleted,
-    onNewerHead(6, 'PRRC_6'),
-    notDeleted,
-    stillThere,
-  ];
+  const answers = [onNewerHead(5, 'PRRC_5'), deleted, onNewerHead(6, 'PRRC_6'), notDeleted];
   const { t, runs } = await reviewing('thread_on_newer_head', answers, reviewThreads(1));
   t.requests();
   /** Every thread there was to show, whenever anything was said. */
@@ -2084,11 +2182,14 @@ test('a thread github put on a newer head reads the threads and your pending rev
   await t.runUntil(20);
   expect(await t.finish(sent)).toEqual({ refusal: 'headMoved', head: pushed });
   expect([runs.threads, runs.pending]).toEqual([2, 2]);
-  // Left on the newer head when it couldn't be taken back: read again, so the UI shows it there.
+  // One that may be left on the newer head: read again, so the UI shows it there if it is.
   sent = t.poller.sendReview(pr(1), addThread(6), { made });
   await t.run();
   await t.runUntil(30);
-  expect(await t.finish(sent)).toMatchObject({ comment: 'PRRC_6', landedOn: { head: pushed } });
+  expect(await t.finish(sent)).toMatchObject({
+    comment: 'PRRC_6',
+    landedOn: { head: pushed, unsure: true },
+  });
   expect([runs.threads, runs.pending]).toEqual([3, 3]);
   // Neither showed where it wasn't meant to go, for a second or less.
   expect([...shown]).toEqual(['PRRT_0']);
@@ -2099,7 +2200,6 @@ test('a thread github put on a newer head reads the threads and your pending rev
     'DeletePullRequestReviewComment',
     'AddPullRequestReviewThread',
     'DeletePullRequestReviewComment',
-    'ReviewComment',
   ]);
 });
 

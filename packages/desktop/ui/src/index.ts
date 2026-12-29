@@ -17,9 +17,10 @@ export {
   type ContextMenuProps,
 } from './ContextMenu.tsx';
 export { HintButton, type HintButtonProps } from './HintButton.tsx';
-export { HintRow, type HintRowProps } from './HintRow.tsx';
+export { HintRow, type HintRowProps, useHintsSqueezed } from './HintRow.tsx';
 export { Key, keyAria, type KeyAria, type KeyProps } from './Key.tsx';
 export { keyCap } from './keyCap.ts';
+export { keepToastsClear } from './clear.ts';
 export {
   Toast,
   ToastRegion,
@@ -63,6 +64,7 @@ export { ConnectionDetails, type ConnectionDetailsProps } from './ConnectionDeta
 export { Page, PageStatus, type PageFailure, type PageProps } from './Page.tsx';
 export { Branch, type BranchProps } from './Branch.tsx';
 export { branchShown } from './middle.ts';
+export { LinkMenu, type LinkPage, type OpenLinkMenu } from './Link.tsx';
 export { LinkButton } from './LinkButton.tsx';
 export {
   Checklist,
@@ -96,6 +98,8 @@ export {
   type WaitingEntry,
 } from './QueueTable.tsx';
 export { FactPerson, Facts, type FactItem } from './Facts.tsx';
+export { FindBar, foundWords, type FindBarProps, type FindCommands } from './FindBar.tsx';
+export { type Found, isComing, unsearched, type ViewFinder } from './find.ts';
 export { LayerList, type LayerListProps, type LayerRow } from './LayerList.tsx';
 export { TypeToConfirm, typedMatches, type TypeToConfirmProps } from './TypeToConfirm.tsx';
 export { Skeleton, Spinner, type SpinnerProps } from './Spinner.tsx';
@@ -118,6 +122,7 @@ export {
 export { Button, type ButtonProps } from './Button.tsx';
 export { CommandButton, type CommandButtonProps } from './CommandButton.tsx';
 export { Input, type InputProps } from './Input.tsx';
+export { SearchField, type SearchFieldProps } from './SearchField.tsx';
 export { Meter, type MeterProps } from './Meter.tsx';
 export { about, ago, agoAlone, bytes, clock, duration } from './formats.ts';
 export {
@@ -168,13 +173,7 @@ export {
   type DialogState,
 } from './Dialog.tsx';
 export { Popover, PopoverDescription, PopoverTitle, type PopoverProps } from './Popover.tsx';
-export {
-  Tooltip,
-  TooltipGroup,
-  TOOLTIP_DELAY,
-  type TooltipGroupProps,
-  type TooltipProps,
-} from './Tooltip.tsx';
+export { Tooltip, TOOLTIP_DELAY, type TooltipProps } from './Tooltip.tsx';
 export { Collapse, Swap, swapIn, type CollapseProps, type SwapProps } from './Collapse.tsx';
 export {
   fit,
@@ -224,6 +223,7 @@ export {
   LOADING_SLOW_MS,
   loadingIn,
   Skeletons,
+  useSlow,
   type LoadingProps,
   type SkeletonsProps,
 } from './Loading.tsx';
@@ -242,7 +242,16 @@ export {
   whenSettled,
   type Motion,
 } from './motion.ts';
-export { reveal, scrollPane, type RevealBlock, type RevealOptions } from './reveal.ts';
+export {
+  pageList,
+  reveal,
+  scrollPane,
+  type Paging,
+  type RevealBlock,
+  type RevealOptions,
+} from './reveal.ts';
+export { isSelected } from './selection.ts';
+export { bringBack } from './sight.ts';
 export { keepEnd, scrollWithEnd } from './ends.ts';
 export { Steps, type StepItem, type StepsProps, type StepState } from './Steps.tsx';
 export { Mark, type MarkProps } from './Mark.tsx';
@@ -263,6 +272,7 @@ export {
   type SetupItemProps,
   type SetupListProps,
 } from './Setup.tsx';
+export { ControlsIn } from './ControlsIn.tsx';
 export { useControl } from './useControl.ts';
 export { Switch, type SwitchProps } from './Switch.tsx';
 export { Tag, type TagTone } from './Tag.tsx';
@@ -278,12 +288,14 @@ export {
   FileMarks,
   FileTree,
   FileTreePanel,
+  isRowOnScreen,
   ROW_HEIGHT,
   type FileTreeChange,
   type FileTreeFile,
   type FileTreeFolder,
   type FileTreeGroup,
   type FileTreePanelProps,
+  type FileTreePlace,
   type FileTreeProps,
   type FileTreeRow,
   type FileTreeViewed,
@@ -306,13 +318,12 @@ export {
   type StackTreeProps,
 } from './StackTree.tsx';
 export { Label, labelColor, type LabelProps } from './Label.tsx';
+export { type CommentGoing, CommentTime, type CommentTimeProps } from './CommentTime.tsx';
 export { ThreadCount, type ThreadCountProps } from './ThreadCount.tsx';
 export { CLOSE_NOTE, Note, type NoteProps } from './Note.tsx';
 export {
   CLOSE_THREAD,
-  type CommentGoing,
-  SentPost,
-  type SentPostProps,
+  type Resolving,
   Thread,
   type ThreadComment,
   type ThreadKeys,
@@ -367,6 +378,8 @@ export {
   TimelineEnd,
   TimelineEvent,
   TimelineForcePush,
+  TimelineLink,
+  TimelineMoreThreads,
   TimelineName,
   TimelineNews,
   TimelineOlder,
@@ -374,6 +387,8 @@ export {
   TimelineReview,
   TimelineRow,
   TimelineSkeleton,
+  TimelineThread,
+  TimelineUnread,
   type TimelineChecksProps,
   type TimelineCommentProps,
   type TimelineCommit,
@@ -384,7 +399,9 @@ export {
   type TimelineForcePushProps,
   type TimelineGlyph,
   type TimelineHidden,
+  type TimelineLinks,
   type TimelineMarker,
+  type TimelineMoreThreadsProps,
   type TimelineNewsProps,
   type TimelineOlderProps,
   type TimelineProps,
@@ -394,6 +411,9 @@ export {
   type TimelineReviewerState,
   type TimelineRowAttributes,
   type TimelineRowProps,
+  type TimelineThreadProps,
+  type TimelineThreadWords,
+  type TimelineUnreadProps,
   type TimelineTone,
   type TimelineVerdict,
 } from './Timeline.tsx';

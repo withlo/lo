@@ -2,6 +2,7 @@ import { clock as timeOfDay } from '@lo/ui';
 import { describe, expect, it } from 'vitest';
 
 import type { Cause } from '../../../ipc/cause.ts';
+import { explain } from '../../../window/explain.ts';
 import type { LocalState, PullView } from '../contract.ts';
 import {
   accountChoice,
@@ -88,6 +89,29 @@ describe('a pull request’s tab that can’t show it', () => {
       detail: 'It doesn’t exist, or it’s private.',
       actions: [{ label: 'Sign in with GitHub…', do: { kind: 'signIn' } }, {}, {}],
     });
+  });
+
+  it('says an issue’s number is one, and opens it on GitHub', () => {
+    const problem = {
+      kind: 'notFound',
+      cause: MISSING,
+      details: 'Not Found',
+      issue: true,
+    } as const;
+    expect(failureOf(view({ problem }), E2E)).toEqual({
+      id: 'issue',
+      tone: 'info',
+      title: '#9 is an issue',
+      actions: [
+        {
+          label: 'Open on GitHub',
+          do: { kind: 'link', url: 'https://github.com/rozed-dev/e2e/issues/9' },
+        },
+        { label: 'Close tab', do: { kind: 'close' } },
+      ],
+    });
+    // No other account sees it as a pull request.
+    expect(hiddenFrom(view({ problem }))).toBeUndefined();
   });
 
   it("offers a layer that can't be opened a way back to the pull request its tab opened on", () => {
@@ -263,6 +287,19 @@ describe('how a tab stands with GitHub', () => {
       line: 'Offline.',
       action: { label: 'Try again', do: { kind: 'retry' } },
     });
+  });
+
+  it('says GitHub answers its checks with an error, and why, with Try again', () => {
+    const failing = { kind: 'failing', cause: { kind: 'github' }, error: '502' } as const;
+    expect(connectionNote(failing, clockAt)).toEqual({
+      kind: 'failed',
+      tone: 'warn',
+      label: 'GitHub error',
+      line: explain({ kind: 'github' }),
+      details: '502',
+      action: { label: 'Try again', do: { kind: 'retry' } },
+    });
+    expect(connectionNote({ ...failing, error: '' }, clockAt)?.details).toBeUndefined();
   });
 
   it('says “No response” where GitHub took a read and never answered, and why else it gave none', () => {

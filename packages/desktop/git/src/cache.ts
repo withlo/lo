@@ -10,8 +10,8 @@
  * - `tmp/`: clones being made, and whatever is being deleted.
  * - `toolchains/`: the toolchains language servers use, which the app downloads. The cap doesn't
  *   count them (`UNCAPPED`), nor does clearing the cache remove them.
- * - `images/`: the images in comments and avatars, which the app keeps under a cap of their own and
- *   clears itself. The cap doesn't count them either.
+ * - `images/`, `posts/`: the images in comments and avatars, and comments as GitHub renders them,
+ *   which the app keeps under caps of their own and clears itself. The cap doesn't count them either.
  * - `lo-cache.lock`: the lock that keeps the cache to one process.
  *
  * Folder names are lowercase, since GitHub's owner and repository names aren't case-sensitive.
@@ -131,6 +131,8 @@ export class Cache {
   #maintaining: Promise<unknown> = Promise.resolve();
   /** What's being deleted, once moved aside. */
   readonly #deleting = new Set<Promise<void>>();
+  /** The small writes to clones that hold no lock, still under way. */
+  readonly #writes = new Set<Promise<void>>();
   /** Aborted as the cache closes, which stops maintenance. */
   readonly #closing = new AbortController();
   /** The wait to keep the cache under its cap again, once what kept it over may have let go. */
@@ -181,7 +183,8 @@ export class Cache {
 
   /**
    * Lets another process open the cache: stops any maintenance running, as it stops for anyone
-   * who waits for its clone but without its grace, and waits for it and for what's being deleted.
+   * who waits for its clone but without its grace, and waits for it, for what's being deleted and
+   * for what's being written.
    * Repositories still open keep working until closed, but no more maintenance starts.
    */
   async close(): Promise<void> {
@@ -195,6 +198,7 @@ export class Cache {
     await this.#maintaining;
     await this.#removals;
     await this.#deleted();
+    await Promise.all(this.#writes);
     await unlockCache(join(this.root, 'lo-cache.lock'), this.#release);
   }
 
@@ -232,6 +236,12 @@ export class Cache {
     return this.#closing.signal;
   }
 
+  /** Has closing the cache wait for `write`, which never rejects. */
+  waitFor(write: Promise<void>): void {
+    const done: Promise<void> = write.finally(() => this.#writes.delete(done));
+    this.#writes.add(done);
+  }
+
   /** Notes a line for the log. */
   note(line: string): void {
     this.#log?.(line);
@@ -244,7 +254,7 @@ export class Cache {
 
   /**
    * How much disk space the cache takes against its cap, in bytes, counting what each file takes on
-   * disk: all of it but the toolchains and the images (`UNCAPPED`).
+   * disk: all of it but the toolchains, images and comments (`UNCAPPED`).
    */
   size(): Promise<number> {
     return cappedUsage(this.root);

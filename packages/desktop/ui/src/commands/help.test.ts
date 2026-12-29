@@ -8,11 +8,14 @@ import {
   helpAll,
   helpAreas,
   helpHere,
+  noKey,
+  noSequence,
   paletteItems,
   plainLabel,
   type HelpGroup,
   type HelpOptions,
 } from './help.ts';
+import { parseKeys, systemStrokes } from './notation.ts';
 import { Registry } from './registry.ts';
 import { NO_TARGET, type Target } from './targets.ts';
 
@@ -106,6 +109,55 @@ function keysOf(system: 'mac' | 'linux', id: string) {
 const idsOf = (groups: readonly HelpGroup[]) =>
   groups.flatMap((group) => group.rows.map((row) => row.id));
 
+/** Whether "Here" in the diff, inside scopes `within`, lists `diff.escape`, and the palette does. */
+const escapesIn = (within: readonly string[]) => [
+  idsOf(helpHere(registry(), 'diff', NO_TARGET, vim, within)).includes('diff.escape'),
+  paletteItems(registry(), 'diff', NO_TARGET, within).some(({ id }) => id === 'diff.escape'),
+];
+
+it('“Here” on a selection lists what works on one: not a key of normal mode, nor one after Vim’s `y`', () => {
+  const lines = defineCommands('lines', {
+    comment: {
+      label: 'Comment',
+      group: 'Review',
+      keys: ['c'],
+      overVim: true,
+      when: { mode: ['normal', 'visual'] },
+    },
+    copy: {
+      label: 'Copy lines',
+      group: 'Code',
+      keys: ['y y'],
+      overVim: true,
+      when: { mode: ['normal', 'visual'] },
+    },
+    link: {
+      label: 'Copy link to line',
+      group: 'Code',
+      keys: ['y l'],
+      overVim: true,
+      when: { mode: 'normal' },
+    },
+    threads: { label: 'Threads', group: 'View', keys: [] },
+  });
+  const commands = handlers(lines, { comment: run, copy: run, link: run, threads: run });
+  const live = new Registry({ system: 'mac', commands });
+  const listed = (view: HelpOptions['view']) =>
+    idsOf(helpHere(live, 'diff', NO_TARGET, { vim: view?.plain !== true, view, all: true }));
+  expect(listed({ mode: 'normal' })).toEqual([
+    'lines.comment',
+    'lines.copy',
+    'lines.link',
+    'lines.threads',
+  ]);
+  expect(listed({ mode: 'visual' })).toEqual(['lines.comment', 'lines.threads']);
+  expect(listed({ mode: 'visual', plain: true })).toEqual([
+    'lines.comment',
+    'lines.copy',
+    'lines.threads',
+  ]);
+});
+
 describe('keyboard shortcuts', () => {
   it('lists the groups in their fixed order, with each command on this system', () => {
     const groups = helpAll(registry(), vim);
@@ -169,6 +221,11 @@ describe('keyboard shortcuts', () => {
     expect(hereOf('window', ['merge'])).not.toContain('diff.merge');
     expect(hereOf('box')).not.toContain('diff.escape');
     expect(hereOf('diff', [], { kind: 'file', file: 'a.ts' })).toContain('diff.markViewed');
+  });
+
+  it('leaves out one kept out of a scope around where focus is, as its key is, in the palette too', () => {
+    expect(escapesIn([])).toEqual([true, true]);
+    expect(escapesIn(['window', 'menu'])).toEqual([false, false]);
   });
 
   it('gives each area a tab of the keys that work there, in the areas’ order', () => {
@@ -281,6 +338,33 @@ function shortcutOf(system: 'mac' | 'linux', id: string) {
 }
 
 describe('the palette', () => {
+  it('lists one of the commands that read the same there, the one with a key', () => {
+    const onHeader = { scope: 'diff', on: 'header' } as const;
+    const twins = new Registry({
+      system: 'mac',
+      commands: handlers(
+        defineCommands('diff', {
+          show: { label: 'Collapse file', group: 'View', keys: [], when: { scope: 'diff' } },
+          toggle: { label: 'Collapse file', group: 'View', keys: ['z a'], when: { scope: 'diff' } },
+          enter: { label: 'Collapse file', group: 'View', keys: ['enter'], when: onHeader },
+          other: {
+            label: 'Collapse file',
+            description: 'And the next.',
+            group: 'View',
+            keys: ['e'],
+            when: { scope: 'diff' },
+          },
+        }),
+        { show: run, toggle: run, enter: run, other: run },
+      ),
+    });
+    const header: Target = { kind: 'header', file: 'a.ts', side: 'new' };
+    expect(paletteItems(twins, 'diff', header).map(({ id }) => id)).toEqual([
+      'diff.toggle',
+      'diff.other',
+    ]);
+  });
+
   it('lists every command that applies where focus was and can run on its target', () => {
     const ids = (scope: string, disabled: readonly string[] = []) =>
       paletteItems(registry('mac', disabled), scope, NO_TARGET).map((item) => item.id);
@@ -300,6 +384,65 @@ describe('the palette', () => {
     expect(paletteItems(registry('linux'), 'window', NO_TARGET).map((item) => item.id)).toContain(
       'diff.quit',
     );
+  });
+
+  it('lists what’s for where focus was first, then the others run most, then the rest by group', () => {
+    const FILE: Target = { kind: 'file', file: 'a.ts' };
+    const listed = (scope: string, uses: Readonly<Record<string, number>> = {}) =>
+      paletteItems(registry(), scope, FILE, [], new Map(Object.entries(uses))).map(
+        ({ id, heading }) => `${heading}: ${id.replace('diff.', '')}`,
+      );
+    const rest = ['Go: palette', 'Go: open'];
+    expect(listed('tree')).toEqual([
+      'Files: markViewed',
+      'Go: nextFile',
+      ...rest,
+      'Review: merge',
+      'Tabs: escape',
+    ]);
+    // Each is there once, and one that's for where focus was stays there however little it's run.
+    expect(listed('tree', { 'diff.merge': 1, 'diff.nextFile': 3, 'diff.gone': 9 })).toEqual([
+      'Files: markViewed',
+      'Most used: nextFile',
+      'Most used: merge',
+      ...rest,
+      'Tabs: escape',
+    ]);
+    // Of what's for everywhere, none is this place's own.
+    expect(listed('window')[0]).toBe('Go: nextFile');
+  });
+
+  it('lists what’s run most first of what’s for where focus was, and five of the others at most', () => {
+    const go = { group: 'Go', keys: [] } as const;
+    const many = new Registry({
+      system: 'mac',
+      commands: handlers(
+        defineCommands('diff', {
+          one: { ...go, label: 'one' },
+          two: { ...go, label: 'two' },
+          three: { ...go, label: 'three' },
+          four: { ...go, label: 'four' },
+          five: { ...go, label: 'five' },
+          six: { ...go, label: 'six' },
+          here: { ...go, label: 'here', when: { scope: 'diff' } },
+          there: { ...go, label: 'there', when: { scope: 'diff' } },
+        }),
+        { one: run, two: run, three: run, four: run, five: run, six: run, here: run, there: run },
+      ),
+    });
+    const uses = new Map(many.commands().map(({ id }, count) => [id, count + 1]));
+    const items = paletteItems(many, 'diff', NO_TARGET, [], uses);
+    const under = (heading: string) =>
+      items.filter((item) => item.heading === heading).map(({ label }) => label);
+    expect(under('Diff')).toEqual(['there', 'here']);
+    expect(under('Most used')).toEqual(['six', 'five', 'four', 'three', 'two']);
+    expect(under('Go')).toEqual(['one']);
+    // As good a match as another, what's nearer the top comes first.
+    expect(filterPalette(items, 't').map(({ item }) => item.label)).toEqual([
+      'there',
+      'three',
+      'two',
+    ]);
   });
 
   it('lists one of Lo’s motions on a file’s header, as its key goes from one as from a line', () => {
@@ -338,6 +481,7 @@ describe('the palette', () => {
       id: 'diff.palette',
       label: 'Command palette',
       group: 'Go',
+      heading: 'Go',
       keys: ['Ctrl+Shift+P'],
       shortcut: 'Control+Shift+P',
     });
@@ -517,6 +661,107 @@ describe('the palette', () => {
     expect(marked('ar')[0]).toEqual(['Mark all read', '5,9']);
     // Letters picked one by one, the A of "all" first, would miss the run that's there.
     expect(marked('ad')).toContainEqual(['Reload all', '4,5']);
+  });
+});
+
+describe('two keys that are no shortcut where they were pressed', () => {
+  const sequences = new Registry({
+    system: 'mac',
+    commands: handlers(
+      defineCommands('diff', {
+        nextFile: { label: 'Next file', group: 'Go', keys: ['] f'], when: { scope: 'diff' } },
+        path: {
+          label: 'Copy path',
+          group: 'Tabs',
+          keys: ['y p'],
+          when: { scope: ['diff', 'file', 'tree'] },
+        },
+        inline: {
+          label: 'Inline',
+          group: 'View',
+          keys: ['g i'],
+          when: { scope: 'diff', mode: 'normal' },
+        },
+        overview: {
+          label: 'Overview',
+          group: 'View',
+          keys: ['g 1'],
+          when: { except: ['dialog'] },
+        },
+      }),
+      { nextFile: run, path: run, inline: run, overview: run },
+    ),
+  });
+  const said = (keys: string, scope: string, within?: readonly string[]) =>
+    noSequence(sequences, systemStrokes(parseKeys(keys), 'mac'), scope, within);
+
+  it('say where they’d work, by the place’s name', () => {
+    expect(said('] f', 'timeline')).toBe('`]f` works in the diff');
+    // A whole file and an overview's code count with the diff's as code.
+    expect(said('y p', 'timeline')).toBe('`yp` works in code and the files');
+  });
+
+  it('say what keeps them from working in a code view, and what no place is named for', () => {
+    expect(said('g i', 'diff')).toBe('`gi` works with nothing selected');
+    expect(said('g 1', 'dialog')).toBe('`g1` doesn’t work here');
+    expect(said('g 1', 'tree', ['dialog'])).toBe('`g1` doesn’t work here');
+  });
+
+  it('say so where they’re none anywhere', () => {
+    expect(said('] x', 'diff')).toBe('`]x` isn’t a shortcut');
+  });
+
+  it('in a file shown whole or an overview’s code say that they work in the diff', () => {
+    expect(said('] f', 'file')).toBe('`]f` works in the diff');
+    expect(said('] x', 'file')).toBe('`]x` isn’t a shortcut');
+  });
+
+  it('follow the keymap', () => {
+    sequences.setKeymap('bind ] x diff.nextFile');
+    expect(said('] x', 'tree')).toBe('`]x` works in the diff');
+    sequences.setKeymap('');
+  });
+});
+
+describe('a character that does nothing in code', () => {
+  const keyed = new Registry({
+    system: 'mac',
+    commands: handlers(
+      defineCommands('diff', {
+        viewed: {
+          label: 'Mark viewed',
+          group: 'Review',
+          keys: ['e'],
+          when: { scope: ['diff', 'thread'] },
+        },
+        reply: {
+          label: 'Reply',
+          group: 'Comments',
+          keys: ['r'],
+          targets: ['line', 'thread'],
+          acts: 'thread',
+          when: { scope: ['diff', 'thread', 'threads'] },
+        },
+        accept: { label: 'Accept', group: 'Review', keys: ['a'], when: { scope: 'overview' } },
+        copy: { label: 'Copy', group: 'Code', keys: ['y'], when: { scope: ['diff', 'file'] } },
+      }),
+      { viewed: run, reply: run, accept: run, copy: run },
+    ),
+  });
+  const said = (key: string, scope: string, onThread = false) =>
+    noKey(keyed, systemStrokes(parseKeys(key), 'mac')[0]!, scope, [], onThread);
+
+  it('says where one of the diff’s works, in a file shown whole and an overview’s code', () => {
+    expect(said('e', 'file')).toBe('`e` works in the diff');
+    expect(said('r', 'file')).toBe('`r` works in the diff');
+    expect(said('r', 'file', true)).toBe('Show the thread first');
+    expect(said('e', 'file', true)).toBe('`e` works in the diff');
+  });
+
+  it('says nothing anywhere else, nor of a key that isn’t the diff’s', () => {
+    expect(said('e', 'timeline')).toBeUndefined();
+    expect(said('a', 'file')).toBeUndefined();
+    expect(said('w', 'file')).toBeUndefined();
   });
 });
 

@@ -242,6 +242,9 @@ describe('sizes', () => {
     one.setOpen(false);
     expect(one.takeInput()).toBe(true);
     expect(one.takeInput()).toBe(false);
+    // One they left open in the view before isn't.
+    one.setOpen(true, false);
+    expect(one.takeInput()).toBe(false);
     // What the caller changes at the reader's asking, until it changes something of its own.
     expect(made.take(thread('one', true, 2), true)).toBe(true);
     expect(one.takeInput()).toBe(true);

@@ -5,24 +5,39 @@
 // a pull request's tab holds back what it shows first, which the overview and the diff both keep.
 // Each tab's revisions and what it compares, for another feature to read, and to compare another
 // pair, as the threads panel does to show a thread, and the diff's history to go back; and to show one
-// revision, as "Show r5" does wherever a newer push stops what the reader is at.
+// revision, as "Show r5" does wherever a newer push stops what the reader is at. The revision on
+// screen is the one the diff there draws: while another loads, that's still the one before, for
+// whoever asks.
 
 import type { ToastAction } from '@lo/ui';
 
 import { announce, withdraw } from '../../../window/commands/notices.tsx';
+import { inputsInViews } from '../../../window/inputs.ts';
 import { client } from '../../../window/ipc.ts';
 import { contract as tabContract } from '../../tab/contract.ts';
-import { pullOf, useTabState } from '../../tab/window/shared.ts';
+import { asksForDiff, pullOf, tabState, usePull, useTabState } from '../../tab/window/shared.ts';
 import type { TreePath } from '../../tree/contract.ts';
 import type { Compared, ComparisonView } from '../contract.ts';
 import { compareFailed } from './failed.ts';
 import { afterHold as heldAfter, holdLimit as heldFor } from './hold.ts';
 import { main } from './main.ts';
-import { problemWords } from './model.ts';
-import { catchUp, marked, views } from './store.ts';
+import { couldnt, problemWords } from './model.ts';
+import {
+  alike,
+  catchUp,
+  compares,
+  comparing,
+  drawn,
+  drawsNext,
+  marked,
+  undrawn,
+  views,
+} from './store.ts';
 import {
   countIn,
   failureIn,
+  headOf,
+  loadedPast,
   markable,
   markIn,
   markRefusal,
@@ -193,14 +208,12 @@ export function revisionLabel(view: ComparisonView | undefined, head: string): s
 
 /** What `view` compares on screen: none before anything's shown. */
 export function comparedIn(view: ComparisonView | undefined): Compared | undefined {
-  if (!view) return undefined;
-  if (view.comparison) return view.comparison;
-  return view.shown === null ? undefined : { from: null, to: view.shown };
+  return comparing(view);
 }
 
 /** Whether `a` and `b` compare the same two revisions. */
 export function sameCompared(a: Compared | undefined, b: Compared | undefined): boolean {
-  return a !== undefined && b !== undefined && a.from === b.from && a.to === b.to;
+  return alike(a, b);
 }
 
 /**
@@ -220,11 +233,80 @@ export function comparisonNamed(view: ComparisonView, name: string): Compared | 
   return { from: from === 'base' ? null : from, to };
 }
 
-/** What tab `tab` compares on screen, named as a place in its history keeps it: none until known. */
+/** What tab `tab` compares on screen, as its diff there draws it, or else as main says. */
+export function comparedHere(tab: string): Compared | undefined {
+  return drawn.get(tab)?.compared ?? comparedIn(views.get(tab));
+}
+
+/**
+ * What tab `tab` compares on screen, as its diff there draws it, named as a place in its history
+ * keeps it: none until known.
+ */
 export function comparisonHere(tab: string): string | undefined {
+  const view = views.get(tab);
+  // At the head it was drawn at, though main is on a newer one.
+  if (drawn.get(tab)?.whole) return view && 'whole';
+  const compared = comparedHere(tab);
+  return view && compared && comparisonName(view, compared);
+}
+
+/**
+ * What main has tab `tab` compare, named as {@link comparisonHere} names what's still on screen.
+ */
+export function comparisonNext(tab: string): string | undefined {
   const view = views.get(tab);
   const compared = comparedIn(view);
   return view && compared && comparisonName(view, compared);
+}
+
+/**
+ * What tab `tab`'s comparison `key`, drawn up to `head`, compares, as main said when it was first
+ * drawn.
+ */
+function comparedBy(tab: string, key: string, head: string): Compared | undefined {
+  const kept = compares.get(tab);
+  const known = kept.find((each) => each.key === key)?.compared;
+  if (known) return known;
+  const now = comparedIn(views.get(tab));
+  if (now?.to !== head) return undefined;
+  // The one on screen, and the next.
+  compares.set(tab, [{ key, compared: now }, ...kept].slice(0, 2));
+  return now;
+}
+
+/**
+ * Tab `tab`'s diff on screen shows the revision with head `head`, in the comparison of revisions
+ * with key `comparison`, or with none, against its base as the whole pull request, until the
+ * function it returns is called.
+ */
+export function showsRevision(tab: string, head: string, comparison: string | null): () => void {
+  const whole = comparison === null;
+  const compared = whole ? { from: null, to: head } : comparedBy(tab, comparison, head);
+  const shows = { head, compared, whole };
+  drawn.set(tab, shows);
+  return () => {
+    if (drawn.get(tab) === shows) drawn.set(tab, undefined);
+  };
+}
+
+/**
+ * Tab `tab`'s diff on screen can't draw the revision with head `head`, and says `why` in its place,
+ * until the function it returns is called.
+ */
+export function failsRevision(tab: string, head: string, why: string): () => void {
+  const fails = { head, why };
+  undrawn.set(tab, fails);
+  return () => {
+    if (undrawn.get(tab) === fails) undrawn.set(tab, undefined);
+  };
+}
+
+/**
+ * Whether tab `tab`'s diff on screen draws what main has it compare, as far as that's known: not
+ * once main is on what takes its place.
+ */
+export function drawsCompared(tab: string): boolean {
+  return drawsNext(tab);
 }
 
 /**
@@ -243,7 +325,21 @@ export function comparisonComing(tab: string): Compared | undefined {
   return coming && !sameCompared(coming, comparedIn(view)) ? coming : undefined;
 }
 
-/** What a comparison asked for says as it's asked for: a note, taken back if it's called off. */
+/**
+ * That tab `tab` couldn't compare `compared`, as the note over its diff says it: "Couldn’t compare
+ * base → r1". Nothing while it may, as where it's asked for again.
+ */
+export function couldntCompare(tab: string, compared: Compared): string | undefined {
+  const view = views.get(tab);
+  if (!view || sameCompared(comparisonComing(tab), compared)) return undefined;
+  const failed = view.problem?.kind === 'compare' && sameCompared(view.problem, compared);
+  return failed ? couldnt(view, compared) : undefined;
+}
+
+/**
+ * What a comparison asked for says as it's asked for: a note, taken back if it's called off, or
+ * can't be made.
+ */
 export interface Said {
   readonly title: string;
   readonly body: string;
@@ -254,20 +350,28 @@ export interface Said {
 /** The note each tab's last comparison asked for put up, and that comparison. */
 const said = new Map<string, Said & { readonly compared: Compared }>();
 
-/** Takes back the note tab `tab`'s last comparison put up, unless it was for `compared`. */
-function takeBack(tab: string, compared: Compared): void {
+/** Takes back the note tab `tab`'s last comparison put up, unless it's for `compared`, where given. */
+function takeBack(tab: string, compared?: Compared): void {
   const note = said.get(tab);
   if (!note || sameCompared(note.compared, compared)) return;
   said.delete(tab);
   withdraw(note.title, note.body);
 }
 
+// Main says a comparison couldn't be made as it says what's compared now.
+views.subscribe(() => {
+  for (const [tab, { compared }] of said) {
+    if (couldntCompare(tab, compared) !== undefined) takeBack(tab);
+  }
+});
+
 /**
  * Has tab `tab` compare `compared`, as the reader asked: `now` when that's on screen and nothing
  * else is coming, `coming` when it's asked for, or why it can't be. One asked for after another
  * takes its place, so the last asked for is what shows: asked for what's on screen, what was coming
- * is called off, and the note it put up, `say`, is taken back. Main's refusal comes as a note that
- * the comparison failed, with what main said behind Details.
+ * is called off, and the note it put up, `say`, is taken back, as it is where it can't be made
+ * ({@link couldntCompare}). Main's refusal comes as a note that the comparison failed, with what main
+ * said behind Details.
  */
 export function compareTo(
   tab: string,
@@ -279,6 +383,7 @@ export function compareTo(
     if (view?.problem) return { why: problemWords(view, view.problem).title };
     return { why: 'The revisions aren’t read yet' };
   }
+  asksForDiff(tab);
   const coming = comparisonComing(tab);
   if (sameCompared(coming, compared)) return 'coming';
   const now = sameCompared(comparedIn(view), compared);
@@ -296,6 +401,9 @@ export function compareTo(
     .compare({ id: tab, ...compared })
     .then(taken, (error: unknown) => {
       taken();
+      if (!asked.has(tab)) takeBack(tab);
+      // What waits for it hears that nothing's coming.
+      if (views.get(tab)) views.update(tab, (was) => was);
       compareFailed(views.get(tab), compared, error);
     });
   return now ? 'now' : 'coming';
@@ -315,9 +423,46 @@ export function compareAgain(
   return compareTo(tab, compared);
 }
 
-/** The head on screen in tab `tab`, as main takes it: what it compares up to, or the head it shows. */
+/** The head tab `tab`'s diff on screen draws: none while it's on another view. */
+export function headDrawn(tab: string): string | undefined {
+  return drawn.get(tab)?.head;
+}
+
+/**
+ * Calls `listener` as any tab's diff on screen may draw another head. Returns a function that stops
+ * it.
+ */
+export function onHeadDrawn(listener: () => void): () => void {
+  return drawn.subscribe(listener);
+}
+
+/** {@link headDrawn}, re-rendering as it changes. */
+export function useHeadDrawn(tab: string): string | undefined {
+  return useTabState(drawn, tab, (shows) => shows?.head);
+}
+
+/**
+ * The head on screen in tab `tab`: the one its diff there draws, or else, as main takes it, what it
+ * compares up to, or the head it shows.
+ */
 export function headOnScreen(tab: string): string | undefined {
-  return views.get(tab)?.comparison?.to ?? pullOf(tab)?.shown ?? undefined;
+  return headOf(tab, pullOf(tab));
+}
+
+/** {@link headOnScreen}, re-rendering as it changes. */
+export function useHeadOnScreen(tab: string): string | undefined {
+  useHeadDrawn(tab);
+  useRevisions(tab);
+  return headOf(tab, usePull(tab));
+}
+
+/**
+ * The head of the newer push that takes the place of the one tab `tab`'s diff on screen still
+ * draws, once that's ready: none while the diff draws the newest the tab has loaded, or nothing
+ * takes its place.
+ */
+export function headLoading(tab: string): string | undefined {
+  return loadedPast(tab, pullOf(tab));
 }
 
 /** Whether revision `head` was pushed after the one tab `tab` shows, as one it doesn't know yet was. */
@@ -327,14 +472,90 @@ function pushedSince(tab: string, head: string): boolean {
   return at === -1 || at > heads.indexOf(pullOf(tab)?.shown ?? '');
 }
 
+/** The revision last asked for by name in each tab, and how much had been done in the views by then. */
+const named = tabState<{ readonly head: string; readonly inputs: number } | undefined>(
+  () => undefined,
+);
+
+/**
+ * Has tab `tab`'s diff of revision `head`, which main shows, come on screen as soon as it's ready,
+ * though a comment is being written in the one there, unless the reader does anything else in a view
+ * first. What they do in the dialog they asked in, such as typing on in a review's summary, is no
+ * other wish.
+ */
+export function showNow(tab: string, head: string): void {
+  named.set(tab, { head, inputs: inputsInViews() });
+}
+
+/** Whether revision `head` of tab `tab` is to come on screen though it'd wait, as {@link showNow} says. */
+export function showsNow(tab: string, head: string): boolean {
+  const last = named.get(tab);
+  return last?.head === head && last.inputs === inputsInViews();
+}
+
+/** Calls `listener` as {@link showsNow} may say otherwise. Returns a function that stops it. */
+export function onShowNow(listener: () => void): () => void {
+  return named.subscribe(listener);
+}
+
+/** Gives up the wait for each tab's revision asked for last, to be on screen. */
+const awaited = new Map<string, () => void>();
+
+/**
+ * The head tab `tab`'s diff draws in place of `was`, once it does: none if it's off the screen first,
+ * or another revision is asked for.
+ */
+function drawnAfter(tab: string, was: string): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const end = (head?: string) => {
+      stop();
+      if (awaited.get(tab) === end) awaited.delete(tab);
+      resolve(head);
+    };
+    const stop = onHeadDrawn(() => {
+      const now = headDrawn(tab);
+      if (now !== was) end(now);
+    });
+    awaited.set(tab, end);
+  });
+}
+
 /**
  * Shows revision `head` of tab `tab`'s pull request, as "Show r5" does: a newer push by loading it, as
  * the tab's own banner does, so it's the revision on screen for everything the reader does next, though
  * the tab hasn't heard of it yet. What was compared up to the one before goes on up to it; any other
  * comparison gives way to it, whole. With `from`, it's compared with that revision, to show what the
- * push changed. One pushed again since gives way to the newest. Says which it shows.
+ * push changed. One pushed again since gives way to the newest. It comes as soon as it's ready, and
+ * a comment being written in the diff on screen that it would wait for is kept as a draft, unless the
+ * reader goes on with that, or anything else in a view, first. Says which it shows, once the diff on screen
+ * draws it: none if that goes first. Where the diff says there that it can't draw it, it fails with
+ * why.
  */
-export async function showRevision(tab: string, head: string, from?: string): Promise<string> {
+export async function showRevision(
+  tab: string,
+  head: string,
+  from?: string,
+): Promise<string | undefined> {
+  awaited.get(tab)?.();
+  asksForDiff(tab);
+  const was = headDrawn(tab);
+  const inputs = was === undefined ? undefined : inputsInViews();
+  const shows = await loads(tab, head, from);
+  if (was === shows) return shows;
+  let now = headDrawn(tab);
+  // With no diff on screen, there's none to wait for.
+  if (was !== undefined && now === was) {
+    const next = drawnAfter(tab, was);
+    if (inputsInViews() === inputs) showNow(tab, shows);
+    now = await next;
+  }
+  const fails = undrawn.get(tab);
+  if (now === undefined && fails?.head === shows) throw new Error(fails.why);
+  return was === undefined ? shows : now;
+}
+
+/** Has main show revision `head` in tab `tab`, as {@link showRevision} says. Says which it shows. */
+async function loads(tab: string, head: string, from: string | undefined): Promise<string> {
   const pull = pullOf(tab);
   const asks = head.toLowerCase();
   const to = (comparisonComing(tab) ?? comparedIn(views.get(tab)))?.to;

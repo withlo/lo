@@ -160,37 +160,26 @@ describe('the listener', () => {
   });
 
   test('tells of a sequence’s keys as it’s dropped, and of one a key broke as that key’s own ends', () => {
-    vi.useFakeTimers();
-    try {
-      const heard: string[] = [];
-      for (const id of ['diff', 'tree']) {
-        element(id).addEventListener(KEY_EVENT, (event) => {
-          heard.push(event.target instanceof Element ? event.target.id : '');
-        });
-      }
-      // Outside a code view, the wait for the rest runs out after a second.
-      press('row', 'z');
-      vi.advanceTimersByTime(999);
-      expect(heard).toEqual([]);
-      vi.advanceTimersByTime(1);
-      expect(heard).toEqual(['row']);
-      // In one, the wait lasts until a pointer down drops it, or focus leaving.
-      press('editor', 'z');
-      element('editor').dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
-      expect(heard).toEqual(['row', 'editor']);
-      press('editor', 'g');
-      element('text').focus();
-      expect(heard).toEqual(['row', 'editor', 'editor']);
-      // `z`, broken by a `z` that starts the sequence again: both are told of as `zR` runs.
-      press('row', 'z');
-      press('row', 'z');
-      expect(heard).toHaveLength(3);
-      press('row', 'R', { shiftKey: true });
-      expect(heard).toEqual(['row', 'editor', 'editor', 'row']);
-      expect(ids()).toEqual(['tree.openAll']);
-    } finally {
-      vi.useRealTimers();
+    const heard: string[] = [];
+    for (const id of ['diff', 'tree']) {
+      element(id).addEventListener(KEY_EVENT, (event) => {
+        heard.push(event.target instanceof Element ? event.target.id : '');
+      });
     }
+    // A pointer down drops it, and so does focus leaving.
+    press('row', 'z');
+    expect(heard).toEqual([]);
+    element('row').dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    expect(heard).toEqual(['row']);
+    press('editor', 'g');
+    element('text').focus();
+    expect(heard).toEqual(['row', 'editor']);
+    // Broken by a key that doesn't go on with it, both are told of at once.
+    press('row', 'z');
+    expect(heard).toHaveLength(2);
+    press('row', 'q');
+    expect(heard).toEqual(['row', 'editor', 'row']);
+    expect(ids()).toEqual([]);
   });
 
   test('tells nothing of a key that leaves a sequence pending until the sequence ends', () => {
@@ -593,25 +582,6 @@ describe('a sequence started with focus nowhere in particular', () => {
     expect(log).toEqual(['passKeys g', 'editor g']);
     expect(ids()).toEqual([]);
   });
-
-  test('isn’t handed to Vim once its wait has run out', () => {
-    let time = 0;
-    stop();
-    registry = new Registry({
-      system: 'mac',
-      commands: testCommands(ran, [queue]),
-      now: () => time,
-    });
-    stop = listen(window, registry);
-    widget('editor');
-    pressNowhere('g');
-    element('editor').focus();
-    // The next key comes a second later, before the wait's timer has gone off.
-    time += 1000;
-    expect(press('editor', 'g').defaultPrevented).toBe(true);
-    expect(log).toEqual([]);
-    expect(registry.heldKeys()).toBe('g');
-  });
 });
 
 describe('a key pressed in no view', () => {
@@ -779,6 +749,39 @@ describe('a press on the window around the views', () => {
     const words = document.createElement('p');
     body.append(words);
     expect(pressOn(words)).toBe(true);
+  });
+
+  test('leaves focus in the box being written in, on its edge or its heading, and not on what it has', () => {
+    const popover = document.createElement('div');
+    popover.tabIndex = -1;
+    popover.dataset['loScope'] = 'thread';
+    const box = document.createElement('div');
+    box.dataset['loScope'] = 'box';
+    box.innerHTML =
+      '<p>Reply</p><button>Preview</button><div contenteditable="true" tabindex="0"></div><div class="lo-selectable"><i>Words</i></div>';
+    popover.append(box);
+    document.body.append(popover);
+    const [heading, button, text, words] = ['p', 'button', '[contenteditable]', 'i'].map(
+      (selector) => box.querySelector<HTMLElement>(selector)!,
+    );
+    // Focus elsewhere, the press is the popover's.
+    expect(pressOn(box)).toBe(true);
+    text!.focus();
+    expect(pressOn(box)).toBe(false);
+    expect(pressOn(heading!)).toBe(false);
+    expect([button, text, words].map((each) => pressOn(each!))).toEqual([true, true, true]);
+    expect(pressOn(popover)).toBe(true);
+  });
+
+  test('goes to a page from its ground, and leaves focus where it is on a control in it', () => {
+    const page = document.createElement('div');
+    page.dataset['loPage'] = '';
+    page.append(element('plain'));
+    document.body.append(page);
+    page.style.userSelect = 'none';
+    element('plain').style.userSelect = 'none';
+    expect(pressOn(page)).toBe(true);
+    expect(pressOn(element('plain'))).toBe(false);
   });
 });
 

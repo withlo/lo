@@ -3,19 +3,20 @@
 // asks at the commit its newer side shows. At the commit the overview describes they're its lines
 // as written. At the head on screen, when the overview was written for an older push, they're mapped
 // there from its commit (`since.ts`), each file once Lo has worked out how it changed: lines that
-// changed since, or went, get none, nor do lines of a file Lo can't compare. At any other commit,
-// as when the diff compares older revisions, there are none. The diff asks again as the overview,
-// its check or what's worked out of its files changes. A note draws its words as the overview does.
+// changed since, or went, get none, nor do lines of a file Lo can't compare. A diff that stays on
+// screen while a newer push comes keeps those it has. At any other commit, as when the diff compares
+// older revisions, there are none. The diff asks again as the overview, its check or what's worked
+// out of its files changes. A note draws its words as the overview does.
 
 import { createElement } from 'react';
 import { flushSync } from 'react-dom';
-import { createRoot } from 'react-dom/client';
 
 import type { Overview, OverviewBlock } from '@lo/artifact';
 import type { DrawNote } from '@lo/ui/code';
-import { generationOf, secureLink, type Followed } from '@lo/ui/markdown';
+import { generationOf, type Followed } from '@lo/ui/markdown';
 import { OverviewNote } from '@lo/ui/overview';
 
+import { rootIn } from '../../../window/root.tsx';
 import { explainedChanged, setExplainer, type ExplainedLines } from '../../diff/window/shared.ts';
 import { followLink } from '../../open/window/shared.ts';
 import { pullOf } from '../../tab/window/shared.ts';
@@ -73,21 +74,18 @@ function drawerOf(explanation: Explanation): DrawNote {
 
 /**
  * What draws `blocks` in a note's element as the overview draws its words: at once, as the diff
- * measures the note as it draws it. A link to a web page opens through main.
+ * measures the note as it draws it. A link to a web page is followed as the overview's are.
  */
 export function drawNote(blocks: readonly OverviewBlock[]): DrawNote {
   return (into) => {
-    const root = createRoot(into);
+    const root = rootIn(into);
     flushSync(() => root.render(createElement(OverviewNote, { blocks, onFollow: followWeb })));
-    // Not while React may be rendering, as when the diff takes notes down in an effect.
-    return () => queueMicrotask(() => root.unmount());
+    return root.remove;
   };
 }
 
-function followWeb(target: Followed<Overview>): void {
-  if (target.kind !== 'web') return;
-  const url = secureLink(target.url);
-  if (url !== undefined) void followLink(url);
+function followWeb(target: Followed<Overview>) {
+  return target.kind === 'web' ? followLink(target.url) : undefined;
 }
 
 /** Each tree's explanations, worked out once. */
@@ -107,6 +105,9 @@ const followed = new WeakSet<Promise<unknown>>();
 
 /** What each tab's diff last asked about, and what the overview was then, to say when it changes. */
 const asked = new Map<string, { state: unknown; checked: unknown }>();
+
+/** The lines each tab's diff last marked at a head on screen: of the overview numbered `tree`. */
+const onHead = new Map<string, { at: string; tree: number; lines: readonly ExplainedLines[] }>();
 
 /** The lines the overview of tab `tab` explains on its diff's newer side, at commit `at`. */
 function linesAt(tab: string, at: string): readonly ExplainedLines[] {
@@ -128,9 +129,13 @@ function linesAt(tab: string, at: string): readonly ExplainedLines[] {
       runs: [{ from: target.lines.start, to: target.lines.end }],
     }));
   }
-  // Mapped only to the head on screen, from an overview written for an older push.
-  if (staleAgainst(commit, pullOf(tab)) !== at) return [];
-  return markedLines(tree, explanations, ({ target }) => {
+  // Mapped only to the head on screen, from an overview written for an older push. While a newer push
+  // is on its way, or waits, the diff is still at the last one.
+  if (staleAgainst(commit, pullOf(tab)) !== at) {
+    const last = onHead.get(tab);
+    return last?.at === at && last.tree === tree ? last.lines : [];
+  }
+  const lines = markedLines(tree, explanations, ({ target }) => {
     const since = knownSince(tab, commit, at, target.path);
     if (since !== undefined) return runsOnHead(since, target.lines);
     // Worked out in the diff's background job, and the diff told once it is.
@@ -144,6 +149,8 @@ function linesAt(tab: string, at: string): readonly ExplainedLines[] {
     }
     return 'waiting';
   });
+  onHead.set(tab, { at, tree, lines });
+  return lines;
 }
 
 /**
@@ -189,4 +196,5 @@ export function followMarkers(): () => void {
 /** Forgets the tabs that closed: those not in `open`. */
 export function keepMarkersOnly(open: ReadonlySet<string>): void {
   for (const tab of asked.keys()) if (!open.has(tab)) asked.delete(tab);
+  for (const tab of onHead.keys()) if (!open.has(tab)) onHead.delete(tab);
 }

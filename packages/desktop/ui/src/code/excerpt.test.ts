@@ -16,6 +16,7 @@ import {
 
 import { drawnLane } from '../../test/lanes.ts';
 import { findScope, isKeySource, KEY_EVENT } from '../commands/index.ts';
+import { UNSEARCHED_ATTRIBUTE } from '../find.ts';
 import { SHOW_EVENT, shownIn } from '../reveal.ts';
 import type {
   ComposerEvents,
@@ -237,6 +238,11 @@ function drawn(name: string): string[] {
 /** Each list of keys, titled by the keys it holds. */
 function titled(lists: string[][]): (readonly [string, string[]])[] {
   return lists.map((keys) => [keys.join(''), keys] as const);
+}
+
+/** New line `line` of `a0`, the file the first excerpt of {@link inScroll} shows. */
+function onA0(line: number) {
+  return { file: 'a0', side: 'new', line } as const;
 }
 
 function at(line: number, side: 'old' | 'new' = 'new'): Place {
@@ -667,6 +673,11 @@ function drawnThreads(): (string | undefined)[] {
   );
 }
 
+/** What the block says a search of the page can't look in, if there's anything. */
+function leftOut(): string | null | undefined {
+  return parent!.querySelector(`[${UNSEARCHED_ATTRIBUTE}]`)?.getAttribute(UNSEARCHED_ATTRIBUTE);
+}
+
 /** The threads' lane by each line or block it marks: each stem's piece, the tick, the bubble. */
 function lane(): string[] {
   return drawnLane(parent, 'threads');
@@ -755,6 +766,35 @@ describe('threads and comment boxes', () => {
     expect(asked).toEqual(['draw here', 'update here collapsed', 'destroy here']);
   });
 
+  test('its lines are all it draws until a thread or a comment box is between them', () => {
+    const shown = open();
+    const { render } = plain();
+    expect(shown.linesOnly()).toBe(true);
+    shown.setThreads([thread('here', 6), thread('out', 19)], render);
+    expect(shown.linesOnly()).toBe(false);
+    // Beside its lines, one takes no room there.
+    shown.setThreadsMode('beside');
+    expect(shown.linesOnly()).toBe(true);
+    shown.setThreadsMode('between');
+    shown.setThreads([thread('out', 19)], render);
+    expect(shown.linesOnly()).toBe(true);
+    shown.compose(at(9), '', composerEvents());
+    expect(shown.linesOnly()).toBe(false);
+  });
+
+  test('threads on its code, however they show, are said not to be in a search of the page', () => {
+    const shown = open(events(), { threads: 'beside' });
+    const { render } = plain();
+    shown.setThreads([thread('elsewhere', 6, 'b')], render);
+    expect(leftOut()).toBeUndefined();
+    shown.setThreads([thread('here', 6)], render);
+    expect(leftOut()).toBe('comments');
+    shown.setThreadsMode('between');
+    expect(leftOut()).toBe('comments');
+    shown.setThreads([], render);
+    expect(leftOut()).toBeUndefined();
+  });
+
   test('a thread given another id is the thread it was, in the card it had', () => {
     const shown = open();
     const { render, asked } = plain();
@@ -833,6 +873,23 @@ describe('threads and comment boxes', () => {
     expect(picked()).toEqual(added.slice(8, 11));
   });
 
+  test.each(['between', 'beside'] as const)(
+    'a box %s the lines ends what’s selected in them',
+    (threads) => {
+      const shown = open(events(), { threads });
+      shown.setThreads([], plain().render, { popover: popped().render });
+      shown.reveal({ kind: 'line', at: at(9) });
+      shown.focus();
+      // The block's own: the box is an editor among its lines.
+      const code = editor();
+      vim().keys('V', 'j');
+      expect(code.state.selection.main.empty).toBe(false);
+      shown.compose({ file: 'a', side: 'new', from: 9, to: 10 }, '', composerEvents());
+      expect(document.querySelectorAll('.lo-diffcomposer')).toHaveLength(1);
+      expect(code.state.selection.main.empty).toBe(true);
+    },
+  );
+
   test('a box on a thread’s line is a reply, whose line isn’t picked', async () => {
     const shown = open();
     shown.setThreads([thread('here', 6)], plain().render);
@@ -878,15 +935,13 @@ describe('threads and comment boxes', () => {
     await frame();
     const on = composerEvents();
     const sent = shown.compose(at(6), 'Sent', on);
-    sent.hold(true);
+    sent.freeze(true);
     sent.close();
     expect(boxes()).toHaveLength(1);
-    expect(boxes()[0]!.classList).toContain('is-sent');
     expect(on.close).not.toHaveBeenCalled();
     const next = shown.compose(at(6), 'Next', on);
     expect(boxes()).toHaveLength(1);
-    expect(boxes()[0]!.classList).not.toContain('is-sent');
-    next.hold(true);
+    next.freeze(true);
     next.close();
     expect(boxes()).toHaveLength(1);
     editor().contentDOM.dispatchEvent(new Event('pointerdown', { bubbles: true }));
@@ -899,7 +954,7 @@ describe('threads and comment boxes', () => {
     await frame();
     const { render } = plain();
     const sent = shown.compose(at(6), 'Sent', composerEvents());
-    sent.hold(true);
+    sent.freeze(true);
     sent.close();
     shown.setThreads([thread('here', 6)], render);
     expect(drawnThreads()).toEqual(['here']);
@@ -1008,7 +1063,7 @@ describe('threads and comment boxes', () => {
     sizes.resize(content, 40);
     // Closed as the reply came in the thread's rows: the box stays, the reply on it.
     const reply = shown.compose({ thread: 'here' }, 'A reply', composerEvents());
-    reply.hold(true);
+    reply.freeze(true);
     shown.setThreads([{ ...thread('here', 6), version: 2 }], render);
     reply.close();
     expect(parent!.querySelector('.lo-diffcomposer')).not.toBeNull();
@@ -1441,6 +1496,12 @@ describe('threads beside lines', () => {
     expect(host.querySelector('.lo-bubble[data-draft]')).toBeNull();
     expect(excerpt.openDraft({ thread: 't0' })).toBe(true);
     expect(opened).toHaveBeenCalledTimes(2);
+    // Between lines, by the mark itself, and by `⏎` on the line.
+    excerpt.setThreadsMode('between');
+    const mark = host.querySelector<HTMLElement>('.lo-threadlane .lo-bubble[data-draft]');
+    expect(mark?.dataset.command).toBe('comments.openDraft');
+    excerpt.reveal({ kind: 'line', at: { file: 'a0', side: 'new', line: 6 } });
+    expect(excerpt.keyState().target).toMatchObject({ thread: 't0', draft: true });
   });
 
   test('one taken down with focus in its code, its popover never made, hands focus to the scroll around it', async () => {
@@ -1525,6 +1586,18 @@ describe('a new comment’s lines changing', () => {
     expect(excerpt.popoverPinned()).toBe(true);
     expect(inBox(document.activeElement)).toBe(true);
     expect(composer.move({ file: 'a0', side: 'new', from: 7, to: 30 })).toBe(false);
+  });
+
+  test('beside lines, the cursor goes with its box from the box’s lines, and stays where the reader is off them', () => {
+    const { excerpt } = inScroll(1).shown[0]!;
+    const composer = excerpt.compose(onA0(8), 'Hi', composerEvents());
+    expect(excerpt.keyState().target).toMatchObject({ kind: 'line', at: onA0(8) });
+    expect(composer.move(onA0(10))).toBe(true);
+    expect(excerpt.keyState().target).toMatchObject({ kind: 'line', at: onA0(10) });
+    excerpt.reveal({ kind: 'line', at: onA0(13) });
+    expect(composer.move(onA0(9))).toBe(true);
+    expect(excerpt.popoverPinned()).toBe(true);
+    expect(excerpt.keyState().target).toMatchObject({ kind: 'line', at: onA0(13) });
   });
 });
 

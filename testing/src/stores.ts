@@ -86,7 +86,7 @@ export class MemoryAccountRows<T extends AccountRow> {
   /** When set, every write fails, as a database that refuses them does. */
   failingWrites = false;
 
-  /** Every row, oldest first, and those added in the same second by login. */
+  /** Every row, oldest first, and those kept with the same second by login. */
   accounts(): Promise<T[]> {
     if (this.failingReads) return Promise.reject(new Error('the database refused the read'));
     const rows = [...this.rows.values()].map((row) => ({ ...row }));

@@ -5,24 +5,30 @@
 // change is checked and sent; a change that went closes it with
 // a toast; one that didn't says why above the foot, with what can be done; one whose answer was
 // lost reads "Check again", which only looks; `Esc` before confirming forgets it; and a question
-// that no longer stands says why, or is asked again.
+// that no longer stands says why, or is asked again. A queued pull request's own merge panel opens
+// it too, on that one. What didn't go as Lo last quit, or with no row to say it under, a toast says.
 
+import { NO_TARGET, type Registry } from '@lo/ui/commands';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { beforeAll, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { notice } from '../../../window/commands/notices.tsx';
+import { notice, notices, withdraw } from '../../../window/commands/notices.tsx';
 import { IpcError } from '../../../ipc/contract.ts';
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
+import type * as MergeShared from '../../merge/window/shared.ts';
+import type { QueuedPull } from '../../merge/window/shared.ts';
 import type {
   Acted,
   ActPlan,
   ActPlanned,
   Entry,
+  LeftWhy,
   Looked,
   QueueRead,
   QueueState,
+  Unsaid,
 } from '../contract.ts';
 import {
   acting,
@@ -36,7 +42,9 @@ import {
   effectsOf,
   heardQueue,
   ordinal,
+  sayUnsaid,
   settledBy,
+  type Found,
   type Sketch,
   type Step,
 } from './acting.ts';
@@ -46,23 +54,42 @@ import { queueOf, showQueue } from './store.ts';
 
 const HEAD = 'a'.repeat(40);
 
+/** The pull request on screen in its merge queue, as its merge panel has it, or why it isn't. */
+const panel = vi.hoisted(() => ({
+  queued: 'Open a pull request first' as QueuedPull | string,
+  closed: [] as string[],
+}));
+
+vi.mock('../../merge/window/shared.ts', async (original) => ({
+  ...(await original<typeof MergeShared>()),
+  queuedPull: () => panel.queued,
+  closePanel: (id: string) => panel.closed.push(id),
+}));
+
 /** How main answers a confirmation: removed, unless a test says. */
-let confirming: () => Acted = () => ({ kind: 'removed', numbers: [260] });
+let confirming: () => Acted | Promise<Acted> = () => ({ kind: 'removed', numbers: [260] });
 /** How main answers a plan: the plan a test sets. */
 let planning: () => ActPlanned = () => ({ kind: 'plan', plan: planOf() });
 /** How main answers a look: with what the tab has read, unless a test says. */
 let looking: () => Looked = () => ({ read: queueOf('q')?.read, failed: undefined });
 
+/** What main has that no window heard: nothing, unless a test says. */
+let unheard: Unsaid[] = [];
+
 const bridge = installBridge({
+  'queue.unsaid': () => unheard.shift() ?? null,
+  'tab.open': () => 't9',
   'queue.plan': () => planning(),
   'queue.confirm': () => confirming(),
   'queue.cancel': () => undefined,
   'queue.look': () => looking(),
 });
 
+let registry: Registry;
+
 beforeAll(() => {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
-  createRegistry(feature.commands, 'mac');
+  registry = createRegistry(feature.commands, 'mac');
 });
 
 beforeEach(() => {
@@ -86,7 +113,6 @@ function planOf(change: Partial<ActPlan> = {}): ActPlan {
     title: 'Fixture M9: queued, slow (2)',
     position: 2,
     head: HEAD,
-    stack: null,
     above: [],
     ...change,
   };
@@ -95,6 +121,8 @@ function planOf(change: Partial<ActPlan> = {}): ActPlan {
 function sketchOf(change: Partial<Sketch> = {}): Sketch {
   return {
     id: 'q',
+    owner: 'rozed-dev',
+    repo: 'e2e',
     branch: 'e4/queued',
     login: 'rozed-bot',
     kind: 'remove',
@@ -165,6 +193,19 @@ function stateOf(entries: Entry[], extra: Partial<QueueState> = {}, leftOut = fa
     away: false,
     ...extra,
   };
+}
+
+/** A read of the queue with #259 alone in it, which #260 left for `why`. */
+function readLeft(why: LeftWhy): QueueRead {
+  const { read } = stateOf([entry(1, 259)]);
+  if (read.kind !== 'queue') throw new Error('expected a queue');
+  const left = { number: 260, title: 'Fixture M9: 260', url: '', at: 1, enqueuedAt: 100 };
+  return { ...read, left: [{ ...left, why, partial: false }] };
+}
+
+/** What `read`, of the queue, says of `plan`, where no tab has the pull request itself. */
+function foundIn(read: QueueRead, plan: ActPlan): Found | undefined {
+  return settledBy(sketchOf({ kind: plan.kind }), plan, read, undefined);
 }
 
 /** Draws `node` on the page, until the test ends. */
@@ -254,7 +295,7 @@ function stepKind(): string | undefined {
 describe('the question', () => {
   it('names the change, as whom, the queue, the pull request and its place, and the layers removed with it', async () => {
     draw(<QueueConfirm />);
-    ask(planOf({ number: 251, stack: 263, above: [252, 253] }));
+    ask(planOf({ number: 251, above: [252, 253] }));
     await until(() => dialog() !== null);
     const box = dialog()!;
     expect(box.textContent).toContain('Remove #251 from merge queue?');
@@ -449,13 +490,13 @@ describe('confirming', () => {
     send();
     await until(() => stepKind() === 'unknown');
     // The read it made has #260 gone; the tab hasn't heard it yet.
-    looking = () => ({ read: stateOf([entry(1, 259)]).read, failed: undefined });
+    looking = () => ({ read: readLeft({ kind: 'removed', by: null }), failed: undefined });
     act(() => button('Check again')!.click());
     await until(() => acting.getState().dialog === undefined);
     expect(notice()).toMatchObject({ title: 'Removed #260 from merge queue' });
   });
 
-  it('closes once a look finds the change went', async () => {
+  it('closes once a look finds it left the queue, saying no more than that', async () => {
     confirming = () => ({ kind: 'unknown', why: 'GitHub didn’t respond.' });
     showQueue(stateOf([entry(1, 259), entry(2, 260)]));
     draw(<QueueConfirm />);
@@ -467,7 +508,7 @@ describe('confirming', () => {
     showQueue(stateOf([entry(1, 259)]));
     act(() => button('Check again')!.click());
     await until(() => acting.getState().dialog === undefined);
-    expect(notice()).toMatchObject({ title: 'Removed #260 from merge queue' });
+    expect(notice()).toMatchObject({ title: '#260 left the merge queue' });
     expect(calls('queue.confirm')).toBe(1);
   });
 
@@ -595,34 +636,147 @@ describe('a question that no longer stands', () => {
   });
 });
 
-describe('what a look finds a change whose answer was lost did', () => {
-  it('finds an entry removed once a whole read no longer lists it', () => {
-    const sketch = sketchOf();
-    const plan = planOf({ above: [261] });
-    expect(settledBy(sketch, plan, stateOf([entry(1, 259)]).read)).toEqual({
-      kind: 'removed',
-      numbers: [260, 261],
-    });
-    expect(settledBy(sketch, plan, stateOf([entry(1, 259)], {}, true).read)).toBeUndefined();
-    expect(settledBy(sketch, plan, stateOf([entry(2, 260)]).read)).toMatchObject({
-      kind: 'refused',
+describe('leaving the queue from a pull request’s own merge panel', () => {
+  beforeEach(() => {
+    for (const { title, body } of notices()) withdraw(title, body);
+    panel.closed.length = 0;
+    panel.queued = {
+      tab: {
+        id: 't1',
+        kind: 'pull',
+        owner: 'rozed-dev',
+        repo: 'e2e',
+        number: 260,
+        title: 'Fixture M9: queued, slow (2)',
+        state: 'open',
+      },
+      title: 'Fixture M9: queued, slow (2)',
+      branch: 'e4/queued',
+      login: 'rozed-bot',
+      position: 2,
+    };
+  });
+
+  it('asks about that one in the panel’s place, telling main which queue it’s in', async () => {
+    const plan = planOf({ id: 't1' });
+    planning = () => ({ kind: 'plan', plan });
+    draw(<QueueConfirm />);
+    act(() => void registry.run('queue.remove', NO_TARGET));
+    await until(() => dialog() !== null);
+    expect(panel.closed).toEqual(['t1']);
+    expect(dialog()?.textContent).toContain('Remove #260 from merge queue?');
+    expect(facts()).toEqual([
+      expect.stringContaining('rozed-bot'),
+      'e4/queued',
+      '#260 Fixture M9: queued, slow (2)',
+      '2nd',
+    ]);
+    await until(() => stepKind() === 'ask');
+    expect(bridge.calls).toContainEqual([
+      'queue.plan',
+      { id: 't1', as: 'rozed-bot', number: 260, kind: 'remove', branch: 'e4/queued' },
+    ]);
+    await later();
+    send();
+    await until(() => acting.getState().dialog === undefined);
+    expect(notice()).toMatchObject({ title: 'Removed #260 from merge queue', done: true });
+  });
+
+  it('asks, on "Try again", rather than go as another account than it named', async () => {
+    confirming = () => ({ kind: 'refused', why: 'GitHub returned an error.' });
+    planning = () => ({ kind: 'plan', plan: planOf({ id: 't1' }) });
+    draw(<QueueConfirm />);
+    act(() => void registry.run('queue.remove', NO_TARGET));
+    await until(() => stepKind() === 'ask');
+    await later();
+    send();
+    await until(() => stepKind() === 'failed');
+    const other = planOf({ id: 't1', key: '00000000-0000-4000-8000-000000000002', login: 'elle' });
+    planning = () => ({ kind: 'plan', plan: other });
+    act(() => button('Try again')!.click());
+    await until(() => stepKind() === 'ask');
+    expect(facts()[0]).toContain('elle');
+    expect(calls('queue.confirm')).toBe(1);
+    // Main is asked as the account the dialog named.
+    expect(bridge.calls.findLast(([channel]) => channel === 'queue.plan')?.[1]).toMatchObject({
+      as: 'rozed-bot',
     });
   });
 
-  it('finds an entry moved once it’s nearer the front or joined again, and one not added back', () => {
-    const sketch = sketchOf({ kind: 'jump' });
-    const plan = planOf({ kind: 'jump' });
-    expect(settledBy(sketch, plan, stateOf([entry(1, 260)]).read)).toEqual({
-      kind: 'moved',
-      position: 1,
+  it('says why it can’t where it isn’t in one, and opens nothing', () => {
+    panel.queued = '#260 isn’t in the merge queue';
+    expect(registry.run('queue.remove', NO_TARGET)).toBe('#260 isn’t in the merge queue');
+    expect(acting.getState().dialog).toBeUndefined();
+    expect(panel.closed).toEqual([]);
+  });
+
+  it('says in a toast what didn’t go once the dialog is gone, as no row can', async () => {
+    const answer = Promise.withResolvers<Acted>();
+    confirming = () => answer.promise;
+    planning = () => ({ kind: 'plan', plan: planOf({ id: 't1' }) });
+    onTestFinished(() => {
+      for (const { title, body } of notices()) withdraw(title, body);
     });
-    expect(
-      settledBy(sketch, plan, stateOf([entry(1, 259), entry(2, 260, HEAD, 200)]).read),
-    ).toEqual({ kind: 'moved', position: 2 });
-    expect(settledBy(sketch, plan, stateOf([entry(1, 259), entry(2, 260)]).read)).toMatchObject({
+    draw(<QueueConfirm />);
+    act(() => void registry.run('queue.remove', NO_TARGET));
+    await until(() => stepKind() === 'ask');
+    await later();
+    send();
+    expect(stepKind()).toBe('checking');
+    act(() => closedQueue('t1'));
+    expect(stepKind()).toBeUndefined();
+    answer.resolve({ kind: 'refused', why: 'GitHub returned an error.' });
+    await until(() => notices().length > 0);
+    expect(notices()).toMatchObject([
+      {
+        title: 'Couldn’t remove #260 from the merge queue',
+        body: 'GitHub returned an error.',
+        tone: 'danger',
+        action: { label: 'Open #260' },
+      },
+    ]);
+    expect(acting.getState().problems.size).toBe(0);
+  });
+});
+
+describe('what a look finds a change whose answer was lost did', () => {
+  it('finds an entry out of the queue once a whole read no longer lists it, for why it left', () => {
+    const plan = planOf({ above: [261] });
+    expect(foundIn(readLeft({ kind: 'removed', by: 'rozed-bot' }), plan)).toEqual({
+      kind: 'removed',
+      numbers: [260, 261],
+    });
+    // Lo can't tell why, or it isn't read yet.
+    expect(foundIn(readLeft({ kind: 'unknown' }), plan)).toEqual({ kind: 'left' });
+    expect(foundIn(stateOf([entry(1, 259)]).read, plan)).toEqual({ kind: 'left' });
+    expect(foundIn(stateOf([entry(1, 259)], {}, true).read, plan)).toBeUndefined();
+    expect(foundIn(stateOf([entry(2, 260)]).read, plan)).toMatchObject({ kind: 'refused' });
+  });
+
+  it('says one that merged merged, as the queue says of it, or its own tab', () => {
+    const left = readLeft({ kind: 'merged' });
+    for (const plan of [planOf(), planOf({ kind: 'jump' })]) {
+      expect(foundIn(left, plan)).toEqual({ kind: 'merged' });
+      const { read } = stateOf([entry(1, 259)]);
+      expect(settledBy(sketchOf(), plan, read, 'merged')).toEqual({ kind: 'merged' });
+      expect(settledBy(sketchOf(), plan, read, 'open')).not.toEqual({ kind: 'merged' });
+    }
+    expect(autoMergeSettledBy(260, left)).toEqual({ kind: 'merged' });
+    expect(doneLine(planOf(), { kind: 'merged' })).toBe('Merged #260');
+    expect(doneLine(planOf(), { kind: 'left' })).toBe('#260 left the merge queue');
+  });
+
+  it('finds an entry moved once it’s nearer the front or joined again, and one not added back', () => {
+    const plan = planOf({ kind: 'jump' });
+    expect(foundIn(stateOf([entry(1, 260)]).read, plan)).toEqual({ kind: 'moved', position: 1 });
+    expect(foundIn(stateOf([entry(1, 259), entry(2, 260, HEAD, 200)]).read, plan)).toEqual({
+      kind: 'moved',
+      position: 2,
+    });
+    expect(foundIn(stateOf([entry(1, 259), entry(2, 260)]).read, plan)).toMatchObject({
       kind: 'refused',
     });
-    expect(settledBy(sketch, plan, stateOf([entry(1, 259)]).read)).toEqual({
+    expect(foundIn(stateOf([entry(1, 259)]).read, plan)).toEqual({
       kind: 'partly',
       why: 'It left the merge queue and wasn’t added back.',
       next: 'open',
@@ -694,3 +848,32 @@ function triangle(): string | null | undefined {
     )
     ?.getAttribute('class');
 }
+
+it('says in a toast each what was pressed that didn’t go as Lo last quit, with a way to it', async () => {
+  const on = { owner: 'rozed-dev', repo: 'e2e' };
+  unheard = [
+    { ...on, number: 260, kind: 'remove', unknown: false, why: 'It wasn’t sent before Lo quit.' },
+    { ...on, number: 261, kind: 'jump', unknown: true, why: '', cause: { kind: 'offline' } },
+    { ...on, number: 258, kind: 'autoMergeOff', unknown: true, why: 'GitHub didn’t respond.' },
+  ];
+  onTestFinished(() => {
+    unheard = [];
+    for (const { title, body } of notices()) withdraw(title, body);
+  });
+  sayUnsaid();
+  await expect
+    .poll(() => notices())
+    .toMatchObject([
+      {
+        title: 'Couldn’t remove #260 from the merge queue',
+        body: 'It wasn’t sent before Lo quit.',
+        tone: 'danger',
+        action: { label: 'Open #260' },
+      },
+      { title: 'Move not confirmed', tone: 'warning', action: { label: 'Open #261' } },
+      { title: 'Auto-merge not confirmed', tone: 'warning', action: { label: 'Open #258' } },
+    ]);
+  notices()[0]?.action?.onClick();
+  expect(notices()).toHaveLength(2);
+  expect(bridge.calls).toContainEqual(['tab.open', { ...on, kind: 'pull', number: 260 }]);
+});

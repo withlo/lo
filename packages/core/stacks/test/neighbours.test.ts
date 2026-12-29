@@ -798,11 +798,16 @@ test('the stack on screen is read whole every ten minutes, for what GitHub’s l
 });
 
 test('one that left the branch it was on is gone, however many are on it', async () => {
-  const on = [openPr(1, 'main', 'a', ['a1']), ...onto('a', 2, 60)];
+  // Each last changed a minute before the one opened before it, so GitHub's list of what changed goes
+  // back to what was read: a list too short for that has all of them read again.
+  const on = [openPr(1, 'main', 'a', ['a1']), ...onto('a', 2, 60)].map((pr, index) => ({
+    ...pr,
+    updatedAt: new Date(Date.parse('2026-11-06T09:00:00Z') - index * MINUTE).toISOString(),
+  }));
   const github = new Changing({ open: on });
   expect((await github.read([1], { seen: true })).list.pullRequests).toHaveLength(61);
   // GitHub lists neither as changed. Not all sixty are read again by themselves.
-  const moved = { baseRefName: 'main', updatedAt: '2026-11-06T08:00:00Z' };
+  const moved = { baseRefName: 'main', updatedAt: '2026-11-06T07:00:00Z' };
   github.later((before) => withFields(withFields(before, 2, moved), 61, moved));
   const { list } = await github.read([1], { seen: true });
   expect(list.pullRequests).toHaveLength(59);

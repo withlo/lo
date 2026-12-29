@@ -24,6 +24,8 @@ import {
   TimelineDescription,
   TimelineEvent,
   TimelineForcePush,
+  TimelineLink,
+  TimelineMoreThreads,
   TimelineName,
   TimelineNews,
   TimelineOlder,
@@ -31,14 +33,20 @@ import {
   TimelineEnd,
   TimelineReview,
   TimelineSkeleton,
+  TimelineThread,
+  TimelineUnread,
+  isSelected,
   useReadyPicture,
   type AvatarSize,
   type ProblemAction,
   type TimelineCommit,
   type TimelineHidden,
+  type TimelineLinks,
+  type TimelineThreadWords,
 } from '@lo/ui';
 import { keyLabels, NO_TARGET, setScopeSource, type Entry } from '@lo/ui/commands';
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -58,16 +66,21 @@ import { signInAgain, signInAsk, useSignedIn } from '../../accounts/window/share
 import {
   Post,
   type PostPull,
-  Preview,
   type PullComment,
   PullCommentBox,
   PullCommentEdit,
   PullCommentNote,
+  type ReviewLine,
   settleSent,
   useBoxAhead,
+  useDeletedOnPull,
   useEditsOnPull,
+  useReviewThreads,
+  useReviewWaits,
   useSentOnPull,
 } from '../../comments/window/shared.ts';
+import { FindInPage } from '../../find/window/shared.ts';
+import { followLink } from '../../open/window/shared.ts';
 import {
   besideNow,
   focusNowhereFor,
@@ -82,6 +95,7 @@ import {
   withoutBidi,
   type PullTab,
 } from '../../tab/window/shared.ts';
+import { settleReview, useSentReview } from '../../review/window/shared.ts';
 import type { TimelineView } from '../contract.ts';
 import {
   canExpand,
@@ -90,12 +104,17 @@ import {
   hasCode,
   inStop,
   isExpanded,
+  isUnread,
   keptRow,
+  keyTarget,
+  pressRow,
   READING,
+  readThreadsAgain,
   revealHidden,
   rowTarget,
   setDrawn,
-  showReviewInDiff,
+  showRow,
+  showRowInDiff,
   stillHidden,
   type DrawnTimeline,
 } from './actions.ts';
@@ -105,27 +124,49 @@ import {
   endsAbove,
   keepPlace,
   movesNothing,
+  openAt,
+  placeLeft,
   readingPlace,
   type ReadingPlace,
   seenIn,
 } from './place.ts';
-import { rowNamed, type ForcePush, type Part, type Person, type Row } from './rows.ts';
-import { sentRows } from './sent.ts';
+import { reviewOf, withThreads } from './reviews.ts';
 import {
-  comparisons,
+  commitPage,
+  GHOST,
+  isBot,
+  keepSame,
+  numberOf,
+  rowFor,
+  rowNamed,
+  type ForcePush,
+  type Part,
+  type Person,
+  type Row,
+} from './rows.ts';
+import { reviewKey, sentRows } from './sent.ts';
+import {
   expandedRows,
   focusedRows,
+  fronts,
   look,
   lookAgain,
   newsIn,
   NO_ROWS,
+  places,
+  readingAgain,
+  revisionsIn,
+  ringedRows,
   rowsIn,
   shownHidden,
+  shownThreads,
   shownTimelines,
   showTimeline,
   sidebars,
+  takeReviewThreads,
   timelines,
   unseen,
+  unseenReplies,
 } from './store.ts';
 import { when } from './words.ts';
 import { commentIn, isYours } from './yours.ts';
@@ -172,6 +213,29 @@ function useNow(shown: boolean): number {
   return now;
 }
 
+/** When what `row` says happened did, each time it says: none, for a row that says no time. */
+function timesOf(row: Row): readonly string[] {
+  if (row.kind === 'forcePush') return [row.at, ...row.pushes.map(({ at }) => at)];
+  return 'at' in row && row.at !== undefined ? [row.at] : [];
+}
+
+/**
+ * Gives the time each row is drawn as of: `now`, or the time it was last drawn as of while its words
+ * for when it was are the same. So as time goes on, and each time the timeline comes back on screen,
+ * the rows whose words change are drawn again, and no others.
+ */
+function useAsOf(now: number): (row: Row) => number {
+  const drawn = useRef(new Map<string, number>());
+  return (row) => {
+    const was = drawn.current.get(row.key);
+    if (was !== undefined && timesOf(row).every((at) => when(at, was) === when(at, now))) {
+      return was;
+    }
+    drawn.current.set(row.key, now);
+    return now;
+  };
+}
+
 /** A pull request's tab's timeline, or why it has none. */
 export function TimelineMiddle({ tab, shown }: { tab: PullTab; shown: boolean }) {
   if (tab.run) {
@@ -181,7 +245,24 @@ export function TimelineMiddle({ tab, shown }: { tab: PullTab; shown: boolean })
       </Note>
     );
   }
-  return <TimelineOf tab={tab} shown={shown} />;
+  return (
+    <>
+      <TimelineOf tab={tab} shown={shown} />
+      {shown && <ThreadsRead tab={tab.id} />}
+    </>
+  );
+}
+
+/**
+ * Follows the threads under the reviews of tab `tab`'s timeline, for as long as it's drawn: only while
+ * the timeline is on screen, so what's done in the diff meanwhile draws nothing here. It comes after
+ * the timeline, whose place is known by the time it takes them.
+ */
+function ThreadsRead({ tab }: { tab: string }) {
+  const threads = useReviewThreads(tab);
+  // Before it's painted, so a timeline that comes back is never drawn as its threads were.
+  useLayoutEffect(() => takeReviewThreads(tab, threads), [tab, threads]);
+  return null;
 }
 
 /** What the middle shows in place of the timeline, which `Esc` gives focus to. */
@@ -285,17 +366,25 @@ function SignIn() {
 
 function TimelineOf({ tab, shown }: { tab: PullTab; shown: boolean }) {
   useEffect(() => {
-    if (shown) showTimeline(tab.id);
-  }, [tab.id, shown]);
+    if (shown) showTimeline(tab);
+  }, [tab, shown]);
   const view = useTabState(shownTimelines, tab.id);
   // What its rows are made from beside it (`rowsIn`).
   useTabState(sidebars, tab.id);
-  useTabState(comparisons, tab.id);
+  useTabState(revisionsIn, tab.id);
   const author = usePull(tab.id)?.header?.author ?? undefined;
   const timeline = view?.timeline ?? undefined;
   const status = view?.status;
   const made = view?.timeline ? rowsIn(view) : undefined;
-  const { rows, landed, saving } = useSent(tab.id, timeline, made ?? NO_ROWS, author);
+  const { rows, landed } = useSent(tab.id, timeline, made ?? NO_ROWS, author);
+  const threads = useTabState(shownThreads, tab.id);
+  const expanded = useTabState(expandedRows, tab.id);
+  const front = useTabState(fronts, tab.id);
+  const drawn = useRef(NO_ROWS);
+  const lined = useMemo(() => {
+    drawn.current = keepSame(drawn.current, withThreads(rows, threads, front, expanded));
+    return drawn.current;
+  }, [rows, threads, front, expanded]);
   // The box at its end was asked for before the timeline was read.
   const ahead = useBoxAhead(tab.id);
   switch (status) {
@@ -338,33 +427,25 @@ function TimelineOf({ tab, shown }: { tab: PullTab; shown: boolean }) {
       <MiddlePlaceholder tab={tab} status={READING} skeleton={<TimelineSkeleton />} />
     );
   return (
-    <Rows
-      tab={tab}
-      shown={shown}
-      rows={rows}
-      lead={made ? undefined : lead}
-      landed={landed}
-      saving={saving}
-    />
+    <Rows tab={tab} shown={shown} rows={lined} lead={made ? undefined : lead} landed={landed} />
   );
 }
 
-/** The rows of tab `tab`'s timeline, with what the reader's writes on the pull request add. */
+/** The rows of tab `tab`'s timeline, with what the reader's writes on the pull request change. */
 interface WithSent {
   readonly rows: readonly Row[];
-  /** The row of GitHub's copy that took each sent comment's place, by the sent row's key. */
+  /** The row of GitHub's copy that took each sent one's place, by the sent row's key. */
   readonly landed: ReadonlyMap<string, string>;
-  /** What each comment whose edit is on its way says in its time's place: "Saving…". */
-  readonly saving: ReadonlyMap<string, string>;
 }
 
-const NONE: ReadonlyMap<string, string> = new Map();
+const NONE_LANDED: WithSent['landed'] = new Map();
 
 /**
  * `made`, tab `tab`'s rows from the timeline on screen, `timeline`, with the reader's comments sent
- * from the box at its end that it doesn't show yet as its last rows, and their comments there with
- * the text of edits it doesn't show yet: each until it shows GitHub's copy, which takes its place
- * with nothing moving. `author` opened the pull request.
+ * from the box at its end, and the review they submitted, that it doesn't show yet as its last rows,
+ * and their comments there with the text of edits it doesn't show yet: each until it shows GitHub's
+ * copy, which takes its place with nothing moving. Those they deleted are gone, unless Lo has looked
+ * for one and still found it. `author` opened the pull request.
  */
 function useSent(
   tab: string,
@@ -373,31 +454,46 @@ function useSent(
   author: string | undefined,
 ): WithSent {
   const sent = useSentOnPull(tab);
+  const review = useSentReview(tab);
+  const revision = useTabState(revisionsIn, tab, (now) => review && numberOf(now, review.on));
+  const waits = useReviewWaits(tab);
   const login = useLogin(tab);
   const added = useMemo(() => {
-    if (sent.length === 0) return undefined;
+    if (sent.length === 0 && !review) return undefined;
     const me = login === undefined ? undefined : { login, type: 'User' };
     const byAuthor = login !== undefined && login.toLowerCase() === author?.toLowerCase();
-    return sentRows(sent, timeline, made, me, byAuthor);
-  }, [sent, timeline, made, login, author]);
+    const submitted = review && { review, revision };
+    return sentRows(sent, timeline, made, me, byAuthor, submitted, waits);
+  }, [sent, review, revision, timeline, made, login, author, waits]);
   // The ones it shows are let go.
   useLayoutEffect(() => {
-    if (added) settleSent(tab, added.shown);
-  }, [tab, added]);
+    if (!added) return;
+    settleSent(tab, added.shown);
+    if (review && added.shown.has(reviewKey(review))) settleReview(tab, review.wentAt);
+  }, [tab, added, review]);
+  const deleted = useDeletedOnPull(tab);
   return useMemo(() => {
-    if (!added) return { rows: made, landed: NONE, saving: NONE };
+    const left =
+      deleted.size === 0
+        ? made
+        : made.flatMap((row) => {
+            if (row.kind !== 'comment' || !deleted.has(row.id)) return [row];
+            const going = deleted.get(row.id);
+            return going ? [{ ...row, going }] : [];
+          });
+    if (!added) return { rows: left, landed: NONE_LANDED };
     const { edits } = added;
-    const saving = new Map<string, string>();
-    for (const [comment, edit] of edits) if (edit.saving) saving.set(comment, edit.saving);
     const rows =
       edits.size === 0
-        ? made
-        : made.map((row) => {
+        ? left
+        : left.map((row) => {
             const edited = row.kind === 'comment' ? edits.get(row.id) : undefined;
-            return edited === undefined ? row : { ...row, body: edited.text };
+            if (edited === undefined) return row;
+            const going = (row.kind === 'comment' && row.going) || edited.going;
+            return { ...row, body: edited.text, going, ahead: true };
           });
-    return { rows: [...rows, ...added.rows], landed: added.landed, saving };
-  }, [made, added]);
+    return { rows: [...rows, ...added.rows], landed: added.landed };
+  }, [made, added, deleted]);
 }
 
 /** Where the button that says what's new is, and what it shows. */
@@ -421,6 +517,7 @@ function useNews(tab: string, shown: boolean): NewsSpot & { readonly news: News 
   useTabState(timelines, tab);
   useTabState(shownTimelines, tab);
   useTabState(unseen, tab);
+  useTabState(unseenReplies, tab);
   const spot = useTabState(spots, tab);
   return { news: shown ? newsIn(tab) : undefined, ...spot };
 }
@@ -513,14 +610,15 @@ function useHolding(
       stop();
     };
   }, [tab, shown, root, findSpot]);
+  // Each time it's drawn, as a place taken for rows that turn out the same is no place later.
   useLayoutEffect(() => {
     const kept = place.current;
     place.current = undefined;
-    if (kept && root.current) {
-      keepPlace(root.current, { ...kept, key: rowNamed(rows, kept.key)?.key ?? kept.key });
-    }
+    if (kept && root.current) keepPlace(root.current, kept, rows);
+  });
+  useLayoutEffect(() => {
     if (shown) lookAgain(tab);
-  }, [tab, shown, rows, root]);
+  }, [tab, shown, rows]);
   useLayoutEffect(findSpot, [findSpot, rows]);
   return findSpot;
 }
@@ -529,17 +627,20 @@ function useHolding(
 const FOCUS = ['focusin', 'focusout'] as const;
 
 /**
- * As tab `tab`'s rows become `rows`, the keyboard stays on its row, or, once that's gone, as after
- * your `dd` or a delete that came while you looked, moves to its neighbour, with nothing scrolled:
- * never back to the first row. A comment just sent from the box at the end takes the keyboard as
- * it comes while focus is in the list, as the box gives it there, and GitHub's copy of it, which
- * takes its row's place (`landed`), takes the keyboard from it.
+ * As tab `tab`'s rows become `rows`, the keyboard stays on its row, or on the one that stands for it
+ * with others since, or, once that's gone, as after your `dd` or a delete that came while you
+ * looked, moves to its neighbour, with nothing scrolled: never back to the first row. A comment just
+ * sent from the box at the end takes the keyboard as it comes, while focus is in the timeline,
+ * `root`, as in that box: `Esc` there goes to it. GitHub's copy of it, which takes its row's place
+ * (`landed`), takes the keyboard from it. `put` holds the row it was put on as its own went, which
+ * the reader didn't go to.
  */
 function useKeptRow(
   tab: string,
   rows: readonly Row[],
   landed: ReadonlyMap<string, string>,
-  list: RefObject<HTMLOListElement | null>,
+  root: RefObject<HTMLElement | null>,
+  put: RefObject<string | undefined>,
 ): void {
   const before = useRef(rows);
   useLayoutEffect(() => {
@@ -549,13 +650,73 @@ function useKeptRow(
     const sent = rows.find(
       (row) => row.kind === 'sent' && !was.some((each) => each.key === row.key),
     );
-    if (sent && list.current !== null && list.current === document.activeElement) {
+    if (sent && root.current?.contains(document.activeElement) === true) {
       focusedRows.set(tab, sent.key);
       return;
     }
     if (key === undefined || rows.some((row) => row.key === key)) return;
-    focusedRows.set(tab, landed.get(key) ?? keptRow(was, rows, key));
-  }, [tab, rows, landed, list]);
+    const there = landed.get(key) ?? rowNamed(rows, key)?.key;
+    // Not drawn before either, as the row it was on before a restart while its rows are read.
+    if (there === undefined && !was.some((row) => row.key === key)) return;
+    const kept = there ?? keptRow(was, rows, key);
+    if (there === undefined) put.current = kept;
+    focusedRows.set(tab, kept);
+  }, [tab, rows, landed, root, put]);
+}
+
+/**
+ * Opens tab `tab`'s timeline, scrolled in `root`, where the reader last was in it, once its `rows` are
+ * `there`, unless they're writing in the box at its end already (`ahead`); and keeps where they are
+ * from then on: as they stop scrolling, and as it goes from the screen. Returns what has it wait no
+ * more for the post they were in to be drawn, to go there, as something else is shown.
+ */
+function useLastPlace(
+  tab: string,
+  root: RefObject<HTMLDivElement | null>,
+  rows: readonly Row[],
+  there: boolean,
+  ahead: boolean,
+): () => void {
+  const waits = useRef<{ stop(): void } | undefined>(undefined);
+  useLayoutEffect(() => {
+    const own = root.current;
+    if (!there || !own) return undefined;
+    const last = places.get(tab);
+    // On a thread's line that isn't read yet, at its review.
+    const at = last && { ...last, key: rowFor(rows, last.key)?.key ?? last.key };
+    const opening = at && !ahead ? openAt(own, at, rows) : undefined;
+    waits.current = opening;
+    const keep = () => {
+      // Until the post they were in is drawn, they're where they left it still.
+      if (!opening?.coming()) places.set(tab, placeLeft(own, focusedRows.get(tab)));
+    };
+    own.addEventListener('scrollend', keep);
+    return () => {
+      own.removeEventListener('scrollend', keep);
+      opening?.stop();
+      keep();
+    };
+    // Only as they come: `rows` are those, and `ahead` says how the box was then.
+  }, [tab, root, there]);
+  return useCallback(() => waits.current?.stop(), []);
+}
+
+/**
+ * The key each row of GitHub's copies is drawn under, by its own: that of the sent row whose place it
+ * took (`landed`), for as long as the timeline is drawn. So it's drawn into the same card, and a
+ * video playing in it plays on. `rows` are what's drawn.
+ */
+function useDrawnAs(
+  rows: readonly Row[],
+  landed: ReadonlyMap<string, string>,
+): ReadonlyMap<string, string> {
+  const taken = useRef(new Map<string, string>());
+  return useMemo(() => {
+    for (const [sent, copy] of landed) taken.current.set(sent, copy);
+    // Never one that's drawn itself, as where what took its place turns out to be another.
+    for (const { key } of rows) taken.current.delete(key);
+    return new Map([...taken.current].map(([sent, copy]) => [copy, sent]));
+  }, [rows, landed]);
 }
 
 /** The command that shows what's new and goes to it. */
@@ -602,17 +763,14 @@ function Rows({
   rows,
   lead,
   landed,
-  saving,
 }: {
   tab: PullTab;
   shown: boolean;
   rows: readonly Row[];
   /** What stands in the rows' place while they're read, or couldn't be. */
   lead: ReactNode;
-  /** The row of GitHub's copy that took each sent comment's place, by the sent row's key. */
+  /** The row of GitHub's copy that took each sent one's place, by the sent row's key. */
   landed: ReadonlyMap<string, string>;
-  /** What each comment whose edit is on its way says in its time's place: "Saving…". */
-  saving: ReadonlyMap<string, string>;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLOListElement>(null);
@@ -620,27 +778,37 @@ function Rows({
   const waiting = lead !== undefined;
   const ahead = useBoxAhead(tab.id);
   const kept = useTabState(focusedRows, tab.id);
+  const ringed = useTabState(ringedRows, tab.id);
   // The keyboard on a comment just sent is on GitHub's copy of it, which took its place.
   const on = kept === undefined ? undefined : (landed.get(kept) ?? kept);
-  const focused = (rowNamed(rows, on) ?? rows[0])?.key;
-  const now = useNow(shown);
+  const focused = (rowFor(rows, on) ?? rows[0])?.key;
+  const asOf = useAsOf(useNow(shown));
   useTabState(shownHidden, tab.id);
   useTabState(expandedRows, tab.id);
+  const trying = useTabState(readingAgain, tab.id);
   const login = useLogin(tab.id);
   const ends = !waiting || ahead;
   // The marker by the box at its end, which a comment it sends is drawn with from its first frame.
   const marker = login === undefined || !ends ? undefined : loginImage(login, 'xl');
   useReadyPicture(marker);
   const edits = useEditsOnPull(tab.id);
-  const findSpot = useHolding(tab.id, shown, root, rows, end);
-  useKeptRow(tab.id, rows, landed, list);
-  useRowsCome(waiting, ahead, list, end);
   // What its end loses on screen, as the box there shrinks, sends or closes, stays as room there,
   // which goes as the reader scrolls it off screen, and so does what was under the box as rows come
   // above it: not for a skeleton alone, which its rows may be shorter than.
   useLayoutEffect(() => (root.current && ends ? keepEnd(root.current) : undefined), [ends]);
+  // Before what's on screen is looked at, for what the reader has seen of what's new.
+  const stayPut = useLastPlace(tab.id, root, rows, !waiting, ahead);
+  const findSpot = useHolding(tab.id, shown, root, rows, end);
+  const put = useRef<string | undefined>(undefined);
+  useKeptRow(tab.id, rows, landed, root, put);
+  const drawnAs = useDrawnAs(rows, landed);
+  useRowsCome(waiting, ahead, list, end);
   const { owner, repo, number } = tab;
   const pull = useMemo<PostPull>(() => ({ owner, repo, number }), [owner, repo, number]);
+  const links = useMemo<TimelineLinks>(
+    () => ({ commit: (oid) => commitPage(`${owner}/${repo}`, oid), follow: followLink }),
+    [owner, repo],
+  );
   const drawn = useMemo(() => ({ tab, rows, list: () => list.current }), [tab, rows]);
   const latest = useRef<DrawnTimeline>(drawn);
   latest.current = drawn;
@@ -651,8 +819,9 @@ function Rows({
       registry().history.register(tab.id, 'timeline', (at) => {
         const timeline = latest.current;
         const there = viewsShown(tab.id).includes(TIMELINE_VIEW);
-        const row = at.kind === 'row' ? rowNamed(timeline.rows, at.row) : undefined;
-        if (row) focusRow(timeline, row.key);
+        const row = at.kind === 'row' ? rowFor(timeline.rows, at.row) : undefined;
+        // With the keyboard on it still, the timeline is as the tab left it, scrolled where it was.
+        if (row && row.key !== focusedRows.get(tab.id)) focusRow(timeline, row.key);
         showMiddle(tab.id, TIMELINE_VIEW);
         // On screen already, beside the code, it takes focus back itself.
         if (there) timeline.list()?.focus({ preventScroll: true });
@@ -666,81 +835,148 @@ function Rows({
     () => list.current,
     () => ({ view: 'timeline', at: rowTarget(latest.current) }),
   );
-  // With code beside, the keyboard landing on a review, by a key or a click, has the diff follow it
-  // to its first comment: focus stays on the timeline, and history records nothing.
-  const followed = useRef(focused);
+  // With code beside, the keyboard landing on a review or a thread under it, by a key or a click,
+  // has the diff follow it: focus stays on the timeline, and history records nothing. Not where it's
+  // put as its row goes, nor on the row it was on as the timeline opens, since neither is anything
+  // the reader asked to see.
+  const followed = useRef(on);
   useEffect(() => {
+    const row = rows.find((each) => each.key === on);
     const was = followed.current;
-    followed.current = focused;
-    if (!shown || focused === undefined || focused === was || !besideNow()) return;
+    if (!row || on === was) return;
+    followed.current = on;
+    const isPut = on === put.current;
+    if (isPut) put.current = undefined;
+    // GitHub's copy of the row it was on is the same event.
+    const isCopy = was !== undefined && landed.get(was) === on;
+    if (!shown || isPut || isCopy || !besideNow()) return;
     if (!root.current?.contains(document.activeElement)) return;
-    const row = rows.find((each) => each.key === focused);
-    if (row && hasCode(row)) showReviewInDiff(tab.id, row, 'follow');
-  }, [tab.id, shown, focused, rows]);
+    if (hasCode(row)) showRowInDiff(tab, row, 'follow');
+  }, [tab, shown, on, rows, landed]);
   // While it's on screen, the keys act on it, on the row the keyboard is on.
   useLayoutEffect(() => (shown ? setDrawn(drawn) : undefined), [shown, drawn]);
   useEffect(() => {
     const own = root.current;
-    return own ? setScopeSource(own, { target: () => rowTarget(drawn) }) : undefined;
+    return own ? setScopeSource(own, { target: () => keyTarget(drawn) }) : undefined;
   }, [drawn]);
-  const leave = useMemo(() => () => list.current?.focus({ preventScroll: true }), []);
+  const leave = useCallback(() => list.current?.focus({ preventScroll: true }), []);
+  // The same for as long as it's drawn, so a row is drawn again only as it changes.
+  const acts = useMemo<RowActs>(
+    () => ({
+      press: (row, event) => {
+        const timeline = latest.current;
+        // The keyboard moves to what was clicked, which stays where it is on screen.
+        focusedRows.set(timeline.tab.id, row.key);
+        ringedRows.set(timeline.tab.id, false);
+        // A link or button clicked in the row keeps focus, for what it does.
+        if (inStop(event.target)) return;
+        // Asked before focus moves, which could take the selection with it.
+        const dragged = isSelected(event.currentTarget);
+        timeline.list()?.focus({ preventScroll: true });
+        // A line under a review does what it's for wherever it's pressed, but for a drag over its
+        // words, which selects them.
+        if (!dragged) pressRow(row, timeline);
+      },
+      reveal: (row) => revealHidden(latest.current, row.key),
+      showInDiff: (row) => showRowInDiff(latest.current.tab, row, 'go'),
+      readAgain: () => readThreadsAgain(latest.current),
+      show(row) {
+        stayPut();
+        showRow(latest.current, row.key);
+      },
+      leave,
+    }),
+    [leave, stayPut],
+  );
   // A right-click on a row: the row's menu, the keyboard moving to it, and nothing scrolling.
+  const lastEvent = rows.findLastIndex((row) => !isUnder(row));
   const menu = useMenuTarget((event) => {
     const element = event.target instanceof Element ? event.target.closest('li[data-key]') : null;
     const key = element instanceof HTMLElement ? element.dataset['key'] : undefined;
     if (key === undefined || !rows.some((row) => row.key === key)) return undefined;
     focusedRows.set(tab.id, key);
+    ringedRows.set(tab.id, false);
     list.current?.focus({ preventScroll: true });
     return { kind: 'row', row: key };
   });
   return (
-    <div
-      ref={root}
-      // A skeleton is cut off at the pane's foot: a wait never scrolls.
-      className={`relative h-full gutter-stable ${waiting && !ahead ? 'overflow-y-hidden' : 'overflow-y-auto'}`}
-      data-lo-scope="timeline"
-      {...menu}
-    >
-      <Timeline
-        listRef={list}
-        tabIndex={0}
-        focused={focused}
-        aria-label="Timeline"
-        aria-busy={waiting || undefined}
-        lead={lead}
-        news={!waiting && <NewsButton tab={tab.id} shown={shown} find={findSpot} />}
-        end={
-          login !== undefined &&
-          ends && (
-            <div ref={end}>
-              <BoxAtEnd tab={tab} shown={shown} marker={{ login, image: marker }} leave={leave} />
-            </div>
-          )
-        }
+    <>
+      <div
+        ref={root}
+        // A skeleton is cut off at the pane's foot: a wait never scrolls.
+        className={`relative h-full gutter-stable ${waiting && !ahead ? 'overflow-y-hidden' : 'overflow-y-auto'}`}
+        data-lo-scope="timeline"
+        {...menu}
       >
-        {rows.map((row) => (
-          <RowOf
-            key={row.key}
-            tab={tab}
-            pull={pull}
-            row={row}
-            now={now}
-            login={login}
-            editing={row.kind === 'comment' && edits.has(row.id)}
-            saving={row.kind === 'comment' ? saving.get(row.id) : undefined}
-            leave={leave}
-            onFocus={(event) => {
-              // The keyboard moves to what was clicked, which stays where it is on screen.
-              focusedRows.set(tab.id, row.key);
-              // A link or button clicked in the row keeps focus, for what it does.
-              if (!inStop(event.target)) list.current?.focus({ preventScroll: true });
-            }}
-            onReveal={() => revealHidden(drawn, row.key)}
-          />
-        ))}
-      </Timeline>
-    </div>
+        <Timeline
+          listRef={list}
+          tabIndex={0}
+          focused={focused}
+          ringed={ringed}
+          onBlur={(event) => {
+            // Not as the window loses focus: the list keeps its own.
+            const { target, currentTarget } = event;
+            if (target !== currentTarget || document.activeElement === currentTarget) return;
+            ringedRows.set(tab.id, false);
+          }}
+          links={links}
+          aria-label="Timeline"
+          aria-busy={waiting || undefined}
+          lead={lead}
+          news={!waiting && <NewsButton tab={tab.id} shown={shown} find={findSpot} />}
+          end={
+            login !== undefined &&
+            ends && (
+              <div ref={end}>
+                <BoxAtEnd tab={tab} shown={shown} marker={{ login, image: marker }} leave={leave} />
+              </div>
+            )
+          }
+        >
+          {rows.map((row, index) => (
+            <RowOf
+              key={drawnAs.get(row.key) ?? row.key}
+              tab={tab}
+              pull={pull}
+              row={row}
+              drawnAs={drawnAs.get(row.key) ?? row.key}
+              last={isUnder(row) && !isUnder(rows[index + 1])}
+              rail={index < lastEvent}
+              now={asOf(row)}
+              login={login}
+              hidden={stillHidden(tab.id, row)}
+              open={isExpanded(tab.id, row)}
+              trying={trying && isUnread(row)}
+              editing={row.kind === 'comment' && edits.has(row.id)}
+              acts={acts}
+            />
+          ))}
+        </Timeline>
+      </div>
+      <FindInPage
+        tab={tab.id}
+        view={TIMELINE_VIEW}
+        shown={shown}
+        of={waiting ? undefined : 'rows'}
+        root={() => list.current}
+        scroller={() => root.current}
+        focus={(match) => {
+          // The keyboard's on the row it's in.
+          const row = match?.closest<HTMLElement>('li[data-key]')?.dataset['key'];
+          if (row !== undefined) {
+            focusedRows.set(tab.id, row);
+            ringedRows.set(tab.id, true);
+          }
+          list.current?.focus({ preventScroll: true });
+        }}
+      />
+    </>
   );
+}
+
+/** Whether `row` is a line under a review's card. */
+function isUnder(row: Row | undefined): boolean {
+  return row?.kind === 'thread' || row?.kind === 'moreThreads' || row?.kind === 'unread';
 }
 
 /** A label's color as `Label` takes it: none, for one GitHub gave that Lo doesn't take. */
@@ -757,11 +993,15 @@ function Sentence({ parts }: { parts: readonly Part[] }) {
           case 'text':
             return <span key={at}>{part.text}</span>;
           case 'name':
-            return <TimelineName key={at}>{withoutBidi(part.name)}</TimelineName>;
+            return (
+              <TimelineName key={at} bot={part.bot}>
+                {withoutBidi(part.name)}
+              </TimelineName>
+            );
           case 'label':
             return (
               // With room between two lines of them, where a row that adds many wraps.
-              <span key={at} className="inline-flex py-2 align-middle">
+              <span key={at} className="inline-flex max-w-full py-2 align-middle">
                 <Label color={part.color ?? ''}>{withoutBidi(part.name)}</Label>
               </span>
             );
@@ -770,6 +1010,15 @@ function Sentence({ parts }: { parts: readonly Part[] }) {
               <span key={at} className="text-fg code-small">
                 {withoutBidi(part.text)}
               </span>
+            );
+          case 'link':
+            return (
+              <TimelineLink key={at} address={part.url}>
+                <span className="code-small">{withoutBidi(part.code)}</span>
+                {part.title !== undefined && (
+                  <span className="text-fg"> {withoutBidi(part.title)}</span>
+                )}
+              </TimelineLink>
             );
           case 'quote':
             return (
@@ -786,14 +1035,40 @@ function Sentence({ parts }: { parts: readonly Part[] }) {
   );
 }
 
-/** Where to load `person`'s avatar from, drawn at `size`: nothing keeps their initials. */
-function imageOf(person: Person | undefined, size: AvatarSize): string | undefined {
-  return person && avatarImage(person, size);
+/** Who wrote a post, as its card says them, with their avatar drawn at `size`. */
+function authorOf(author: Person = GHOST, size: AvatarSize = 'xl') {
+  return {
+    author: withoutBidi(author.login),
+    bot: isBot(author),
+    image: avatarImage(author, size),
+  };
+}
+
+/** Who did something, as a push's line says them. */
+function actorOf(actor: Person) {
+  return { actor: withoutBidi(actor.login), bot: isBot(actor) };
+}
+
+/** When a post was written, and last edited, as its card says it. */
+function writtenAt({ at, edited }: { at: string; edited: string | undefined }, now: number) {
+  return { when: when(at, now), at, edited };
 }
 
 /** A revision's number as a tag shows it. */
 function revisionOf(number: number | undefined): string | undefined {
   return number === undefined ? undefined : `r${number}`;
+}
+
+/** A thread under a review, as its line says it. */
+function wordsOf(line: ReviewLine | undefined): TimelineThreadWords | undefined {
+  if (!line) return undefined;
+  const { path, words, last } = line;
+  return {
+    ...line,
+    path: withoutBidi(path),
+    words: withoutBidi(words),
+    last: last === undefined ? undefined : withoutBidi(last),
+  };
 }
 
 /** The commits a push brought, as its row lists them. */
@@ -809,6 +1084,7 @@ function forcedOf(
 ) {
   return {
     when: when(at, now),
+    at,
     before,
     after,
     revision: revisionOf(revision),
@@ -828,7 +1104,7 @@ function yourComment(
   tab: PullTab,
   comment: PullComment,
   editing: boolean,
-  leave: () => void,
+  { leave, show }: { leave: () => void; show: () => void },
 ): {
   mine: true;
   editing: ReactNode;
@@ -841,53 +1117,84 @@ function yourComment(
         <PullCommentEdit tab={tab} comment={comment.id} leave={leave} />
       </div>
     ) : undefined,
-    note: <PullCommentNote tab={tab} comment={comment} />,
+    note: <PullCommentNote tab={tab} comment={comment} show={show} />,
   };
 }
 
-function RowOf({
+/** What a press on a row, or on a button of it, does. */
+interface RowActs {
+  /** A click anywhere on `row`. */
+  readonly press: (row: Row, event: MouseEvent<HTMLElement>) => void;
+  /** Shows the hidden comment `row` is, focus going back to the list as its button goes. */
+  readonly reveal: (row: Row) => void;
+  /** "Show in diff", on a review whose threads have no lines yet. */
+  readonly showInDiff: (row: Row) => void;
+  /** "Try again", where comments couldn't be read. */
+  readonly readAgain: () => void;
+  /** Shows `row`, the keyboard on it, as a toast about it asks. */
+  readonly show: (row: Row) => void;
+  /** Gives focus back to the list, as an edit's box does as it goes. */
+  readonly leave: () => void;
+}
+
+/** One row of the timeline, drawn again only as something it's given changes. */
+const RowOf = memo(function RowOf({
   tab: pullTab,
   pull,
   row,
+  drawnAs,
+  last,
+  rail,
   now,
   login,
+  hidden: isHidden,
+  open,
+  trying,
   editing,
-  saving,
-  leave,
-  onFocus,
-  onReveal,
+  acts,
 }: {
   tab: PullTab;
   pull: PostPull;
   row: Row;
+  /** The key it's drawn under: its own, or that of the sent row whose place it took. */
+  drawnAs: string;
+  /** It's the last line under a review's card. */
+  last: boolean;
+  /** An event comes after it, which the rail runs on to. */
+  rail: boolean;
+  /** The time it's drawn as of, for how long ago it says it was. */
   now: number;
   /** Who the tab acts as: their comments have Edit and Delete. */
   login: string | undefined;
+  /** It's a hidden comment or review the reader hasn't shown. */
+  hidden: boolean;
+  /** It stands for several events, which show. */
+  open: boolean;
+  /** Comments of it that couldn't be read are being read again. */
+  trying: boolean;
   /** It's your comment, and its edit's box is open. */
   editing: boolean;
-  /** It's your comment, and its edit is being saved: what its card says meanwhile, "Saving…". */
-  saving: string | undefined;
-  /** Gives focus back to the list, as an edit's box does as it goes. */
-  leave: () => void;
-  onFocus: (event: MouseEvent<HTMLElement>) => void;
-  /** Shows the row's hidden comment, focus going back to the list as its button goes. */
-  onReveal: () => void;
+  acts: RowActs;
 }) {
   const tab = pullTab.id;
-  const attributes = { item: row.key, 'data-key': row.key, onClick: onFocus };
-  const hidden = (): TimelineHidden | undefined => {
-    if (!stillHidden(tab, row)) return undefined;
-    const reason = row.kind === 'comment' ? row.hidden : undefined;
-    return { reason, onShow: onReveal };
+  const attributes = {
+    item: row.key,
+    'data-key': row.key,
+    onClick: (event: MouseEvent<HTMLElement>) => acts.press(row, event),
   };
+  const hidden: TimelineHidden | undefined = isHidden
+    ? {
+        reason: row.kind === 'comment' ? row.hidden : undefined,
+        onShow: () => acts.reveal(row),
+      }
+    : undefined;
   switch (row.kind) {
     case 'description':
       return (
         <TimelineDescription
           {...attributes}
-          author={withoutBidi(row.author?.login ?? 'ghost')}
-          image={imageOf(row.author, 'xl')}
-          when={when(row.at, now)}
+          {...authorOf(row.author)}
+          {...writtenAt(row, now)}
           draft={row.draft}
           body={
             row.body.trim() === '' ? undefined : (
@@ -897,7 +1204,7 @@ function RowOf({
           labels={row.labels.map(labelOf)}
           reviewers={row.reviewers.map(({ person, state }) => ({
             login: withoutBidi(person.login),
-            image: imageOf(person, 'sm'),
+            image: avatarImage(person, 'sm'),
             state,
           }))}
           menu
@@ -919,31 +1226,41 @@ function RowOf({
           }}
         />
       );
-    case 'comment': {
+    // One sent from here is drawn as GitHub's copy is, which takes its place in the same card.
+    case 'comment':
+    case 'sent': {
+      const isSent = row.kind === 'sent';
       const comment = commentIn(row, false);
       const yours =
         isYours(row, login) && typeof comment !== 'string'
-          ? yourComment(pullTab, comment, editing, leave)
+          ? yourComment(pullTab, comment, editing, {
+              leave: acts.leave,
+              show: () => acts.show(row),
+            })
           : undefined;
       return (
         <TimelineComment
           {...attributes}
-          author={withoutBidi(row.author?.login ?? 'ghost')}
-          image={imageOf(row.author, 'xl')}
-          when={when(row.at, now)}
+          data-sent={isSent ? '' : undefined}
+          {...authorOf(row.author)}
+          {...(isSent
+            ? { when: when(row.at ?? new Date(now).toISOString(), now), at: row.at ?? '' }
+            : writtenAt(row, now))}
           byAuthor={row.byAuthor}
-          hidden={hidden()}
-          mine={yours?.mine}
+          hidden={hidden}
+          mine={isSent || yours?.mine}
           editing={yours?.editing}
-          sending={saving}
+          going={row.going}
           menu
           body={
             <>
               {yours?.note}
               <Post
                 view={tab}
-                post={{ kind: 'post', id: row.id }}
+                post={{ kind: 'post', id: isSent ? row.key : row.id }}
+                was={drawnAs}
                 markdown={row.body}
+                ahead={isSent || row.ahead}
                 pull={pull}
               />
             </>
@@ -951,29 +1268,79 @@ function RowOf({
         />
       );
     }
-    case 'review':
+    case 'review': {
+      const hasLines = row.threads === 'under' || row.threads === 'reading';
       return (
         <TimelineReview
           {...attributes}
-          author={withoutBidi(row.author?.login ?? 'ghost')}
-          image={imageOf(row.author, 'sm')}
-          when={when(row.at, now)}
+          {...authorOf(row.author, 'sm')}
+          {...writtenAt(row, now)}
+          going={row.sent?.going}
           verdict={row.verdict}
           dismissed={row.dismissed}
           revision={revisionOf(row.revision)}
-          hidden={hidden()}
+          hidden={hidden}
           body={
             row.body.trim() === '' ? undefined : (
               <Post
                 view={tab}
                 post={{ kind: 'post', id: row.id }}
+                was={drawnAs}
                 markdown={row.body}
+                ahead={row.sent !== undefined}
                 pull={pull}
               />
             )
           }
-          comments={{ count: row.comments }}
-          onShowInDiff={() => showReviewInDiff(tab, row, 'go')}
+          under={hasLines}
+          railEnds={hasLines && !rail}
+          comments={
+            row.threads === undefined && row.comments > 0
+              ? { count: row.comments, onShowInDiff: () => acts.showInDiff(row) }
+              : undefined
+          }
+          unread={
+            row.threads === 'unread'
+              ? { count: row.comments, trying, onRetry: acts.readAgain }
+              : undefined
+          }
+          menu
+        />
+      );
+    }
+    case 'thread':
+      return (
+        <TimelineThread
+          {...attributes}
+          thread={wordsOf(row.line)}
+          review={reviewOf(row.key)}
+          last={last}
+          rail={rail}
+          menu
+        />
+      );
+    case 'moreThreads':
+      return (
+        <TimelineMoreThreads
+          {...attributes}
+          count={row.count}
+          unresolved={row.unresolved}
+          open={row.open}
+          command={{ command: 'timeline.expand', target: { kind: 'row', row: row.key } }}
+          last={last}
+          rail={rail}
+          menu
+        />
+      );
+    case 'unread':
+      return (
+        <TimelineUnread
+          {...attributes}
+          count={row.count}
+          trying={trying}
+          onRetry={acts.readAgain}
+          last={last}
+          rail={rail}
           menu
         />
       );
@@ -981,8 +1348,9 @@ function RowOf({
       return (
         <TimelinePush
           {...attributes}
-          actor={withoutBidi(row.actor)}
+          {...actorOf(row.actor)}
           when={when(row.at, now)}
+          at={row.at}
           revision={revisionOf(row.revision)}
           commits={commitsOf(row.commits)}
           menu
@@ -1001,7 +1369,7 @@ function RowOf({
       return (
         <TimelineForcePush
           {...attributes}
-          actor={withoutBidi(row.actor)}
+          {...actorOf(row.actor)}
           branch={row.branch}
           {...forcedOf(tab, row, now)}
           commits={commitsOf(row.commits)}
@@ -1010,7 +1378,7 @@ function RowOf({
               ? {
                   pushes: row.pushes.map((push) => forcedOf(tab, push, now)),
                   command: { command: 'timeline.expand', target: { kind: 'row', row: row.key } },
-                  open: isExpanded(tab, row),
+                  open,
                 }
               : undefined
           }
@@ -1024,30 +1392,14 @@ function RowOf({
           glyph={row.glyph}
           tone={row.tone}
           when={when(row.at, now)}
+          at={row.at}
           menu
         >
           <Sentence parts={row.parts} />
         </TimelineEvent>
       );
-    case 'sent':
-      // Drawn as GitHub's copy will be, which takes its place with nothing moving, from the text
-      // sent and the tree its card will start from: its `⋯` too, once GitHub has it.
-      return (
-        <TimelineComment
-          {...attributes}
-          data-sent=""
-          author={withoutBidi(row.author.login)}
-          image={imageOf(row.author, 'xl')}
-          when={row.at === undefined ? '' : when(row.at, now)}
-          mine
-          byAuthor={row.byAuthor}
-          sending={row.sending}
-          menu
-          body={<Preview view={tab} text={row.body} pull={pull} flush sent />}
-        />
-      );
     default:
       row satisfies never;
       return null;
   }
-}
+});

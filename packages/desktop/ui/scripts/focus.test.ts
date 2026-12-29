@@ -34,6 +34,9 @@ describe("Lo's focus style", () => {
     const rules = rulesOf(await buildCss([]));
     const none = rules.find((rule) => rule.selector.includes('aria-activedescendant'));
     expect(none?.selector).toContain('.cm-content');
+    // One with no rows yet has none to show it on, and rings nothing.
+    for (const list of ['listbox', 'tree', 'grid'])
+      expect(none?.selector).toContain(`[role='${list}']`);
     // The panes: the middle view, the overview and the overview's scrolling article.
     for (const pane of ['data-lo-middle', 'data-lo-overview', '.lo-ov']) {
       expect(none?.selector).toContain(pane);

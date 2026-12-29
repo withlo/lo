@@ -5,7 +5,6 @@ import {
   Bindings,
   declaredBindings,
   match,
-  SEQUENCE_TIMEOUT,
   type Focus,
   type Outcome,
   type Pending,
@@ -23,6 +22,8 @@ function view(scope: string, mode: Mode = 'normal', pending = false, count?: num
   return { scope, text: false, view: { mode, pending, count } };
 }
 const diff = view('diff');
+/** The diff with Vim keys off. */
+const plain: Focus = { ...diff, view: { mode: 'normal', pending: false, plain: true } };
 const tree: Focus = { scope: 'tree', text: false };
 const anywhere: Focus = { scope: 'window', text: false };
 
@@ -36,7 +37,9 @@ function said(outcome: Outcome): string {
     case 'run':
       return `run ${outcome.command.id}${outcome.count === undefined ? '' : ` ×${outcome.count}`}`;
     case 'replay':
-      return outcome.strokes.length === 0 ? 'replay' : `replay ${vimKeys(outcome.strokes)}`;
+      return `replay ${vimKeys(outcome.strokes)}`;
+    case 'none':
+      return `none ${vimKeys(outcome.strokes)}`;
     case 'arrow':
       return outcome.key;
     case 'pass':
@@ -52,18 +55,14 @@ interface Typing {
   readonly system?: System;
   /** The bindings to match with, in place of the test commands'. */
   readonly bindings?: Bindings;
-  /** When each key is pressed, in ms; by default 10 ms apart. */
-  readonly times?: readonly number[];
   readonly repeat?: readonly boolean[];
   readonly composing?: boolean;
-  /** The focus to match a key in again after held keys went back to the view. */
-  readonly afterReplay?: Focus;
   readonly pending?: Pending;
 }
 
 /**
- * Types `keys` (each written in Lo's notation) where `focus` is, as the registry does: after a
- * replay, the same key is matched again. Returns what became of each, and what's left pending.
+ * Types `keys` (each written in Lo's notation) where `focus` is, as the registry does. Returns what
+ * became of each, and what's left pending.
  */
 function type(
   keys: readonly string[],
@@ -81,14 +80,9 @@ function type(
       stroke,
       repeat: typing.repeat?.[index] ?? false,
       composing: typing.composing ?? false,
-      time: typing.times?.[index] ?? index * 10,
     };
-    let step = match(bindings, pending, press, focus);
+    const step = match(bindings, pending, press, focus);
     outcomes.push(said(step.outcome));
-    if (step.outcome.kind === 'replay') {
-      step = match(bindings, undefined, press, typing.afterReplay ?? focus);
-      outcomes.push(said(step.outcome));
-    }
     pending = step.pending;
   });
   return { said: outcomes, pending };
@@ -103,23 +97,31 @@ describe('sequences', () => {
     expect(type(['z', 'R'], tree).said).toEqual(['hold', 'run tree.openAll']);
   });
 
-  test('a key that doesn’t complete one sends the held key back, then is matched afresh', () => {
-    // `y w` still yanks a word: Vim gets `y` back, and `w` goes on to it.
-    expect(type(['y', 'w'], diff).said).toEqual(['hold', 'replay y', 'pass']);
-    // Vim is in the middle of a command once it has `y`, so `e` is Vim's too.
-    expect(type(['y', 'e'], diff, { afterReplay: view('diff', 'normal', true) }).said).toEqual([
-      'hold',
-      'replay y',
-      'pass',
-    ]);
-    // A chord Lo doesn't take goes to Vim after the held key.
-    expect(type(['y', 'ctrl+x'], diff).said).toEqual(['hold', 'replay y', 'pass']);
-    // Vim's own `gg`.
-    expect(type(['g', 'g'], diff, { afterReplay: view('diff', 'normal', true) }).said).toEqual([
-      'hold',
-      'replay g',
-      'pass',
-    ]);
+  test('in a code view with Vim, a key that doesn’t complete one goes to Vim after the held key', () => {
+    // `y w` still yanks a word.
+    expect(type(['y', 'w'], diff).said).toEqual(['hold', 'replay y']);
+    // `e` marks a file viewed alone, and never here.
+    expect(type(['y', 'e'], diff)).toEqual({ said: ['hold', 'replay y'], pending: undefined });
+    // A chord Lo doesn't take goes to Vim too, and so does Vim's own `gg`.
+    expect(type(['y', 'ctrl+x'], diff).said).toEqual(['hold', 'replay y']);
+    expect(type(['g', 'g'], diff).said).toEqual(['hold', 'replay g']);
+  });
+
+  test('anywhere else it’s dropped with the held key, whatever it runs alone', () => {
+    // `e` marks a file viewed alone, in the tree and with Vim keys off.
+    expect(type(['z', 'e'], tree)).toEqual({ said: ['hold', 'none ze'], pending: undefined });
+    expect(type(['z', 'e', 'e'], tree).said).toEqual(['hold', 'none ze', 'run diff.markViewed']);
+    expect(type(['g', 'e'], plain).said).toEqual(['hold', 'none ge']);
+    // The start of a sequence starts none, nor does the same key again.
+    expect(type(['z', 'z', 'R'], tree).said).toEqual(['hold', 'none zz', 'pass']);
+    // A count goes with them.
+    expect(
+      type(['z', 'q'], tree, { pending: { strokes: [], count: 3, scope: 'tree' } }).said,
+    ).toEqual(['hold', 'none zq']);
+    // A chord Lo doesn't take means what it does alone.
+    expect(type(['z', 'cmd+c'], tree).said).toEqual(['hold', 'pass']);
+    // With Vim keys off, `g g` is the view's own.
+    expect(type(['g', 'g'], plain).said).toEqual(['hold', 'replay g']);
   });
 
   test('a chord Lo runs drops the held keys, so Vim isn’t left mid-command', () => {
@@ -140,46 +142,22 @@ describe('sequences', () => {
     expect(type(['esc', 'esc'], view('box')).said).toEqual(['hold', 'run review.close']);
   });
 
-  test('in a code view the held key waits for the next however long, as Vim’s own `y` does', () => {
-    expect(type(['y', 'l'], diff, { times: [0, SEQUENCE_TIMEOUT * 10] }).said).toEqual([
-      'hold',
-      'run diff.copyLink',
-    ]);
-    // What doesn't go on with it still goes to Vim after it.
-    expect(type(['y', 'w'], diff, { times: [0, SEQUENCE_TIMEOUT * 10] }).said).toEqual([
-      'hold',
-      'replay y',
-      'pass',
-    ]);
-  });
-
-  test('anywhere else it waits a second', () => {
-    expect(type(['z', 'R'], tree, { times: [0, SEQUENCE_TIMEOUT - 1] }).said).toEqual([
-      'hold',
-      'run tree.openAll',
-    ]);
-    // Measured from the last key held.
-    expect(type(['z', 'R'], tree, { times: [0, SEQUENCE_TIMEOUT + 5] }).said).toEqual([
-      'hold',
-      'replay z',
-      'pass',
-    ]);
-  });
-
   test('keys held in one scope are dropped in another', () => {
     const { pending } = type(['z'], tree);
     expect(pending).toBeDefined();
     expect(type(['R'], diff, { pending }).said).toEqual(['pass']);
   });
 
-  test('keys held with focus nowhere in particular go on where it has moved, for a second', () => {
+  test('keys held with focus nowhere in particular go on where it has moved', () => {
     const bindings = new Bindings('mac', declaredBindings(testCommands([], [queue]), 'mac'));
     const { pending } = type(['g'], anywhere, { bindings });
     expect(pending).toBeDefined();
-    expect(type(['q'], diff, { bindings, pending, times: [20] }).said).toEqual(['run queue.show']);
-    // Held outside a code view, they don't wait on in one.
-    expect(type(['q'], diff, { bindings, pending, times: [SEQUENCE_TIMEOUT] }).said).toEqual([
-      'replay g',
+    expect(type(['q'], diff, { bindings, pending }).said).toEqual(['run queue.show']);
+    expect(type(['e'], diff, { bindings, pending }).said).toEqual(['replay g']);
+    expect(type(['e'], tree, { bindings, pending }).said).toEqual(['none ge']);
+    // Where keys type, the next one is text.
+    expect(type(['e'], view('box', 'insert'), { bindings, pending }).said).toEqual(['pass']);
+    expect(type(['e'], { scope: 'palette', text: true }, { bindings, pending }).said).toEqual([
       'pass',
     ]);
   });
@@ -197,7 +175,7 @@ describe('precedence', () => {
     expect(type(['e'], diff).said).toEqual(['run diff.markViewed']);
     expect(type(['e'], tree).said).toEqual(['run diff.markViewed']);
     expect(type(['e'], anywhere).said).toEqual(['pass']);
-    expect(type(['z', 'R'], diff).said).toEqual(['hold', 'replay z', 'pass']);
+    expect(type(['z', 'R'], diff).said).toEqual(['hold', 'replay z']);
   });
 
   test('a scope can be left out', () => {
@@ -266,7 +244,7 @@ describe('precedence', () => {
     const step = match(
       bindings,
       undefined,
-      { stroke: stroke!, repeat: false, composing: false, time: 0 },
+      { stroke: stroke!, repeat: false, composing: false },
       anywhere,
     );
     expect(step.outcome).toEqual({ kind: 'run', command: byId('keys.tree') });
@@ -305,11 +283,6 @@ describe('Vim', () => {
   });
 
   test('with Vim keys off a code view has no Vim, so Lo runs its motions there too', () => {
-    const plain: Focus = {
-      scope: 'diff',
-      text: false,
-      view: { mode: 'normal', pending: false, plain: true },
-    };
     expect(type([']', 'f'], plain).said).toEqual(['hold', 'run diff.nextFile']);
     // The keys documented as Vim's own go on to the view, which has plain keys for them.
     expect(type(['j'], plain).said).toEqual(['pass']);
@@ -471,12 +444,8 @@ describe('text', () => {
     const press = (key: string, focus: Focus) => {
       const [stroke] = systemStrokes(parseKeys(key), 'mac');
       return said(
-        match(
-          bindings,
-          undefined,
-          { stroke: stroke!, repeat: false, composing: false, time: 0 },
-          focus,
-        ).outcome,
+        match(bindings, undefined, { stroke: stroke!, repeat: false, composing: false }, focus)
+          .outcome,
       );
     };
     expect(press('p', menu)).toBe('run menu.pick');
@@ -598,12 +567,15 @@ describe('counts', () => {
 
   test('in a code view a count goes on to Vim with any other key', () => {
     // `3yl` is Vim's: the held `y` goes back, and `l` after it.
-    expect(type(['y', 'l'], three, { bindings, afterReplay: operator }).said).toEqual([
-      'hold',
-      'replay y',
-      'pass',
-    ]);
+    expect(type(['y', 'l'], three, { bindings }).said).toEqual(['hold', 'replay y']);
     expect(type(['g'], three, { bindings }).said).toEqual(['pass']);
+    // In visual mode `y` is Vim's, at once, and with Vim keys off, the start of Lo's `yy`.
+    expect(type(['y', 'y'], view('diff', 'visual'), { bindings }).said).toEqual(['pass', 'pass']);
+    const selected: Focus = { ...plain, view: { mode: 'visual', pending: false, plain: true } };
+    expect(type(['y', 'y'], selected, { bindings }).said).toEqual([
+      'hold',
+      'run counted.copyLines',
+    ]);
     // In visual mode a count is Vim's, to move the selection's end.
     expect(type(['e'], view('diff', 'visual', true, 3), { bindings }).said).toEqual(['pass']);
     // After an operator, the count isn't all Vim holds.
@@ -638,11 +610,6 @@ describe('counts', () => {
   });
 
   test('with Vim keys off, a code view’s count is Lo’s to keep, as it is elsewhere', () => {
-    const plain: Focus = {
-      scope: 'diff',
-      text: false,
-      view: { mode: 'normal', pending: false, plain: true },
-    };
     expect(type(['2', 'y', 'y'], plain, { bindings }).said).toEqual([
       'hold',
       'hold',
@@ -670,12 +637,14 @@ describe('counts', () => {
     expect(type(['z', 'esc'], tree, { bindings }).said).toEqual(['hold', 'stop']);
   });
 
-  test('a count waits as a held key does, and only where a command of the scope’s takes one', () => {
-    expect(type(['3', 'j'], tree, { bindings, times: [0, SEQUENCE_TIMEOUT + 1] }).said).toEqual([
-      'hold',
-      'replay',
-      'run counted.down',
-    ]);
+  test('Esc is a code view’s own while something is selected there with Vim keys off', () => {
+    const selecting: Focus = { ...plain, view: { ...plain.view!, selects: true } };
+    expect(type(['esc'], selecting, { bindings }).said).toEqual(['pass']);
+    expect(type(['z', 'esc'], selecting, { bindings }).said).toEqual(['hold', 'stop']);
+    expect(type(['esc'], plain, { bindings }).said).toEqual(['run counted.middle']);
+  });
+
+  test('is kept only where a command of the scope’s takes one', () => {
     // Nothing of its own takes one in the window: `]s` there is for anywhere.
     expect(type(['3'], anywhere, { bindings }).said).toEqual(['pass']);
     expect(type(['3'], { scope: 'tree', text: true }, { bindings }).said).toEqual(['pass']);

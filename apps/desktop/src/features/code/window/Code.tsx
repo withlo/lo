@@ -1,6 +1,6 @@
 // What code features draw: the frame of a peek, in the parts its code view makes for it; the
-// references panel, in the right panel; the card over a word, which never takes focus; the outline's
-// palette; and what the status bar says when a key finds nothing.
+// references panel, in the right panel; the card over a word, which never takes focus; and the
+// outline's palette.
 
 import {
   EmptyState,
@@ -16,7 +16,6 @@ import {
   reveal,
   SourceMark,
   Spinner,
-  StatusItem,
   Tag,
   TypeHover,
 } from '@lo/ui';
@@ -56,7 +55,6 @@ import {
   typeOutline,
   type OpenPeek,
 } from './navigate.ts';
-import { said } from './said.ts';
 
 /** The first key `id` has now, as this system shows it, if it has one. */
 function keysOf(id: string): string[] | undefined {
@@ -361,15 +359,5 @@ export function CodeOverlays(): ReactNode {
       <HoverCard />
       <OutlinePalette />
     </>
-  );
-}
-
-/** What the status bar says when a key finds nothing, for a few seconds. */
-export function SaidStatus({ tab }: { tab: PullTab }): ReactNode {
-  const message = useTabState(said, tab.id);
-  return (
-    <span role="status" className="inline-flex min-w-0">
-      {message && <StatusItem key={message.count}>{message.text}</StatusItem>}
-    </span>
   );
 }

@@ -4,12 +4,16 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import syntax from '@lo/design/syntax.json' with { type: 'json' };
 import {
+  CODE_TOKENS,
   githubTree,
   markdownTree,
   type Block,
+  type Code,
   type Image,
   type Inline,
+  type Plain,
   type Tree,
 } from '@lo/markdown';
 
@@ -17,6 +21,7 @@ import { act } from 'react';
 
 import { buildCss, hasRule } from '../../scripts/stylesheet.ts';
 import { cleanUp, click, disallowed, ids, press, render, rerender } from '../../test/dom.ts';
+import { CopyRoute } from '../CopyButton.tsx';
 import { Icon } from '../Icon.tsx';
 import type { IconName } from '../icons.ts';
 import {
@@ -29,8 +34,10 @@ import {
   MarkdownProvider,
   MAX_IMAGES,
   type Followed,
+  type MarkdownExtension,
   type Rendering,
 } from './index.ts';
+import { MOST_PIECES } from './shares.ts';
 
 beforeAll(() => {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
@@ -75,7 +82,12 @@ const BLOCKS: { [K in Block['kind']]: Extract<Block, { kind: K }> } = {
       { checked: false, children: [paragraph(text('Not done'))] },
     ],
   },
-  code: { kind: 'code', language: 'ts', text: 'const a = 1;\nconst b = 2;' },
+  code: {
+    kind: 'code',
+    language: 'ts',
+    text: 'const a = 1;\nconst b = 2;',
+    tokens: [0, 5, CODE_TOKENS.indexOf('keyword')],
+  },
   table: {
     kind: 'table',
     align: ['left', 'right'],
@@ -229,6 +241,178 @@ describe('Markdown', () => {
     expect(block?.querySelector('code')?.className).toContain('code-small');
   });
 
+  it('colors code as its tree says, saying all it says, and only that', () => {
+    const [keyword, string] = ['keyword', 'string'].map((name) =>
+      CODE_TOKENS.findIndex((each) => each === name),
+    );
+    const code: Code = {
+      kind: 'code',
+      text: 'if x == "a" ',
+      tokens: [0, 2, keyword!, 8, 11, string!],
+    };
+    const page = render(<Markdown tree={tree([code])} />);
+    expect(page.querySelector('code')?.textContent).toBe(code.text);
+    expect(
+      [...page.querySelectorAll('code > span')].map((each) => [each.textContent, each.className]),
+    ).toEqual([
+      ['if', 'lo-syn-keyword'],
+      ['"a"', 'lo-syn-string'],
+    ]);
+  });
+
+  it('has a class in the design for each thing a stretch of code can be', () => {
+    expect(CODE_TOKENS.filter((token) => !syntax.includes(token))).toEqual([]);
+  });
+
+  it('draws code with much to color plain first, and colors it in place', () => {
+    const words = 500;
+    const tokens = Array.from({ length: words }, (_, at) => [3 * at, 3 * at + 2, 0]).flat();
+    const many: Code = { kind: 'code', text: 'if '.repeat(words), tokens };
+    const first = (code: Code) => renderToStaticMarkup(<Markdown tree={tree([code])} />);
+    expect(first(many)).not.toContain('lo-syn-');
+    expect(first({ ...many, tokens: tokens.slice(0, 300) })).toContain('lo-syn-');
+    const page = render(<Markdown tree={tree([many])} />);
+    expect(page.querySelectorAll('code > span')).toHaveLength(words);
+    expect(page.querySelector('code')?.textContent).toBe(many.text);
+    // Read again, saying the same, it's never plain between.
+    const word = page.querySelector('code > span');
+    rerender(page, <Markdown tree={tree([{ ...many }])} />);
+    expect(page.querySelector('code > span')).toBe(word);
+    // What comes at once is counted over the post, and a block that's few can still be part of it.
+    const few = { ...many, tokens: tokens.slice(0, 900) };
+    const post = renderToStaticMarkup(<Markdown tree={tree([few, { ...few }, BLOCKS.code])} />);
+    expect(post.match(/lo-syn-\w+/g)).toHaveLength(301);
+  });
+
+  it('draws the first lines of a post’s diffs as lines, and the rest of them as text', () => {
+    const half = MOST_PIECES / 2;
+    const diff: Code = { kind: 'code', language: 'diff', text: '+a\n'.repeat(half) };
+    const page = render(<Markdown tree={tree([diff, { ...diff }, { ...diff }])} />);
+    const blocks = [...page.querySelectorAll('pre > code')];
+    expect(blocks.map((each) => each.querySelectorAll('ins > span').length)).toEqual([
+      half,
+      half,
+      0,
+    ]);
+    expect(blocks[2]?.textContent).toBe(diff.text.trimEnd());
+  });
+
+  it('shows what nobody sees in code, a mark for each, and copies it as it’s written', async () => {
+    const written = 'a\u202Eb';
+    const copied: string[] = [];
+    const page = render(
+      <CopyRoute copy={async (words) => void copied.push(words)}>
+        <Markdown
+          tree={tree([
+            { kind: 'code', text: written, tokens: [0, 2, 0] },
+            { kind: 'code', language: 'diff', text: `+${written}` },
+            { kind: 'suggestion', text: written },
+          ])}
+        />
+      </CopyRoute>,
+    );
+    for (const block of page.querySelectorAll('pre')) {
+      const mark = block.querySelector('[role="img"]');
+      expect(mark?.getAttribute('aria-label')).toBe('U+202E right-to-left override');
+      expect(block.textContent).toMatch(/aU\+202Eb$/);
+    }
+    await act(async () => {
+      page.querySelector<HTMLElement>('button')!.click();
+    });
+    expect(copied).toEqual([written]);
+    expect(disallowed(page.firstElementChild!, allowed)).toEqual([]);
+    // More than may be drawn are text, so no comment can fill the page with them.
+    const many = render(<Markdown tree={tree([{ kind: 'code', text: '\u200B'.repeat(9_000) }])} />);
+    expect(many.querySelectorAll('[role="img"]')).toHaveLength(MOST_PIECES);
+    expect(many.textContent).toContain('‹U+200B›‹U+200B›');
+  });
+
+  it('draws code a permalink is to under a link to it, with its lines’ numbers', () => {
+    const code: Code = {
+      kind: 'code',
+      text: 'if (x) {\n\n  y()',
+      from: { url: 'https://github.com/o/r/blob/0123abc/a.ts#L7-L9', file: 'r/a.ts', line: 7 },
+    };
+    const follow = vi.fn<(target: Followed) => void>();
+    const page = render(<Markdown tree={tree([code])} onFollow={follow} />);
+    const link = page.querySelector<HTMLElement>('[role="link"]')!;
+    expect(link.textContent).toBe('r/a.ts');
+    // Where there's no room for all of it, its folders are cut.
+    expect([...link.children].map((each) => each.textContent)).toEqual(['r/', 'a.ts']);
+    act(() => link.click());
+    expect(follow.mock.calls[0]?.[0]).toEqual({ kind: 'web', url: code.from!.url });
+    expect(page.textContent).toContain('lines 7–9');
+    // The numbers are no part of the code, to a screen reader or a drag.
+    const numbers = page.querySelector('pre > [aria-hidden="true"]')!;
+    expect(numbers.textContent).toBe('7\n8\n9');
+    expect(numbers.classList).toContain('select-none');
+    expect(page.querySelector('code')?.textContent).toBe(code.text);
+    // Whoever shows the document can put its own name there, in place of the link or around it.
+    const named = render(<Markdown tree={tree([code])} extension={NAMED} />);
+    expect(named.querySelector('b [role="link"]')?.textContent).toBe('r/a.ts');
+    const one: Code = { ...code, text: 'x', from: { ...code.from!, commit: '0123abc' } };
+    expect(render(<Markdown tree={tree([one])} />).textContent).toContain('line 7 · 0123abc');
+    // Of a page Lo wouldn't open, it's the name alone.
+    const nowhere = render(<Markdown tree={tree([{ ...code, from: { file: 'r/a.ts' } }])} />);
+    expect(nowhere.querySelector('[role="link"], pre > [aria-hidden]')).toBeNull();
+    expect(nowhere.textContent).toContain('r/a.ts');
+  });
+
+  it('draws a diff as the diff draws a change, the lines that changed together as one', () => {
+    const diff = '--- a/x\n+++ b/x\n@@ -1,3 +1,4 @@\n kept\n\n--- gone\n+new\n+newer\n';
+    const page = render(<Markdown tree={tree([{ kind: 'code', language: 'diff', text: diff }])} />);
+    const runs = [...page.querySelectorAll('code > *')];
+    const looks = ['text-fg-muted', 'bg-diff-add-bg', 'bg-diff-del-bg'];
+    expect(
+      runs.map((run) => [
+        run.localName,
+        run.textContent,
+        looks.find((look) => run.classList.contains(look)),
+      ]),
+    ).toEqual([
+      ['span', '--- a/x\n+++ b/x\n@@ -1,3 +1,4 @@', 'text-fg-muted'],
+      ['span', ' kept\n', undefined],
+      ['del', '--- gone', 'bg-diff-del-bg'],
+      ['ins', '+new\n+newer', 'bg-diff-add-bg'],
+    ]);
+    // An empty line has a line's height.
+    expect(runs[1]?.querySelector('br')).not.toBeNull();
+    // A screen reader hears `del` and `ins` in place of the signs.
+    expect(runs[3]?.querySelectorAll('[aria-hidden="true"]')).toHaveLength(2);
+  });
+
+  it('copies a code block as it’s written, and offers it only where a press can', async () => {
+    const copied: string[] = [];
+    const copy = async (words: string) => void copied.push(words);
+    const code: Code = { kind: 'code', language: 'ts', text: 'const a = 1;', tokens: [0, 5, 0] };
+    const page = render(
+      <CopyRoute copy={copy}>
+        <Markdown tree={tree([code])} />
+      </CopyRoute>,
+    );
+    await act(async () => {
+      page.querySelector<HTMLElement>('button')!.click();
+    });
+    expect(copied).toEqual(['const a = 1;']);
+    expect(page.querySelector('[role="status"]')?.textContent).toBe('Copied');
+    // In a copy of text, as a term's hover card has, and on a surface that takes no focus.
+    const quiet = (change: Partial<Rendering>) => {
+      const rendering: Rendering = {
+        anchors: new Anchors('q-', [code]),
+        follow: () => undefined,
+        extension: {},
+        interactive: true,
+        ...change,
+      };
+      return render(
+        <MarkdownProvider rendering={rendering}>{drawBlock(code, rendering)}</MarkdownProvider>,
+      );
+    };
+    expect(quiet({}).querySelectorAll('button')).toHaveLength(1);
+    expect(quiet({ interactive: false }).querySelector('button')).toBeNull();
+    expect(quiet({ focusable: false }).querySelector('button')).toBeNull();
+  });
+
   it('draws a suggested change as the diff does: the lines it replaces over the lines it suggests', () => {
     const page = render(
       <Markdown
@@ -236,7 +420,7 @@ describe('Markdown', () => {
       />,
     );
     expect(page.querySelector('p')?.textContent).toBe('Suggested change');
-    // One block, a row on the code's line each, the pair with the code view's room over and under.
+    // One block, the pair with the code view's room over and under.
     expect(page.querySelectorAll('pre')).toHaveLength(1);
     expect(page.querySelector('pre')?.className).toContain('py-8');
     expect(page.querySelector('pre > code')?.className).toContain('suggestion-lines');
@@ -312,15 +496,24 @@ describe('Markdown', () => {
   });
 });
 
-/** `blocks` drawn as markup, under a rendering with `rendering`'s settings. */
+/** Puts a name of its own over code shown in place of a link to it, around the link. */
+const NAMED: MarkdownExtension<Plain> = {
+  source: (from, link) => (
+    <b>
+      {from.line} {link}
+    </b>
+  ),
+};
+
 /** A suggested change's lines, in `group`, its `del` or `ins`, each as its sign and its text. */
 function lines(group: Element | null | undefined): string[][] {
-  const cells = [...(group?.children ?? [])].map((each) => each.textContent);
-  const out: string[][] = [];
-  for (let at = 0; at < cells.length; at += 2) out.push([cells[at]!, cells[at + 1]!]);
-  return out;
+  const [signs = [], code = []] = [...(group?.children ?? [])].map((each) =>
+    each.textContent.split('\n'),
+  );
+  return signs.map((sign, at) => [sign, code[at] ?? '']);
 }
 
+/** `blocks` drawn as markup, under a rendering with `rendering`'s settings. */
 function drawn(blocks: Block[], rendering: Partial<Rendering>): string {
   return renderToStaticMarkup(
     <MarkdownProvider
@@ -396,6 +589,7 @@ function followed() {
           link('https://example.com/a', 'secure'),
           text(' '),
           link('http://example.com/b', 'plain'),
+          link('http://localhost:3000/', 'local'),
         ),
         paragraph({
           kind: 'image',
@@ -417,22 +611,27 @@ const web = (url: string): Inline => ({
 });
 
 describe('links', () => {
-  it('hands an https:// page to whoever shows the text, by a click or ⏎, and has no address', () => {
+  it('hands a page to whoever shows the text, by a click or ⏎, and has no address', () => {
     const { page, onFollow } = followed();
     const links = [...page.querySelectorAll('a')];
-    expect(links.map((link) => link.textContent)).toEqual(['secure', 'Image']);
+    expect(links.map((link) => link.textContent)).toEqual(['secure', 'plain', 'local', 'Image']);
     click(links[0]!);
     press(links[0]!, 'Enter');
+    // A plain http:// one is handed over as what it opens, or as the address to copy.
+    click(links[1]!);
+    click(links[2]!);
     expect(onFollow.mock.calls.map(([target]) => target)).toEqual([
       { kind: 'web', url: 'https://example.com/a' },
       { kind: 'web', url: 'https://example.com/a' },
+      { kind: 'web', url: 'https://example.com/b' },
+      { kind: 'web', url: 'http://localhost:3000' },
     ]);
     expect(onFollow.mock.calls[0]?.[1]).toBe(links[0]);
     // An image shows as a link to itself, and loads nothing.
-    click(links[1]!);
+    click(links[3]!);
     expect(onFollow).toHaveBeenLastCalledWith(
       { kind: 'web', url: 'https://user-images.githubusercontent.com/1/a.png' },
-      links[1],
+      links[3],
     );
     expect(page.querySelector('[href], [src], img')).toBeNull();
     // Links take focus, and say they're links.
@@ -441,16 +640,7 @@ describe('links', () => {
     );
   });
 
-  it('shows a plain http:// page as its text, which no key or click follows', () => {
-    const { page, onFollow } = followed();
-    const words = [...page.querySelectorAll('p')][0]!;
-    expect(words.textContent).toBe('secure plain');
-    expect([...words.querySelectorAll('a')].map((link) => link.textContent)).toEqual(['secure']);
-    click(words);
-    expect(onFollow).not.toHaveBeenCalled();
-  });
-
-  it('never makes a link of an address that isn’t an https:// page, even one put in a tree', () => {
+  it('never makes a link of an address that isn’t a web page’s, even one put in a tree', () => {
     const onFollow = vi.fn<(target: Followed, from: Element) => void>();
     const addresses = [
       'javascript:alert(1)',

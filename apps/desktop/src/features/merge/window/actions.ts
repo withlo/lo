@@ -2,16 +2,18 @@
 // open a reason's page, step through the methods, go to the squash commit's text, and close it,
 // going on to the next unresolved thread when asked. And what stands over from its commit's fields,
 // or from the one a merge past the rules has its number typed in: `Esc` leaves them for the panel.
+// `⌘⇧⏎` opens it on approving first, or turns the open one to that.
 
 import { runControl, type Target } from '@lo/ui/commands';
 
-import { focusedTarget } from '../../../window/commands/bar.ts';
+import { focusedTarget, runFromBar } from '../../../window/commands/bar.ts';
 import { focusMiddle, registry } from '../../../window/commands/registry.ts';
+import { goToUnresolved, unresolvedIn } from '../../comments/window/shared.ts';
 import { activeTab, namedIn, pullOf, withoutBidi, type PullTab } from '../../tab/window/shared.ts';
 import type { MergeState } from '../contract.ts';
 import { main } from './main.ts';
-import { panelRows } from './places.ts';
 import { listOf } from './bypass.ts';
+import { panelRows, shownRows } from './places.ts';
 import { askedOf } from './lit.ts';
 import { queueOf } from './queued.ts';
 import { seenIn, sentOf } from './sent.ts';
@@ -93,9 +95,9 @@ function onScreen(): { id: string; state: MergeState | undefined } | string {
   return statusOf(tab.id, tab.number);
 }
 
-/** The merge panel's reasons for view `id`'s status `state`, its merge queue's first. */
+/** The merge panel's reasons for view `id`'s status `state`, as the panel shows them. */
 function reasonsOf(id: string, state: MergeState): Row[] {
-  return panelRows(state, queueOf(id));
+  return shownRows(panelRows(state, queueOf(id)), state, askedOf(state, panels.get(id)));
 }
 
 /** The view whose panel is open, with its status, once Lo has read one. */
@@ -123,8 +125,18 @@ export function isOpen(): true | string {
 export function openPanel(id?: string, number = 0, at?: number): void {
   const found = id === undefined ? onScreen() : statusOf(id, number);
   if (typeof found === 'string') return;
+  const ship = approvesFirst(found.id);
+  panels.update(found.id, (panel) => ({ ...panel, open: true, at, ship }));
   const [first] = found.state ? reasonsOf(found.id, found.state) : [];
-  panels.update(found.id, (panel) => ({ ...panel, open: true, at, focused: first?.key }));
+  panels.update(found.id, (panel) => ({ ...panel, focused: first?.key }));
+}
+
+/** Whether what was pressed for view `id` approves first, and is held, or never went: its panel opens on that. */
+function approvesFirst(id: string): boolean {
+  const pull = namedIn(id);
+  const sent = pull && sentOf({ ...pull, id });
+  if (!sent || !(sent.held || sent.needs)) return false;
+  return sent.job.approval === 'waits' || sent.job.approval === 'failed';
 }
 
 /**
@@ -148,6 +160,7 @@ export function closePanel(id: string): void {
     open: false,
     held: undefined,
     bypass: undefined,
+    ship: false,
     note: undefined,
     trouble: undefined,
   }));
@@ -162,6 +175,24 @@ export function startBypass(id: string): void {
   panels.update(id, (panel) => ({
     ...panel,
     bypass: { typed: '', list, before: undefined },
+    ship: false,
+    note: undefined,
+    trouble: undefined,
+  }));
+}
+
+/**
+ * View `id`'s merge panel approves the revision on screen first, and then merges: opened on it for pull
+ * request `number`, or turned to it where it's open.
+ */
+export function startShip(id: string, number: number): void {
+  if (!panels.get(id).open) openPanel(id, number);
+  if (!panels.get(id).open) return;
+  panels.update(id, (panel) => ({
+    ...panel,
+    focused: undefined,
+    bypass: undefined,
+    ship: true,
     note: undefined,
     trouble: undefined,
   }));
@@ -194,10 +225,20 @@ function pageOf(target: Target): { id: string; page: string } | string {
   return page === undefined ? 'No page to open' : { id: open.id, page };
 }
 
-/** Whether the reason right-clicked, or the one the keyboard is on, has a page to open, or why not. */
+/** Whether the merge panel of the pull request on screen is open, its status read yet or not. */
+function panelShown(): boolean {
+  const found = onScreen();
+  return typeof found !== 'string' && panels.get(found.id).open;
+}
+
+/**
+ * Whether there's a page to open, or why not: the page of the reason right-clicked, or of the one the
+ * keyboard is on, or the pull request's own, where that one has none.
+ */
 export function hasPage(target: Target): true | string {
   const found = pageOf(target);
-  return typeof found === 'string' ? found : true;
+  if (typeof found !== 'string') return true;
+  return reasonOf(target) === undefined && panelShown() ? true : found;
 }
 
 /** Whether a right-click menu on `target` lists Open: a reason's, with a page to open. */
@@ -220,10 +261,14 @@ export function openPage(id: string, url: string): void {
     });
 }
 
-/** Opens the page of the reason right-clicked, or the one the keyboard is on. */
+/**
+ * Opens the page of the reason right-clicked, or the one the keyboard is on, or, where that one has
+ * none, the pull request's own, as `gx` does anywhere in its tab.
+ */
 export function openReason(target: Target): void {
   const found = pageOf(target);
   if (typeof found !== 'string') openPage(found.id, found.page);
+  else if (reasonOf(target) === undefined) runControl('tab.openOnGithub');
 }
 
 /**
@@ -244,17 +289,17 @@ function heldIn(id: string): boolean {
 export function stepMethod(step: 1 | -1): void {
   const open = opened();
   if (!open) return;
-  const { method: chosen, bypass, sending } = panels.get(open.id);
+  const panel = panels.get(open.id);
   // It was pressed with the one shown.
-  if (sending !== undefined || heldIn(open.id)) return;
-  const method = steppedMethod(open.state, chosen, askedOf(open.state, bypass), step);
-  if (method !== undefined) panels.update(open.id, (panel) => ({ ...panel, method }));
+  if (panel.sending !== undefined || heldIn(open.id)) return;
+  const method = steppedMethod(open.state, panel.method, askedOf(open.state, panel), step);
+  if (method !== undefined) panels.update(open.id, (now) => ({ ...now, method }));
 }
 
 /** The squash commit's fields, while the panel shows them. */
 let titleField: HTMLInputElement | null = null;
 
-/** Keeps the squash commit's title field, for `e` to go to. */
+/** Keeps the squash commit's title field, for `i` to go to. */
 export function keepTitleField(field: HTMLInputElement | null): void {
   titleField = field;
 }
@@ -284,18 +329,22 @@ export function leaveCommit(): void {
   (list ?? panel)?.focus({ preventScroll: true });
 }
 
-/** Whether the pull request on screen has an unresolved thread to go to, or why not. */
+/**
+ * Whether the pull request on screen has an unresolved thread to go to, or why not. One that has to be
+ * resolved before a merge is among what blocks it, and the rest among the pull request's threads.
+ */
 export function hasConversation(): true | string {
   const open = opened();
   if (!open) return PANEL_FIRST;
-  return open.state.blockers.some((blocker) => blocker.kind === 'conversations')
-    ? true
-    : 'No unresolved threads';
+  if (open.state.blockers.some((blocker) => blocker.kind === 'conversations')) return true;
+  const left = unresolvedIn(open.id);
+  if (left === undefined) return 'Threads aren’t loaded yet';
+  return left > 0 || 'No unresolved threads';
 }
 
 /**
  * Closes the panel and, once it's gone and focus is back where it was, goes to the next unresolved
- * thread in the middle view.
+ * thread, from the diff's cursor where the diff is on screen.
  */
 export function nextConversation(): void {
   const open = opened();
@@ -309,7 +358,12 @@ export function nextConversation(): void {
       return;
     }
     focusMiddle();
-    registry().run('diff.nextThread', focusedTarget());
+    const tab = activeTab();
+    if (tab?.kind !== 'pull' || tab.id !== open.id) return;
+    goToUnresolved(tab, () => {
+      const ran = runFromBar(registry(), 'diff.nextThread', focusedTarget());
+      return ran === true && focusedTarget().kind === 'header';
+    });
   };
   requestAnimationFrame(go);
 }

@@ -55,7 +55,10 @@ export interface Account {
   /** The scopes GitHub said its token had when it signed in. */
   scopes: string[];
   source: AccountSource;
-  /** When it was first added, in seconds since the Unix epoch. Signing in again keeps it. */
+  /**
+   * When it was first added, in seconds since the Unix epoch: later than every account Lo had by
+   * then, so it's their order too. Signing in again keeps it.
+   */
   addedAt: number;
 }
 
@@ -65,7 +68,7 @@ export interface Account {
  * ignoring case, as on GitHub.
  */
 export interface AccountRows {
-  /** Every account, oldest first, and those added in the same second by login. */
+  /** Every account, oldest first, and those kept with the same second by login. */
   accounts(): Promise<Account[]>;
   /** Keeps the account's row in place of the one with its login, and forgets that GitHub refused it. */
   save(account: Account): Promise<void>;
@@ -281,7 +284,7 @@ export class Accounts {
     return () => this.#observers.delete(listener);
   }
 
-  /** The accounts, oldest first, and those added in the same second by login. */
+  /** The accounts, oldest first. */
   get accounts(): readonly Account[] {
     return this.#accounts;
   }
@@ -307,6 +310,8 @@ export class Accounts {
    */
   async add(user: AuthenticatedUser, grant: Grant, source: AccountSource): Promise<Account> {
     const existing = this.account(user.user.login);
+    // An import adds several within a second: each takes the next, or their order would be chance.
+    const newest = this.#accounts.at(-1)?.addedAt ?? 0;
     const account: Account = {
       login: user.user.login,
       userId: user.user.id,
@@ -314,7 +319,7 @@ export class Accounts {
       avatarUrl: user.user.avatar_url ?? undefined,
       scopes: [...user.scopes],
       source,
-      addedAt: existing?.addedAt ?? this.#now(),
+      addedAt: existing?.addedAt ?? Math.max(this.#now(), newest + 1),
     };
     const login = key(account.login);
     this.#removed.delete(login);
@@ -1054,7 +1059,7 @@ function expiryToRenew(account: Account, grant: Grant): number | undefined {
   return account.source === 'gh' ? undefined : grant.refresh?.expiresAt;
 }
 
-/** Orders accounts by when they were added, then by login ignoring case. */
+/** Orders accounts by when they were added, then, as rows from before can share a second, by login. */
 function byAdded(a: Account, b: Account): number {
   if (a.addedAt !== b.addedAt) return a.addedAt - b.addedAt;
   const [x, y] = [key(a.login), key(b.login)];

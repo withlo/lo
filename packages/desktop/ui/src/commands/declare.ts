@@ -123,9 +123,11 @@ export interface Declaration {
    * What it acts on at a line or a header, where that's not the line or header itself: the `thread`
    * there, as `r` replies to it, or its `file`, whichever line that is, as `e` marks it viewed. A key
    * acts only on what's in sight: with the cursor scrolled away, one on the file takes the file on
-   * screen, as the tree marks it, and any other brings what it acts on back first (`Away`).
+   * screen, as the tree marks it, and any other brings what it acts on back first (`Away`). Or
+   * `none`, for one that takes a list's row from that row's own menu, and at a key is for the whole
+   * window or tab, as `m` is on any row of the timeline.
    */
-  readonly acts?: 'thread' | 'file';
+  readonly acts?: 'thread' | 'file' | 'none';
   readonly when?: When;
   /**
    * `own`: one of Vim's keys, documented and never taken. `motion`: one of Lo's jumps, which a
@@ -153,6 +155,13 @@ export interface Declaration {
    * key goes in a scope that holds no field (`checkEditingKeys`).
    */
   readonly editsField?: true;
+  /**
+   * It opens a field with focus in it, as a comment box, so the reader may type on at once. Said of
+   * one that can be refused: what's typed right after that was meant for the field, and is no command.
+   * One that acts on what may be out of sight, which its key then only brings back, gives the rest of
+   * "Press `c` again to …", which is its label as a sentence has it: "comment on the file".
+   */
+  readonly opensField?: true | string;
   /** Running it records the place it leaves in the tab's history first. */
   readonly jump?: boolean;
   /** A held key runs it again with each repeat. Without it, a held key runs it once. */
@@ -185,6 +194,11 @@ export interface Declaration {
    * (`checkRoutes`) fails on a command with none.
    */
   readonly control?: string;
+  /**
+   * What says why it can't run: its `key` alone, where its label, dimmed in a menu or on a control,
+   * says it all, as Back's does with nowhere to go. Without it, all of them do.
+   */
+  readonly why?: 'key';
 }
 
 /** A feature's declarations, as `keys.ts` exports them. */
@@ -325,6 +339,7 @@ export function defineCommands<const D extends Record<string, Declaration>>(
           'repeat',
           'overVim',
           'editsField',
+          'opensField',
         ] as const
       )
         .filter((field) => declaration[field] !== undefined)

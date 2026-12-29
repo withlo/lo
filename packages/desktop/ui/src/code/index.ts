@@ -17,6 +17,7 @@ export type {
   DiffLayout,
   DiffNote,
   DiffView,
+  InHand,
   DraftMark,
   DrawNote,
   ExcerptEvents,
@@ -29,6 +30,8 @@ export type {
   FileInit,
   FileProblem,
   FileView,
+  FileViewport,
+  FindKey,
   Fold,
   HeaderTarget,
   HeldText,
@@ -36,6 +39,7 @@ export type {
   JumpTo,
   KeptBox,
   KeySource,
+  Left,
   LineTarget,
   LinesMark,
   Mark,
@@ -48,6 +52,7 @@ export type {
   NotesView,
   NoteView,
   OnFile,
+  Opened,
   OverviewMark,
   PassStats,
   PeekAnswer,
@@ -79,15 +84,21 @@ export type {
   ThreadContent,
   ThreadMark,
   ThreadView,
+  Unloaded,
   ThreadsMode,
   Viewport,
   VimKey,
   WordRange,
 } from './api.ts';
+export { lineAfter, type LineChange, linesStay } from './after.ts';
 export { diffMotions, PEEK_LINES, plainKeys } from './api.ts';
 export { createComposer } from './composer.ts';
 export { createExcerptView } from './excerpt.ts';
 export { createFileView } from './file.ts';
+export { GOES_BACK } from './popover.ts';
+export { type Selected, selectedIn, type SelectedIn } from './selected.ts';
 export { createDiffView } from './view.ts';
+export { pageFinder, type PageFind, type PageHost } from './page.ts';
 export { focusedMode, onFocusedMode, onVim, setVim, vimOn, type ModeName } from './mode.ts';
 export { codeTypeface } from './typeface.ts';
+export { copyYanks, type Yank } from './yank.ts';

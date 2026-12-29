@@ -8,11 +8,13 @@
  * - `rozed-dev/e2e#20`: a thread on a moved line and one on a line only the old side has, then
  *   rozed-bot's pending review, which it has none of.
  *
+ * And a made-up pull request's 225 threads, which Lo reads several pages at once.
+ *
  * `@lo/review`'s tests replay the same answers to check how they map into its threads.
  */
 
 import { cassette, Replay, replayFetch, type Json, type ReplayFetch } from '@lo/testing';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 
 import { GithubClient } from '../src/client.ts';
 import { GithubError } from '../src/errors.ts';
@@ -177,4 +179,143 @@ test('a pending review github leaves out isnt taken for none', async () => {
   });
   const error = await failure(pendingReview(client(unlisted), e2e20(), BOT));
   expect(error instanceof GithubError && error.detail.kind).toBe('decode');
+});
+
+/** What a made-up GitHub was asked of its threads. */
+interface Asked {
+  readonly operation: string;
+  readonly first: number;
+  readonly after: string | null;
+}
+
+/**
+ * A GitHub whose pull request has the threads `ids`, oldest first, each its own cursor: a thread's
+ * cursor says when it was made. It answers a request once `ready` says so, with what's there then.
+ */
+class Made {
+  ids: string[];
+  readonly asked: Asked[] = [];
+  readonly client: GithubClient;
+  ready: (request: Asked) => Promise<void> = () => Promise.resolve();
+
+  constructor(count: number) {
+    this.ids = Array.from({ length: count }, (_, index) => `T${1000 + index}`);
+    this.client = new GithubClient({ fetch: this.#fetch, token: new Token('gho_FAKE') });
+  }
+
+  /** What each page of threads was asked for: how many, and after which. */
+  get pages(): (readonly [number, string | null])[] {
+    return this.asked.flatMap(({ operation, first, after }) =>
+      operation === 'ReviewThreads' ? [[first, after] as const] : [],
+    );
+  }
+
+  readonly #fetch: typeof globalThis.fetch = async (input, init) => {
+    const body: unknown = await new Request(input, init).json();
+    const { operationName: operation, variables } = unchecked<{
+      operationName: string;
+      variables: { first?: number; after: string | null };
+    }>(body);
+    const { first = 100, after } = variables;
+    const request = { operation, first, after };
+    this.asked.push(request);
+    await this.ready(request);
+    const left = this.ids.filter((id) => after === null || id > after);
+    const given = left.slice(0, first);
+    const threads = {
+      totalCount: this.ids.length,
+      pageInfo: { hasNextPage: left.length > first, endCursor: given.at(-1) ?? null },
+      nodes: given.map((id) => ({ id, comments: commentsOf(id) })),
+      edges: given.map((cursor) => ({ cursor })),
+    };
+    const repository = { pullRequest: { reviewThreads: threads } };
+    return Response.json({ data: { rateLimit: null, repository } });
+  };
+}
+
+/** The one comment of the thread `id`. */
+function commentsOf(id: string): Json {
+  const pageInfo = { hasNextPage: false, endCursor: null };
+  return { totalCount: 1, pageInfo, nodes: [{ id: `${id} comment` }] };
+}
+
+test('many threads are read several pages at once, in GitHub’s order', async () => {
+  const github = new Made(225);
+  const held = Promise.withResolvers<void>();
+  github.ready = ({ operation }) =>
+    operation === 'ReviewThreads' ? held.promise : Promise.resolve();
+  const reading = reviewThreads(github.client, e2e20(), 225);
+  // All of them are asked for before GitHub answers one.
+  const starts = [null, 'T1049', 'T1099', 'T1149', 'T1199'].map((after) => [50, after]);
+  await vi.waitFor(() => expect(github.pages).toHaveLength(5));
+  expect(github.pages.toSorted(([, a], [, b]) => (a ?? '').localeCompare(b ?? ''))).toEqual(starts);
+  held.resolve();
+  const { nodes, missing } = await reading;
+  expect([nodes.map(({ id }) => id), missing]).toEqual([github.ids, 0]);
+  expect(github.asked).toHaveLength(8);
+});
+
+test('a page that ends with the last thread asks for no more', async () => {
+  const github = new Made(100);
+  const { nodes } = await reviewThreads(github.client, e2e20(), 100);
+  expect(nodes.map(({ id }) => id)).toEqual(github.ids);
+  expect(github.pages).toEqual([
+    [50, null],
+    [50, 'T1049'],
+  ]);
+  // As few as a page holds are read in one request, whether or not it's known how many there are.
+  for (const count of [50, undefined]) {
+    const few = new Made(50);
+    expect((await reviewThreads(few.client, e2e20(), count)).nodes).toHaveLength(50);
+    expect(few.pages).toEqual([[100, null]]);
+  }
+});
+
+test('threads nothing has counted yet are read a hundred first, and the rest at once as they’re counted', async () => {
+  const github = new Made(225);
+  const [held, counted] = [Promise.withResolvers<void>(), Promise.withResolvers<number>()];
+  github.ready = ({ operation }) =>
+    operation === 'ReviewThreads' ? held.promise : Promise.resolve();
+  const reading = reviewThreads(github.client, e2e20(), counted.promise);
+  await vi.waitFor(() => expect(github.pages).toEqual([[100, null]]));
+  counted.resolve(225);
+  // Before GitHub answers with the first.
+  await vi.waitFor(() => expect(github.pages).toHaveLength(4));
+  expect(
+    github.pages.slice(1).toSorted(([, a], [, b]) => (a ?? '').localeCompare(b ?? '')),
+  ).toEqual(['T1099', 'T1149', 'T1199'].map((after) => [50, after]));
+  held.resolve();
+  expect((await reading).nodes.map(({ id }) => id)).toEqual(github.ids);
+
+  // GitHub says there are more before anything has counted them.
+  const uncounted = new Made(130);
+  const never = new Promise<number>(() => {});
+  const all = await reviewThreads(uncounted.client, e2e20(), never);
+  expect(all.nodes.map(({ id }) => id)).toEqual(uncounted.ids);
+
+  // No more is asked where there are none.
+  const few = new Made(100);
+  expect((await reviewThreads(few.client, e2e20(), Promise.resolve(100))).nodes).toHaveLength(100);
+  expect(few.asked).toHaveLength(1);
+});
+
+test('a thread deleted while the pages are read leaves each of the others in once', async () => {
+  const github = new Made(120);
+  github.ready = async ({ operation, after }) => {
+    if (operation !== 'ReviewThreads' || after !== null) return;
+    // The first page is read once GitHub has said where the others start.
+    await vi.waitFor(() => expect(github.pages).toHaveLength(3));
+    github.ids = github.ids.filter((id) => id !== 'T1003');
+  };
+  const { nodes } = await reviewThreads(github.client, e2e20(), 120);
+  expect(nodes.map(({ id }) => id)).toEqual(github.ids);
+});
+
+test('a page GitHub fails to answer fails the read', async () => {
+  const github = new Made(225);
+  github.ready = ({ operation, after }) =>
+    operation === 'ReviewThreads' && after === 'T1099'
+      ? Promise.reject(new TypeError('fetch failed'))
+      : Promise.resolve();
+  expect(await failure(reviewThreads(github.client, e2e20(), 225))).toBeInstanceOf(GithubError);
 });

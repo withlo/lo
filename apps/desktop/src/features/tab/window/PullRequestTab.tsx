@@ -1,15 +1,16 @@
 // A pull request's tab: its header, its banner, a row of the left panel, one middle sheet or two,
 // with what goes across the top of the code, and the right panel other features fill, each panel
 // with its edge and its button at an end of the header's cluster, as the window's layout draws
-// them, and its status bar, which ends with the keys held for a command still to come, and Vim's
-// mode while code has focus. With the code beside, the middle is a reading view on the left and
-// the code on the right, each a sheet. It opens on the middle view Settings names, once Settings is
-// known. A switch to another middle view keeps the one it leaves on screen until the other has laid
-// out (`hold.ts`). Until the diff and the threads arrive, the middle says what's coming, and a pull
-// request the tab can't show says why there.
+// them, and its status bar, which says why a key did nothing, and ends with the keys held for a
+// command still to come, and Vim's mode while code has focus. With the code beside, the middle is a
+// reading view on the left and the code on the right, each a sheet. It opens on the middle view
+// Settings names, once Settings is known. A switch to another middle view keeps the one it leaves on
+// screen until the other has laid out (`hold.ts`). Until the diff and the threads arrive, the middle
+// says what's coming, and a pull request the tab can't show says why there.
 
-import { Panes, PRHeader, StatusBar, StatusKeys, StatusMode, swapIn, type ViewFocus } from '@lo/ui';
+import { ControlsIn, Panes, PRHeader, StatusBar, StatusMode, type ViewFocus } from '@lo/ui';
 import { focusedMode, onFocusedMode } from '@lo/ui/code';
+import { commandsChanged } from '@lo/ui/commands';
 import {
   useCallback,
   useLayoutEffect,
@@ -21,14 +22,16 @@ import {
 } from 'react';
 import { useStore } from 'zustand';
 
-import { menuStale } from '../../../window/commands/bar.ts';
-import { registry } from '../../../window/commands/registry.ts';
+import { HeldKeys } from '../../../window/commands/held.tsx';
+import { useMenuTarget } from '../../../window/commands/menus.tsx';
+import { RefusedStatus } from '../../../window/commands/notices.tsx';
 import { Slot, useViews } from '../../../window/slots.tsx';
 import { Account } from './Account.tsx';
 import { accountChoice, blocked } from './banners.ts';
 import { Banners, LimitItem, LocalItem, run, TabFailed, useHeaderConnection } from './Notes.tsx';
 import { useOpensOn } from './OpenOn.tsx';
 import {
+  floating,
   focusNowhere,
   header,
   headerStatus,
@@ -37,10 +40,12 @@ import {
   openedOn,
   over,
   right,
+  drawsViews,
   setViewsShown,
   status,
   useLocalCopy,
   usePull,
+  useWithout,
   type PullTab,
 } from './shared.ts';
 import {
@@ -57,19 +62,13 @@ import {
   type Choosing,
 } from './panels.ts';
 import { useHold, type Drawn } from './hold.ts';
-import {
-  layout,
-  row,
-  SHEET,
-  useBesideDrawn,
-  usePanelDrawn,
-  viewCounts,
-  viewFocus,
-} from './layout.ts';
+import { layout, row, useBesideDrawn, usePanelDrawn, viewCounts, viewFocus } from './layout.ts';
 import { MiddleViewOf, Placeholder, useAllWaiting, useWaiting } from './Placeholder.tsx';
 import { LeftPanel, RightPanel, ViewsRow, type Sheet } from './Row.tsx';
 import { BesideToggle, LeftToggle, RightToggle } from './Toggles.tsx';
 import { useTakesStart } from './start.ts';
+import { tabsStore } from './store.ts';
+import { headingOf } from './strip.ts';
 import { ViewSwitch } from './ViewSwitch.tsx';
 
 /**
@@ -90,9 +89,8 @@ function sheetOf(id: string): Sheet {
 }
 
 /**
- * A middle view's box, as it's drawn: each fills its sheet, on the sheet's ground, so one that comes
- * covers the one under it as it fades in. Only the one on screen takes input; the one coming is
- * drawn unseen, and takes focus and keys, but not the pointer.
+ * A middle view's box, as it's drawn: each fills its sheet, on the sheet's ground. Only the one on
+ * screen takes input; the one coming is drawn unseen, and takes focus and keys, but not the pointer.
  */
 const VIEW: Record<Drawn, string> = {
   seen: 'absolute inset-0 bg-bg middle-view',
@@ -117,19 +115,15 @@ function catchHidden(views: HTMLElement | null): void {
   if (views && hidden && views.contains(hidden)) focusNowhere();
 }
 
-const onHeldKeys = (listener: () => void) => registry().onHeldKeys(listener);
-const heldKeys = () => registry().heldKeys();
-
 /**
  * The keys held for a command still to come, and Vim's mode in the code view that has focus,
  * while one has, as the status bar's end shows them.
  */
 function FocusedMode() {
-  const held = useSyncExternalStore(onHeldKeys, heldKeys);
   const mode = useSyncExternalStore(onFocusedMode, focusedMode);
   return (
     <>
-      {held !== '' && <StatusKeys keys={held} />}
+      <HeldKeys />
       {mode !== undefined && <StatusMode name={mode} />}
     </>
   );
@@ -146,19 +140,26 @@ function useChoosing(tab: string, choosing: Choosing | undefined): boolean {
   return useSyncExternalStore(choosing?.subscribe ?? never, () => choosing?.now(tab) === true);
 }
 
+/** The views `views`, or none of them for a pull request the window stopped on. */
+function unlessStopped<T>(views: readonly T[], stopped: boolean): readonly T[] {
+  return stopped ? [] : views;
+}
+
 /** A pull request's tab, as its kind draws it. */
 export function PullRequestTab({ tab }: { tab: PullTab }) {
   const view = usePull(tab.id);
   const local = useLocalCopy(tab.id);
   const connection = useHeaderConnection(tab, view);
   useTakesStart(tab.id, view?.moved === true);
+  // One the window stopped on each time it was drawn isn't drawn: only why.
+  const stopped = useWithout(tab.id) === 'all';
   // A pull request the tab can't show takes the middle's place, with why, over what's drawn.
-  const failed = blocked(view);
+  const failed = stopped || blocked(view);
   const kept = useTabPanels(tab.id);
   const { right: rightChosen, middle: chosen, opened } = kept;
-  const lefts = useViews(left);
-  const middles = useViews(middle);
-  const rights = useViews(right);
+  const lefts = unlessStopped(useViews(left), stopped);
+  const middles = unlessStopped(useViews(middle), stopped);
+  const rights = unlessStopped(useViews(right), stopped);
   const readings = middles.filter((each) => each.kind === 'reading').length;
   const codes = middles.filter((each) => each.kind === 'code').length;
   const there = {
@@ -181,7 +182,8 @@ export function PullRequestTab({ tab }: { tab: PullTab }) {
   }
   if (rightIds.length !== rights.length)
     rightIds.splice(0, Infinity, ...rights.map((each) => each.id));
-  const heading = view?.header;
+  const said = view?.header;
+  const { title, state } = headingOf(tab, said);
   const acting = view?.acting;
   // As the window's layout has them, less what the row has no room for.
   const showLeft = usePanelDrawn('left', there);
@@ -204,6 +206,7 @@ export function PullRequestTab({ tab }: { tab: PullTab }) {
   const bothWait = useAllWaiting(tab.id, want.beside ? [want.reading, want.code] : []);
   const two = want.beside && roomForTwo && !bothWait;
   const onScreen = two ? [want.reading, want.code] : shownId === undefined ? [] : [shownId];
+  drawsViews(tab.id, onScreen);
   // What it opened on, kept, so a change in Settings moves no tab that's open.
   useLayoutEffect(() => {
     if (opened !== undefined || shownId === undefined) return;
@@ -226,31 +229,20 @@ export function PullRequestTab({ tab }: { tab: PullTab }) {
   const fresh = onScreen.filter((id) => !drawnViews.includes(id));
   if (fresh.length > 0) setDrawnViews([...drawnViews, ...fresh]);
   useLayoutEffect(() => setViewsShown(tab.id, onScreen));
-  // The app menu checks the views on screen, which change as one stops waiting or is chosen, with
-  // nothing else the menu hears of.
+  // The app menu checks the views on screen, and what some commands can run on goes by them. They
+  // change as one stops waiting or is chosen, with nothing else that says so.
   const seen = onScreen.join('\n');
-  useLayoutEffect(() => menuStale(), [tab.id, seen, choosing]);
+  useLayoutEffect(() => commandsChanged(), [tab.id, seen, choosing]);
   // Focus left in a view as it's hidden goes where keys typed meanwhile go on.
   const views = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => catchHidden(views.current));
-  // A view shown in another's place comes once it has laid out, over the one it replaces: in the
-  // same sheet, it fades in over that view; in the other, its sheet fades in over that one's. In
-  // place of one that only waits, it comes at once, and takes the wait over.
+  // A view shown in another's place takes it once it has laid out, in the same sheet or in the
+  // other's. In place of one that only waits, it comes at once, and takes the wait over.
   const waiting = useWaiting(tab.id);
   const drawnOf = useHold(onScreen, {
     holds: !failed,
     element: (id) => viewIn(views.current, id),
     waiting,
-    swap: (came, went) =>
-      came.flatMap((id) => {
-        const element = viewIn(views.current, id);
-        if (!element) return [];
-        if (!went.some((each) => sheetOf(each) === sheetOf(id))) {
-          return [element.closest(SHEET) ?? element];
-        }
-        swapIn(element);
-        return [element];
-      }),
   });
   const sheetsOf = (drawn: Drawn) =>
     new Set(middles.filter((each) => drawnOf(each.id) === drawn).map((each) => sheetOf(each.id)));
@@ -290,7 +282,9 @@ export function PullRequestTab({ tab }: { tab: PullTab }) {
               data-lo-middle-view={each.id}
             >
               <MiddleViewOf value={each.id}>
-                <each.render tab={tab} shown={each.id === here} />
+                <ControlsIn shown={each.id === here}>
+                  <each.render tab={tab} shown={each.id === here} />
+                </ControlsIn>
               </MiddleViewOf>
             </div>
           );
@@ -301,53 +295,60 @@ export function PullRequestTab({ tab }: { tab: PullTab }) {
   const choice = accountChoice(view, tab);
   const reading = middles.find((each) => each.id === onScreen[0] && each.id !== choosing);
   const readingLabel = reading?.label ?? 'Pull request';
+  // A right-click on the header lists what one on its tab does.
+  const menu = useMenuTarget(() => {
+    const { active } = tabsStore.getState();
+    return active === undefined ? undefined : { kind: 'tab', tab: active };
+  });
   return (
     <div className="flex h-full min-h-0 flex-col" data-lo-pull={tab.id}>
-      <PRHeader
-        number={tab.number}
-        title={heading?.title ?? tab.title}
-        missing={failed ? { repo: `${tab.owner}/${tab.repo}` } : undefined}
-        state={heading?.state ?? tab.state}
-        author={heading?.author}
-        head={heading?.head}
-        base={heading?.base}
-        account={
-          <Account
-            id={tab.id}
-            owner={tab.owner}
-            repo={tab.repo}
-            account={acting?.kind === 'anonymous' ? null : acting?.login}
-            asked={
-              choice && {
-                logins: choice.logins,
-                choose: (login) => void run(tab.id, { kind: 'choose', login }),
+      <div className="contents" {...menu}>
+        <PRHeader
+          number={tab.number}
+          title={title}
+          missing={failed ? { repo: `${tab.owner}/${tab.repo}` } : undefined}
+          state={state}
+          author={said?.author}
+          head={said?.head}
+          base={said?.base}
+          account={
+            <Account
+              id={tab.id}
+              owner={tab.owner}
+              repo={tab.repo}
+              account={acting?.kind === 'anonymous' ? null : acting?.login}
+              asked={
+                choice && {
+                  logins: choice.logins,
+                  choose: (login) => void run(tab.id, { kind: 'choose', login }),
+                }
               }
-            }
-          />
-        }
-        connection={connection}
-        // A pull request the tab can't show has no merge status, review or revisions to offer, and
-        // nothing for its views and panels to show: their controls stay, dimmed and inert.
-        status={failed ? undefined : <Slot slot={headerStatus} props={{ tab }} />}
-      >
-        {!failed && <Slot slot={header} props={{ tab }} />}
-        <span className="min-w-8 flex-1" />
-        <div
-          className={`flex flex-none items-center gap-12 ${failed ? 'controls-off' : ''}`}
-          inert={failed}
+            />
+          }
+          connection={connection}
+          // A pull request the tab can't show has no merge status, review or revisions to offer, and
+          // nothing for its views and panels to show: their controls stay, dimmed and inert.
+          status={failed ? undefined : <Slot slot={headerStatus} props={{ tab }} />}
         >
-          {there.left && <LeftToggle there={there} />}
-          <ViewSwitch
-            tab={tab}
-            views={middles}
-            shown={shownMiddle?.id}
-            onScreen={onScreen}
-            choosing={choosing}
-          />
-          {there.beside && <BesideToggle there={there} />}
-          {there.threads && <RightToggle tab={tab} there={there} views={rights} />}
-        </div>
-      </PRHeader>
+          {!failed && <Slot slot={header} props={{ tab }} />}
+          <span className="min-w-8 flex-1" />
+          <div
+            className={`flex flex-none items-center gap-12 ${failed ? 'controls-off' : ''}`}
+            inert={failed}
+          >
+            {there.left && <LeftToggle there={there} />}
+            <ViewSwitch
+              tab={tab}
+              views={middles}
+              shown={shownMiddle?.id}
+              onScreen={onScreen}
+              choosing={choosing}
+            />
+            {there.beside && <BesideToggle there={there} />}
+            {there.threads && <RightToggle tab={tab} there={there} views={rights} />}
+          </div>
+        </PRHeader>
+      </div>
       <Banners tab={tab} view={view} />
       <Panes className="min-h-0 flex-1" onWidth={setRowWidth}>
         {showLeft && (
@@ -363,15 +364,18 @@ export function PullRequestTab({ tab }: { tab: PullTab }) {
             coming={failed ? undefined : comingSheet}
             going={failed ? undefined : goingSheet}
             failed={failed}
-            reading={shownMiddle ? sheetViews('reading') : <Placeholder tab={tab.id} />}
+            reading={
+              shownMiddle ? sheetViews('reading') : stopped ? null : <Placeholder tab={tab.id} />
+            }
             code={sheetViews('code')}
-            over={<Slot slot={over} props={{ tab }} />}
+            over={stopped ? null : <Slot slot={over} props={{ tab }} />}
             labels={{ reading: readingLabel, code: 'Code beside' }}
             onFocus={onViewFocus}
           >
             {/* A pull request the tab can't show says why over the whole middle, and stays still
             as the views change under it. */}
             <TabFailed tab={tab} view={view} />
+            {!failed && <Slot slot={floating} props={{ tab }} />}
           </ViewsRow>
         </div>
         {threadsShown && (
@@ -393,8 +397,9 @@ export function PullRequestTab({ tab }: { tab: PullTab }) {
           <>
             <LocalItem tab={tab} local={local} view={view} />
             <Slot slot={status} props={{ tab }} />
-            {/* Last, as it comes and goes, so the items that stay keep their places. */}
+            {/* Last, as they come and go, so the items that stay keep their places. */}
             <LimitItem connection={view?.connection} />
+            <RefusedStatus />
           </>
         }
         end={<FocusedMode />}

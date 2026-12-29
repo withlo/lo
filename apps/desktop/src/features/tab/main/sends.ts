@@ -21,6 +21,11 @@ export interface TabSendsOptions {
 
 export class TabSends {
   readonly #options: TabSendsOptions;
+  /** What's being sent that may wait first, by its repository, as {@link TabService.sending} was told. */
+  readonly #waiting = new Set<{
+    readonly repo: RepoRef;
+    readonly waits: () => number | undefined;
+  }>();
 
   constructor(options: TabSendsOptions) {
     this.#options = options;
@@ -41,13 +46,31 @@ export class TabSends {
   }
 
   /** {@link TabService.sending}. */
-  async sending<T>(id: string, login: string, send: () => T | Promise<T>): Promise<T> {
+  async sending<T>(
+    id: string,
+    login: string,
+    send: () => T | Promise<T>,
+    waits?: () => number | undefined,
+  ): Promise<T> {
     const over = this.begin(id, login);
+    const repo = this.#options.subject(id)?.repo;
+    const own = waits && repo && { repo, waits };
+    if (own) this.#waiting.add(own);
     try {
       return await send();
     } finally {
+      if (own) this.#waiting.delete(own);
       over();
     }
+  }
+
+  /** The pull request in one of `repos` whose review waits for a comment before it goes, if any does. */
+  waiting(repos: readonly RepoRef[]): number | undefined {
+    for (const { repo, waits } of this.#waiting) {
+      const review = repos.some((each) => each.equals(repo)) ? waits() : undefined;
+      if (review !== undefined) return review;
+    }
+    return undefined;
   }
 }
 

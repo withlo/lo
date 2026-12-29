@@ -154,16 +154,16 @@ describe('watching', () => {
     });
     const urls = () =>
       fetch.seen.map(({ url }) => url.replace('https://api.github.com/repos/', ''));
-    // The tree by the commit's ID, then the text: no read of the commit comes before it. Then the
-    // figure the text names first, for the window's first frame, and the commit, for the byline.
+    // The tree by the commit's ID, and the text beside it: no read of the commit comes before them.
+    // Then the figure the text names first, for the window's first frame, and the commit, for the
+    // byline.
     expect(urls()).toEqual([
       'rozed-dev/e2e/git/matching-refs/lo/pr/80',
       `rozed-dev/e2e/git/trees/${E2E.commit}?recursive=1`,
-      `rozed-dev/e2e/git/blobs/${E2E.artifact}`,
+      `rozed-dev/e2e/contents/artifact.md?ref=${E2E.commit}`,
       `rozed-dev/e2e/git/blobs/${E2E.figure}`,
       `rozed-dev/e2e/commits/${E2E.commit}`,
     ]);
-    expect(fetch.seen[2]?.headers.get('accept')).toBe('application/vnd.github.raw+json');
     expect(fetch.seen[3]?.headers.get('accept')).toBe('application/vnd.github.raw+json');
 
     // GitHub asked for 5 minutes between reads: then the ref is asked about with its ETag, and
@@ -398,7 +398,7 @@ describe('watching', () => {
     expect(went).toEqual([
       'foreground matching-refs',
       'foreground trees',
-      'foreground blobs',
+      'foreground contents',
       'foreground blobs',
       'foreground commits',
     ]);
@@ -532,8 +532,9 @@ describe('watching', () => {
     expect(github.paths()).toEqual([
       'rozed-dev/e2e/git/matching-refs/lo/pr/5',
       'contributor/e2e/git/matching-refs/lo/pr/5',
+      'rozed-dev/e2e/git/matching-refs/lo/kept/pr/5',
       `contributor/e2e/git/trees/${fromFork.commit}?recursive=1`,
-      `contributor/e2e/git/blobs/${idOf(artifactText(5))}`,
+      `contributor/e2e/contents/artifact.md?ref=${fromFork.commit}`,
       `contributor/e2e/commits/${fromFork.commit}`,
     ]);
 
@@ -585,9 +586,7 @@ describe('watching', () => {
       newer: { id: second.commit, read: true },
     });
     // Its text came before it was offered, and it's what's kept for next time.
-    expect(github.paths()).toContain(
-      `rozed-dev/e2e/git/blobs/${idOf(artifactText(5, '## tl;dr\n\nAgain.\n'))}`,
-    );
+    expect(github.paths()).toContain(`rozed-dev/e2e/contents/artifact.md?ref=${second.commit}`);
     expect(saved.get({ repository: 'rozed-dev/e2e', number: 5 })?.id).toBe(second.commit);
     // Either commit's files can be asked for; no other's.
     expect(await tab.files(first.commit, ['artifact.md'])).toMatchObject([{ kind: 'file' }]);
@@ -1031,7 +1030,7 @@ async function fetched(made: ReturnType<typeof overview>, options?: { truncated?
 }
 
 describe('fetching', () => {
-  it('refuses an overview by its listing before any of its files comes', async () => {
+  it('refuses an overview by its listing, whatever came beside it, and reads no more of it', async () => {
     const text = artifactText(5);
     const many: Record<string, string> = { 'artifact.md': text };
     for (let at = 0; at < LIMITS.entries - 1; at++) many[`figures/f${at}.svg`] = `<svg>${at}</svg>`;
@@ -1380,7 +1379,7 @@ describe('copies', () => {
       'contributor/e2e/git/matching-refs/lo/pr/5',
       'rozed-dev/e2e/git/matching-refs/lo/kept/pr/5',
       `rozed-dev/e2e/git/trees/${copy.commit}?recursive=1`,
-      `rozed-dev/e2e/git/blobs/${idOf(artifactText(5))}`,
+      `rozed-dev/e2e/contents/artifact.md?ref=${copy.commit}`,
       `rozed-dev/e2e/commits/${copy.commit}`,
     ]);
     // Asked again, each with its own ETag.
@@ -1388,6 +1387,49 @@ describe('copies', () => {
     await vi.advanceTimersByTimeAsync(FOREGROUND_EVERY);
     await settle();
     expect(github.asked.slice(before).map(({ etag }) => etag !== null)).toEqual([true, true, true]);
+    tab.close();
+  });
+
+  it("shows the fork's own without waiting for the copy, asked for with it, or minding how that went", async () => {
+    const github = new FakeGithub();
+    const own = overview('own', { 'artifact.md': artifactText(5) });
+    github.push('contributor/e2e', 5, own);
+    const copy = Promise.withResolvers<Response>();
+    github.answer.set('rozed-dev/e2e/git/matching-refs/lo/kept/pr/5', () => copy.promise);
+    const { tab, last } = tabWith(github.client);
+    tab.update(info({ head: FORKED }), true, true);
+    await settle();
+    expect(last()).toMatchObject({ overview: { id: own.commit, source: 'fork' }, problem: null });
+    copy.resolve(Response.json({ message: 'Server Error' }, { status: 502 }));
+    await settle();
+    expect(last()).toMatchObject({ overview: { id: own.commit, source: 'fork' }, problem: null });
+    tab.close();
+  });
+
+  it("holds a copy back while the fork can't say whether it has its own", async () => {
+    const github = new FakeGithub();
+    const copy = overview('copy', { 'artifact.md': artifactText(5) });
+    github.push('rozed-dev/e2e', 'refs/lo/kept/pr/5', copy);
+    const fork = Promise.withResolvers<Response>();
+    github.answer.set('contributor/e2e/git/matching-refs/lo/pr/5', () => fork.promise);
+    const { tab, last } = tabWith(github.client);
+    tab.update(info({ head: FORKED }), true, true);
+    await settle();
+    expect(github.paths().slice(1)).toEqual([
+      'contributor/e2e/git/matching-refs/lo/pr/5',
+      'rozed-dev/e2e/git/matching-refs/lo/kept/pr/5',
+    ]);
+    expect(last()?.overview ?? null).toBeNull();
+    fork.resolve(Response.json({ message: 'Server Error' }, { status: 502 }));
+    await settle();
+    expect(last()).toMatchObject({ overview: null, problem: { kind: 'failed' } });
+
+    const own = overview('own', { 'artifact.md': artifactText(5, '## tl;dr\n\nIts own.\n') });
+    github.answer.delete('contributor/e2e/git/matching-refs/lo/pr/5');
+    github.push('contributor/e2e', 5, own);
+    await vi.advanceTimersByTimeAsync(FOREGROUND_EVERY);
+    await settle();
+    expect(last()?.overview).toMatchObject({ id: own.commit, source: 'fork' });
     tab.close();
   });
 

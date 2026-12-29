@@ -4,7 +4,9 @@
 // it's seen at once, and they fill in where they are. Else it's first seen once the code blocks and
 // figures near the screen have drawn, with the local copy if it's coming, within the bound for each
 // (`drawing.ts`); a figure still being read then says so, and fills in keeping what's on screen
-// where it is, as code does (`Held`).
+// where it is, as code does (`Held`). A code block whose height is known, from when the tab last drew
+// it, has its room already and holds nothing back (`rooms.ts`). The document opens where the reader
+// last was (`place.ts`).
 // Every block is keyed by the parsed tree's own objects, which stay the same for as long as the
 // overview's commit is on screen, so nothing is drawn again from scratch under the reader.
 
@@ -19,6 +21,7 @@ import type {
   Walkthrough as WalkthroughNode,
 } from '@lo/artifact';
 import { ago, Button, HintButton, swapIn } from '@lo/ui';
+import { commandsChanged } from '@lo/ui/commands';
 import { Figure, type PartLink } from '@lo/ui/figures';
 import { generationOf, MarkdownBlocks, secureLink, useRendering } from '@lo/ui/markdown';
 import {
@@ -35,18 +38,16 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
-  useReducer,
   useRef,
   useState,
   type Ref,
 } from 'react';
 
-import { useServedMedia } from '../../../window/images.ts';
 import { followLink } from '../../open/window/shared.ts';
 import { afterHold } from '../../revisions/window/shared.ts';
 import {
   MiddlePlaceholder,
-  useLogin,
+  usePostMedia,
   usePull,
   useTabState,
   waitShown,
@@ -63,6 +64,8 @@ import { DefinitionsLine, useOverviewTerms } from './Glossary.tsx';
 import { useDefinitions, useNow } from './hooks.ts';
 import { openings } from './opening.ts';
 import { OutOfDateBanner } from './OutOfDate.tsx';
+import { useKeptPlace } from './place.ts';
+import { followPlace } from './rooms.ts';
 import { glossaryBlock, repoOf, useFolds } from './sections.ts';
 import { AuthorPicture, WhoWrote } from './Author.tsx';
 import { authorOf, copyLabel, linesOf, shortId } from './says.ts';
@@ -193,7 +196,7 @@ function ShownFigure({
     (link: PartLink, from: Element) => {
       const target = node.parts.find((part) => part.id === link.id)?.target;
       const followed = target && partTarget(target);
-      if (followed) rendering.follow(followed, from);
+      if (followed) void rendering.follow(followed, from);
     },
     [node.parts, rendering],
   );
@@ -227,9 +230,8 @@ function partTarget(target: FigurePart['target']): OverviewTarget | undefined {
  * before the overview's blocks have drawn, so they ask again once they have.
  */
 function OutlineFoot({ drawing }: { drawing: boolean }) {
-  const [, askAgain] = useReducer((count: number) => count + 1, 0);
   useLayoutEffect(() => {
-    if (!drawing) askAgain();
+    if (!drawing) commandsChanged();
   }, [drawing]);
   return (
     // Buttons for the mouse: the keys they show are the keyboard's way, so `Tab` passes them.
@@ -356,12 +358,14 @@ export function NewerOffer({ tab, stack = false }: { tab: string; stack?: boolea
 
 /**
  * Whether something on the first screen of the overview laid out in `box` is under a block whose
- * contents come by themselves, and may change its height: a code block, a walkthrough or a figure.
+ * contents come by themselves, and may change its height: a code block, a walkthrough or a figure,
+ * but one with its room.
  */
 function movesFirstScreen(box: HTMLElement): boolean {
   const { bottom } = box.getBoundingClientRect();
   return [...box.querySelectorAll('.lo-held')].some(
-    (block) => block.getBoundingClientRect().bottom <= bottom,
+    (block) =>
+      block.getBoundingClientRect().bottom <= bottom && !block.querySelector('[data-lo-room]'),
   );
 }
 
@@ -449,21 +453,18 @@ export function Shown({
     [figure, excerpt, walkthrough],
   );
   // A link followed: code goes to the diff; a section or a term, which the overview has brought
-  // on screen, leaves its block in the tab's history for `⌃o`; and a web page opens through main,
-  // in a tab when it's a pull request, only when it's `https://`.
+  // on screen, leaves its block in the tab's history for `⌃o`; and a web page opens through main, in
+  // a tab when it's a pull request, or has its address copied.
   const tabId = tab.id;
-  const media = useServedMedia(tabId, useLogin(tabId));
+  const media = usePostMedia(tabId);
   const follow = useCallback(
     (target: OverviewTarget, from: Element) => {
-      if (target.kind === 'web') {
-        const url = secureLink(target.url);
-        if (url !== undefined) void followLink(url);
-        return;
-      }
+      if (target.kind === 'web') return followLink(target.url);
       const overview = drawnIn(tabId);
-      if (!overview) return;
+      if (!overview) return undefined;
       if (target.kind === 'code') followCode(overview, from, codeAt(target));
       else if (target.kind === 'term' || target.kind === 'anchor') recordFrom(overview, from);
+      return undefined;
     },
     [tabId],
   );
@@ -479,6 +480,14 @@ export function Shown({
   const box = useRef<HTMLDivElement>(null);
   const [drawing, setDrawing] = useState(true);
   const [first] = useState(() => firstDraw(() => setDrawing(false)));
+  // Seen once it's drawn and the middle view on screen, as `first.seen` says, but as it renders,
+  // so its place on the page is held from the frame that shows it. Drawn behind another view, it's
+  // seen only once it's shown.
+  const [seen, setSeen] = useState(false);
+  if (!seen && !drawing && onScreen) setSeen(true);
+  // Before what's on its first screen is looked at, since that's where it opens.
+  useKeptPlace(tab.id, commit.id, box, seen);
+  useEffect(() => followPlace(tab.id), [tab.id]);
   const copy = useRef<(() => void) | undefined>(undefined);
   const coming = result.code.kind === 'waiting';
   useLayoutEffect(() => {
@@ -504,11 +513,6 @@ export function Shown({
   // What each term shows with the repo's definitions.
   const definitions = useDefinitions(tab, standing);
   const terms = useOverviewTerms(tab.id, repoOf(tab), definitions);
-  // Seen once it's drawn and the middle view on screen, as `first.seen` says, but as it renders,
-  // so its place on the page is held from the frame that shows it. Drawn behind another view, it's
-  // seen only once it's shown.
-  const [seen, setSeen] = useState(false);
-  if (!seen && !drawing && onScreen) setSeen(true);
   const folds = useFolds(tab, parsed.tree);
   // Drawn once its wait has shown, it takes the skeleton's place in one Swap. A quick load's comes
   // at once, with nothing shown before it.

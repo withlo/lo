@@ -17,7 +17,7 @@ import { reveal } from '../../src/reveal.ts';
 import { SegmentedControl } from '../../src/SegmentedControl.tsx';
 import { Switch } from '../../src/Switch.tsx';
 import { ToastStack, type StackedToast } from '../../src/Toast.tsx';
-import { Tooltip, TooltipGroup } from '../../src/Tooltip.tsx';
+import { Tooltip } from '../../src/Tooltip.tsx';
 
 export type Theme = 'dark' | 'light';
 
@@ -56,6 +56,8 @@ const LONG = `Copied ${'packages/desktop/ui/src/'.repeat(12)}Toast.tsx`.replaceA
 function Scene() {
   const [dialog, setDialog] = useState(false);
   const [step, setStep] = useState<DialogState>('ask');
+  // What the dialog that hangs from a control opens from, once it has.
+  const [over, setOver] = useState<HTMLElement | null>(null);
   const [menu, setMenu] = useState<{ at: ContextMenuAnchor; keyed: boolean } | undefined>();
   const [popover, setPopover] = useState(false);
   const [reply, setReply] = useState(false);
@@ -69,7 +71,7 @@ function Scene() {
   const [row, setRow] = useState<HTMLElement | null>(null);
 
   return (
-    <TooltipGroup>
+    <>
       <div className="flex h-full flex-col items-start gap-16 overflow-clip bg-bg p-32 text-fg text-ui">
         <div className="flex items-center gap-8">
           <Button
@@ -81,6 +83,9 @@ function Scene() {
             }}
           >
             Sign in
+          </Button>
+          <Button id="open-hung" onClick={(event) => setOver(event.currentTarget)}>
+            Submit review
           </Button>
           <Button
             id="hinted"
@@ -286,11 +291,19 @@ function Scene() {
           </Button>
         </div>
       </Dialog>
+      <Dialog
+        open={over !== null}
+        onOpenChange={() => setOver(null)}
+        title="Submit review"
+        over={over}
+      >
+        <p className="m-0">Two comments go with it.</p>
+      </Dialog>
       <ToastStack
         toasts={toasts}
         onDismiss={(id) => setToasts((was) => was.filter((toast) => toast.id !== id))}
       />
-    </TooltipGroup>
+    </>
   );
 }
 

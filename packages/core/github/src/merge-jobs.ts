@@ -3,10 +3,12 @@
  * merge fails" under "Errors and edge cases").
  *
  * GitHub runs a merge it took in the background, and answers how it's going when asked about its
- * UUID. {@link MergeJobs} asks 1 s after GitHub took it, or at once about one it took before, then
- * doubles the wait after each answer that it's still pending, up to every 10 s, and stops after 10
- * minutes, saying it doesn't know how the merge ended. A rate limit makes it wait until GitHub says.
- * A merge into a queue ends when it's in the queue.
+ * UUID. {@link MergeJobs} asks half a second after GitHub took it, or at once about one it took
+ * before. After each answer that it's still pending it waits a quarter as long as it has followed the
+ * merge, half a second at least and 10 s at most: a merge usually takes a second or a few, and is
+ * heard of within half a second, and one that takes longer isn't asked about without end. It stops
+ * after 10 minutes, saying it doesn't know how the merge ended. A rate limit makes it wait until
+ * GitHub says. A merge into a queue ends when it's in the queue.
  *
  * It's one for the whole app, not part of a tab, so a merge goes on being followed when the tab that
  * started it closes, and a tab that opens the pull request again finds it. Each pull request has at
@@ -39,7 +41,6 @@ import {
   type Submitted,
 } from './merge-writes.ts';
 import { asEnqueued, asMerged } from './merge.ts';
-import type { MergeSendOptions } from './poll/merge-writes.ts';
 import type { ReadPriority } from './poll/queue.ts';
 import { MERGE_FACTS } from './poll/reads.ts';
 import { took, type Took } from './poll/took.ts';
@@ -47,9 +48,9 @@ import { PullRef, type Target } from './refs.ts';
 
 /** How a job asks GitHub how its merge is going. Times are milliseconds. */
 export interface JobConfig {
-  /** The wait before the first time, after GitHub took the merge. */
-  firstWait: number;
-  /** The longest wait: each answer that the merge is still pending doubles the wait up to this. */
+  /** The wait before the first time, after GitHub took the merge, and the shortest after that. */
+  minWait: number;
+  /** The longest wait: a quarter of the time a merge has been followed, up to this. */
   maxWait: number;
   /**
    * How long a job follows a merge GitHub keeps pending before it stops (`stillPending`).
@@ -76,7 +77,7 @@ export interface MergePoller {
   mergeAsync(
     pull: PullRef,
     request: MergeRequest,
-    options?: MergeSendOptions,
+    checks?: MergeChecks,
   ): Promise<Submitted | MergeRefusal>;
   mergeAsyncResult(pull: PullRef, uuid: string, signal?: AbortSignal): Promise<AsyncMerge>;
   readOnce<T>(
@@ -222,7 +223,7 @@ export class MergeJobs {
 
   constructor(config: Partial<JobConfig> = {}) {
     this.#config = {
-      firstWait: 1000,
+      minWait: 500,
       maxWait: 10_000,
       followFor: 10 * 60_000,
       now: () => Date.now(),
@@ -251,9 +252,10 @@ export class MergeJobs {
 
   /**
    * Asks GitHub to merge `pull` as `request` says, as `poller`'s account, in its queue, and follows
-   * the merge until it ends; `going` is called right before the merge itself goes, and `bypass` is
-   * what one past the rules was confirmed for. Refused while a job for `pull` is running, and once
-   * the jobs are stopped; an ended one is replaced.
+   * the merge until it ends; `going` is called right before the merge itself goes, `bypass` is what
+   * one past the rules was confirmed for, and given up on through `signal` before it goes, it never
+   * does. Refused while a job for `pull` is running, and once the jobs are stopped; an ended one is
+   * replaced.
    */
   merge(
     poller: MergePoller,
@@ -386,11 +388,12 @@ export class MergeJobs {
     let ending: Outcome | undefined;
     if (sending) {
       const { request, checks } = sending;
+      const either = checks.signal ? AbortSignal.any([signal, checks.signal]) : signal;
       let submitted: { ok: true; value: Submitted | MergeRefusal } | { ok: false; error: unknown };
       try {
         submitted = {
           ok: true,
-          value: await poller.mergeAsync(pull, request, { ...checks, signal }),
+          value: await poller.mergeAsync(pull, request, { ...checks, signal: either }),
         };
       } catch (error) {
         submitted = { ok: false, error };
@@ -511,10 +514,10 @@ export class MergeJobs {
    * (`fresh`). Nothing when the job is gone.
    */
   async #followUntilDone(held: Held, fresh: boolean): Promise<Outcome | undefined> {
-    const { firstWait, maxWait, followFor, monotonic } = this.#config;
+    const { minWait, maxWait, followFor, monotonic } = this.#config;
     const { signal } = this.#stopping;
     const started = monotonic();
-    let wait = fresh ? firstWait : 0;
+    let wait = fresh ? minWait : 0;
     for (;;) {
       const uuid = held.job.uuid;
       if (!this.#current(held) || uuid === undefined) return undefined;
@@ -523,7 +526,6 @@ export class MergeJobs {
       }
       await delay(wait, signal);
       if (!this.#current(held)) return undefined;
-      wait = wait === 0 ? firstWait : Math.min(wait * 2, maxWait);
       let answer: { ok: true; value: AsyncMerge } | { ok: false; error: unknown };
       try {
         answer = {
@@ -536,7 +538,8 @@ export class MergeJobs {
       if (!this.#current(held)) return undefined;
       const next = this.#answered(held, answer);
       if (next.kind === 'end') return next.outcome;
-      wait = Math.max(wait, next.atLeast ?? 0);
+      const quarter = (monotonic() - started) / 4;
+      wait = Math.max(Math.min(Math.max(quarter, minWait), maxWait), next.atLeast ?? 0);
     }
   }
 

@@ -18,15 +18,18 @@ export const MARKDOWN_ELEMENTS: Readonly<Record<string, readonly string[]>> = Ob
   h5: ['id', 'tabindex', 'dir'],
   h6: ['id', 'tabindex', 'dir'],
   blockquote: [],
-  div: ['role'],
+  // `data-shy-scope` on a code block, whose Copy shows under the pointer.
+  div: ['role', 'data-shy-scope'],
   ul: [],
   ol: ['start'],
   li: ['id', 'tabindex', 'dir'],
-  // `aria-hidden` on a suggested change's −/+ signs, which the `del` and `ins` say already.
-  // The size, in pixels, of the box an image that failed leaves.
+  // `aria-hidden` on the signs of a diff and of a suggested change, which `del` and `ins` say already,
+  // and on the numbers beside code. The size, in pixels, of the box an image that failed leaves.
   span: ['role', 'aria-label', 'aria-hidden', 'data-lo-width', 'data-lo-height'],
   pre: [],
   code: [],
+  // A code block's Copy.
+  button: ['type'],
   table: [],
   thead: [],
   tbody: [],
@@ -40,13 +43,14 @@ export const MARKDOWN_ELEMENTS: Readonly<Record<string, readonly string[]>> = Ob
   strong: [],
   em: [],
   del: [],
-  // A suggested change's added lines, as `del` holds its removed ones.
+  // Lines a diff or a suggested change adds, as `del` holds those it removes.
   ins: [],
   br: [],
   sub: [],
   sup: [],
   kbd: [],
-  a: ['role', 'tabindex', 'aria-label'],
+  // The description is where it goes, which its words may not say.
+  a: ['role', 'tabindex', 'aria-label', 'aria-description'],
   // The size, in pixels, or the shape, of the box it holds.
   img: ['src', 'alt', 'width', 'height', 'loading', 'decoding', 'data-lo-width', 'data-lo-height'],
   // An image for each theme: the window's color scheme picks the source.

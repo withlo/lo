@@ -1,8 +1,7 @@
 // A comment box's frame, the same wherever a comment is written, drawn in the parts the code view
 // makes around its editor: the head, which says what the comment is on, with Write and Preview and
 // the control that closes the box; the notes, of a refusal with what to do about it, or how sending
-// stands; the preview, the text as GitHub would render it; an edit as a card, in the box's place
-// from the moment it's saved until GitHub answers; the files attached to it
+// stands; the preview, the text as GitHub would render it; the files attached to it
 // (`./Attached.tsx`); and the foot, with "Attach files…", "Discard draft" and the buttons that
 // send, each dimmed with its reason as its tooltip while it can't. Each part is a React root of its
 // own, drawn from the box's state, and drawn at once as the box is made, so it's as tall as it'll
@@ -13,20 +12,19 @@ import {
   CommentBoxFootBar,
   CommentBoxHeadBar,
   CommentBoxNotes,
-  SentPost,
-  useReadyPicture,
+  Glyphs,
   type CommentBoxAction,
   type CommentBoxFoot,
   type CommentBoxHead,
   type CommentBoxNote,
 } from '@lo/ui';
 import type { BoxFrame, Composer, Mode } from '@lo/ui/code';
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { createRoot } from 'react-dom/client';
 
 import { useMenuTarget } from '../../../window/commands/menus.tsx';
 import { loginImage } from '../../../window/images.ts';
+import { rootIn } from '../../../window/root.tsx';
 import { useAccounts } from '../../accounts/window/shared.ts';
 import { sendsOff, usePull, useRun, useTabState } from '../../tab/window/shared.ts';
 import {
@@ -37,23 +35,23 @@ import {
   linesChange,
   pullIn,
   replacedOf,
-  send,
+  pressedSend,
   sendingNow,
   takenDown,
 } from './boxes.ts';
 import { boxKeys } from './boxkeys.ts';
 import { Preview as Rendering } from './Preview.tsx';
 import { Dropzone, UploadRows, useUploads } from './Attached.tsx';
-import { holdText, takeAddresses, UPLOADING } from './uploads.ts';
-import { wroteText } from './store.ts';
+import { takeAddresses } from './uploads.ts';
 import { held } from './threads.ts';
 import {
   BLANK,
   CHECK_FIRST,
   IN_A_LAYER,
+  NOT_THERE_YET,
   notesOf,
+  NOTHING_TO_DISCARD,
   offerLabels,
-  sentLabel,
   SIGN_IN,
   whereText,
   type BoxNote,
@@ -70,14 +68,15 @@ function useBox(box: Box): BoxState {
 }
 
 /**
- * Why the box can't send now, if it can't: acting as nobody, a run of layers, offline, or not read
- * yet as its account.
+ * Why the box can't send now, if it can't: acting as nobody, a run of layers, its thread not on
+ * screen yet, offline, or not read yet as its account.
  */
-function useWhyNot(box: Box): string | undefined {
+function useWhyNot(box: Box, { ahead }: BoxState): string | undefined {
   const pull = usePull(box.view);
   const run = useRun(box.view);
   if (pull?.acting?.kind !== 'account') return SIGN_IN;
   if (run) return IN_A_LAYER;
+  if (ahead !== undefined) return NOT_THERE_YET;
   return sendsOff(pull);
 }
 
@@ -123,7 +122,7 @@ function footOf(
     why: reason,
     busy: waiting,
     working,
-    onClick: () => void send(box, how),
+    onClick: () => pressedSend(box, how),
   });
   const button = (how: 'review' | 'now'): CommentBoxAction => ({
     label: how === 'review' ? 'Add to review' : 'Send now',
@@ -134,7 +133,7 @@ function footOf(
     why: reason,
     busy: waiting && box.lastHow === how,
     working: 'Sending…',
-    onClick: () => void send(box, how),
+    onClick: () => pressedSend(box, how),
   });
   const actions =
     kind === 'conversation'
@@ -147,11 +146,14 @@ function footOf(
   return {
     mode: modes[state.mode],
     // With no text there's nothing to discard: the head's control closes the box.
-    discard: {
-      disabled: canDiscard !== true,
-      why: canDiscard === true ? undefined : canDiscard,
-      onClick: () => act(box, 'discard'),
-    },
+    discard:
+      canDiscard === NOTHING_TO_DISCARD
+        ? { empty: true }
+        : {
+            disabled: canDiscard !== true,
+            why: canDiscard === true ? undefined : canDiscard,
+            onClick: () => act(box, 'discard'),
+          },
     lines:
       state.restored === undefined
         ? undefined
@@ -180,7 +182,7 @@ function drawnNote(box: Box, note: BoxNote): CommentBoxNote {
  * someone else, with more than one account signed in. A box is from the account it's written as
  * (`as`), as it leaves with its view switched to another too.
  */
-export function useFrom(view: string, as?: string): CommentBoxHead['account'] {
+function useFrom(view: string, as?: string): CommentBoxHead['account'] {
   const pull = usePull(view);
   const accounts = useAccounts();
   const login = as ?? (pull?.acting?.kind === 'account' ? pull.acting.login : undefined);
@@ -206,7 +208,7 @@ function Head({ box, composer }: { box: Box; composer: Composer }): ReactNode {
         },
         previewKeys: boxKeys('preview'),
         where: state.where?.head ?? whereText(place),
-        why: state.where?.why,
+        why: state.ahead === undefined ? state.where?.why : <Glyphs text={state.ahead} />,
         account,
         close: closes ? { keys: boxKeys('close'), onClick: () => composer.leave() } : undefined,
         // On a new comment's lines, the words are a button whose menu changes them.
@@ -237,7 +239,7 @@ function Foot({ box }: { box: Box }): ReactNode {
   const state = useBox(box);
   const uploads = useUploads(box, boxKeys('attach'), state.text);
   const pending = usePending(box.view);
-  const why = useWhyNot(box) ?? holdText(uploads.hold, UPLOADING);
+  const why = useWhyNot(box, state);
   const foot = { ...footOf(box, state, why, pending), attach: uploads.attach };
   return <CommentBoxFootBar id={box.id} foot={foot} focused={state.focused} />;
 }
@@ -248,52 +250,6 @@ function Preview({ box }: { box: Box }): ReactNode {
   const pull = pullIn(box.view);
   if (!previewing || !pull) return null;
   return <Rendering view={box.view} text={text} pull={pull} replaced={replacedOf(box)} />;
-}
-
-/**
- * An edit as its comment's card will draw it, from the moment it's saved until GitHub answers: the
- * text rendered, under who wrote it, with "Saving…" where its time will be. The box shows only this
- * meanwhile (`Composer.hold`), and is the open box again, with its text, if it isn't saved. In the
- * timeline it's its text alone, in the comment's card, whose head says it's being saved. A comment
- * is drawn as itself once it's sent, in its thread or as the timeline's last row, and never here.
- */
-function Sent({ box }: { box: Box }): ReactNode {
-  const state = useBox(box);
-  const opener = usePull(box.view)?.header?.author ?? undefined;
-  const pull = pullIn(box.view);
-  // Its card, once GitHub's is drawn, shows this text until GitHub's rendering of it is in, as the
-  // box did, rather than wait for that rendering: the text never leaves the screen.
-  const sent = sendingNow(state) ? state.text : undefined;
-  useEffect(() => {
-    if (sent !== undefined) wroteText(box.view, sent);
-  }, [box.view, sent]);
-  const { login } = box;
-  const image = login === undefined ? undefined : loginImage(login, 'sm');
-  // Drawn from its first frame once it's sent, as it's who is writing. The timeline draws its own.
-  useReadyPicture(box.drawnIn === 'timeline' ? undefined : image);
-  if (sent === undefined || state.place.kind !== 'edit') return null;
-  const body = pull ? (
-    <Rendering
-      view={box.view}
-      text={state.text}
-      pull={pull}
-      replaced={replacedOf(box)}
-      flush
-      sent
-    />
-  ) : (
-    <p className="whitespace-pre-wrap">{state.text}</p>
-  );
-  if (box.drawnIn === 'timeline') return <SentPost bare body={body} />;
-  return (
-    <SentPost
-      author={login}
-      byAuthor={login !== undefined && login.toLowerCase() === opener?.toLowerCase()}
-      image={image}
-      label={sentLabel(state.sending, true)}
-      body={body}
-    />
-  );
 }
 
 /**
@@ -321,7 +277,6 @@ export function frameOf(box: Box): BoxFrame {
         </OnMenu>,
       ],
       [parts.preview, <Preview key="preview" box={box} />],
-      [parts.sent, <Sent key="sent" box={box} />],
       [parts.dropzone, <Dropzone key="dropzone" box={box} />],
       [parts.uploads, <UploadRows key="uploads" box={box} />],
       [
@@ -331,7 +286,7 @@ export function frameOf(box: Box): BoxFrame {
         </OnMenu>,
       ],
     ] as const;
-    const made = roots.map(([part]) => createRoot(part));
+    const made = roots.map(([part]) => rootIn(part));
     // Drawn now, not after the page is painted with the box: one that opens with no input, as a
     // draft restored, would grow after, and move what's under it on screen.
     flushSync(() => {
@@ -357,11 +312,10 @@ export function frameOf(box: Box): BoxFrame {
         // Before focus is let go: a box the diff takes down as it's drawn again takes focus there
         // again if it had it.
         takenDown(box, composer);
-        box.set({ focused: false, previewing: false });
-        // Not while React may be rendering, as when the view takes boxes down in an effect.
-        queueMicrotask(() => {
-          for (const root of made) root.unmount();
-        });
+        // Unless it's drawn elsewhere already, as one put in the diff is before it goes from here, or
+        // one open in the next diff, drawn as this one went.
+        if (!box.composer) box.set({ focused: false, previewing: false });
+        for (const root of made) root.remove();
       },
     };
   };

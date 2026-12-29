@@ -11,7 +11,7 @@ import type { PullView } from '../contract.ts';
 import { Placeholder, waitedFor } from './Placeholder.tsx';
 import { pullsStore } from './store.ts';
 
-const close = vi.hoisted(() => vi.fn<(tab: { id: string }) => Promise<void>>());
+const close = vi.hoisted(() => vi.fn<(tabs: { ids: string[] }) => Promise<void>>());
 vi.mock('./main.ts', () => ({ main: () => ({ close }) }));
 
 beforeAll(() => {
@@ -85,7 +85,7 @@ describe('a tab’s placeholder', () => {
     expect(cancel(box)?.textContent).toBe('Cancel⌘W');
     expect(close).not.toHaveBeenCalled();
     act(() => cancel(box)?.click());
-    expect(close).toHaveBeenCalledExactlyOnceWith({ id: 'fd' });
+    expect(close).toHaveBeenCalledExactlyOnceWith({ ids: ['fd'] });
   });
 
   it('carries one wait from view to view: the mark stays, and slow counts from the start', () => {

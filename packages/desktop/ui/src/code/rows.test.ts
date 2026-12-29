@@ -8,6 +8,7 @@ import {
   fileRows,
   openEnds,
   opening,
+  rowFrom,
   runAt,
   shiftRows,
   shownRuns,
@@ -29,6 +30,16 @@ function describeRows(rows: FileRows): string[] {
 function numbered(count: number): string {
   return Array.from({ length: count }, (_, index) => `line ${index + 1}\n`).join('');
 }
+
+describe('rowFrom', () => {
+  test('is the first row at a line or after it, past rows with nothing on that side', () => {
+    const firsts = Int32Array.from([4, 5, -1, -1, -1, 6, 9, -1]);
+    expect([1, 4, 5, 6, 7, 9].map((line) => rowFrom(firsts, line))).toEqual([0, 0, 1, 2, 6, 6]);
+    // After every row that has a line there, those that have none may come still.
+    expect(rowFrom(firsts, 10)).toBe(7);
+    expect(rowFrom(Int32Array.from([-1, -1]), 1)).toBe(0);
+  });
+});
 
 describe('fileRows', () => {
   test('pairs unchanged lines one for one and a change’s lines by index', () => {
@@ -66,11 +77,36 @@ describe('fileRows', () => {
     ]);
   });
 
-  test('gives an added file no lines on the old side', () => {
-    const diff = diffText(undefined, 'a\nb\n');
-    const rows = fileRows({ header: 5, count: 0 }, { header: 7, count: 2 }, { kind: 'diff', diff });
+  test('makes what one side of a change has more of one row', () => {
+    const [short, long] = ['a\nb\nc\n', 'a\nx\ny\nz\nw\nc\n'];
+    const [from, to] = [
+      { header: 10, count: 3 },
+      { header: 20, count: 6 },
+    ];
+    const added = fileRows(from, to, { kind: 'diff', diff: diffText(short, long) });
+    expect(describeRows(added)).toEqual([
+      '10 -> 20',
+      '11 -> 21',
+      '12 -> 22',
+      '. -> 23-25',
+      '13 -> 26',
+    ]);
+    const deleted = fileRows(to, from, { kind: 'diff', diff: diffText(long, short) });
+    expect(describeRows(deleted)).toEqual([
+      '20 -> 10',
+      '21 -> 11',
+      '22 -> 12',
+      '23-25 -> .',
+      '26 -> 13',
+    ]);
+  });
 
-    expect(describeRows(rows)).toEqual(['5 -> 7', '. -> 8', '. -> 9']);
+  test('gives an added file no lines on the old side, and all of its own one row', () => {
+    const diff = diffText(undefined, numbered(10_000));
+    const lines = { header: 7, count: 10_000 };
+    const rows = fileRows({ header: 5, count: 0 }, lines, { kind: 'diff', diff });
+
+    expect(describeRows(rows)).toEqual(['5 -> 7', '. -> 8-10007']);
   });
 
   test('collapses a whole file into one row under its header until its diff is ready', () => {
@@ -154,12 +190,12 @@ const lines = (first: number, last: number) => ({ first, last });
 
 describe('opening and closing', () => {
   test('joins lines that meet or overlap, in order', () => {
-    expect(opening([lines(20, 30)], lines(1, 5))).toEqual([lines(1, 5), lines(20, 30)]);
-    expect(opening([lines(1, 5), lines(20, 30)], lines(6, 10))).toEqual([
+    expect(opening([lines(20, 30)], [lines(1, 5)])).toEqual([lines(1, 5), lines(20, 30)]);
+    expect(opening([lines(1, 5), lines(20, 30)], [lines(6, 10)])).toEqual([
       lines(1, 10),
       lines(20, 30),
     ]);
-    expect(opening([lines(1, 5), lines(20, 30)], lines(3, 25))).toEqual([lines(1, 30)]);
+    expect(opening([lines(1, 5), lines(20, 30)], [lines(3, 25)])).toEqual([lines(1, 30)]);
   });
 
   test('takes lines back, from the ends or the middle', () => {

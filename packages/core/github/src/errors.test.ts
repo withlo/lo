@@ -117,6 +117,17 @@ test('a write may have been done when its answer was lost', () => {
   // As when Lo stops before the write's answer.
   expect(classifyNetworkError(new Error('Lo stopped before the write finished'))).toBe('unknown');
   expect(network('unknown').mayHavePosted()).toBe(true);
+  // What was thrown may be a string, or have a cause that says nothing, or is itself.
+  expect(classifyNetworkError('net::ERR_CONNECTION_RESET')).toBe('lost');
+  for (const cause of [null, 42, undefined]) {
+    expect(classifyNetworkError(Object.assign(new Error('read'), { cause }))).toBe('unknown');
+    expect(classifyNetworkError(cause)).toBe('unknown');
+  }
+  const own = new Error('read ECONNRESET');
+  expect(classifyNetworkError(Object.assign(own, { cause: own }))).toBe('lost');
+  // Its connection went away under it, and the system says what it says of one that never opened.
+  const gone = Object.assign(new Error('read ENETDOWN'), { name: 'AnswerLost' });
+  expect(classifyNetworkError(gone)).toBe('lost');
   // Never sent: no network, or a connection that never opened.
   expect(network('offline').mayHavePosted()).toBe(false);
   expect(network('refused').mayHavePosted()).toBe(false);
@@ -133,6 +144,21 @@ test('a write may have been done when its answer was lost', () => {
   expect(graphql('Resource not accessible by integration', 'FORBIDDEN').mayHavePosted()).toBe(
     false,
   );
+  // An error that doesn't refuse it says nothing of whether it was done.
+  expect(graphql('Resource limits exceeded', 'RESOURCE_LIMITS_EXCEEDED').mayHavePosted()).toBe(
+    true,
+  );
+  expect(graphql('Odd').mayHavePosted()).toBe(true);
+  // One about the mutation itself comes before GitHub runs it.
+  const invalid = {
+    message: "Field 'x' doesn't exist on type 'Mutation'",
+    path: ['mutation', 'x'],
+    extensions: { code: 'undefinedField' },
+  };
+  expect(new GithubError({ kind: 'graphql', errors: [invalid] }).mayHavePosted()).toBe(false);
+  // GitHub failing as it runs it isn't that, whatever else it says.
+  const failed = { message: timeout, path: ['addComment'], extensions: { code: 'x' } };
+  expect(new GithubError({ kind: 'graphql', errors: [failed] }).mayHavePosted()).toBe(true);
   // Refused, or never run.
   expect(
     new GithubError({ kind: 'rateLimited', message: 'x', secondary: true }).mayHavePosted(),
@@ -189,6 +215,21 @@ test('sso keeps githubs link', () => {
 function ssoError(url: string): GithubError {
   return new GithubError({ kind: 'ssoRequired', message: 'SAML', url });
 }
+
+test('a missing repository that single sign-on hides asks for that', () => {
+  const headers = new Headers({
+    'x-github-sso': 'required; url=https://github.com/orgs/acme/sso?authorization_request=ABC',
+  });
+  const error = GithubError.fromResponse(404, headers, '{"message":"Not Found"}');
+  expect(detail(error)).toMatchObject({ kind: 'ssoRequired', message: 'Not Found' });
+  // As GraphQL says it, whose errors may not name it.
+  const errors = [{ type: 'FORBIDDEN', path: ['repository'], message: 'No access' }];
+  expect(detail(GithubError.fromGraphQL(errors, headers))).toEqual({
+    kind: 'ssoRequired',
+    message: 'No access',
+    url: 'https://github.com/orgs/acme/sso?authorization_request=ABC',
+  });
+});
 
 test('help links open only https pages on github', () => {
   const sso = ssoError;
@@ -250,6 +291,37 @@ test('rate limits are primary or secondary', () => {
     '{"message":"You have exceeded a secondary rate limit."}',
   );
   expect(detail(nonsense)).toMatchObject({ kind: 'rateLimited', retryAfter: MAX_RETRY_AFTER });
+});
+
+/** What a refusal with `headers` and `message` is. */
+const kindOf = (headers: Record<string, string>, message: string) =>
+  GithubError.fromResponse(403, new Headers(headers), JSON.stringify({ message })).detail.kind;
+
+test('a refusal is for the rate limit where any one thing in it says so', () => {
+  expect(kindOf({ 'x-ratelimit-remaining': '0' }, 'Forbidden')).toBe('rateLimited');
+  expect(kindOf({ 'retry-after': '60' }, 'Forbidden')).toBe('rateLimited');
+  expect(kindOf({}, 'You have exceeded a secondary rate limit.')).toBe('rateLimited');
+  expect(kindOf({ 'x-ratelimit-remaining': '4000' }, 'Must have admin rights.')).toBe('api');
+  // GraphQL has had two names for it.
+  const errors = [{ type: 'RATE_LIMIT', path: [], message: 'API rate limit exceeded' }];
+  expect(GithubError.fromGraphQL(errors, new Headers()).detail.kind).toBe('rateLimited');
+});
+
+test('a server error is one whatever else it says, so a write may have been done', () => {
+  for (const [headers, message] of [
+    [{ 'x-ratelimit-remaining': '0', 'retry-after': '60' }, 'rate limit'],
+    [{ 'x-github-sso': 'required; url=https://github.com/orgs/acme/sso' }, 'SAML'],
+    [{}, RESTRICTED],
+  ] as const) {
+    const body = JSON.stringify({ message });
+    const error = GithubError.fromResponse(502, new Headers(headers), body);
+    expect(detail(error)).toMatchObject({ kind: 'api', status: 502, message });
+    expect(error.mayHavePosted()).toBe(true);
+  }
+  // One with nothing to say has its status.
+  expect(GithubError.fromResponse(502, new Headers(), '').message).toBe(
+    'GitHub answered 502: HTTP 502',
+  );
 });
 
 /** GraphQL's rate limit error, with `remaining` of the limit left. */
@@ -358,6 +430,28 @@ test('graphql errors map by type and message', () => {
     new Headers(),
   );
   expect(other.message).toBe("Field 'nope' doesn't exist on type 'PullRequest'");
+});
+
+/** What a mutation answered with `errors` fails with. */
+function mutationError(...errors: GraphQLError[]): GithubError {
+  return GithubError.fromMutation(errors, new Headers());
+}
+
+test('a change one error refuses and another doesn’t may have been made', () => {
+  const path = ['addComment'];
+  const missing = { type: 'NOT_FOUND', path, message: 'Could not resolve to a node' };
+  const limited = { type: 'RATE_LIMITED', path, message: 'API rate limit exceeded' };
+  const wrong = { path, message: 'Something went wrong while executing your query.' };
+
+  expect(mutationError(missing, wrong).mayHavePosted()).toBe(true);
+  expect(mutationError(wrong, limited).mayHavePosted()).toBe(true);
+  // What refuses it isn't said of it.
+  expect(detail(mutationError(missing, wrong))).toEqual({ kind: 'graphql', errors: [wrong] });
+  // Refused by them all, it's as any request's errors are.
+  expect(detail(mutationError(limited, missing))).toMatchObject({ kind: 'rateLimited' });
+  // So it is where none says that it refuses it.
+  const saml = { path, message: 'Resource protected by organization SAML enforcement.' };
+  expect(detail(mutationError(saml))).toMatchObject({ kind: 'ssoRequired' });
 });
 
 test('graphql errors are classified by all of them', () => {

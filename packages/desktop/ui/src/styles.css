@@ -24,12 +24,13 @@
    ring, and a click doesn't, since `:focus-visible` follows what moved focus. Nothing draws
    Chromium's own ring, wherever it sits in the page. Rows, options and tabs take the inset ring,
    which what's beside them doesn't clip. Where focus is shown by something inside, the element
-   that holds it draws none: a list or tree shows it on its active row, a code view with its
-   cursor, and a pane, such as the overview, on the block or thing focused in it. Otherwise a ring
-   would box in the whole list, tree, editor or pane, besides the row, cursor or block. A scope that
-   caught focus the focused element took with it as it left the page (`data-lo-caught`) draws none
-   either, nor does a dialog, which takes it as it opens: the reader didn't put it there. An element
-   that draws its own focus some other way sets `shadow-none`, which the utilities layer lets win. */
+   that holds it draws none: a list or tree shows it on its active row, and nowhere while it has no
+   rows, a code view with its cursor, and a pane, such as the overview, on the block or thing focused
+   in it. Otherwise a ring would box in the whole list, tree, editor or pane, besides the row, cursor
+   or block. A scope that caught focus the focused element took with it as it left the page
+   (`data-lo-caught`) draws none either, nor does a dialog, which takes it as it opens: the reader
+   didn't put it there. An element that draws its own focus some other way sets `shadow-none`, which
+   the utilities layer lets win. */
 @layer base {
   :focus {
     outline: none;
@@ -41,7 +42,8 @@
   :is([role='option'], [role='row'], [role='tab'], [role='treeitem'], summary):focus-visible {
     box-shadow: var(--lo-ring-inset);
   }
-  .lo-app [aria-activedescendant]:focus-visible,
+  .lo-app
+    :is([aria-activedescendant], [role='listbox'], [role='tree'], [role='grid']):focus-visible,
   .lo-app [data-lo-middle]:focus-visible,
   .lo-app [data-lo-caught]:focus-visible,
   .lo-app [data-lo-scope='dialog']:focus-visible,
@@ -395,6 +397,12 @@
    leaves takes no clicks while it fades, and Reduce Motion (design/css/base.css) turns all of it
    off. */
 
+/* A transition's own first frame is as things were before it: blank, for what a press brings. So a
+   Pop, a Sheet and a scrim are a frame into their move as they're first painted. */
+:root {
+  --move-ahead: -16ms;
+}
+
 /* Tint: hover, press and selection change color, and nothing else. */
 /* A ground laid over a row's own, as a code view's lit lines take (`--lo-ground`), tints too. */
 @property --lo-ground {
@@ -411,7 +419,8 @@
 
 /* Pop: a menu, popover, tooltip or palette fades in over 4 px from its anchor's side, and fades
    out where it is. Base UI's popups say which side they're on (`data-side`) and when they start
-   and end (`data-starting-style`, `data-ending-style`); anything else starts as it mounts. */
+   and end (`data-starting-style`, `data-ending-style`); anything else starts as it mounts, or, a
+   palette whose rows aren't known yet, as it's no longer `data-unseen`. */
 @property --pop-x {
   syntax: '<length>';
   inherits: false;
@@ -425,6 +434,7 @@
 @utility move-pop {
   transition-property: opacity, translate;
   transition-duration: var(--lo-dur-fast);
+  transition-delay: var(--move-ahead);
   transition-timing-function: var(--lo-ease-out);
   &[data-side='bottom'] {
     --pop-y: calc(var(--lo-sp-4) * -1);
@@ -444,7 +454,8 @@
     opacity: 0;
     translate: var(--pop-x) var(--pop-y);
   }
-  &[data-starting-style] {
+  &[data-side][data-starting-style],
+  &[data-unseen] {
     opacity: 0;
     translate: var(--pop-x) var(--pop-y);
   }
@@ -465,8 +476,9 @@
 @utility move-sheet {
   transition-property: opacity, translate;
   transition-duration: var(--lo-dur);
+  transition-delay: var(--move-ahead);
   transition-timing-function: var(--lo-ease-out);
-  &[data-starting-style] {
+  @starting-style {
     opacity: 0;
     translate: 0 var(--lo-sp-8);
   }
@@ -483,8 +495,12 @@
 @utility move-scrim {
   transition-property: opacity;
   transition-duration: var(--scrim-dur, var(--lo-dur));
+  transition-delay: var(--move-ahead);
   transition-timing-function: var(--lo-ease-out);
-  &[data-starting-style] {
+  @starting-style {
+    opacity: 0;
+  }
+  &[data-unseen] {
     opacity: 0;
   }
   &[data-ending-style] {
@@ -502,10 +518,11 @@
 
 /* Open: something in the flow takes its height and fades in, and what's below it moves once.
    `Collapse` draws it: a one-row grid whose row grows from nothing, around a child that's clipped
-   only while it moves, so a focus ring at its edge shows whole once it rests. */
+   only while it moves, so a focus ring at its edge shows whole once it rests. It's as wide as it
+   would be with no grid, never wider for a line in it that doesn't wrap. */
 @utility move-open {
   display: grid;
-  grid-template-rows: 1fr;
+  grid-template: 1fr / minmax(0, 1fr);
   transition-property: grid-template-rows, opacity;
   transition-duration: var(--lo-dur);
   transition-timing-function: var(--lo-ease-out);
@@ -752,14 +769,85 @@
   }
 }
 
+/* The find bar (`FindBar`): at the top right of its view, over all the view pins there, and never
+   wider than it. What it says besides which match the reader is at (`find-notes`) comes before the
+   row with its field (`find-row`), or in a view narrower than 680px under it, taking none of the
+   bar's width to itself, so the field keeps its place. `barRoom` in `find.ts` is the height it takes
+   from the view's top, with the room around it. */
+@utility find-bar {
+  position: absolute;
+  inset-block-start: var(--lo-sp-8);
+  inset-inline-end: var(--lo-sp-16);
+  z-index: calc(var(--lo-z-sticky) + 1);
+  display: flex;
+  align-items: center;
+  gap: var(--lo-sp-8);
+  max-width: calc(100% - 2 * var(--lo-sp-16));
+  @container lo-middle (width < 680px) {
+    flex-direction: column-reverse;
+    align-items: stretch;
+    gap: var(--lo-sp-4);
+  }
+}
+/* As wide as all it says where the view has room for that beside a field of 160px, which with all
+   else in the bar and around it is under 412px, and as its short form (`whole-or-short`) where it
+   hasn't: never a width between, which would leave a gap. */
+@utility find-notes {
+  flex: none;
+  width: calc-size(max-content, clamp(0px, (100cqi - 412px - size) * 9999, size));
+  min-width: min-content;
+  @container lo-middle (width < 680px) {
+    justify-content: space-between;
+    width: 0;
+    min-width: 100%;
+    min-height: var(--lo-control-h-sm);
+  }
+}
+/* The field, the count and the buttons, of which the field alone gives up width. */
+@utility find-row {
+  display: grid;
+  grid-template-columns: minmax(0, var(--lo-field-w)) auto auto;
+}
+
+/* Words on one line that have a short form for where there's no room for them whole, and are never
+   cut. The first child is the short form, which only keeps its own room. The second draws both: the
+   words whole beside a short form with no width, or, where that's too wide, on a second line that's
+   out of sight, still heard, and the short form has the first line to itself. */
+@utility whole-or-short {
+  display: grid;
+  white-space: nowrap;
+  & > :first-child {
+    height: 0;
+    visibility: hidden;
+  }
+  & > :last-child {
+    display: flex;
+    flex-wrap: wrap;
+    height: 1lh;
+    overflow: hidden;
+  }
+  /* The two forms, by `*` and never by what the last child has in it: with such a rule, whatever
+     comes to be last anywhere, or no longer is, has the style of all that's in it worked out
+     again. That's the whole window each time a tooltip comes after it, or goes. */
+  & > * > :first-child {
+    flex: 1 0 0;
+    width: 0;
+    min-width: 0;
+    overflow: hidden;
+  }
+  & > * > :last-child {
+    flex: none;
+  }
+}
+
 /* A thread's popover over the code (`ThreadPopover`): as wide as the code view places it, and as
    tall as its threads, up to the most the view lets it be (`--lo-pop-max`), past which they scroll
-   inside it. */
+   inside it. A wheel over it with no more to scroll there scrolls the code under it, which it goes
+   with: `overscroll-behavior: contain` would hold every wheel over one that fits its threads. */
 @utility thread-pop {
   width: 100%;
   max-height: var(--lo-pop-max, var(--lo-thread-pop-h));
   overflow-y: auto;
-  overscroll-behavior: contain;
 }
 
 /* A side panel's toolbar narrower than its one step gives up the words of a control that keeps an
@@ -991,23 +1079,23 @@
   }
 }
 
-/* A suggested change's lines: each line's sign in a gutter of its own, then the line, a row on the
-   code's line each. */
+/* A suggested change's lines: the lines' signs in a gutter of their own, then the lines. */
 @utility suggestion-lines {
   grid-template-columns: max-content 1fr;
-  grid-auto-rows: var(--lo-code-line);
 }
 
 /* A row on one line that gives up what it draws as it narrows (`useGiveUp` measures it, and names
    each step it has given up, in its own order, in `data-gave-up`). Once a step is given up, what's
    marked `data-gives` with it goes, what's marked `data-takes` with it comes, as an icon comes for
-   words, and a control marked `data-squares` with it is the small control's square. The key chips
-   go at `keys`. A row whose items go one at a time, in an order it works out as it draws, as the
-   queue's hints go, marks each with its turn, `drop1` first. What says something nothing else in
-   the row says, as a status's detail or a note's fact does, is marked `data-heard` too: given up,
-   it goes out of sight and out of the way as a title does, still heard. What's marked `data-cuts`,
-   as the PR header's title is, is drawn whole until the row gives up `cut`, so the steps before it
-   go first, and is cut at its end after, down to its least width (`min-w-cut`). */
+   words, a control marked `data-squares` with it is the small control's square, and a title marked
+   `data-shrinks` with it keeps room for its first letters alone, --lo-sp-20. The key chips go at
+   `keys`. A row whose items go one at a time, in an order it works out as it draws, as the queue's
+   hints go, marks each with its turn, `drop1` first. What says something nothing else in the row
+   says, as a status's detail or a note's fact does, is marked `data-heard` too: given up, it goes
+   out of sight and out of the way as a title does, still heard. What's marked `data-cuts`, as the
+   PR header's title is, is drawn whole until the row gives up `cut`, so the steps before it go
+   first, and is cut at its end after, or at its start (`cut-start`), down to its least width
+   (`min-w-cut`). */
 @utility give-up {
   &:not([data-gave-up~='cut']) [data-cuts] {
     flex-shrink: 0;
@@ -1025,6 +1113,7 @@
   &[data-gave-up~='hint'] [data-gives='hint'],
   &[data-gave-up~='labels'] [data-gives='labels'],
   &[data-gave-up~='mark'] [data-gives='mark'],
+  &[data-gave-up~='stack'] [data-gives='stack'],
   &[data-gave-up~='kind'] [data-gives='kind'],
   &[data-gave-up~='branches'] [data-gives='branches'],
   &[data-gave-up~='detail'] [data-gives='detail']:not([data-heard]),
@@ -1032,15 +1121,20 @@
   &[data-gave-up~='fill'] [data-gives='fill'],
   &[data-gave-up~='as'] [data-gives='as'],
   &[data-gave-up~='account'] [data-gives='account'],
+  &[data-gave-up~='tags'] [data-gives='tags']:not([data-heard]),
+  &:not([data-gave-up~='replies']) [data-takes='replies'],
+  &:not([data-gave-up~='tags']) [data-takes='tags'],
   &:not([data-gave-up~='account']) [data-takes='account'],
   &:not([data-gave-up~='labels']) [data-takes='labels'],
   &:not([data-gave-up~='actions']) [data-takes='actions'],
   &:not([data-gave-up~='fill']) [data-takes='fill'] {
     display: none !important;
   }
-  /* A title given up leaves the row, not its name: out of sight and out of the way, still heard.
-     So does what's marked `data-heard`. */
+  /* A title given up leaves the row, not its name: out of sight and out of the way, still heard. So
+     do a tab's number and repository, and what's marked `data-heard`. */
   &[data-gave-up~='title'] [data-gives='title'],
+  &[data-gave-up~='number'] [data-gives='number'],
+  &[data-gave-up~='repo'] [data-gives='repo'],
   &[data-gave-up~='drop1'] [data-gives='drop1'][data-heard],
   &[data-gave-up~='drop2'] [data-gives='drop2'][data-heard],
   &[data-gave-up~='drop3'] [data-gives='drop3'][data-heard],
@@ -1049,6 +1143,12 @@
   &[data-gave-up~='drop6'] [data-gives='drop6'][data-heard],
   &[data-gave-up~='drop7'] [data-gives='drop7'][data-heard],
   &[data-gave-up~='detail'] [data-gives='detail'][data-heard],
+  &[data-gave-up~='reason'] [data-gives='reason'][data-heard],
+  &[data-gave-up~='last'] [data-gives='last'][data-heard],
+  &[data-gave-up~='replies'] [data-gives='replies'][data-heard],
+  &[data-gave-up~='tags'] [data-gives='tags'][data-heard],
+  &[data-gave-up~='where'] [data-gives='where'][data-heard],
+  &[data-gave-up~='words'] [data-gives='words'][data-heard],
   &[data-gave-up~='closed'] [data-gives='closed'][data-heard] {
     position: absolute;
     width: 1px;
@@ -1057,10 +1157,6 @@
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
-  }
-  /* What holds a title's place until it comes names nothing: it goes. */
-  &[data-gave-up~='title'] [data-gives='title']:has(.skeleton) {
-    display: none;
   }
   &[data-gave-up~='labels'] [data-squares='labels'],
   &[data-gave-up~='actions'] [data-squares='actions'],
@@ -1072,6 +1168,9 @@
   &[data-gave-up~='account'] [data-squares='account'] {
     width: var(--lo-control-h);
     padding-inline: 0;
+  }
+  &[data-gave-up~='repo'] [data-shrinks='repo'] {
+    min-width: var(--lo-sp-20);
   }
 }
 
@@ -1154,26 +1253,6 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--lo-sp-2) var(--lo-sp-12);
-}
-
-/* A row of a list of pull requests: its icon, repository, title, author, files viewed and when;
-   with `data-accounts`, the account it opens with after its author. In a narrow window the
-   repository and the people give way before the title does. */
-@utility list-columns {
-  --who: minmax(0, var(--lo-list-who-w));
-
-  display: grid;
-  grid-template-columns:
-    var(--lo-sp-20) minmax(0, var(--lo-list-repo-w)) minmax(calc(2 * var(--lo-sp-64)), 1fr)
-    var(--who) var(--lo-sp-64) var(--lo-list-when-w);
-  align-items: center;
-  gap: var(--lo-sp-12);
-
-  &[data-accounts] {
-    grid-template-columns:
-      var(--lo-sp-20) minmax(0, var(--lo-list-repo-w)) minmax(calc(2 * var(--lo-sp-64)), 1fr)
-      var(--who) var(--who) var(--lo-sp-64) var(--lo-list-when-w);
-  }
 }
 
 /* Cards drawn across (`Choices`'s `across`) share their row equally, each at least
@@ -1435,29 +1514,22 @@
   min-width: calc-size(max-content, min(size, var(--lo-sp-48)));
 }
 
-/* A pull request's tab's mark, the state's ball or the spinner in its place. Once the tab has given
-   up its title's words (`title`), the mark takes their room at the tab's end, kept for its close
-   button, and goes under the button wherever it shows, as the title did: on the tab on screen, and
-   on another under the pointer. */
-@utility tab-mark {
-  [data-gave-up~='title'] > & {
-    order: 1;
-    justify-content: center;
-    min-width: var(--lo-control-h-sm);
-    margin-inline-start: auto;
-  }
-  /* Unseen, not gone: the tab is still named by its state. */
-  :is([role='tab'][aria-selected='true'], [role='tab']:hover) [data-gave-up~='title'] > & {
-    opacity: 0;
-  }
+/* A name in code cut at its start, "…view.test.ts", where its end is what tells it from the others.
+   Its letters are in a `<bdi dir="ltr">`, so they read as they do anywhere. It's as wide as a whole
+   number of them, give or take the browser's own rounding, so its "…" starts where the names over
+   and under it do. */
+@utility cut-start {
+  min-width: 0;
+  max-width: calc(round(down, 100% + 0.1px, 1ch) + 0.1px);
+  overflow: hidden;
+  direction: rtl;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-/* A tab's stack count, which a narrow tab gives up after its title, so its number stays whole. The
-   tab is the container (`@container`). */
-@utility tab-stack {
-  @container (width < 152px) {
-    display: none;
-  }
+/* As wide as the least of it (`min-w-cut`), for words that grow into the room a row has to spare. */
+@utility w-cut {
+  width: calc-size(max-content, min(size, var(--lo-sp-48)));
 }
 
 /* A tab dragged along the strip, over the tabs it passes. */
@@ -1497,6 +1569,30 @@
     border-radius: 50%;
     background: var(--lo-accent);
   }
+}
+
+/* The timeline's row the keyboard is on: the same ball before its marker. What's read is never held
+   in place by it (`tl-row`). It's by the marker's middle, or a line's under a review (`tl-under`). */
+@utility tl-current {
+  &::after {
+    content: '';
+    position: absolute;
+    inset-inline-start: calc(var(--lo-sp-2) * -1.5);
+    top: calc(var(--tl-middle, var(--lo-sp-8) + var(--lo-sp-16)) - var(--lo-sp-6) / 2);
+    width: var(--lo-sp-6);
+    height: var(--lo-sp-6);
+    border-radius: 50%;
+    background: var(--lo-accent);
+    overflow-anchor: none;
+  }
+  @container (width < 480px) {
+    &::after {
+      top: calc(var(--tl-middle, var(--lo-sp-8) + var(--lo-sp-20) / 2) - var(--lo-sp-6) / 2);
+    }
+  }
+}
+@utility tl-under {
+  --tl-middle: var(--lo-sp-16);
 }
 
 /* What gives way first when a row runs out of room: a rename's old name, before the new one. */
@@ -1541,7 +1637,8 @@
 
 /* A timeline row, inset so the ring of the row the keyboard is on clears its marker and its time,
    and its stretch of the rail that runs down the markers' centers. The first row's starts at its
-   marker's center and the last row's ends there, so the line never runs past either end. Under
+   marker's center and the last row's ends there, so the line never runs past either end, nor past
+   the last event where only lines of its card follow it (`data-rail`). Under
    480px of the timeline's own width (`@container`) the markers are smaller (`tl-marker`), and the
    rail runs down their centers still. */
 @utility tl-row {
@@ -1562,38 +1659,78 @@
   & > :first-child {
     overflow-anchor: none;
   }
+  &[data-rail='none']::before {
+    display: none;
+  }
   &:first-child::before {
     top: calc(var(--lo-sp-8) + var(--lo-sp-16));
   }
-  &:last-child::before {
+  &:last-child::before,
+  &[data-rail='ends']::before {
     bottom: calc(100% - var(--lo-sp-8) - var(--lo-sp-16));
   }
   @container (width < 480px) {
     &::before {
       inset-inline-start: calc(var(--lo-sp-8) + var(--lo-sp-20) / 2 - 0.75px);
     }
-    &:first-child::before {
-      top: calc(var(--lo-sp-8) + var(--lo-sp-20) / 2);
-    }
-    &:last-child::before {
-      bottom: calc(100% - var(--lo-sp-8) - var(--lo-sp-20) / 2);
-    }
   }
 }
 
 /* A timeline row's marker, an avatar or a glyph's disc, and the gap after it: lo-sp-32 a side and
    lo-sp-12, and under 480px of the timeline's own width (`@container`), lo-sp-20, as an avatar
-   beside a line of small text is, with a 12px glyph, and lo-sp-8, so a post's card keeps the room. */
+   beside a line of small text is, with a 12px glyph, and lo-sp-8, so a post's card keeps the room.
+   Its middle stays where the larger one's is, by the row's first line. */
 @utility tl-marker {
   width: var(--lo-sp-32);
   height: var(--lo-sp-32);
   @container (width < 480px) {
     width: var(--lo-sp-20);
     height: var(--lo-sp-20);
+    margin-top: calc((var(--lo-sp-32) - var(--lo-sp-20)) / 2);
     & > svg {
       width: 12px;
       height: 12px;
     }
+  }
+}
+/* The head of a timeline's row: what leads it, such as an avatar, then its words, then its end, when
+   it was and its `⋯`. The lead and the end stay by the words' first line, however many they run to:
+   each is --lo-sp-24 tall, as that line is (`row-head-text`). Where the words would have less room
+   beside it than a name takes, the end goes under them, when at the start and the `⋯` at the end:
+   it grows only there, since the words take all the room on a line they share. */
+@utility row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: center;
+  align-items: baseline;
+}
+@utility row-head-lead {
+  display: flex;
+  flex: none;
+  align-items: center;
+  align-self: flex-start;
+  height: var(--lo-sp-24);
+}
+@utility row-head-words {
+  flex: 9999 1 calc(2 * var(--lo-sp-48) + var(--lo-sp-8));
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@utility row-head-text {
+  min-height: var(--lo-sp-24);
+  align-content: center;
+}
+@utility row-head-end {
+  display: flex;
+  flex: 1 0 auto;
+  align-items: center;
+  justify-content: flex-end;
+  min-height: var(--lo-sp-24);
+}
+/* An end that says no time is by the words' first line still, as text there would be. */
+@utility row-head-alone {
+  &::before {
+    content: '\200b';
   }
 }
 @utility tl-marked {

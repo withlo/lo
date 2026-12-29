@@ -73,6 +73,9 @@ function binary(path: unknown): string {
 export const KEYCHAIN =
   process.platform === 'darwin' ? ['--use-mock-keychain'] : ['--password-store=basic'];
 
+/** Find…'s key: `⌘F`, and on Linux, where Ctrl+F is Vim's page down, Ctrl+Shift+F. */
+export const FIND = process.platform === 'darwin' ? 'Meta+KeyF' : 'Control+Shift+KeyF';
+
 /** A port on this machine nothing listens on: a GitHub that can't be reached. */
 export async function closedPort(): Promise<number> {
   const server = createServer();
@@ -633,6 +636,39 @@ export async function sendAgain(page: Page): Promise<void> {
   await page.keyboard.press('ControlOrMeta+Enter');
 }
 
+/** Kills the page in Lo's window, and waits for it to load again, which nothing here asks for. */
+export async function crash(app: ElectronApplication): Promise<void> {
+  const now = () =>
+    app.evaluate(({ BrowserWindow }) => {
+      const contents = BrowserWindow.getAllWindows()[0]!.webContents;
+      const pid = contents.getOSProcessId();
+      return { pid, crashed: contents.isCrashed(), loading: contents.isLoading() };
+    });
+  const { pid } = await now();
+  process.kill(pid, 'SIGKILL');
+  await expect
+    .poll(
+      async () => {
+        const { pid: running, ...rest } = await now();
+        return { ...rest, another: running !== pid };
+      },
+      { timeout: 20_000 },
+    )
+    .toEqual({ crashed: false, loading: false, another: true });
+}
+
+/**
+ * What `ask` gives in the page Lo's window has now, asked through main: Playwright doesn't know the
+ * page a crash brings back.
+ */
+export function inWindow(app: ElectronApplication, ask: () => unknown): Promise<unknown> {
+  return app.evaluate(async ({ BrowserWindow }, code) => {
+    const answer: unknown =
+      await BrowserWindow.getAllWindows()[0]!.webContents.executeJavaScript(code);
+    return answer;
+  }, `(${ask.toString()})()`);
+}
+
 /** The banner over a pull request's tab, while it has one: what a test waits for, or for none of. */
 export function tabBanners(page: Page): Locator {
   return page.locator('[data-lo-banners] > *');
@@ -1105,6 +1141,26 @@ export function testServers(folder: string, scenario: Omit<Scenario, 'report'>):
       }
     },
   };
+}
+
+/**
+ * Records what main is given for the clipboard instead of writing it, and returns what asks for all
+ * of it so far. The clipboard is the system's, which the tests running beside this one use too, and
+ * on a Mac someone works on it's theirs.
+ */
+export async function recordCopies(app: ElectronApplication): Promise<() => Promise<string[]>> {
+  await app.evaluate(({ clipboard }) => {
+    const written: string[] = [];
+    Reflect.set(globalThis, 'written', written);
+    clipboard.writeText = async (text: string) => {
+      written.push(text);
+    };
+  });
+  return () =>
+    app.evaluate((): string[] => {
+      const written: unknown = Reflect.get(globalThis, 'written');
+      return Array.isArray(written) ? written.map(String) : [];
+    });
 }
 
 /**

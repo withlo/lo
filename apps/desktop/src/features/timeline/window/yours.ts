@@ -12,14 +12,24 @@ export function loginOf(view: string): string | undefined {
   return acting?.kind === 'account' ? acting.login : undefined;
 }
 
-/** Why a comment just sent can't be changed yet: GitHub's copy isn't in the timeline. */
-export const SENT = 'This comment isn’t in the timeline yet';
+/** Why a comment just sent can't be changed yet: it's on its way. */
+export const SENT = 'Sending…';
+
+/** Why one just edited can't be changed yet: its edit is on its way. */
+export const SAVING = 'Saving…';
+
+/** Why one can't be changed whose delete Lo looks for, as GitHub's answer to it was lost. */
+export const DELETING = 'Deleting…';
 
 /**
- * The comment on the pull request `row` is, to edit or delete, or why it isn't one Lo changes.
+ * The comment on the pull request `row` is, to make `change` to, or why it isn't one Lo changes.
  * `hidden` says it's a hidden comment the reader hasn't shown, which they see first.
  */
-export function commentIn(row: Row, hidden: boolean): PullComment | string {
+export function commentIn(
+  row: Row,
+  hidden: boolean,
+  change: 'edit' | 'delete' = 'edit',
+): PullComment | string {
   switch (row.kind) {
     case 'comment':
       if (hidden) return 'Show this comment first';
@@ -31,9 +41,9 @@ export function commentIn(row: Row, hidden: boolean): PullComment | string {
         viewerCanDelete: row.canDelete,
       };
     case 'description':
-      return 'Edit the description on GitHub';
+      return change === 'edit' ? 'Edit the description on GitHub' : 'Descriptions can’t be deleted';
     case 'review':
-      return 'Edit a review on GitHub';
+      return change === 'edit' ? 'Edit a review on GitHub' : 'Submitted reviews can’t be deleted';
     case 'sent':
       return SENT;
     case 'push':
@@ -41,6 +51,9 @@ export function commentIn(row: Row, hidden: boolean): PullComment | string {
     case 'checks':
     case 'event':
     case 'older':
+    case 'thread':
+    case 'moreThreads':
+    case 'unread':
       return 'This event isn’t a comment';
     default:
       row satisfies never;
@@ -50,7 +63,7 @@ export function commentIn(row: Row, hidden: boolean): PullComment | string {
 
 /**
  * The comment `row` is, which `login` can make `change` to, or why not: it isn't a comment, it's
- * someone else's, or GitHub doesn't let them.
+ * someone else's, GitHub doesn't let them, or an edit of it, or its delete, is on its way.
  */
 export function changeTarget(
   row: Row,
@@ -58,9 +71,12 @@ export function changeTarget(
   login: string | undefined,
   change: 'edit' | 'delete',
 ): PullComment | string {
-  const comment = commentIn(row, hidden);
+  const comment = commentIn(row, hidden, change);
   if (typeof comment === 'string') return comment;
-  return whyNotChange(comment, login, change) ?? comment;
+  const why = whyNotChange(comment, login, change);
+  if (why !== undefined) return why;
+  if (row.kind !== 'comment' || row.going === undefined) return comment;
+  return row.going.edit === true ? SAVING : DELETING;
 }
 
 /**

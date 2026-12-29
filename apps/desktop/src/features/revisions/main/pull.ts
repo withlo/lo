@@ -3,12 +3,13 @@
 // revision GitHub no longer has, and Lo never fetched, shows as no longer available; and what the
 // tab compares. When it opens, that's the more recent of two markers (the account's last review,
 // and the newest revision on screen when it last left the pull request here) against the head on
-// screen, or the whole pull request; then whatever the reader picks. A comparison of revisions is
-// made in the local copy, across a rebase, once it has both. Once anything is drawn, what's
-// compared changes only when the reader asks: a comparison the markers ask for that comes too late
-// to be drawn first is offered instead. It marks files viewed on GitHub through the account's
-// poller, notes the head each was marked at, and follows marks set elsewhere, so a file a later push
-// changed shows only what changed since the reader viewed it. Nothing here calls Electron.
+// screen, or the whole pull request; then whatever the reader picks. After a restart it's what the
+// tab compared, unless there's a push the reader hasn't seen. A comparison of revisions is made in
+// the local copy, across a rebase, once it has both. Once anything is drawn, what's compared changes
+// only when the reader asks: a comparison the markers ask for that comes too late to be drawn first
+// is offered instead. It marks files viewed on GitHub through the account's poller, notes the head
+// each was marked at, and follows marks set elsewhere, so a file a later push changed shows only what
+// changed since the reader viewed it. Nothing here calls Electron.
 
 import { GitError, type Oid, parseOid, type Repo } from '@lo/git';
 import {
@@ -42,12 +43,14 @@ import {
   viewedFileComparison,
   writeFailed,
 } from '@lo/review';
+import { z } from 'zod';
 
 import { detailsOf, githubCause } from '../../../ipc/cause.ts';
 import { IpcError } from '../../../ipc/contract.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
 import { PATH_LIMIT, pathBytes } from '../../tree/contract.ts';
 import {
+  comparison,
   HOLD_LIMIT,
   SETTLE_LIMIT,
   type Compared,
@@ -60,6 +63,9 @@ import {
 } from '../contract.ts';
 import type { Comparing, OnScreen, Side, Since, SinceGroup } from '../service.ts';
 import type { Marks, ViewedRecord } from './marks.ts';
+
+/** What a tab compares, as it's kept: `failed` once it couldn't be compared at the last start. */
+const keptComparison = comparison.extend({ failed: z.literal(true).optional() });
 
 /** Why two revisions can't be compared, with what Git or the system said, if anything. */
 class Uncompared extends Error {
@@ -90,6 +96,11 @@ export interface RevisionsTabOptions {
   /** The tab's local copy's clone, once it's opened. */
   readonly clone: () => Promise<Repo> | undefined;
   readonly marks: Marks;
+  /** What the tab compared last, as JSON, kept across restarts: nothing for the whole pull request. */
+  readonly kept: {
+    get(): string | undefined;
+    set(kept: string | undefined): void;
+  };
   /** Sends the revisions to the window, each time they change. */
   readonly publish: (view: ComparisonView) => void;
   /** Says what the tab compares may have changed. */
@@ -160,6 +171,8 @@ export class RevisionsTab {
   readonly #lost = new Set<string>();
   /** Heads the local copy has, as the last fetch of the revisions found. */
   readonly #present = new Set<string>();
+  /** The first line of each head's commit, by head, once the local copy has it. */
+  readonly #subjects = new Map<string, string>();
   /** The revisions' heads, and their bases' tips, fetched into the local copy, by the heads. */
   #fetched: string | undefined;
   #fetching: Promise<void> | undefined;
@@ -175,8 +188,8 @@ export class RevisionsTab {
   #tipsVersion = 0;
   /** "Last seen here", as it was when the tab first showed. */
   #lastSeen: string | undefined;
-  /** The newest head the reader has seen in the tab, written as "last seen here" on leaving. */
-  #seenNewest: string | undefined;
+  /** The heads the reader has seen in the tab, the newer side of each diff drawn. */
+  readonly #drawn = new Set<string>();
   /** The head on screen when the tab was last updated. */
   #shownBefore: string | undefined;
   /** The head Lo had saved, if the tab opened at it, until GitHub's newest is on screen. */
@@ -184,6 +197,20 @@ export class RevisionsTab {
   #started = false;
   /** What to compare, when it isn't the whole pull request at the head on screen. */
   #chosen: Compared | undefined;
+  /** What the tab compared as Lo last quit, if it was revisions. */
+  #was: Compared | undefined;
+  /** What's kept now: that, or what it compares since. */
+  #kept: Compared | undefined;
+  /** What's kept now, as it's stored. */
+  #keptAs: string | undefined;
+  /**
+   * Whether what's kept stays though it isn't compared: it came too late to be drawn first, so it's
+   * offered, or couldn't be compared this once.
+   */
+  #staysKept = false;
+  /** Whether what's kept couldn't be compared at the last start that tried, and at this one. */
+  #failedBefore = false;
+  #failedNow = false;
   /** Whether the reader has picked what to compare, which the default never replaces. */
   #picked = false;
   /** Whether the default comparison has been decided. */
@@ -199,7 +226,6 @@ export class RevisionsTab {
   #ready: Ready | undefined;
   /** The comparison being made ready. */
   #preparing: Compared | undefined;
-  #nothingNewSince: string | undefined;
   #replay: Replay | undefined;
   #conflicted = 0;
   #uncertain = false;
@@ -278,7 +304,6 @@ export class RevisionsTab {
           local?.kind === 'noGit' ||
           local?.kind === 'failed' ||
           local?.kind === 'retrying'),
-      nothingNewSince: this.#nothingNewSince ?? null,
       replay: this.#ready ? (this.#replay ?? null) : null,
       conflicted: this.#ready ? this.#conflicted : 0,
       uncertain: this.#ready ? this.#uncertain : false,
@@ -379,10 +404,10 @@ export class RevisionsTab {
       }
     }
     this.#picked = true;
+    this.#staysKept = false;
     this.#release();
     this.#offered = undefined;
     this.#chosen = from === null && to === this.#info?.shown ? undefined : { from, to };
-    this.#nothingNewSince = undefined;
     this.#problem = undefined;
     this.#advance();
     this.#publish();
@@ -390,23 +415,39 @@ export class RevisionsTab {
 
   /** The diff was drawn with `head` as its newer side: the reader has seen it. */
   drawn(head: string): void {
-    if (this.#closed) return;
-    const seen = this.#seenNewest;
-    const revisions = this.#revisions;
-    if (seen === undefined || !revisions) {
-      this.#seenNewest = head;
-      return;
-    }
-    const was = revisions.position(seen);
-    const now = revisions.position(head);
-    if (was === undefined || (now !== undefined && now > was)) this.#seenNewest = head;
+    if (!this.#closed) this.#drawn.add(head);
   }
 
-  /** The reader left the pull request: the newest revision they saw here is "last seen here". */
+  /**
+   * The newest revision the reader has seen, now or before: "last seen here" once they leave, which
+   * never goes back to an older one. Nothing while no diff has been drawn.
+   */
+  #newestSeen(): string | undefined {
+    if (this.#drawn.size === 0) return undefined;
+    let seen = this.#lastSeen;
+    for (const head of this.#drawn) {
+      if (seen === undefined || this.#isNewer(head, seen)) seen = head;
+    }
+    return seen;
+  }
+
+  /**
+   * Whether `head` is known to be a newer revision than `other`: by the revisions read, and before
+   * they're read, or have both, only where GitHub says it's the newest.
+   */
+  #isNewer(head: string, other: string): boolean {
+    const info = this.#info;
+    if (info && saysNewest(info) && info.latest === head) return true;
+    const at = this.#revisions?.position(head);
+    const from = this.#revisions?.position(other);
+    return at !== undefined && from !== undefined && at > from;
+  }
+
+  /** The reader left the pull request: the newest revision they've seen is "last seen here". */
   left(): void {
     const login = this.#login;
     const pull = this.#pull;
-    const seen = this.#seenNewest;
+    const seen = this.#newestSeen();
     if (login === undefined || pull === undefined || seen === undefined) return;
     try {
       this.#options.marks.setLastSeen(login, pull, seen, this.#now());
@@ -529,7 +570,6 @@ export class RevisionsTab {
     this.#history = this.#history && { ...this.#history, viewerLastReview: undefined };
     this.#defaulted = true;
     this.#offered = undefined;
-    this.#nothingNewSince = undefined;
     this.#records = undefined;
     this.#sinceFor = undefined;
     this.#sinceFiles.clear();
@@ -578,7 +618,7 @@ export class RevisionsTab {
     this.#assumed.clear();
     this.#tipsVersion += 1;
     this.#lastSeen = undefined;
-    this.#seenNewest = undefined;
+    this.#drawn.clear();
     this.#shownBefore = undefined;
     this.#openedAt = undefined;
     this.#started = false;
@@ -590,7 +630,6 @@ export class RevisionsTab {
     clearTimeout(this.#holdTimer);
     this.#ready = undefined;
     this.#preparing = undefined;
-    this.#nothingNewSince = undefined;
     this.#problem = undefined;
     this.#repo = undefined;
     this.#records = undefined;
@@ -606,25 +645,81 @@ export class RevisionsTab {
   /**
    * The tab is shown for the first time as `login`: "last seen here" is read, and if it's on an
    * older head than the one on screen, the diff waits for the comparison from there rather than
-   * showing the whole pull request and then moving. The push history is read.
+   * showing the whole pull request and then moving; and so it does for the revisions the tab
+   * compared as Lo quit. The push history is read.
    */
   #start(pull: PullRef, login: string, shown: string): void {
     this.#started = true;
     this.#openedAt = this.#info?.saved === true ? shown : undefined;
     this.#lastSeen = this.#leftOff(pull, login);
+    const kept = this.#keptComparison();
+    this.#was = kept && { from: kept.from, to: kept.to };
+    this.#kept = this.#was;
+    this.#keptAs = kept && JSON.stringify(kept);
+    this.#staysKept = false;
+    this.#failedBefore = kept?.failed === true;
+    this.#failedNow = false;
     if (this.#hold(shown)) this.#options.changed();
     void this.#watch(pull, login);
   }
 
+  /** The comparison kept of the tab, if it reads. */
+  #keptComparison(): z.output<typeof keptComparison> | undefined {
+    try {
+      const kept = this.#options.kept.get();
+      return kept === undefined ? undefined : keptComparison.safeParse(JSON.parse(kept)).data;
+    } catch (error) {
+      this.#options.log(`reading what the tab compared: ${describe(error)}`);
+      return undefined;
+    }
+  }
+
   /**
-   * Holds the diff for the comparison "last seen here" asks for, up to {@link HOLD_LIMIT}, if it's on
-   * an older head than `shown`. Returns whether it does.
+   * Keeps what's compared for the next time Lo starts, once it's decided and nothing waits for it. One
+   * that's only offered, or that couldn't be compared this once, stays kept until the reader picks
+   * another; one that couldn't be at two starts in a row is forgotten. A failure counts once GitHub
+   * has answered: before, it may be for want of a connection.
+   */
+  #keep(): void {
+    if (!this.#defaulted || this.#holding) return;
+    const counts = this.#failedNow && this.#info?.saved !== true;
+    if (counts && this.#failedBefore) this.#staysKept = false;
+    const now = this.#chosen ?? (this.#staysKept ? (this.#offered ?? this.#kept) : undefined);
+    let failed = counts || this.#failedBefore;
+    if (!same(now, this.#kept)) {
+      this.#failedBefore = false;
+      this.#failedNow = false;
+      failed = false;
+    }
+    this.#kept = now;
+    const as = now && JSON.stringify(failed ? { ...now, failed: true } : now);
+    if (as === this.#keptAs) return;
+    this.#keptAs = as;
+    try {
+      this.#options.kept.set(as);
+    } catch (error) {
+      this.#options.log(`keeping what the tab compares: ${describe(error)}`);
+    }
+  }
+
+  /**
+   * What the tab compared as Lo quit, to open on again at `shown`: nothing when the reader hasn't
+   * seen `shown`, which they then see from what they saw last.
+   */
+  #wasComparing(shown: string | undefined): Compared | undefined {
+    const seen = this.#was?.to === shown || this.#lastSeen === shown;
+    return seen ? this.#was : undefined;
+  }
+
+  /**
+   * Holds the diff for the comparison it's to open on, up to {@link HOLD_LIMIT}: the one "last seen
+   * here" asks for, if it's on an older head than `shown`, or the one the tab had as Lo quit. Returns
+   * whether it does.
    */
   #hold(shown: string): boolean {
     const lastSeen = this.#lastSeen;
-    if (lastSeen === undefined || lastSeen === shown || this.#info?.local.kind === 'noGit') {
-      return false;
-    }
+    const seen = lastSeen === undefined || lastSeen === shown;
+    if ((seen && !this.#wasComparing(shown)) || this.#info?.local.kind === 'noGit') return false;
     this.#holding = true;
     clearTimeout(this.#holdTimer);
     this.#holdTimer = setTimeout(() => this.#holdExpired(), this.#options.holdLimit ?? HOLD_LIMIT);
@@ -639,9 +734,9 @@ export class RevisionsTab {
     this.#openedAt = undefined;
     this.#defaulted = false;
     this.#offered = undefined;
+    this.#staysKept = false;
     this.#chosen = undefined;
     this.#preparing = undefined;
-    this.#nothingNewSince = undefined;
     const compared = this.#ready !== undefined;
     this.#ready = undefined;
     this.#replay = undefined;
@@ -657,12 +752,18 @@ export class RevisionsTab {
     if (!this.#holding) return;
     const chosen = this.#chosen;
     if (chosen && !this.#picked && !this.#ready) {
-      this.#offered = chosen;
+      this.#offer(chosen);
       this.#chosen = undefined;
       this.#preparing = undefined;
     }
     this.#release();
     this.#publish();
+  }
+
+  /** Offers `chosen`, which came too late to be drawn first. */
+  #offer(chosen: Compared): void {
+    this.#offered = chosen;
+    this.#staysKept = same(chosen, this.#kept);
   }
 
   /** Stops holding the diff back: what's on screen shows. */
@@ -721,6 +822,7 @@ export class RevisionsTab {
       case 'openPullRequests':
       case 'trunkRules':
       case 'failed':
+      case 'recovered':
         return;
       default:
         event satisfies never;
@@ -1031,8 +1133,9 @@ export class RevisionsTab {
   }
 
   /**
-   * What the tab opens on, decided once: the more recent marker's revision against the head on
-   * screen, or the whole pull request, with "Nothing new since" when a marker is on the head.
+   * What the tab opens on, decided once: what it compared as Lo quit; else the more recent marker's
+   * revision against the head on screen, or the whole pull request, as when that marker is on the
+   * head.
    */
   #decideDefault(revisions: Revisions, history: PushHistory): void {
     this.#defaulted = true;
@@ -1040,31 +1143,31 @@ export class RevisionsTab {
     const at = shown === undefined ? undefined : revisions.position(shown);
     // Only revisions up to the head on screen: a newer push waits for the reader to load it.
     const upTo = at === undefined ? revisions : new Revisions(revisions.list().slice(0, at + 1));
+    const was = this.#wasComparing(shown);
+    const has = (head: string | null) => head === null || upTo.get(head)?.available === true;
+    const kept = was && has(was.from) && has(was.to) ? was : undefined;
     const chosen = defaultComparison(upTo, lastReview(history), this.#lastSeen);
-    if (chosen.kind === 'full') {
-      this.#nothingNewSince = chosen.nothingNewSince;
+    const between =
+      kept ?? (chosen.kind === 'full' ? undefined : { from: chosen.from, to: chosen.to });
+    if (!between || this.#picked) {
       this.#release();
       return;
     }
-    if (this.#picked) {
-      this.#release();
-      return;
-    }
-    const between = { from: chosen.from, to: chosen.to };
     // Put on screen only while nothing has been drawn: a comparison the tab didn't hold the diff
     // for, as one due from the reader's last review, which only the push history says, is offered.
     if (this.#holding && this.#info?.local.kind !== 'noGit') {
       this.#chosen = between;
     } else {
-      this.#offered = between;
+      this.#offer(between);
       this.#release();
     }
   }
 
   /** The head on screen moved, to a newer push the reader loaded: a comparison up to it follows. */
   #shownMoved(before: string, after: string): void {
-    this.#nothingNewSince = undefined;
     const offered = this.#offered;
+    // One that couldn't be compared was up to the head before.
+    if (!offered) this.#staysKept = false;
     if (offered?.to === before) {
       this.#offered = offered.from === after ? undefined : { from: offered.from, to: after };
     }
@@ -1151,6 +1254,8 @@ export class RevisionsTab {
     const repo = await opening;
     if (this.#closed) return;
     this.#repo = repo;
+    // What each is about, at once for those the local copy has already.
+    await this.#readSubjects(repo, heads);
     let lost: Oid[] = [];
     if (repo.offline) {
       lost = await repo.unavailableRevisions(number);
@@ -1170,6 +1275,7 @@ export class RevisionsTab {
         this.#lost.add(head);
       }
     }
+    await this.#readSubjects(repo, heads);
     if (this.#closed) return;
     const history = this.#history;
     const current = this.#revisions;
@@ -1209,6 +1315,17 @@ export class RevisionsTab {
     this.#advance();
     // And files can show from where they left off, now their revisions' bases are known.
     this.#refreshSince();
+  }
+
+  /** Reads the first line of each of `heads`' commits that isn't known yet, where `repo` has it. */
+  async #readSubjects(repo: Repo, heads: readonly Oid[]): Promise<void> {
+    try {
+      const read = await repo.subjects(heads.filter((head) => !this.#subjects.has(head)));
+      for (const [head, subject] of read) this.#subjects.set(head, subject);
+      if (read.size > 0) this.#publish();
+    } catch (error) {
+      this.#options.log(`reading what the revisions' commits say: ${describe(error)}`);
+    }
   }
 
   /** Where `head`'s revision branched off its base branch, worked out once. */
@@ -1385,6 +1502,10 @@ export class RevisionsTab {
         );
         return;
       }
+      if (same(chosen, this.#kept)) {
+        this.#failedBefore = false;
+        this.#failedNow = false;
+      }
       this.#replay = compared.replay.kind;
       this.#conflicted = compared.files.filter((file) => file.resolution !== undefined).length;
       this.#publish();
@@ -1409,6 +1530,12 @@ export class RevisionsTab {
     this.#options.log(
       `Lo couldn’t compare ${from} with ${this.#label(chosen.to)}: ${describe(error)}.`,
     );
+    // What may work the next time stays kept for it.
+    const passing = why.kind === 'local' || why.kind === 'notFetched' || why.kind === 'unknown';
+    if (passing && same(chosen, this.#kept)) {
+      this.#staysKept = true;
+      this.#failedNow = why.kind !== 'local';
+    }
     if (same(this.#chosen, chosen)) this.#chosen = undefined;
     const hadReady = this.#ready !== undefined;
     this.#ready = undefined;
@@ -1456,6 +1583,7 @@ export class RevisionsTab {
             : { kind: pushedAt.kind, at: Math.max(0, Math.round(pushedAt.at)) },
         forced: revision.forced ?? null,
         pusher: pushers.get(revision.head) ?? null,
+        subject: this.#subjects.get(revision.head),
         rebased: base !== undefined && previous !== undefined && base !== previous,
         available: revision.available,
       };
@@ -1464,6 +1592,7 @@ export class RevisionsTab {
 
   #publish(): void {
     if (this.#closed) return;
+    this.#keep();
     // A push just put on screen is said once it has its number, rather than by its commit and then so.
     const shown = this.#info?.shown;
     if (this.#building && shown !== undefined && this.#revisions?.get(shown) === undefined) return;

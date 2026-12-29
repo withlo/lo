@@ -48,7 +48,6 @@ function revisions(overrides: Partial<ComparisonView> = {}): ComparisonView {
     offered: null,
     waitingFor: null,
     settled: true,
-    nothingNewSince: null,
     replay: null,
     conflicted: 0,
     uncertain: false,
@@ -132,6 +131,11 @@ describe('⏎ on a thread', () => {
       kind: 'why',
       why: 'This thread’s lines aren’t in this diff',
     });
+    const onFile = row({ subject: 'FILE', originalLine: null });
+    expect(planShow(onFile, false, revisions({ comparison: first }), undefined)).toEqual({
+      kind: 'why',
+      why: 'This thread’s file isn’t in this diff',
+    });
     expect(planShow(row({ writtenOn: null }), false, revisions(), undefined)).toEqual({
       kind: 'why',
       why: 'This thread’s commit is no longer on GitHub',
@@ -209,16 +213,25 @@ describe('the panel with nothing to list', () => {
     }
   });
 
-  it('says the filter matches none of the threads there are, with Clear filter', () => {
-    const resolved = { ...emptyView('ready'), threads: [row({ resolved: true })] };
-    for (const filter of ['unresolved', 'yours'] as const) {
-      expect(emptyOf(resolved, filter)).toEqual({
-        kind: 'none',
-        icon: 'funnel-x',
-        title: 'No matches',
-        action: 'comments.clearFilter',
-      });
-    }
+  it('says how many threads are resolved where that’s all of them, with a button that lists them', () => {
+    const resolved = ['T1', 'T2', 'T3'].map((id) => row({ id, resolved: true }));
+    expect(emptyOf({ ...emptyView('ready'), threads: resolved }, 'unresolved')).toEqual({
+      kind: 'none',
+      icon: 'circle-check',
+      title: 'All 3 threads resolved',
+      action: 'comments.clearFilter',
+    });
+    const one = { ...emptyView('ready'), threads: resolved.slice(1, 2) };
+    expect(emptyOf(one, 'unresolved')).toMatchObject({ title: '1 thread resolved' });
+  });
+
+  it('says none of the threads are the reader’s, with a button that lists the others', () => {
+    expect(emptyOf({ ...emptyView('ready'), threads: [row()] }, 'yours')).toEqual({
+      kind: 'none',
+      icon: 'funnel-x',
+      title: 'No threads of yours',
+      action: 'comments.clearFilter',
+    });
   });
 });
 

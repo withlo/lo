@@ -24,10 +24,11 @@ import { migrate } from '../../main/migrations.ts';
 import { type PullTabInfo, writtenIn } from '../tab/service.ts';
 import type { DraftsView, ThreadPlaceRow } from './contract.ts';
 import { DraftStore } from './main/drafts.ts';
+import { PressedStore } from './main/pressed.ts';
 import { ThreadReads, type ThreadsPoller } from './main/threads.ts';
 import { Writer, type WriterPoller } from './main/writer.ts';
 import { outbox } from './window/outbox.ts';
-import { held, layComment, takeReview, takeThreads } from './window/threads.ts';
+import { hearThreads, held, layComment, takeReview } from './window/threads.ts';
 
 vi.mock('./window/main.ts', () => ({
   main: () => ({ current: () => Promise.resolve({}) }),
@@ -239,6 +240,7 @@ async function pressed(view: string, { had = [], alike, out = [] }: Beside = {})
     view: () => info,
     written: (_id, login) => writtenIn(info, login),
     drafts: new DraftStore(database),
+    pressed: new PressedStore(database),
     publish: heard,
     found: (login, pull) => reading?.renamed(login, pull),
     log: () => undefined,
@@ -250,7 +252,7 @@ async function pressed(view: string, { had = [], alike, out = [] }: Beside = {})
     onScreen: () => view,
     compared: () => null,
     publishThreads(each) {
-      takeThreads(structuredClone(each));
+      hearThreads(structuredClone(each));
       drawn.add(now());
     },
     publishReview(each) {

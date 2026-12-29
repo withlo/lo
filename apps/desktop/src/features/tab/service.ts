@@ -6,8 +6,10 @@ import type { GithubAccess, OpenedPull } from '../accounts/service.ts';
 import type {
   Acting,
   FrontView,
+  Heading,
   LocalState,
   Opening,
+  PlacePart,
   PullState,
   QueueOpening,
   GlossaryOpening,
@@ -57,6 +59,11 @@ export interface PullTabInfo {
    * until the newer push is loaded.
    */
   readonly shown: string | undefined;
+  /**
+   * Whether Lo has nothing of it to show yet, having looked, as the first time it's opened: which
+   * head it's at is what GitHub has been asked. Nothing once GitHub has said.
+   */
+  readonly fresh?: boolean | undefined;
   /** GitHub's newest head, as far as the tab knows: the head on screen, or a newer push. */
   readonly latest: string | undefined;
   /** The base branch's commit GitHub compares that head with, once it has said since Lo started. */
@@ -132,9 +139,14 @@ export interface TabService {
    * out that one can't see the pull request ({@link accountToOpen}). A repository's merge queues
    * open in one tab for each repository and account, which shows the branch asked for: the tab open
    * for them shows it, else a new one does. A repository's glossary opens the same way, one tab for
-   * each repository and account.
+   * each repository and account. A pull request's tab shows `heading`, what the list it was opened
+   * from said of it, until GitHub says how it is.
    */
-  open(opening: Opening | QueueOpening | GlossaryOpening, as?: { login: string }): string;
+  open(
+    opening: Opening | QueueOpening | GlossaryOpening,
+    as?: { login: string },
+    heading?: Heading,
+  ): string;
   /**
    * The accounts the open tabs of `repo` act as, by any name they know it by: its pull requests', its
    * merge queues' and its glossary's, the tab's on screen first.
@@ -191,10 +203,11 @@ export interface TabService {
    */
   clone(id: string): Promise<Repo> | undefined;
   /**
-   * Says a view's diff is drawn at `head`. If that's the head on screen, it stays there from now
-   * on, until the reader loads a newer one: a head taken from what Lo saved, which GitHub's first
-   * answer would otherwise replace, is no longer replaced, and a newer head from GitHub is offered
-   * as a newer push instead, so the diff never moves under the reader.
+   * Says a view's diff is drawn at `head`: the head on screen, or an earlier revision, which what's
+   * compared ends at. The head on screen stays there from now on, until the reader loads a newer
+   * one: a head taken from what Lo saved, which GitHub's first answer would otherwise replace, is no
+   * longer replaced, and a newer head from GitHub is offered as a newer push instead, so the diff
+   * never moves under the reader.
    */
   drawn(id: string, head: string): void;
   /**
@@ -208,14 +221,33 @@ export interface TabService {
    */
   takeStart(id: string): void;
   /**
+   * Part `part` of where the reader was in view `id`, as it was last kept, by a feature here or in
+   * the window: nothing for a run of layers, for a view that's gone, or where none was.
+   */
+  place(id: string, part: PlacePart): string | undefined;
+  /**
+   * Keeps `place`, JSON the feature that keeps it reads back, as part `part` of where the reader is
+   * in view `id`, or forgets it with nothing, for as long as its tab is open, after a restart too.
+   */
+  keepPlace(id: string, part: PlacePart, place: string | undefined): void;
+  /**
    * Begins sending something as `login` from tab `id`, or view `id`, or a run of several: it's under
    * way until the function returned is called, and the tab's repository's account can't be switched
    * meanwhile. Throws, and nothing may be sent, unless the tab acts as `login` now: what's asked to
    * be sent names the account the window showed as it was asked.
    */
   begin(id: string, login: string): () => void;
-  /** Runs `send`, which sends as `login` from tab `id`, or view `id`, as {@link TabService.begin} does. */
-  sending<T>(id: string, login: string, send: () => T | Promise<T>): Promise<T>;
+  /**
+   * Runs `send`, which sends as `login` from tab `id`, or view `id`, as {@link TabService.begin} does.
+   * `waits` gives the number of the pull request whose review it is while that waits for a comment
+   * before it goes: what keeps the account from being switched says so.
+   */
+  sending<T>(
+    id: string,
+    login: string,
+    send: () => T | Promise<T>,
+    waits?: () => number | undefined,
+  ): Promise<T>;
   /**
    * Calls `refresher` each time the reader asks to read what a tab shows from GitHub again, with
    * the tab's id, or a pull request's tab's view on screen's, and the middle views on screen, until

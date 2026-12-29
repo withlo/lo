@@ -20,8 +20,8 @@ code editor it started as.
 5. **Each view is a sheet.** The overview, diff and timeline sit on the ground (`lo-bg`) with round
    top corners, set into the lighter chrome the way the mark's ball sits in its socket. Two views
    side by side are two sheets, `lo-sp-8` of chrome apart. A page that isn't a pull request and has
-   no panels, as the Glossary and a merge queue, is a `Page`: no header and no sheet, the ground
-   from the tab strip down with square corners, its title in its content.
+   no panels, as the Glossary, a merge queue and Recent pull requests, is a `Page`: no header and no
+   sheet, the ground from the tab strip down with square corners, its title in its content.
 6. **Show what's true.** Real code, real states, real counts. Don't fake progress, round away errors
    or hide why something can't happen.
 
@@ -82,6 +82,10 @@ Dark (Lo Glow Dark) is the default. Every color comes from `tokens.json` through
 - One main (`lo-btn--primary`) button per view at most.
 - Don't use the accent for headings, icons at rest, borders at rest or to make something "pop".
 - The on-screen tint and Powder mean "this is where you are", and nothing else.
+- The focus ring answers a key. A view that opens on an item as big as a post or a file, or goes to
+  one for a click, marks it with a Powder ball at its left, as the tree marks the file on screen,
+  and rings it only once a key has moved there: `Timeline`'s `ringed`, and a file's header in the
+  diff.
 
 ### Status, PR state and diffs
 
@@ -97,6 +101,11 @@ Dark (Lo Glow Dark) is the default. Every color comes from `tokens.json` through
   through them as on any other code. They're for the code's ground alone: on another they'd read as
   another color. Moved code uses the `lo-diff-moved-*` tokens, never green or red: a near-neutral
   ground, with the label over the block carrying the meaning, so it never reads as a selection.
+- Selected code stays readable: every code color reaches 4.5:1 on `lo-code-selection` and on
+  `lo-code-line-selected`, the ground of a comment's lines, on added, removed and moved lines too. A
+  selection is a blue close to the ground's own lightness, so what shows is the color, and no code
+  fades into it. Changed words are the exception: the faintest code is just under 4.5:1 on their
+  ground before anything is selected.
 - Syntax uses the `lo-syn-*` tokens only, named after tree-sitter captures. Parameters, comments and
   `this` are italic; nothing else is.
 
@@ -197,10 +206,12 @@ mark isn't an icon.
 - A button at work is `busy`, not disabled: see [Waiting](#waiting).
 - A control whose face doesn't say what it is, such as an icon button, names itself and its key in a
   tooltip: `hint` and `hintKeys` on `Button`, or `Tooltip` around anything else. A tooltip shows
-  after 500 ms, or at once when another was just showing (one `TooltipGroup` goes around the window,
-  in `Window.tsx`). It never carries an error, a state or anything that's the only place to learn
-  something. Focus shows one only where a key moved it there, as `Tab` does: a control that Lo gave
-  focus, as a trigger has it when its popover closes, shows its hint under the pointer alone.
+  after 500 ms, or at once when another was just showing. The window has one listener for all of
+  them (`pointed.ts`), so a control costs nothing more for having one. It never carries an error, a
+  state or anything that's the only place to learn something, but where a link goes (see
+  [Comments](#comments)) and exactly when "3 d ago" was (`Time`). Focus shows one only where a key
+  moved it there, as `Tab` does: a control that Lo gave focus, as a trigger has it when its popover
+  closes, shows its hint under the pointer alone.
 - **A tooltip says more than its control.** A control whose words are all its tooltip would say,
   with no key and no reason, has none: under the pointer it reads as a second copy of the control.
   Its hint is `null` while its words show, as `CommandButton`'s is for a command with no key, and a
@@ -273,22 +284,31 @@ where the action's target is.
   is in it, so the row gives a step up as soon as it overflows, and have it cut what it holds
   (`overflow-hidden`) for when nothing is left to give up, as a thread's head's words do. What's cut
   only at a step of its own is marked `data-cuts`, and drawn whole until the row gives up `cut`. The
-  PR header's first row gives up the key chips of "Approve…" and "Submit review…", then the merge
-  status's detail, then the account's "as", then cuts its title, then gives up the status's words,
-  which leave its ball with the verdict and the reasons as its tooltip, and your review's, which
-  leave its mark, then the account's name, which leaves its picture with the name as its tooltip, so
-  nothing overlaps them. The diff bar is the revisions note, then Compare revisions and the view's
-  own controls, 16 px apart, one `HintRow`: narrow, it drops the hint's chips, then the hint, then
-  the note's facts after its first `·`, last first, so "base → r2" never cuts and no two groups
-  touch. The line under a diff whose files are all viewed is one `HintRow` as tall as the diff bar,
-  its words and then its buttons, 16 px apart: narrow, it drops the chips, then the buttons from the
-  last, and keeps the first. A diff's file header gives up what follows its name (the counts, where
-  a rename was, the tags), then cuts its folders, then drops them, leaving the name with the whole
-  path as its tooltip, and only then cuts the name at its end; its end, from the threads to the `⋯`,
-  is never cut. A thread's head is one line on its card and in a popover: as soon as its tags, lines
-  and count don't fit, lines or none, the card's gives up its count, then Resolve's words for its
-  icon, and the popover's Resolve's words, then its count, before either cuts its lines. With
-  nothing left to give up, it cuts its words at their end: never under its buttons.
+  PR header's second row gives up its branches, then why the revisions compared start where they do,
+  then cuts its author's name, and never the revisions. Its first row gives up the key chips of
+  "Approve…" and "Submit review…", then the merge status's detail, then the account's "as", then
+  cuts its title, then gives up the status's words, which leave its ball with the verdict and the
+  reasons as its tooltip, and your review's, which leave its mark, then the account's name, which
+  leaves its picture with the name as its tooltip, so nothing overlaps them. The diff's note, there
+  only while it says something the PR header doesn't, is what's compared, then Compare revisions, 16
+  px apart, one `HintRow`: narrow, it drops the hint's chips, then the hint, then the note's facts
+  after its first `·`, last first, so "r1 → r2" never cuts and no two groups touch. The line under a
+  diff whose files are all viewed is one `HintRow` as tall as the note, its words and then its
+  buttons, 16 px apart: narrow, it drops the chips, then the buttons from the last, and keeps the
+  first. A diff's file header gives up what follows its name (the counts, where a rename was, the
+  tags), then cuts its folders, then drops them, leaving the name with the whole path as its
+  tooltip, and only then cuts the name at its end; its end, from the threads to the `⋯`, is never
+  cut. A thread's head is one line on its card and in a popover: as soon as its tags, lines and
+  count don't fit, lines or none, the card's gives up its count, then Resolve's words for its icon,
+  and the popover's Resolve's words, then its count, before either cuts its lines. With nothing left
+  to give up, it cuts its words at their end: never under its buttons. A row that a list can have
+  hundreds of, as a thread's line under a review in the timeline, takes `useGiveUpInList`, which
+  measures them all together. That line's words take the room it has to spare, 48 px at least
+  (`w-cut`). For that, it gives up who wrote the last reply, then "replies", then its tags, each for
+  its mark, then its lines, and cuts its file's name, at its start (`cut-start`), since a name's end
+  tells it from the others. Its words go last: a reader picks a comment by what it says, not by "Out
+  of date". The lines under one review are a `group`: each gives up as much as the one with the
+  least room for what it says.
 - **A choice of two to four is one `SegmentedControl`,** never buttons or pills drawn by hand: the
   header's view switch, the Files panel's Tree and Review order, the threads' filter, a comment
   box's Write and Preview, and Settings' choices are all one. Its thumb slides to the segment
@@ -301,7 +321,9 @@ where the action's target is.
   "Reading files…" is; its key chip stays, dimmed with it, as a dimmed `Button`'s does, so it never
   blinks out. One segment that can't be chosen while the others can has its reason as `off`, as
   Approve has on your own pull request: it's dimmed, with that as its tooltip, and the keys pass it
-  over. One thing on or off, as "Changed files only" is, stays a toggle of its own.
+  over. One with a key that goes straight to it, as each of the header's views has, gives it as its
+  `keys`: its tooltip is then its name with that key. One thing on or off, as "Changed files only"
+  is, stays a toggle of its own.
 - **A segment can be its icon alone.** Where a `SegmentedControl` has to narrow, as a comment box's
   Write and Preview do, each segment's label holds its icon and its words, the words marked as a row
   that gives up marks them (`data-gives`). Give the segment its `name`, which a screen reader hears
@@ -309,15 +331,17 @@ where the action's target is.
   while its words show.
 - **A command with nothing to say refuses with an empty reason.** A command only some controls
   offer, such as one of a box's notes, gives `''` from `enabled` where none offers it: a key bound
-  to it then does nothing, and no toast says so. So does one whose dimmed label says it all, as Back
-  and Forward do with nowhere to go: their menu rows dim with no reason under them. And so does Go
-  to view with focus already where the middle view puts it and nothing there to close: each middle
-  view says where its focus goes (`holds`) and what `Esc` closes there (`escape`), without closing
-  it. The palette and keyboard shortcuts' "Here" leave out a command that refuses, so a command that
-  can't act where it's asked refuses from `enabled`, not only in `run`, and neither lists it: a tab
-  by its place with no tab there, or with that tab on screen; `j` in Recent with no rows; Open pull
-  request with none highlighted. Only what Lo can't know until the command runs, as whether the
-  clipboard holds a link, is left to `run` to say.
+  to it then does nothing, and nothing says so. So does Go to view with focus already where the
+  middle view puts it and nothing there to close: each middle view says where its focus goes
+  (`holds`) and what `Esc` closes there (`escape`), without closing it. Any other with a key gives a
+  reason. Where its label, dimmed, says it all, as Back's does with nowhere to go, it's declared
+  `why: 'key'`: its key gives the reason, and its menu row and controls dim with none. One asked for
+  on something it doesn't act on needs none of its own: the command engine says what to go to first,
+  from its `targets`. The palette and keyboard shortcuts' "Here" leave out a command that refuses,
+  so a command that can't act where it's asked refuses from `enabled`, not only in `run`, and
+  neither lists it: a tab by its place with no tab there, or with that tab on screen; `j` in Recent
+  with no rows; Open pull request with none highlighted. Only what Lo can't know until the command
+  runs, as whether the clipboard holds a link, is left to `run` to say.
 - **Anything with a right-click menu has a `⋯` button.** `MoreButton` goes inside the element whose
   right-click opens the menu, at the end of its row (before a chevron that opens or closes the row,
   as on a thread's card), and opens that same menu under itself (`openMenuUnder`), so the two can
@@ -328,7 +352,10 @@ where the action's target is.
   (`data-shy-scope`, with `data-focused` as for a chip) or has focus in, and while its menu is open,
   coming and going in a Tint. `Tab` still stops at it, and shows it. A scope inside another shows
   its own only while it's shown itself: the card under the pointer shows its head's `⋯`, and not
-  every comment's.
+  every comment's. A tab in the strip and the PR header have none: what their menu does is in the
+  File menu too, or done by dragging the tab. A link in a line of text has a menu and no `⋯`, which
+  would take room in the line: a press follows it, and its menu, the same everywhere (`LinkMenu`),
+  has its page's address.
 - **A menu a key opens highlights its first action that can be done,** past the dimmed ones, so `⏎`
   runs it at once: `⏎` or Space on its `⋯` (`pressedByKey`), `Menu` or `⇧F10`. Of several to choose
   from, as accounts are, it's the first that can be chosen and isn't in use, else the one in use,
@@ -337,7 +364,7 @@ where the action's target is.
 - **A card or row a list repeats shows only what most readers come to it for.** Its other actions,
   as a comment's Edit and Delete, or a queued pull request's Move to front and Remove, are in its
   menu, each with its key, and not buttons or hints on every one of them: a thread's card keeps
-  Reply and Resolve, and a review comment in the timeline its "Show in diff".
+  Reply and Resolve, and a force-push in the timeline its "Compare".
 - **A control a code view draws** in its own DOM, where React doesn't reach, carries its command's
   id in `data-command`. The view runs the command on the line or file the control is drawn at, and
   gives it the tooltip a `Button` would have: the command's label and key, or why it can't run.
@@ -351,22 +378,25 @@ time.
 - Anything that appears, leaves or changes size uses one of these moves, but a pane's width, which
   never animates (see [The window](#the-window)).
 - Exits are faster than entrances.
+- What a press brings is on screen in the next frame, though it's still coming in. A transition's
+  own first frame shows only what was there before it, so a Pop and a Sheet are a frame in as
+  they're first painted (`--move-ahead`). One with an anchor comes a frame later, once it's placed.
 - Nothing waits on an animation. Input is live from the first frame. A popup gives focus back, and
   runs what was chosen, as it starts to leave, not once it has faded. A key pressed again cancels
   the last move and never queues behind it.
 - The theme changes in one frame across the window, with no fade: `setTheme` from `@lo/ui` holds
   every transition off for the frame that draws the new colors.
 
-| Move  | What it's for                                                                                      | Runs                 | How to use it                                                         |
-| ----- | -------------------------------------------------------------------------------------------------- | -------------------- | --------------------------------------------------------------------- |
-| Tint  | Hover, press and selection: a color changes, and nothing else.                                     | 90 ms                | `move-tint`. `Button`, `Switch` and `SegmentedControl` have it.       |
-| Pop   | A menu, popover, tooltip or palette fades in over 4 px from its anchor's side.                     | 90 ms in, 90 ms out  | `Popover`, `ContextMenu`, `Tooltip`, `Palette`, `Dialog` with `over`. |
-| Sheet | A dialog fades in and rises 8 px, as its scrim fades in.                                           | 160 ms in, 90 ms out | `Dialog`.                                                             |
-| Open  | Something in the flow takes its height and fades in: a thread, a reply, a banner, a fold, a toast. | 160 ms in, 90 ms out | `Collapse`.                                                           |
-| Slide | Something that stays on screen goes from one place to another: a thumb, a video shown large.       | 160 ms               | `move-slide`. `SegmentedControl`, `Switch` and `Video` have it.       |
-| Swap  | What replaces something in the same box fades in over it: a skeleton's content, Overview to Diff.  | 90 ms                | `Swap`.                                                               |
-| Land  | Where a jump ended. The scroll is instant, and the target takes a tint that fades.                 | 260 ms               | `reveal()`, or `land()` for a target already in view.                 |
-| Fill  | A dot in the header fills from a ring of its color: a merge that lands, an overview that comes.    | 260 ms               | `move-fill`. `MergeStatus` has it, with `landed`.                     |
+| Move  | What it's for                                                                                      | Runs                 | How to use it                                                                    |
+| ----- | -------------------------------------------------------------------------------------------------- | -------------------- | -------------------------------------------------------------------------------- |
+| Tint  | Hover, press and selection: a color changes, and nothing else.                                     | 90 ms                | `move-tint`. `Button`, `Switch` and `SegmentedControl` have it.                  |
+| Pop   | A menu, popover, tooltip, palette or find bar fades in over 4 px from its anchor's side.           | 90 ms in, 90 ms out  | `Popover`, `ContextMenu`, `Tooltip`, `Palette`, `FindBar`, `Dialog` with `over`. |
+| Sheet | A dialog fades in and rises 8 px, as its scrim fades in.                                           | 160 ms in, 90 ms out | `Dialog`.                                                                        |
+| Open  | Something in the flow takes its height and fades in: a thread, a reply, a banner, a fold, a toast. | 160 ms in, 90 ms out | `Collapse`.                                                                      |
+| Slide | Something that stays on screen goes from one place to another: a thumb, a video shown large.       | 160 ms               | `move-slide`. `SegmentedControl`, `Switch` and `Video` have it.                  |
+| Swap  | What replaces something in the same box fades in over it: a skeleton's content, a newer diff.      | 90 ms                | `Swap`.                                                                          |
+| Land  | Where a jump ended. The scroll is instant, and the target takes a tint that fades.                 | 260 ms               | `reveal()`, or `land()` for a target already in view.                            |
+| Fill  | A dot in the header fills from a ring of its color: a merge that lands, an overview that comes.    | 260 ms               | `move-fill`. `MergeStatus` has it, with `landed`.                                |
 
 - Three durations: `--lo-dur-fast` (90 ms), `--lo-dur` (160 ms), `--lo-dur-slow` (260 ms). Nothing
   in the interface runs longer.
@@ -393,8 +423,9 @@ time.
   nothing where something was drawn: a box fading in from nothing shows the ground for most of the
   move. A layer is laid out a frame after it's drawn, once it shows no `Loading` (`loadingIn`); one
   that still does when a wait would show it (`LOADING_DELAY_MS`) comes then, with its wait, so
-  nothing is held longer. The diff's code views and the switch between a tab's middle views work
-  this way. Never put `move-swap` on an element yourself.
+  nothing is held longer. The diff's code views work this way, and so does the switch between a
+  tab's middle views, but for the move: the next is shown whole, and the last hidden, in one frame.
+  Never put `move-swap` on an element yourself.
 - **`reveal(element, { block })`** brings an element into view by scrolling its own pane and nothing
   else. Use it in place of `scrollIntoView`, which scrolls the window's shell too. A jump (`start`,
   `center`, `end`) lands; keeping a cursor in view (`nearest`, the default) doesn't. An element
@@ -443,7 +474,8 @@ Lo waits in three ways. Use the first that fits, and never two for one wait. Nev
 content with a wait: what's drawn stays until what replaces it is ready and laid out, marked as at
 work where it says so (a `Spinner` in its bar), and takes no input; then the new content takes its
 place in one Swap, over it, and whatever else says what it shows (a bar's line, a list beside it)
-changes in the same frame.
+changes in the same frame. One of a tab's middle views takes another's place with no Swap, since the
+text of both would show at once.
 
 | When                                 | What shows                                                                                                                                        | Component                               |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
@@ -624,41 +656,44 @@ that floats.
   presses nothing. A caller adds no key of its own for either button. A button that deletes is
   `danger`, in every dialog. The body stays put through all four. The button that leaves reads
   "Cancel" until something is sent, "Close" after a failure or beside an action that only `looks`,
-  as "Check again" does, and "Done" once it has worked; the main button reads its `label`, then
-  `working`, then "Try again", or the action's `again` ("Check again" for a result that isn't
-  known), and isn't there at all for `again: null`, where there's nothing to do but close. Its fill
-  is its `tone` only while it can be pressed for its action or does it: "Try again" and "Done" are
-  always the standard primary. What went wrong goes in `problem`, above the foot. From the moment
-  something is sent until GitHub answers, it's `working`, and nothing leaves it: Cancel is dimmed,
-  with `stays` as its tooltip, and `Esc` and a click outside refuse. An action's `busy` is at work
-  while it can still be left, as while it's checked before it's sent, or while "Check again" looks.
-  With `asks`, what a press sends as the dialog says it, a press made while it's checked counts: the
-  button says `pressed` ("Merging…") at once, and it goes as the check ends if `asks` is still the
-  same. With `keeps` instead, every press runs `onRun` as it was drawn at the press, checked or not,
-  for a caller that holds it itself, as the merge panel does. `onOpenChange` hears how the dialog
-  was left: by `Esc` and the button that leaves, or a press outside, which takes nothing back.
-  `widest` holds the room of its widest label from the first draw, and `other` is a button before
-  the one that leaves ("Open #265"). Dimmed, with why (`disabled`), it calls the action's
-  `onRefused` when it's pressed, or its key is: a dialog with fields marks those that stop it
-  (`invalid`), and focuses the first. `landing` is where focus goes as it closes, where what had it
-  is gone, as a row it deleted is. A `Problem` in the body is red once the action failed, and amber
-  where the action is `unconfirmed`: what was sent may have gone through and Lo can't tell, as when
-  GitHub's answer was lost, so nothing is known to have failed. Set it where that's so, never by the
-  button's words: "Check again" also looks again for something missing, as GitHub CLI, which has
-  failed. `ProblemTone` gives the body's `Problem` the dialog's tone, and a foot of its own sets the
-  tone on its `Problem`. A dialog whose list changes as it's used, as Keyboard shortcuts' does as
-  you type, takes `tall`: it stays at the height a dialog can be, and its list scrolls inside, so it
-  never changes height. One that's part of the view, as Submit review is, hangs from the header
-  control that opens it (`over`): no scrim, the view behind it live, and its buttons beside its
-  title, the main one over that control, so a second click in the same place presses it. A double
-  click doesn't, however slow, nor any click within 350 ms of it coming up, nor `⌘⏎` doubled where
-  it opened the dialog: the second comes before what the first brought up could be read. Its
-  `description` is the line over both, so what the main button acts on is read before it, and keeps
-  its height with nothing to say. What comes in later grows it downward and moves no button, and its
-  `Problem` is first in its body, beside them. It comes with the Pop move. `onStep` is what `⇥` and
-  `⇧⇥` choose next, from a text field in it too, as a review's verdict; there `⌘]` and `⌘[` indent.
-  Every question Lo asks is a `Dialog` but one: whether to trust a repo is main's own native dialog,
-  since what runs in the window could answer a question the window draws.
+  as "Check again" does, and "Done" once it has worked. A caller that knows whether what was sent
+  can still be stopped says which with `leaves`; hung from the header, the button has room for
+  either. The main button reads its `label`, then `working`, then "Try again", or the action's
+  `again` ("Check again" for a result that isn't known), and isn't there at all for `again: null`,
+  where there's nothing to do but close. Its fill is its `tone` only while it can be pressed for its
+  action or does it: "Try again" and "Done" are always the standard primary. What went wrong goes in
+  `problem`, above the foot. From the moment something is sent until GitHub answers, it's `working`,
+  and nothing leaves it: Cancel is dimmed, with `stays` as its tooltip, and `Esc` and a click
+  outside refuse. An action's `busy` is at work while it can still be left, as while it's checked
+  before it's sent, or while "Check again" looks. With `asks`, what a press sends as the dialog says
+  it, a press made while it's checked counts: the button says `pressed` ("Merging…") at once, and it
+  goes as the check ends if `asks` is still the same. With `keeps` instead, every press runs `onRun`
+  as it was drawn at the press, checked or not, for a caller that holds it itself, as the merge
+  panel does. `onOpenChange` hears how the dialog was left: by `Esc` and the button that leaves, or
+  a press outside, which takes nothing back. `widest` holds the room of its widest label from the
+  first draw, and `other` is a button before the one that leaves ("Open #265"). Dimmed, with why
+  (`disabled`), it calls the action's `onRefused` when it's pressed, or its key is: a dialog with
+  fields marks those that stop it (`invalid`), and focuses the first. `landing` is where focus goes
+  as it closes, where what had it is gone, as a row it deleted is. A `Problem` in the body is red
+  once the action failed, and amber where the action is `unconfirmed`: what was sent may have gone
+  through and Lo can't tell, as when GitHub's answer was lost, so nothing is known to have failed.
+  Set it where that's so, never by the button's words: "Check again" also looks again for something
+  missing, as GitHub CLI, which has failed. `ProblemTone` gives the body's `Problem` the dialog's
+  tone, and a foot of its own sets the tone on its `Problem`. A dialog whose list changes as it's
+  used, as Keyboard shortcuts' does as you type, takes `tall`: it stays at the height a dialog can
+  be, and its list scrolls inside, so it never changes height. One that's part of the view, as
+  Submit review is, hangs from the header control that opens it (`over`): no scrim, the view behind
+  it live, and its buttons beside its title, the main one over that control, so a second click in
+  the same place presses it. A double click doesn't, however slow, nor any click within 350 ms of it
+  coming up, nor `⌘⏎` doubled where it opened the dialog: the second comes before what the first
+  brought up could be read. One that opens by itself (`unasked`) takes no `⌘⏎` in that time,
+  whatever was pressed before. Its `description` is the line over both, so what the main button acts
+  on is read before it, and keeps its height with nothing to say. What comes in later grows it
+  downward and moves no button, and its `Problem` is first in its body, beside them. It comes with
+  the Pop move. `onStep` is what `⇥` and `⇧⇥` choose next, from a text field in it too, as a
+  review's verdict; there `⌘]` and `⌘[` indent. Every question Lo asks is a `Dialog` but one:
+  whether to trust a repo is main's own native dialog, since what runs in the window could answer a
+  question the window draws.
 - **`Popover`** is a small panel beside what it's about: a status item's details, a picker. Give it
   its `trigger`, or an `anchor` when a key opens it. One that opens unasked, as an offer, takes
   `takeFocus={false}`, so focus stays where the reader is until they go to it.
@@ -682,13 +717,28 @@ that floats.
 - **Keyboard shortcuts** lists a run of commands that differ only by number, such as Tab 1 to Tab 8,
   as one row, "Tab 1–8" with `⌘1`–`⌘8`: each declares the same `series`. The palette still lists
   each.
+- **`FindBar`** finds text in the view it's over, at the view's top right: its field, which match
+  you're at and of how many, and the buttons that step and close it. It moves none of the view, and
+  nothing in it moves as the count does: the count keeps the room of the most it says, and what
+  comes, "5 more collapsed", or what it can't look in, "2 files still to come", comes before the
+  field, or in a view narrower than 680 px on a row of its own under it. What it can't look in is
+  never cut: it's whole, with a reason that neighbours share said once ("2 steps’ code, 1 figure not
+  searched"), or, where that would leave the field under 160 px, short ("3 parts not searched",
+  "More still to come") with a tooltip that has it whole. `whole-or-short` draws whichever there's
+  room for. While more is on its way the count is "No matches so far". Its buttons leave focus where
+  it is. A match is drawn on `lo-code-match`, the one you're at on `lo-code-match-current`, and each
+  lands clear of the bar.
 - **`Palette`** is the box that finds things by typing, from the top of the window. A command that
   does one of two things is named there by which it would do, from its handler's `labelled`:
   "Unresolve thread" on a resolved thread. Its foot's `PaletteHint`s say what a key does, then the
   key, and one given `onClick` is that key's control too. Its field shows no key: the key that
-  opened it is in the menu bar and Keyboard shortcuts. While its text stays, items that come later
-  go under those there, and its `message` is under them all, so nothing the keys are on moves. With
-  nothing under its field, the box is the field alone, with no line and no room under it.
+  opened it is in the menu bar and Keyboard shortcuts. One with keys no other palette has, as the
+  file finder, takes a `scope` of its own for them, inside `palette`'s. While its text stays, items
+  that come later go under those there, and its `message` is under them all, so nothing the keys are
+  on moves. With nothing under its field, the box is the field alone, with no line and no room under
+  it. One whose first rows take a moment to know is `unseen` until it has them, for 100 ms at most:
+  it has focus and takes what's typed from the press, and comes with its rows, so none is put above
+  one that shows.
 - **`ThreadPopover`** is the review threads or the overview notes that end on a line, over the code,
   beside lines: a thread, a reply and a new comment's box open in it, and nothing in the flow moves.
   A code view draws one, in a layer of its own scroll, so it moves with its line and passes under
@@ -712,17 +762,30 @@ that floats.
   click on another mark, or `] t`, moves the pin, a box open in it closing first and keeping its
   draft. To a screen reader it's a dialog that doesn't hold focus in, named for its first thread.
 - **`Tooltip`** names a control and its key: see [Controls](#controls).
+- **Why a press did nothing** is said in the status bar, last of its items, in `lo-fg`
+  (`RefusedStatus`), never over the code: "No more changes". It's of the last press alone, so the
+  next takes it away, or four seconds do. It's a toast only where no bar can say it: in a tab with
+  none, under a dialog's scrim, with several reasons, or with a button for what to do instead. What
+  GitHub refused of something already sent isn't one: its card or its box says so, or a toast where
+  that isn't on screen, as the reader may be elsewhere by then. It says what a press took back too,
+  where the view only goes back to how it was: "Cancelled your approval".
 - **`ToastStack`** shows results at the bottom right, above the status bar: three at most, four
-  seconds each, paused under the pointer or focus. One with an action or Details stays eight
-  seconds, and stays while its Details is open. A toast is one line, clamped to three, and one
-  action at most. One that waits for the reader may add a `body`: plain words wrap, anywhere a long
-  path needs to, and clamp to three lines; a body of its own markup, such as a command to copy,
-  shows whole. A failure is said where it happened: a `Problem` in its view, or the control that was
-  pressed. Only one with nothing in view to host it goes in a toast, at danger tone, with what main
-  said behind Details where it said something: a command run from the menu, a toast that has gone,
-  or a key pressed with no control for it on screen, such as `ya` from the diff. Keep each toast the
-  same object while it shows. To show one again, as a second "Copied path", put a new object with
-  the same `id` in `toasts`: it stays in its place and its time starts over.
+  seconds each, paused under the pointer or focus, and while the reader is in another window. One
+  with an action or Details stays eight, and while that's open; its action ends it. A toast is one
+  line, clamped to three, and one action at most. One that waits for the reader may add a `body`:
+  plain words wrap, anywhere a long path needs to, and clamp to three lines; a body of its own
+  markup, such as a command to copy, shows whole. A failure is said where it happened: a `Problem`
+  in its view, or the control that was pressed. Only one with nothing in view to host it goes in a
+  toast, at danger tone, with what main said behind Details where it said something: a command run
+  from the menu, a toast that has gone, or a key pressed with no control for it on screen, such as
+  `ya` from the diff. Keep each toast the same object while it shows. To show one again, as a second
+  "Copied path", put a new object with the same `id` in `toasts`: it stays in its place and its time
+  starts over. Toasts keep clear of the comment box being written in, the `box` scope that has
+  focus, and of the lines a new comment is on, which the view it's in gives `keepClearOfLines`:
+  where they'd cover any of those in their corner they go over them all, or to the box's left where
+  its pane has no room for that, or else as far over the box as it has. Once over it they go up as
+  it grows, and down only as it goes, and none moves while the pointer or focus is on it. A box that
+  has focus before it shows calls `keepToastsClear` as it does.
 - **`Problem`** is something that went wrong, in one shape: what failed, why, the one thing to do,
   and the raw text behind Details with Copy. The action's label starts with a verb, and is a node,
   so a name that's code stays code in it: "Open `settings.json`". `layout="view"` takes a failed
@@ -734,9 +797,10 @@ that floats.
   log". A missing toolchain's install command is in its well, with no Restart until it's installed.
   Its `tone` is the item's ball's: `warn` while it waits, as to try again, `danger` only once it
   failed. A failed view that can also be left offers its other ways on as `others`, drawn quieter
-  after the action: "Open on GitHub", "Close tab". It's said once: no toast repeats it. A screen
-  reader hears what failed and why as an alert, and not the buttons. Anything else that says what
-  failed, such as a comment box's note, puts the raw text behind the same Details and Copy with
+  after the action: "Open on GitHub", "Close tab". It's said once: no toast repeats it, and an
+  inline one in a panel whose title says what failed has no `title`, only why. A screen reader hears
+  what failed and why as an alert, and not the buttons. Anything else that says what failed, such as
+  a comment box's note, puts the raw text behind the same Details and Copy with
   `useDetails(details)`, which gives the button and the text it opens to draw where they go.
 - **Nothing in a `Problem` changes on a timer except through `Countdown`.** A retry's wait is
   `Retrying <Countdown at={retryAt} />.`: it counts "in 8 s" down for the eye, and a screen reader
@@ -750,10 +814,12 @@ that floats.
   `<CopyStatus said={said} />` is the live region beside it.
 - **`CopyRoute`** gives everything inside it the window's way to copy. The window is refused every
   permission, so it can't use the browser's clipboard: it copies through main's `tab.copy`, and one
-  `CopyRoute` around the window (`Window.tsx`) says so. `Problem`'s Copy goes through it, and a
-  feature's `CopyButton` does too, with `const copy = useCopy()` and
+  `CopyRoute` around the window (`Shared`, in `window/root.tsx`) says so. `Problem`'s Copy goes
+  through it, and a feature's `CopyButton` does too, with `const copy = useCopy()` and
   `<CopyButton onCopy={() => copy(text)} />`. Without a `CopyRoute`, as in a test that draws a piece
-  alone, copying rejects and the button reads "Couldn’t copy".
+  alone, copying rejects and the button reads "Couldn’t copy". One React root shares nothing with
+  another, so a feature that draws in an element of a code view's makes its root with `rootIn`,
+  which puts the same around it.
 - **`Banner`** is a full-width message under the PR header about the whole tab. A banner reports a
   change to this pull request. Offers, set-up and standing states go on the control they belong to.
   It's one line: a `title`, an `action` and Dismiss. The tab shows one at a time, the most urgent
@@ -824,11 +890,15 @@ Every action has a key; see `keyboard.md` for the rules and focus, and section 1
 
 - One window, a tab per PR (a whole stack in one tab). Rows top to bottom: tab strip
   (`lo-tabbar-h`), PR header, banners, body, status bar (`lo-statusbar-h`).
-- A narrowing tab cuts its title short first, then drops its stack's count, then shortens its
-  repository's name, never past its first letter or half the tab. Its number stays whole, and so
-  does its mark, the state's ball or the spinner: where the number then wouldn't fit beside the
-  mark, the title's words go and the mark takes their room at the tab's end, under the close button
-  where that shows.
+- A PR's tab is its mark, the state's ball or the spinner, then its repository, number, stack's
+  count and title. As it narrows, the title is cut short first, then the repository's name. The
+  count goes and then the repository once the title would have less than 64 px, but the number only
+  once it would have less than 20, so the narrowest tab keeps a number of up to six digits: the
+  number tells two tabs of one repository apart, and the first letters of their titles don't. The
+  tab's tooltip says the rest. Without a title yet, it keeps its number.
+- The tabs' order is the reader's: only a drag or a move changes it. Those that don't fit fold into
+  "N more", whose rows have the tab's mark and words. The strip shows the tab on screen always: one
+  from further along is drawn in its last place, and keeps its own in the order.
 - Each thing the tab says has one place. A pull request it can't show is a `Problem` in place of the
   view, and nothing around it waits or acts: the header names the repo and number as text, with no
   places held, no merge status, review or revisions, and the view's controls, the panel toggles and
@@ -853,7 +923,7 @@ Every action has a key; see `keyboard.md` for the rules and focus, and section 1
   it comes, one red item says the last check failed, even while Lo waits to try again, until a check
   goes through (`PageStatus`). It's not there while its chip or a `Problem` in its body says why,
   and no item names the account, which the page's head does. The chip, as in a pull request's
-  header, is for GitHub giving no answer.
+  header, is for GitHub giving no answer. Recent pull requests, which Lo keeps itself, has neither.
 - An item's details are, in order: what it is in one line, where its label doesn't say, as the code
   index's doesn't; one line of state (`StatusLine`); the facts it knows (`StatusFacts`), such as
   what it covers, where it is and when it last ran, never a number it doesn't know; and its actions
@@ -886,17 +956,22 @@ Every action has a key; see `keyboard.md` for the rules and focus, and section 1
   on the seam (a header, the `+`, a marker, a fold, a thread, a box), which keeps the pointer and
   every press, even one that arrived under a pointer at rest. It shares the diff's width: each side
   keeps `lo-side-min-w` or a quarter of the diff, whichever is wider, and at twice `lo-side-min-w`
-  the sides split evenly with no handle. A diff narrower than that draws inline, without writing the
-  layout asked for (`diff.layout`), and side by side again as soon as it's that wide, the line at
-  the top of the screen staying where it is. Meanwhile Side by side and Inline refuse, "Widen the
-  window first": the menu dims them and the palette leaves them out, while Settings' Diff layout,
-  the preference, still changes it. As the seam moves, the first row under the pinned header keeps
+  the sides split evenly with no handle. A diff narrower than that is always inline: Side by side
+  and Inline refuse, "Widen the window first", and the menu dims them and the palette leaves them
+  out, while Settings' Diff layout, the preference, still changes it. From there to twice
+  `lo-side-w`, what a side needs for about 45 characters of code, a diff is inline unless its reader
+  asked for side by side at such a width, which the window's layout keeps and Reset layout forgets,
+  without writing the layout asked for (`diff.layout`). It goes from one layout to the other in one
+  frame, for a panel that opens or closes beside it as for the window, and the cursor's line stays
+  where it is, or the line at the top of the screen where the cursor is off it. Under a drag, of a
+  panel's edge or the window's, it turns inline once, as there's no room for two sides, and side by
+  side again only as the drag ends. As the seam moves, the first row under the pinned header keeps
   its place and the rows stay level in every frame. Sides let go at even keep no share, as the
   default.
-- Widths never animate: a width re-wraps code. A change lands in one frame, and what arrives fades
-  in with Swap. Nothing draws under its minimum: `fit` puts away the threads panel, then the left
-  panel, then the view without focus, never what was asked for last, and brings each back when
-  there's room.
+- Widths never animate: a width re-wraps code. A change lands in one frame, and what arrives in the
+  room it makes is whole in that frame: a panel that faded in would show its room empty first.
+  Nothing draws under its minimum: `fit` puts away the threads panel, then the left panel, then the
+  view without focus, never what was asked for last, and brings each back when there's room.
 - The layout is the window's, not a preference: one for every tab, saved as it changes, with no row
   in Settings. Reset layout puts it back. The window opens where it was, as big.
 - The window never scrolls. Panes do. The shell hides what overflows it and puts itself back if a
@@ -969,9 +1044,9 @@ tokens. Their code is the source for how each one looks.
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | Window           | PullRequestTab, TabBar, PRHeader, AccountButton, Page, StatusBar, Banner, Offer, DismissButton, Panes, Splitter                     |
 | Panels           | StackTree, FileTree                                                                                                                 |
-| Controls         | Button, CommandButton, HintButton, MoreButton, CopyButton, Key, SegmentedControl, Switch, Input                                     |
+| Controls         | Button, CommandButton, HintButton, MoreButton, CopyButton, Key, SegmentedControl, Switch, Input, SearchField                        |
 | Marks            | Icon, Glyphs, StatePill, Tag, Avatar, Marks                                                                                         |
-| Floating         | Dialog, Popover, ThreadPopover, ContextMenu, Palette, Tooltip, ToastStack                                                           |
+| Floating         | Dialog, Popover, ThreadPopover, ContextMenu, Palette, FindBar, Tooltip, ToastStack                                                  |
 | Motion and waits | Collapse, Swap, Loading, Skeleton, Spinner, LogoMotion, Problem, EmptyState                                                         |
 | Review           | Thread, Note, Diff, CodeView, CommentBox, Video                                                                                     |
 | Overview         | OverviewDocument, CodeBlock, Figure, Walkthrough, TabsAndFolds, Glossary, TermCard, TermRow, SectionHead, OverviewLine, StackLayers |
@@ -985,7 +1060,13 @@ A `Page`'s head doesn't scroll: title, facts, tools. It shows whatever the body 
 can't be read still says what it is and who it's read as. Controls not known yet hold their row, and
 a row comes or goes only as the body shows something else, so nothing drawn moves. Its one column is
 `lo-timeline-w` at most, centred, and what fills the body, as a `Problem` does, has the tab's whole
-width.
+width. A press on its empty part gives its list the keys, where one on a bar leaves focus where it
+is. Recent pull requests, whose title says it all, has no facts, and at its title's end, where the
+others name their account, it says how many it's across.
+
+A row of a list of pull requests, in a merge queue or in Recent, is two lines: its title, and under
+it its number, then where it is and who wrote it. Both lines start at the same place in every row,
+so a title or a number is found by looking down one edge. What else the row says is at its end.
 
 Every `Avatar` of an account is given its picture's address, in the confirmations and lists too.
 With it, it's an empty disc on `lo-bg-raised` until the picture has loaded, which then fades in over
@@ -1031,23 +1112,32 @@ by its address: the empty disc, then the Swap, once.
   smaller and dimmer than code. Only a run of space three lines tall or less is hatched, so a line
   missing on one side still reads as missing, and a run is hatched or flat throughout. A side with
   none of a file's lines, as an added or deleted file's, is flat: a missing file isn't a gap.
+- **Only code is painted as selected.** What's between its lines, as a header or a thread, keeps its
+  own ground while the lines around it are selected. So that ground is opaque, filler too:
+  `--filler` is `lo-diff-filler` over `lo-code-bg`. A fold is code: its row takes the ground of
+  picked lines, whole, as soon as the selection reaches into it.
 - **A fold opens from its ends.** Its row says how many lines it holds. A click shows 20 of them at
   the end it's nearer, and the code at that end stays where it is on screen. Under the pointer, or
   with the cursor on it, the row offers `First 20`, `Last 20` and `All`, the one a click runs picked
   out. A short fold opens whole and offers none, and one at the top or the foot of a file opens from
   the end its changes are at.
-- Long lines wrap. Wrapped lines continue four columns past the line's own indent (`--ind`).
+- Long lines wrap. Wrapped lines continue four columns past the line's own indent (`--ind`), and at
+  most a third of the way across the view, so a line indented far in changes no other line. No line
+  breaks between its indent and a word too long for any row, which would leave its first row empty:
+  the word breaks inside.
 - Whitespace changes show by default; a re-indented line highlights only its new leading spaces.
 - Generated files, lockfiles and very large files start collapsed with a reason and a way to open
   them. The way is a button under the file's header that says what a click shows, "Expand file" or
   "Show 18,000 lines", and runs what `za` runs there. Its tooltip gives the key.
 - Code is set as written: no ligatures. Every rule that sets the mono face turns them off with it.
-- A file's header reads once across both sides. The file you're in stays pinned under the diff bar,
-  on an opaque band: the next file's header pushes it up as it comes under it, in step with the
-  scroll, and the row is that file's once its header reaches the top. A jump to another file swaps
-  the row's content in one Swap. What belongs to the file and not to a line (the button that shows
-  its lines, a wait, a `Problem` such as a refused "Mark viewed") is under its header, never a
-  toast.
+- A file's header reads once across both sides, so its path has the room of both, not of a side. Its
+  arrows go to the change before and the next, from the cursor, or from what's on screen of a file
+  the cursor hasn't come to. They're shy, as its `⋯` is, but in the pinned header, where they always
+  show. The file you're in stays pinned at the top of the diff, on an opaque band: the next file's
+  header pushes it up as it comes under it, in step with the scroll, and the row is that file's once
+  its header reaches the top. A jump to another file swaps the row's content in one Swap. What
+  belongs to the file and not to a line (the button that shows its lines, a wait, a `Problem` such
+  as a refused "Mark viewed") is under its header, never a toast.
 - **The viewed ball is a checkbox drawn as the ball.** It has a checkbox's semantics
   (`role="checkbox"`, `aria-checked`, named "Viewed") and is never drawn as a box. A click marks or
   unmarks the file, as `e` does. Its tooltip is what a click does, with the key: "Mark viewed" or
@@ -1057,13 +1147,16 @@ by its address: the empty disc, then the Swap, once.
   command.
 - **A `+` follows the pointer down the gutter** beside each line that takes a comment. It sits in
   the threads' lane, where the comment's mark will be, so it covers no number, takes no room and
-  moves nothing, and it's gone over a header, a thread or a box. **The line's number is its control
-  too:** a click anywhere from the number to the `+` comments on that line, as `c` does, and that
-  much of the gutter tints under the pointer (`lo-hover`). A line whose lane already holds a mark
-  shows no `+`, and its number comments all the same. The `+` is an outline until it's pressed, when
-  it fills: the accent is spent on the press, not the hover. On a line that takes no comment it's
-  dimmed from the first frame. A drag from it comments on the lines it crosses, which take the
-  picked ground (`lo-code-line-selected`) as it goes, with the folds and empty space between them.
+  moves nothing, and it's gone over a header, a thread or a box, and once the view scrolls or the
+  seam moves. It's placed in what scrolls, so a wheel or a swipe over it scrolls the view, as on the
+  code beside it: Chromium gives one over a `position: fixed` control to the window. **The line's
+  number is its control too:** a click anywhere from the number to the `+` comments on that line, as
+  `c` does, and that much of the gutter tints under the pointer (`lo-hover`). A line whose lane
+  already holds a mark shows no `+`, and its number comments all the same. The `+` is an outline
+  until it's pressed, when it fills: the accent is spent on the press, not the hover. On a line that
+  takes no comment it's dimmed from the first frame. A drag from it comments on the lines it
+  crosses, which take the picked ground (`lo-code-line-selected`) as it goes, with the folds and
+  empty space between them. A code block in an overview has the same `+` beside its lines.
 - **What you open is in view when it opens.** A comment box, a thread or a peek that opens scrolls
   its pane the least that shows all of it, at once, with `reveal` (`block: 'nearest'`), and never
   with `scrollIntoView`. One taller than its pane shows from its top. A comment box does this itself
@@ -1114,9 +1207,10 @@ text is read-only in `lo-fg-muted`, and Write | Preview and "Attach files…" di
 - **Body.** The editor, or its preview. The box has one ring, which is its focus; nothing inside it
   has another. An empty box under the pull request says what it's for in a quiet hint (`hint`):
   "Comment on #264"; one whose head says it, as a reply's does, has none.
-- **Foot.** "Attach files…" as an icon button at the left, then "Discard draft"; the actions at the
-  right, each with its key, always in one order, "Send now", then "Add to review", however the box
-  was opened. Only the fill moves, to the main one, and `⌘⏎` with it: `⌥⏎` is the other's.
+- **Foot.** "Attach files…" as an icon button at the left, then "Discard draft", which a box with no
+  text keeps the room of and doesn't show (`empty`); the actions at the right, each with its key,
+  always in one order, "Send now", then "Add to review", however the box was opened. Only the fill
+  moves, to the main one, and `⌘⏎` with it: `⌥⏎` is the other's.
 - **Narrow.** Between lines, side by side, a box is never narrower than 256px: where its side of the
   diff is, it takes both sides, over the room kept for it on the other. The head and the foot are
   one line each at any width, and give up what they must (`useGiveUp`): the foot its key chips, then
@@ -1129,53 +1223,68 @@ text is read-only in `lo-fg-muted`, and Write | Preview and "Attach files…" di
   has "Add to review" alone. A dimmed action says why in its tooltip.
 - **Opening.** The box is open in the frame after the key, which waits for nothing: what Lo still
   has to ask, the box says once it knows. The box at the timeline's end opens under the first rows
-  of the timeline's skeleton while its rows are read, and stays where it is as they come above it.
+  of the timeline's skeleton while its rows are read, and stays where it is as they come above it. A
+  reply, an edit or a comment asked for on a thread's row in a list opens before the diff shows the
+  thread: over the foot of the middle view, as wide as a thread's popover, its quiet line saying
+  where it's going. It has focus and a name for a screen reader from the press, shows once the wait
+  has run 300 ms, and goes under the thread as it is.
 - **Sending.** At the press the text is taken as it is, and focus goes back to where the box is: the
   line, or the list. A comment on lines or a file, or a reply, is its thread's comment from the
   frame after the press: its box goes, and its card is drawn as every thread is, in its place and at
   its size, in the lane, the threads panel and each count (`going` on `Thread`). Nothing says it's
   on its way for the first 300 ms, then a small ring does, in the room its time takes. GitHub's
   answer puts its time there and changes nothing else: the card is the same one, under the ID GitHub
-  gave (`was`). A comment on the pull request itself is the timeline's last row, drawn as its card
-  with "Sending…" where its time will be, while the box at the end stays as it is, empty, its editor
-  on its ground with its hint, and Write | Preview and "Attach files…" dimmed with what an empty box
-  dims, and on screen where its foot was as it sent: the frame that draws the row brings it back
-  whole (`reveal`, `nearest`). An edit is its comment's card, saying "Saving…" (`SentPost`). Those
-  two stay until the card from GitHub is drawn, and give way to it in one frame with nothing moving:
-  the text never leaves the screen. A send that fails takes the comment away and opens its box again
-  in its place, with the text as it was, under a note that says what wasn't sent and why, in the
-  danger tone; out of sight, or with another box open beside the lines, its draft's mark stays and a
-  toast says so. The box's own action sends it again: a note never offers a second button for what a
-  button under it does. A screen reader hears each step from the comments' one live region (`tell`):
-  that it's sending, that it was sent, or the note. A note takes focus back into its box only where
-  the reader has done nothing since the send: one who went on keeps their place.
-- **An edit's box is the comment.** From an edit opening to its card showing what was saved, the
-  comment's text shows once, in the box: the thread's card draws without that comment and offers no
-  reply meanwhile.
+  gave (`was`). A comment on the pull request itself is the timeline's last row in the same way
+  (`going` on `TimelineComment`), and a new, empty box is at the end in the same frame, whole on
+  screen and with the focus the sent one had: the next key typed goes in it, and `Esc` goes to the
+  comment. An edit is its comment's new text, in its card, from the press, with the ring where its
+  time is. A send that fails takes the comment away and opens its box again in its place, with the
+  text as it was, under a note that says what wasn't sent and why, in the danger tone; out of sight,
+  or with another box open beside the lines, its draft's mark stays and a toast says so. The box at
+  the timeline's end has it back only while nothing else is written there; otherwise a toast says
+  it, and shows it there. The box's own action sends it again: a note never offers a second button
+  for what a button under it does. A screen reader hears each step from the comments' one live
+  region (`tell`): that it's sending, that it was sent, or the note. A note takes focus back into
+  its box only where the reader has done nothing since the send: one who went on keeps their place.
+- **An edit's box is the comment.** While it's open the comment's text shows once, in the box: the
+  thread's card draws without that comment and offers no reply meanwhile.
 - **Never a blind resend.** When GitHub's answer never came, nobody knows whether the comment
   posted, and sending it again could post it twice. Its card says "Checking…" where its time will be
   while Lo looks for it, and a thread that's only that comment says no state but "Pending", where
-  that's known. If Lo can't tell, its box opens again, saying "Comment not confirmed", and offers
-  "Check again", which only looks. Its buttons are dimmed with "Check again first" until Lo knows:
-  found, the card takes the box's place; not found, the box's action sends it again. An edit and a
-  resolve follow the same rule: a card's "Resolve not confirmed" offers "Check again", and "Try
-  again" only once Lo knows it didn't go. A resolve, an unresolve or a delete shows as asked, its
-  control at work (a comment being deleted says "Deleting…" in place of its `⋯`), until the thread
-  itself shows it, so a card never flips back between GitHub's answer and the next read of its
-  threads. If they don't show it in ten seconds the control is its own again, and the card still
-  shows what was asked until they're read again. One change to a thread at a time: while one is at
-  work, resolving it or deleting from it is dimmed, with what's at work as the reason
-  ("Resolving…").
+  that's known. If three looks can't tell, its box opens again, saying "Comment not confirmed", and
+  offers "Check again", which only looks. Its buttons are dimmed with "Check again first" until Lo
+  knows: found, the card takes the box's place; not found, the box's action sends it again. An edit
+  and a resolve follow the same rule: a card's "Resolve not confirmed" offers "Check again", and
+  "Try again" only once Lo has read that the thread isn't resolved. A comment the reader deleted is
+  back in its place, saying "Checking…", once the first look finds it still there. One sent while
+  the reader's review waits for another comment says "After your review" where its time will be.
+- **A change shows as done.** A resolve, an unresolve or a delete shows from the frame after the
+  press, wherever its thread is drawn or counted: the card is resolved and folds, or the comment is
+  gone, and its thread with it when that was its only one. After 300 ms a small ring takes the place
+  of the icon in the Resolve button (`resolving` on `Thread`), its word unchanged; its answer lost,
+  it says "Checking…" until Lo knows. One that didn't go, or that GitHub refused, puts the card
+  back, with "Couldn’t resolve the thread" and why under it. A review submitted shows as done in the
+  same way: its comments lose "Pending", nothing counts them as pending, and it's the timeline's
+  last row (`going` on `TimelineReview`). One change to a thread at a time: while one is on its way,
+  the menus dim resolving it and deleting from it, with what's on its way as the reason
+  ("Resolving…"). In the threads panel the thread the reader put the keyboard on stays listed as it
+  changes, whatever the filter, until the keyboard or focus leaves it, or `j` or `k` has nowhere to
+  go. As it goes, the keyboard goes to the next.
 - **Said where it's seen.** A send, an edit, a resolve or a delete that fails, or can't be
   confirmed, where its card or box isn't on screen to say it, as beside lines once its popover has
   closed, scrolled away or in another view or tab, is said in one toast, in its note's tone, whose
-  "Show thread" ("Show comment" in the timeline) shows it where its card or box says the rest. From
-  another tab the toast names the pull request, "Couldn’t send the comment on #41", and once its own
-  tab has closed, its "Open draft" opens that again on the draft. Its thread's mark has the dot
-  while the card or box says it. Nothing is sent again from the toast.
+  "Show thread" ("Show comment" in the timeline) shows it where its card or box says the rest.
+  Several on one pull request for one reason are one toast, "Couldn’t resolve 3 threads", which
+  shows the first. From another tab the toast names the pull request, "Couldn’t send the comment on
+  #41", a change's with its repo where another's is on screen, and once its own tab has closed, its
+  "Open draft" opens that again on the draft. A resolve or a delete that ended with no window to say
+  it, as Lo quit, is said by the next to open, and its "Show thread" opens the pull request at it.
+  Its thread's mark has the dot while the card or box says it. Nothing is sent again from the toast.
 - **Attached files.** A file goes in at the cursor as a placeholder while it uploads. If the upload
   fails or is refused, Lo takes the placeholder out itself and the file's row says what happened. A
-  comment isn't sent while a placeholder is in its text. What Lo changes in the text itself, as a
+  comment sent meanwhile is its card from the press, as any is, saying "Uploading…" where its time
+  will be, and goes once its files are in. Where one didn't attach, its box is open again, saying
+  so. Until it goes, its Edit takes it back into its box. What Lo changes in the text itself, as a
   link taking its placeholder's place, is no step of the box's undo (`Composer.replace` with
   `record` false): undo goes on past it to what the reader typed.
 - **A line reference is data.** What a comment is on is held as its side, lines and revision
@@ -1195,8 +1304,19 @@ Markdown until GitHub's rendering of it is in. One whose Markdown holds an HTML 
 GitHub's rendering draws, holds three `Skeleton` lines at its line height instead (full, full and
 60%), and its rendering takes their place in one Swap. Its Markdown shows only when no rendering is
 coming, or when the reader just sent or saved it: their own text never leaves the screen. One that's
-edited keeps showing what it showed until its new text can take its place. Draw a comment's text
-with the comments feature's `Post`, which does this.
+edited keeps showing what it showed until its new text can take its place. Lo keeps each rendering,
+so a comment that still says what it did draws from it the next time, in its first frame. Draw a
+comment's text with the comments feature's `Post`, which does this.
+
+**A link says where it goes.** Its words can say anything, and nothing else in the window shows the
+address, as a browser's status bar does. So a link in a comment, an overview or the timeline's
+events shows it in a tooltip, under the pointer or for focus a key moved to it, and a screen reader
+hears it as the link's description. The host is always whole, and what's after it is cut with an
+ellipsis past 60 characters. A link whose words are its address shows none, nor does one to a place
+in the same text. One Lo can't open, such as `http://localhost:3000`, says "Copies
+http://localhost:3000", and once it's pressed, "Copied link" for two seconds, or "Couldn’t copy the
+link" in `lo-danger`. A text's links share one tooltip, and so do a timeline's links and times
+(`TipsProvider`): a `Tooltip` around each would take longer to draw than a long comment.
 
 **Text that changes is drawn into the elements it's in.** `Markdown` matches each part of a new tree
 to the one before, so an open fold stays open, an image isn't loaded again, and the selection and
@@ -1208,6 +1328,21 @@ to GitHub's octicons: Note (`info`) in `lo-info`, Tip (`lightbulb`) in `lo-succe
 (`message-square-exclamation-point`) in `lo-important`, Warning (`triangle-exclamation-point`) in
 `lo-warning`, and Caution (`octagon-exclamation-point`) in `lo-danger`. The Markdown renderer draws
 them.
+
+**Code in a comment is colored as GitHub colors it,** in the `lo-syn-*` tokens. Only GitHub's
+rendering says the colors, so the code comes first, at its final size, and never waits for them:
+they come in place, and move nothing. A `diff` block's changed lines have the diff's tints, across
+the block, on the code's own ground, and what Git writes about them is in `lo-fg-muted`. Past 4,000
+lines of diffs in one comment, the rest are plain. Copy shows at a block's corner under the pointer
+and for focus in it, over the code, which keeps its room. Copy takes the code as it's written, so a
+character nobody sees shows in it as a mark, as in a name (`ShownText`). A permalink to code shows
+the code, as GitHub does: under a head with a link by its file's name, then its lines and commit,
+"lines 12–14 · 0123abc", and with its lines' numbers beside it. Where the name doesn't fit, its
+folders are cut, never the file's own, and the link's tooltip has the whole path. Where the diff has
+those lines, at the commit it's at, the link goes there, and its tooltip says so: "Shows lines 12–14
+of src/wrap.ts in the diff". Any other goes to GitHub. The head says only what the link's address
+does: no commit or line it doesn't name. The Markdown renderer draws them all (`Fence`), with the
+link an extension's `source` gives.
 
 **An image has its box from the first frame,** and the box doesn't change while it's on screen. It's
 the size the text gives, or else the one the image turned out the last time it was shown, which Lo

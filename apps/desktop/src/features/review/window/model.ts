@@ -4,26 +4,37 @@
 // functions, so they're tested without a window.
 
 import { sameLogin } from '@lo/github';
-import { lineRefText, REVIEW_EVENTS, YourReview, type ReviewRefusal } from '@lo/review';
+import {
+  type LineRef,
+  lineRefText,
+  REVIEW_EVENTS,
+  YourReview,
+  type ReviewRefusal,
+} from '@lo/review';
 import { ago, clock } from '@lo/ui';
 
-import type { PendingReviewRow, ThreadRow } from '../../comments/contract.ts';
+import { QUIT, type PendingReviewRow, type ThreadRow } from '../../comments/contract.ts';
+import type { RefOf, ReviewNow } from '../../comments/window/shared.ts';
 import type { VerdictRead } from '../../merge/window/shared.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
 import {
+  APPROVED,
+  CANCELLED_APPROVAL,
   CANT_READ,
   CATCHES_UP,
   holdsUnseen,
+  changesIn,
+  howComments,
   IN_A_LAYER,
   LATE,
-  QUIT,
   SIGN_IN,
   SUMMARY_UNSEEN,
+  UPLOADING,
   type ReviewEventRow,
   type SubmitRefusal,
   type Submitting,
 } from '../contract.ts';
-import type { Sent } from './store.ts';
+import { missingIn, type Sent } from './store.ts';
 
 /** Why nothing goes while the pull request hasn't been read. */
 export const READING = 'Reading pull request…';
@@ -92,7 +103,10 @@ export interface PendingComment {
   readonly id: string;
   /** Its file's name. */
   readonly file: string;
-  /** Where in the file: `line 41`, `line 30, removed`, or nothing for a comment on the file. */
+  /**
+   * Where in the file: `line 41`, `line 30, removed`, `line 9 · r1`, or nothing for a comment on the
+   * file.
+   */
   readonly line: string | undefined;
   /** Whether it replies to a thread. */
   readonly reply: boolean;
@@ -109,17 +123,19 @@ export function openingOf(body: string): string {
   return (line ?? '').slice(0, 200);
 }
 
-/** Where a thread is in its file, as the dialog's list says it after the file's name. */
-function lineOf(thread: ThreadRow): string | undefined {
-  const line = thread.subject === 'FILE' ? null : (thread.line ?? thread.originalLine);
-  if (line === null) return undefined;
-  return lineRefText({ lines: { end: { side: thread.side, number: line } } }, true);
+/** The last line of `ref`, a thread's, as the dialog's list says it after the file's name. */
+function lineOf({ lines, revision }: LineRef): string | undefined {
+  return lines ? lineRefText({ lines: { end: lines.end }, revision }, true) : undefined;
 }
 
-/** The comments of `login`'s pending review among `threads`, in the threads' order. */
+/**
+ * The comments of `login`'s pending review among `threads`, in the threads' order, each on the line
+ * its thread is on as `on` has it, where that's to be said.
+ */
 export function pendingComments(
   threads: readonly ThreadRow[],
   login: string | undefined,
+  on?: RefOf,
 ): PendingComment[] {
   if (login === undefined) return [];
   return threads.flatMap((thread) =>
@@ -129,7 +145,7 @@ export function pendingComments(
             {
               id: comment.id,
               file: thread.path.slice(thread.path.lastIndexOf('/') + 1),
-              line: lineOf(thread),
+              line: on && lineOf(on(thread)),
               reply: index > 0,
               opening: openingOf(comment.body),
             },
@@ -137,6 +153,32 @@ export function pendingComments(
         : [],
     ),
   );
+}
+
+/** What the row of a comment the review waits for ends in. */
+export const CHECKED = 'Checking…';
+
+/** That `count` comments aren't in the review, for `why`, or nothing where none is. */
+function leftOutFor(why: 'unsent' | 'unconfirmed', count: number): readonly string[] {
+  if (count === 0) return [];
+  return [`${howComments(why, count)}, so ${count === 1 ? 'it’s' : 'they’re'} left out.`];
+}
+
+/**
+ * What the dialog says under the comments it lists: that a review waits for those `checked`, or their
+ * edits, or the deletes of others; what's `left` out of it; and which edits aren't.
+ */
+export function pendingLines({ checked, left }: ReviewNow): readonly string[] {
+  const { unsent, unconfirmed, unsaved, unsure } = left;
+  const waits = `The review waits for ${checked.size === 1 ? 'it' : 'them'}.`;
+  const looks = howComments('checking', checked.size, changesIn(checked.values()));
+  return [
+    ...(checked.size === 0 ? [] : [`${looks}. ${waits}`]),
+    ...leftOutFor('unsent', unsent),
+    ...leftOutFor('unconfirmed', unconfirmed),
+    ...(unsaved === 0 ? [] : [`${howComments('unsaved', unsaved)}, so the old text goes.`]),
+    ...(unsure === 0 ? [] : [`${howComments('unconfirmed', unsure, { edits: unsure })}.`]),
+  ];
 }
 
 /** The line over the summary's foot for a summary kept from before: "Draft from 12 min ago". */
@@ -323,6 +365,8 @@ export function reasonOf(
       return 'Write a summary or a comment first';
     case 'ownPullRequest':
       return OWN;
+    case 'approved':
+      return APPROVED;
     case 'paused':
       return refusal.until > now ? pausedReason(refusal.until) : undefined;
     case 'signIn':
@@ -335,6 +379,10 @@ export function reasonOf(
       return CANT_READ;
     case 'summaryUnseen':
       return SUMMARY_UNSEEN;
+    case 'uploading':
+      return UPLOADING;
+    case 'comments':
+      return howComments(refusal.why, refusal.comments.length, refusal);
     case 'quit':
       return QUIT;
     case 'late':
@@ -362,6 +410,8 @@ export interface Why {
   readonly details?: string | undefined;
   /** It can go on github.com, and not from here. */
   readonly onGithub?: true;
+  /** The comments it didn't go for ({@link missingIn}), to show the first of. */
+  readonly missing?: readonly string[] | undefined;
 }
 
 /** Why a review that was sent didn't go, for `refusal`: a sentence. */
@@ -376,7 +426,9 @@ export function whyOf(
   if (refusal.kind === 'github') return { reason: GITHUB_FAILED, details: refusal.message };
   const reason = reasonOf(refusal, label, now);
   const why = { reason: reason && `${reason}.` };
-  return refusal.kind === 'pendingUnread' ? { ...why, onGithub: true } : why;
+  if (refusal.kind === 'pendingUnread') return { ...why, onGithub: true };
+  const missing = missingIn(refusal);
+  return missing ? { ...why, missing } : why;
 }
 
 /** What went wrong with the review last sent, as the line in the dialog says it. */
@@ -389,11 +441,19 @@ export function couldntSubmit(event: ReviewEventRow | undefined, pull: string): 
   return event === undefined ? `Couldn’t submit the review of ${pull}` : `${DIDNT[event]} ${pull}`;
 }
 
-/** What a review that may be on GitHub is titled away from its pull request. */
-export function notConfirmedOn(event: ReviewEventRow | undefined, number: number): string {
-  return event === 'APPROVE'
-    ? `Approval of #${number} not confirmed`
-    : `Review of #${number} not confirmed`;
+/** What's said of a review the reader took back before it left. */
+export function cancelled(event: ReviewEventRow | undefined): string {
+  return event === 'APPROVE' ? CANCELLED_APPROVAL : 'Cancelled your review';
+}
+
+/** What a review of `pull` that had left by the time it was cancelled is titled. */
+export function couldntCancel(event: ReviewEventRow | undefined, pull: string): string {
+  return `Couldn’t cancel the ${event === 'APPROVE' ? 'approval' : 'review'} of ${pull}`;
+}
+
+/** What a review of `pull` that may be on GitHub is titled away from it. */
+export function notConfirmedOn(event: ReviewEventRow | undefined, pull: string): string {
+  return `${event === 'APPROVE' ? 'Approval' : 'Review'} of ${pull} not confirmed`;
 }
 
 /** What a review that may be on GitHub is titled, by the verdict it was sent with. */
@@ -446,10 +506,25 @@ export interface StepInput {
   readonly checking: boolean;
   /** Why nothing can be sent now: offline, signed out, a pause, a file uploading. */
   readonly blocked: string | undefined;
+  /** Your verdict, as GitHub has it. */
+  readonly read?: VerdictRead | undefined;
 }
 
 const CHECK = 'Check again';
 const CHECKING = 'Checking…';
+
+/** The dialog's main button while an approve and merge goes: it says what that does, `working`. */
+export function shipStep(working: string): Step {
+  return {
+    label: verdictNames.APPROVE,
+    working,
+    busy: true,
+    does: 'submit',
+    takes: false,
+    off: undefined,
+    problem: undefined,
+  };
+}
 
 /** What the dialog's main button does, and what went wrong. `label` names a revision by its head. */
 export function stepOf(input: StepInput, label: (head: string) => string, now = Date.now()): Step {
@@ -476,15 +551,16 @@ export function stepOf(input: StepInput, label: (head: string) => string, now = 
       problem: { title, reason: NO_ANSWER },
     };
   }
-  // On its way, its text is held as it is.
-  if (sent?.stage === 'going' || state === 'sending') {
-    return { ...submits, busy: true, takes: false, working: WORKING[sent?.event ?? event] };
+  // Its text is held as it is.
+  if (isGoing(sent, state)) {
+    const working = state === 'waiting' ? CHECKING : WORKING[sent?.event ?? event];
+    return { ...submits, busy: true, takes: false, working };
   }
   const problem = lastProblem(sent, state, label, now);
   if (subject === undefined) return { ...submits, off: READING, problem };
   // What `@lo/review` plans says why before anything's sent. A pending review that isn't read, or
   // couldn't be, holds nothing here: main reads it as it's sent.
-  const planned = plannedRefusal(subject, event, input.text);
+  const planned = plannedRefusal(subject, event, input.text) ?? approvedAlready(input, subject);
   // Until Lo knows of a summary it keeps, it can't say what goes, nor, till it has read your pending
   // review, that there's nothing to.
   const bare = event !== 'APPROVE' && input.text.trim() === '';
@@ -493,6 +569,16 @@ export function stepOf(input: StepInput, label: (head: string) => string, now = 
   const off = input.blocked ?? (why && reasonOf(why, label, now));
   const busy = off === undefined && unknown;
   return { ...submits, busy, off, problem };
+}
+
+/** Why an approval doesn't go again: nothing's new in it, and your last one of `subject` stands. */
+function approvedAlready(
+  { event, text, kept, sent, read }: StepInput,
+  { on, pending }: Subject,
+): SubmitRefusal | undefined {
+  const bare = kept && text.trim() === '' && pending.kind === 'none';
+  if (event !== 'APPROVE' || !bare) return undefined;
+  return verdictOn(on, verdictIn(sent), read) === 'APPROVE' ? { kind: 'approved' } : undefined;
 }
 
 /** What went wrong with the review last `sent`, if it didn't go: it says so until the next goes. */
@@ -520,13 +606,16 @@ function couldntOn({ event, on }: Sent, label: (head: string) => string): string
 /** How your review stands, as the header says it, in place of what approves. */
 export interface Standing {
   /**
-   * `yours`: GitHub has it, or, while it's `going`, will as far as Lo knows; `failed`: it didn't
-   * go; `unknown`: it may have, and, while it's `going`, Lo looks.
+   * `yours`: GitHub has it, or, while it's `going`, will as far as Lo knows; `waiting`: it goes once
+   * Lo has found a comment in it; `failed`: it didn't go; `unknown`: it may have, and, while it's
+   * `going`, Lo looks.
    */
-  readonly kind: 'yours' | 'failed' | 'unknown';
+  readonly kind: 'yours' | 'waiting' | 'failed' | 'unknown';
   readonly event: ReviewEventRow | undefined;
   readonly going: boolean;
   readonly text: string;
+  /** Why one that `failed` didn't go, with no full stop, where Lo knows. */
+  readonly why?: string | undefined;
 }
 
 /** What each verdict did, as the header says it: "You approved r5". */
@@ -534,6 +623,13 @@ const DID: Readonly<Record<ReviewEventRow, string>> = {
   COMMENT: 'You commented on',
   APPROVE: 'You approved',
   REQUEST_CHANGES: 'You requested changes on',
+};
+
+/** What each verdict does once what it waits for is known: "Checking… then approves r5". */
+const THEN: Readonly<Record<ReviewEventRow, string>> = {
+  COMMENT: 'then comments on',
+  APPROVE: 'then approves',
+  REQUEST_CHANGES: 'then requests changes on',
 };
 
 /** What each verdict didn't do. */
@@ -562,6 +658,29 @@ export function stillSaid<S extends Submitting | null>(
   return says(read?.yours) && !says(had) ? { sent: undefined, state: null } : { sent, state };
 }
 
+/** The review last `sent`, where it gives a verdict: a comment since leaves yours as it is. */
+export function verdictIn(sent: Sent | undefined): Sent | undefined {
+  return sent?.event === 'COMMENT' ? undefined : sent;
+}
+
+/** Whether what GitHub says, `read`, is sure to be from after it took the review last `sent`. */
+function isSettled(sent: Sent | undefined, read: VerdictRead | undefined): boolean {
+  return read !== undefined && read.readAt > (sent?.at ?? 0) + CATCHES_UP;
+}
+
+/**
+ * Your verdict on revision `on`, as far as the window knows: that of the review last `sent` from here,
+ * once GitHub took it, until what it says, `read`, is sure to be from after it, and then that.
+ */
+export function verdictOn(
+  on: string,
+  sent: Sent | undefined,
+  read: VerdictRead | undefined,
+): ReviewEventRow | undefined {
+  if (sent?.stage === 'done' && sent.on === on && !isSettled(sent, read)) return sent.event;
+  return read?.yours?.on === on ? read.yours.event : undefined;
+}
+
 /**
  * How your review of the revision on screen, `on`, stands: as the review last `sent` from here does,
  * at once, and then as GitHub says in the merge status, `read`. Where that review is of another
@@ -583,29 +702,37 @@ export function standingOf(
     readonly read: VerdictRead | undefined;
   },
   label: (head: string) => string,
+  now = Date.now(),
 ): Standing | undefined {
   if (state === 'checking' || state === 'unknown') {
     const text = notConfirmed(sent?.event);
     return { kind: 'unknown', event: sent?.event, going: state === 'checking', text };
   }
-  if (sent?.stage === 'failed') {
-    return { kind: 'failed', event: sent.event, going: false, text: couldntOn(sent, label) };
+  const problem = lastProblem(sent, state, label, now);
+  if (problem) {
+    const event = sent?.stage === 'failed' ? sent.event : undefined;
+    const why = problem.reason?.replace(/\.$/u, '');
+    return { kind: 'failed', event, going: false, text: problem.title, why };
   }
-  if (state === 'notSubmitted')
-    return { kind: 'failed', event: undefined, going: false, text: COULDNT };
   const did = (event: ReviewEventRow, head: string, going: boolean): Standing => ({
     kind: 'yours',
     event,
     going,
     text: `${DID[event]} ${label(head)}`,
   });
+  if (sent?.stage === 'going' && state === 'waiting') {
+    const text = `${CHECKING} ${THEN[sent.event]} ${label(sent.on)}`;
+    return { kind: 'waiting', event: sent.event, going: true, text };
+  }
   if (sent?.stage === 'going') return did(sent.event, sent.on, true);
-  const settled = read !== undefined && read.readAt > (sent?.at ?? 0) + CATCHES_UP;
-  if (sent?.stage === 'done' && sent.on === on && !settled) return did(sent.event, sent.on, false);
+  if (on === undefined) return undefined;
+  const verdict = verdictOn(on, sent, read);
+  if (verdict !== undefined) return did(verdict, on, false);
+  if (sent?.stage !== 'done' || sent.on === on) return undefined;
   const yours = read?.yours;
-  if (yours?.on != null && yours.on === on) return did(yours.event, yours.on, false);
-  if (sent?.stage !== 'done' || sent.on === on || on === undefined) return undefined;
-  if (settled && (yours?.event !== sent.event || yours.on !== sent.on)) return undefined;
+  if (isSettled(sent, read) && (yours?.event !== sent.event || yours.on !== sent.on)) {
+    return undefined;
+  }
   const said = did(sent.event, sent.on, false);
   return newer ? { ...said, text: `${said.text}. ${label(on)} is new` } : said;
 }
@@ -615,9 +742,18 @@ export function pausedUntil(until: number | null | undefined, now: number): numb
   return until != null && until > now ? until : undefined;
 }
 
-/** Whether a review can't be sent now, as submitting stands: it's sent, or may be on GitHub. */
+/** Whether a review can't be sent now, as submitting stands: one goes, or may be on GitHub. */
 export function held(state: Submitting | null): boolean {
-  return state === 'sending' || state === 'checking' || state === 'unknown';
+  return state !== null && state !== 'notSubmitted';
+}
+
+/**
+ * Whether the review last sent, `sent`, is on its way, or waiting to be, while submitting stands as
+ * `state`: the dialog's Cancel takes it back.
+ */
+export function isGoing(sent: Sent | undefined, state: Submitting | null): boolean {
+  if (state === 'checking' || state === 'unknown') return false;
+  return sent?.stage === 'going' || state === 'sending' || state === 'waiting';
 }
 
 /** What a review submitted did, as its toast says it, where its header isn't on screen: "Approved #4821". */

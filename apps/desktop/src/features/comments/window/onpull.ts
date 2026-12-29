@@ -7,7 +7,6 @@
 
 import { tabState } from '../../tab/window/shared.ts';
 import type { DraftPlaceRow, Sending } from '../contract.ts';
-import { sentLabel } from './writing.ts';
 
 /**
  * What the timeline on screen held as a comment on the pull request itself was sent, which tells
@@ -28,12 +27,12 @@ export interface OnPull {
   /** The text sent. */
   readonly text: string;
   /**
-   * How it stands: on its way, GitHub's answer still to come (`sending`), looked for after its
-   * answer was lost (`checking`), or taken (`sent`).
+   * How it stands: waiting for a file in it to upload (`uploading`), on its way, GitHub's answer
+   * still to come (`sending`), looked for after its answer was lost (`checking`), or taken (`sent`).
    */
-  readonly state: 'sending' | 'checking' | 'sent';
-  /** What its card says in its time's place while it's on its way: "Sending…", "Saving…". */
-  readonly label: string;
+  readonly state: 'uploading' | 'sending' | 'checking' | 'sent';
+  /** When it was sent, by this computer's clock. */
+  readonly wentAt: number;
   /** When GitHub took it, by the window's clock. */
   readonly at: number | undefined;
   /** Which of its box's sends it is: each counts one more. */
@@ -45,6 +44,11 @@ export interface OnPull {
    * nothing for one sent before the timeline was read, or found on its way as Lo started.
    */
   readonly before: SentBefore | undefined;
+  /**
+   * What GitHub may still have shown of the comment an edit is of as it was saved: what the timeline
+   * on screen held, and the reader's edits of it before this one. None for a new comment.
+   */
+  readonly over: readonly string[];
   /** GitHub's copy of a comment, by its node ID, once GitHub's answer named it. */
   readonly copy: string | undefined;
   /** When GitHub answered an edit, by GitHub's clock, once it did. */
@@ -63,20 +67,35 @@ const settled = tabState<ReadonlyMap<string, number>>(() => new Map());
 /** How long one GitHub took waits for the timeline to show it before it's let go. */
 export const ON_PULL_KEPT = 5 * 60_000;
 
-/** What reads the timeline on screen as a comment is sent: nothing until the timeline says. */
-let readBefore: (view: string, text: string) => SentBefore | undefined = () => undefined;
+/** What a view's timeline on screen holds: nothing of either while it has none. */
+export interface OnScreen {
+  /** Of the reader's comments with the text `text`, as one is sent. */
+  readonly before: (view: string, text: string) => SentBefore | undefined;
+  /** The text of comment `comment`. */
+  readonly text: (view: string, comment: string) => string | undefined;
+}
 
-/**
- * Has `read` say what view `view`'s timeline on screen holds of the reader's comments with the
- * text `text`, as one is sent: nothing while it has none.
- */
-export function readBeforeWith(read: (view: string, text: string) => SentBefore | undefined): void {
-  readBefore = read;
+/** What reads the timeline on screen as a comment is sent or edited, once the timeline says. */
+let onScreen: OnScreen | undefined;
+
+/** Has `read` say what each view's timeline on screen holds, or nothing. */
+export function readOnScreenWith(read: OnScreen | undefined): void {
+  onScreen = read;
 }
 
 /** What view `view`'s timeline on screen holds now of the reader's comments with text `text`. */
 export function beforeOnPull(view: string, text: string): SentBefore | undefined {
-  return readBefore(view, text);
+  return onScreen?.before(view, text);
+}
+
+/**
+ * What GitHub may still show of view `view`'s comment `comment` as an edit of it is saved: what the
+ * timeline on screen holds, and the reader's edits of it that it doesn't show yet.
+ */
+export function textsOnPull(view: string, comment: string): string[] {
+  const shown = onScreen?.text(view, comment);
+  const edits = onPull.get(view).flatMap((each) => (each.comment === comment ? [each.text] : []));
+  return shown === undefined ? edits : [shown, ...edits];
 }
 
 /** The comment an edit at `place` is of, when it's of a comment on the pull request itself. */
@@ -97,19 +116,37 @@ export interface BoxSend {
   readonly text: string;
   /** Its text is held as it's sent, looked for or waits for its card. */
   readonly held: boolean;
+  /** Held, it waits for a file in it to upload. */
+  readonly uploading: boolean;
   /** GitHub took it. */
   readonly landing: boolean;
   readonly sending: Sending | null;
   /** Which of the box's sends it is. */
   readonly send: number;
+  /** When it was sent, by this computer's clock. */
+  readonly wentAt: number;
   /** When it was sent, by GitHub's clock, once main says. */
   readonly sentAt: number | undefined;
   /** What the timeline on screen held as it was sent, when it was sent here with one on screen. */
   readonly before: SentBefore | undefined;
+  /** What GitHub may still have shown of the comment its edit is of as it was saved. */
+  readonly over: readonly string[];
   /** GitHub's copy of its comment, by its node ID, as GitHub's answer named it. */
   readonly copy: string | undefined;
   /** When GitHub answered its edit, by GitHub's clock. */
   readonly editedAt: number | undefined;
+}
+
+/**
+ * How a comment on its way stands: a file in it still uploads, GitHub's answer is still to come, or
+ * that was lost, and it's looked for.
+ */
+export function standing({
+  uploading,
+  sending,
+}: Pick<BoxSend, 'uploading' | 'sending'>): 'uploading' | 'sending' | 'checking' {
+  if (uploading) return 'uploading';
+  return sending === 'checking' ? 'checking' : 'sending';
 }
 
 /**
@@ -133,43 +170,30 @@ export function noted(before: readonly OnPull[], box: BoxSend, now: number): rea
     return before.map((each, i) => (i === at ? { ...was, copy, editedAt } : each));
   }
   const comment = editOf(box.place);
-  const { send, sentAt, before: held, copy, editedAt } = box;
-  const next: OnPull | undefined = !box.held
-    ? undefined
-    : box.landing
-      ? {
-          key: box.key,
-          comment,
-          text: box.text,
-          state: 'sent',
-          label: sentLabel(null, comment !== undefined),
-          at: now,
-          send,
-          sentAt,
-          before: held,
-          copy,
-          editedAt,
-        }
-      : {
-          key: box.key,
-          comment,
-          text: box.text,
-          state: box.sending === 'checking' ? 'checking' : 'sending',
-          label: sentLabel(box.sending, comment !== undefined),
-          at: undefined,
-          send,
-          sentAt,
-          before: held,
-          copy,
-          editedAt,
-        };
+  const { key, text, landing, send, wentAt, sentAt, before: held, over, copy, editedAt } = box;
+  const next: OnPull | undefined = box.held
+    ? {
+        key,
+        comment,
+        text,
+        state: landing ? 'sent' : standing(box),
+        at: landing ? now : undefined,
+        send,
+        wentAt,
+        sentAt,
+        before: held,
+        over,
+        copy,
+        editedAt,
+      }
+    : undefined;
   if (next === undefined) return was === undefined ? before : before.filter((_, i) => i !== at);
   if (
     was !== undefined &&
     was.state === next.state &&
     was.text === next.text &&
-    was.label === next.label &&
     was.send === next.send &&
+    was.wentAt === next.wentAt &&
     was.sentAt === next.sentAt &&
     was.copy === next.copy &&
     was.editedAt === next.editedAt

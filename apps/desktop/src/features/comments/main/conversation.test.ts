@@ -21,6 +21,7 @@ import { writtenIn, type PullTabInfo } from '../../tab/service.ts';
 import type { ActsView, DraftPlaceRow, DraftsView, EditPlaceRow } from '../contract.ts';
 import { pullCommentIn } from './conversation.ts';
 import { DraftStore } from './drafts.ts';
+import { PressedStore } from './pressed.ts';
 import { Writer, type WriterPoller } from './writer.ts';
 
 // The feature's migrations, named by their paths in the app, as main finds them.
@@ -140,7 +141,7 @@ function poller(answers: Answer[]) {
   const sent: Asked[] = [];
   const afresh: string[] = [];
   const timeline: { held: Said[]; now: Said[] | Error; leftOut: number } = {
-    held: [{ id: MINE, body: 'Looks right.' }],
+    held: [{ id: MINE, body: 'Looks right.', createdAt: '2026-11-13T11:00:00Z' }],
     now: [],
     leftOut: 0,
   };
@@ -149,9 +150,18 @@ function poller(answers: Answer[]) {
   const listeners = new Set<(event: PollEvent) => void>();
   const client = {
     githubAhead: () => clock.ahead,
-    graphqlWithErrors() {
+    graphqlWithErrors(_document: unknown, { ids }: { ids?: readonly string[] }) {
       const { now, leftOut } = timeline;
       if (now instanceof Error) return Promise.reject(now);
+      if (ids) {
+        // By ID, each is found however many are left out.
+        const nodes = ids.map((id) => now.find((said) => said.id === id) ?? null);
+        const errors = nodes.flatMap((node, at) =>
+          node ? [] : [{ type: 'NOT_FOUND', path: ['nodes', at], message: 'gone' }],
+        );
+        const repository = { pullRequest: { id: 'PR_94' } };
+        return Promise.resolve({ data: { repository, nodes }, errors });
+      }
       const pullRequest = {
         author: { __typename: 'User', login: 'mona' },
         body: 'Adds the cache.',
@@ -191,6 +201,7 @@ function poller(answers: Answer[]) {
       return { read: 1, generation: afresh.length };
     },
     readSince: () => ({ kind: 'stale' }),
+    took: () => {},
     readOnce: <T>(request: (made: typeof client) => Promise<T>): Promise<T> => request(client),
     onEvent(listener: (event: PollEvent) => void) {
       listeners.add(listener);
@@ -223,6 +234,7 @@ function writer(fake: ReturnType<typeof poller>, database = fresh()) {
     view: (id) => (id === view.id ? view : undefined),
     written: (id, login) => (id === view.id ? writtenIn(view, login) : undefined),
     drafts,
+    pressed: new PressedStore(database),
     publish: (each) => published.push(each),
     publishActs: (each) => acts.push(each),
     log: () => {},
@@ -384,7 +396,7 @@ describe('editing your comment on the pull request', () => {
       fake.timeline.now = [{ id: MINE, body: 'Looks right.' }];
       expect(await made.edit('t1', EDIT, 'Mine.')).toEqual({ kind: 'lost' });
       fake.timeline.now = [{ id: MINE, body: found }];
-      await vi.advanceTimersByTimeAsync(10_000);
+      await vi.advanceTimersByTimeAsync(30_000);
       expect(last()).toMatchObject(drafts);
       expect(fake.sent).toHaveLength(1);
     }
@@ -402,20 +414,44 @@ describe('deleting your comment on the pull request', () => {
       kind: 'refused',
       refusal: { kind: 'changed' },
     });
-    fake.timeline.now = [];
-    expect(await made.remove('t1', null, MINE, asked)).toEqual({
-      kind: 'refused',
-      refusal: { kind: 'gone' },
-    });
     expect(fake.sent).toEqual([]);
     fake.timeline.now = [{ id: MINE, body: 'Looks right.\r\n' }];
     expect(await made.remove('t1', null, MINE, asked)).toEqual({ kind: 'done' });
     expect(fake.sent).toEqual([{ kind: 'delete', comment: { kind: 'conversation', id: MINE } }]);
+    // Deleted elsewhere since, there's nothing to send, and it's as asked.
+    fake.timeline.now = [];
+    expect(await made.remove('t1', null, MINE, asked)).toEqual({ kind: 'done' });
+    expect(fake.sent).toHaveLength(1);
   });
 
-  test('an answer that was lost is settled by whether the timeline read after holds it', async () => {
+  test('one posted just now that GitHub’s read doesn’t have yet is looked for again, twice', async () => {
+    vi.useFakeTimers();
+    const fake = poller([undefined]);
+    const { made } = writer(fake);
+    fake.timeline.held = [{ id: MINE, body: 'Looks right.', createdAt: new Date().toISOString() }];
+    const removing = made.remove('t1', null, MINE, asked);
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(fake.sent).toEqual([]);
+    fake.timeline.now = [{ id: MINE, body: 'Looks right.' }];
+    await vi.advanceTimersByTimeAsync(500);
+    expect(await removing).toEqual({ kind: 'done' });
+    expect(fake.sent).toHaveLength(1);
+    // Still not there, it's gone, and nothing is sent.
+    fake.timeline.now = [];
+    const again = made.remove('t1', null, MINE, asked);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await again).toEqual({ kind: 'done' });
+    expect(fake.sent).toHaveLength(1);
+    // Posted ten seconds ago, it's gone at once.
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(await made.remove('t1', null, MINE, asked)).toEqual({ kind: 'done' });
+    expect(fake.sent).toHaveLength(1);
+  });
+
+  test('an answer that was lost is settled by whether GitHub has it after, however old it is', async () => {
     vi.useFakeTimers();
     const fake = poller([lost()]);
+    fake.timeline.leftOut = 300;
     const { made, stands } = writer(fake);
     fake.timeline.now = [{ id: MINE, body: 'Looks right.' }];
     expect(await made.remove('t1', null, MINE, asked)).toEqual({ kind: 'lost' });
@@ -430,7 +466,7 @@ describe('deleting your comment on the pull request', () => {
   });
 });
 
-test('a comment the timeline may have left out among its older events settles nothing', () => {
+test('a comment the timeline may have left out, or sent with nothing in it, settles nothing', () => {
   const read = timelineOf([{ id: 'IC_9', body: 'Newer.' }], 3);
   expect(pullCommentIn(read, 'IC_9', 'Rozed-Bot')).toMatchObject({
     body: 'Newer.',
@@ -439,4 +475,12 @@ test('a comment the timeline may have left out among its older events settles no
   expect(() => pullCommentIn(read, MINE, 'rozed-bot')).toThrow(GithubError);
   // With nothing left out, it's gone.
   expect(pullCommentIn({ ...read, leftOut: 0 }, MINE, 'rozed-bot')).toBeUndefined();
+  const and = (typename: string | undefined): PullRequestTimeline => ({
+    ...read,
+    leftOut: 0,
+    items: [...read.items, { cursor: 'c9', item: { kind: 'other', typename } }],
+  });
+  expect(() => pullCommentIn(and(undefined), MINE, 'rozed-bot')).toThrow(GithubError);
+  // One Lo shows nothing of is no comment.
+  expect(pullCommentIn(and('PinnedEvent'), MINE, 'rozed-bot')).toBeUndefined();
 });

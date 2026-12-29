@@ -40,6 +40,7 @@ import {
 import { isBelow } from './graphql.ts';
 import { Fields } from './json.ts';
 import { mergeFactsComplete, openPullsFromHead, readMergeFacts, type MergeFacts } from './merge.ts';
+import { untilGivenUp } from './poll/queue.ts';
 import { readPullSummary, type PullSummary } from './pulls.ts';
 import { PullRef, type RepoRef } from './refs.ts';
 import { validationMessage } from './review-writes.ts';
@@ -819,13 +820,36 @@ function repoPath(repo: RepoRef): string {
   return `/repos/${repo.owner}/${repo.name}`;
 }
 
-/** What a merge takes besides its request, which is plain data. */
+/** What a merge write takes besides its request, which is plain data. */
 export interface MergeChecks {
-  /** Called right before the merge itself goes, once what's read first is in. */
+  /** Called right before the write itself goes, once what's read first is in. */
   readonly going?: (() => void) | undefined;
   /** What a merge past the rules was confirmed for: without it, it doesn't go. */
   readonly bypass?: Bypass | undefined;
+  /** The approval given right before it, which a merge waits a while for GitHub to count. */
+  readonly counted?: Counted | undefined;
+  /** Given up on through it before the write itself goes, the write is never sent, and waits no longer. */
+  readonly signal?: AbortSignal | undefined;
 }
+
+/**
+ * What tells whether GitHub counts an approval given right before a merge: it may answer from before
+ * the approval for a moment after it, and would then refuse the merge for want of it.
+ */
+export interface Counted {
+  /** Whose approval it is. */
+  readonly login: string;
+  /** What was last read, which is read again for free where nothing changed. */
+  readonly known: MergeFacts | undefined;
+  /** Whether GitHub counts it, as `now` has what decides the merge. */
+  readonly counts: (now: MergeFacts) => boolean;
+}
+
+/**
+ * How long a merge waits, each time GitHub doesn't count the approval right before it, before it reads
+ * that again: 10 s in all. Then it goes as it is, and GitHub says what it lacks.
+ */
+const COUNT_WAITS = [1_000, 2_000, 3_000, 4_000];
 
 /**
  * Asks GitHub to merge `pull` as `request` says, in the background
@@ -838,20 +862,31 @@ export interface MergeChecks {
  * rules reads those too, at once with the rest, and is refused unless they're the ones `bypass` names.
  * GitHub's state checks refuse at once with a `400`; its branch rules only when the merge runs, so
  * those come back as a `failed` status, for an admin too: `PUT /pulls/{number}/merge` lets one past a
- * classic protection that exempts admins, and this doesn't unless `request` says to bypass it. `going` is called right before the merge itself goes: what
- * comes before it only reads. Never sent again by itself ({@link GithubError.mayHavePosted}).
+ * classic protection that exempts admins, and this doesn't unless `request` says to bypass it. Right
+ * after an approval, `counted`, it reads all of it again in a while until GitHub counts that. `going`
+ * is called right before the merge itself goes: what comes before it only reads. Never sent again by
+ * itself ({@link GithubError.mayHavePosted}).
  */
 export async function mergeAsync(
   client: GithubClient,
   pull: PullRef,
   request: MergeRequest,
-  { going, bypass }: MergeChecks = {},
+  { going, bypass, counted, signal }: MergeChecks = {},
 ): Promise<Submitted | MergeRefusal> {
   const { layersBelow, sha, into, bypassRules } = request;
   if (bypassRules && !bypass) return { refusal: 'bypassChanged' };
   const rules = bypassRules ? bypass : undefined;
-  const checked = await checkMerge(client, pull, layersBelow, sha, via(request), into, rules);
-  if (checked) return checked;
+  const waits = [...COUNT_WAITS];
+  for (;;) {
+    const [refused, counts] = await Promise.all([
+      checkMerge(client, pull, layersBelow, sha, via(request), into, rules),
+      counted ? countsNow(client, pull, counted, into.branch) : true,
+    ]);
+    if (refused) return refused;
+    const wait = counts ? undefined : waits.shift();
+    if (wait === undefined) break;
+    await untilGivenUp(new Promise((resolve) => setTimeout(resolve, wait)), signal);
+  }
   going?.();
   let response;
   try {
@@ -897,6 +932,21 @@ export async function mergeAsync(
   // Nothing to do, GitHub's `200`: merged or queued already. Or a status Lo doesn't know, kept
   // with its UUID.
   return { kind: 'done', answer };
+}
+
+/** Whether GitHub counts the approval now, as `counted` tells: where Lo can't read it, GitHub says. */
+async function countsNow(
+  client: GithubClient,
+  pull: PullRef,
+  { login, known, counts }: Counted,
+  into: string,
+): Promise<boolean> {
+  try {
+    return counts(await readMergeFacts(client, pull, login, known, into));
+  } catch (error) {
+    if (error instanceof GithubError) return true;
+    throw error;
+  }
 }
 
 /** What `read` gives, or the refusal of a merge Lo can't check without it. */
@@ -1073,7 +1123,7 @@ async function mergeMutation<TResult, TVariables>(
 ): Promise<{ data: TResult } | MergeRefusal> {
   const { data, errors, headers } = await client.graphqlPartial(document, variables);
   if (errors.some((error) => !isBelow(error, 1))) {
-    return refusedOrThrow(GithubError.fromGraphQL(errors, headers));
+    return refusedOrThrow(GithubError.fromMutation(errors, headers));
   }
   if (data === undefined) {
     throw new GithubError({
@@ -1082,11 +1132,6 @@ async function mergeMutation<TResult, TVariables>(
     });
   }
   return { data };
-}
-
-/** A mutation that answered nothing, without an error: an answer Lo doesn't understand, so it isn't taken as done or as refused. */
-function unexplained(what: string): GithubError {
-  return new GithubError({ kind: 'decode', message: `GitHub didn't say what it ${what} as` });
 }
 
 type EntryAnswer = NonNullable<
@@ -1140,7 +1185,7 @@ async function sendEnqueue(
   });
   if (isRefusal(answer)) return answer;
   const entry = answer.data.enqueuePullRequest?.mergeQueueEntry;
-  if (!entry) throw unexplained('added it to the queue');
+  if (!entry) throw GithubError.saidNothing('added it to the queue');
   return queueEntry(entry);
 }
 
@@ -1309,7 +1354,7 @@ export async function dequeue(
   const answer = await mergeMutation(client, DequeuePullRequestDocument, { id: pullRequestId });
   if (isRefusal(answer)) return answer;
   const payload = answer.data.dequeuePullRequest;
-  if (!payload) throw unexplained('took it out');
+  if (!payload) throw GithubError.saidNothing('took it out of the queue');
   const entry = payload.mergeQueueEntry;
   return { entry: entry ? queueEntry(entry) : undefined };
 }
@@ -1370,7 +1415,7 @@ export async function enableAutoMerge(
   });
   if (isRefusal(answer)) return answer;
   const changed = answer.data.enablePullRequestAutoMerge?.pullRequest;
-  if (!changed) throw unexplained('turned auto-merge on');
+  if (!changed) throw GithubError.saidNothing('turned auto-merge on');
   return autoMergeState(changed);
 }
 
@@ -1384,7 +1429,7 @@ export async function disableAutoMerge(
   });
   if (isRefusal(answer)) return answer;
   const changed = answer.data.disablePullRequestAutoMerge?.pullRequest;
-  if (!changed) throw unexplained('turned auto-merge off');
+  if (!changed) throw GithubError.saidNothing('turned auto-merge off');
   return autoMergeState(changed);
 }
 

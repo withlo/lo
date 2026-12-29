@@ -6,11 +6,21 @@
 // label: what to do first, or the fact, in a few words with no full stop, as a tab's menu has
 // "Already first". The same words are the toast its key gives where no control shows them.
 
-import { ContextMenu, menuOpenedByKey, menuOpener, type ContextMenuAnchor } from '@lo/ui';
+import {
+  ContextMenu,
+  menuOpenedByKey,
+  menuOpener,
+  openMenuUnder,
+  reveal,
+  scrollPane,
+  type ContextMenuAnchor,
+  type LinkPage,
+} from '@lo/ui';
 import {
   findScope,
   hasEditMenu,
   hiddenOf,
+  isKeySource,
   menuSections,
   scopeTarget,
   setScopeSource,
@@ -91,6 +101,13 @@ export function openMenu(
   return true;
 }
 
+/** Opens the menu of a link to `page` at `at`, as its right-click does. Returns whether it did. */
+export function openLinkMenu(page: LinkPage, at: ContextMenuAnchor): boolean {
+  // A menu is open: this is the browser's own event for the key that opened it (`useMenuTarget`).
+  if (current !== undefined) return true;
+  return openMenu({ kind: 'link', url: page.url, show: page.show }, at);
+}
+
 /** Closes the menu, as `Esc` and a click outside do. */
 export function closeMenu(): void {
   if (current === undefined) return;
@@ -98,32 +115,63 @@ export function closeMenu(): void {
   set(undefined);
 }
 
+/** Where the cursor's line is, if `element`, which has focus, is a code view's own text. */
+function cursorIn(element: Element): DOMRect | undefined {
+  const { source } = findScope(element);
+  return element.matches('.cm-content') && isKeySource(source) ? source.atCursor?.() : undefined;
+}
+
+/** Where the pane `element` scrolls in is, or the page for one that doesn't. */
+function paneOf(element: Element): DOMRect {
+  return (scrollPane(element) ?? document.documentElement).getBoundingClientRect();
+}
+
+/** What `pane` has on screen of `box`: nothing if none of it is. */
+function seenIn(pane: DOMRect, { left, top, width, bottom }: DOMRect): DOMRect | undefined {
+  const from = Math.max(top, pane.top);
+  const height = Math.min(bottom, pane.bottom) - from;
+  return height > 0 ? new DOMRect(left, from, width, height) : undefined;
+}
+
 /**
- * Where the menu of `element` opens when its key asks: under a control, and near the corner of a
- * region, which fills too much of the window to put a menu under.
+ * Where the menu of `element` opens when its key asks: under what a key there acts on, as a list's
+ * row or the cursor's line in code, or else under `element`. For something tall, which there's no
+ * room under, it's near its corner. Only what's on screen counts, however far its pane is scrolled,
+ * and with none of it there, it's the middle of that.
  */
 function anchorOf(element: Element | null): ContextMenuAnchor {
-  const box = element?.getBoundingClientRect();
-  if (!box) return { x: 0, y: 0 };
-  if (box.height > window.innerHeight / 3) return { x: box.left + 16, y: box.top + 16 };
-  return { x: box.left, y: box.top, width: box.width, height: box.height };
+  if (!element) return { x: 0, y: 0 };
+  const row = document.getElementById(element.getAttribute('aria-activedescendant') ?? '');
+  const pane = paneOf(row ?? element);
+  const box = row?.getBoundingClientRect() ?? cursorIn(element) ?? element.getBoundingClientRect();
+  const seen = seenIn(pane, box);
+  if (!seen) return { x: pane.left + pane.width / 2, y: pane.top + pane.height / 2 };
+  const { left, top, width, height } = seen;
+  if (height > window.innerHeight / 3) return { x: left + 16, y: top + 16 };
+  return { x: left, y: top, width, height };
 }
 
 /**
  * Opens the menu of what has focus, where focus is, as the menu key and ⇧F10 do. The target is
  * the focused scope's, as a key's is: one out of sight is brought back first, and the next press
- * opens its menu. A text field has none.
+ * opens its menu, or this one where nothing moved for that. A link has its own, and a text field
+ * has none.
  */
 export function openMenuAtFocus(): boolean {
+  const active = document.activeElement;
   // A form field gets the system's Edit menu by right-click only; Lo's menus skip it.
-  if (hasEditMenu(document.activeElement)) return false;
-  const target = focusedTarget();
-  const bringBack = hiddenOf(target, target.kind);
-  if (bringBack) {
-    bringBack();
-    return false;
+  if (hasEditMenu(active)) return false;
+  // A link has its own menu, which it opens itself, or leaves to the menu of what it's in. It's what
+  // the key is for wherever the keyboard's row is, which it may be far from.
+  if (active?.matches('[role="link"]')) {
+    const box = active.getBoundingClientRect();
+    if (box.height > 0 && !seenIn(paneOf(active), box) && reveal(active)) return false;
+    openMenuUnder(active, true);
+    if (current !== undefined) return true;
   }
-  return openMenu(target, anchorOf(document.activeElement), true);
+  const target = focusedTarget();
+  if (hiddenOf(target, target.kind)?.()) return false;
+  return openMenu(target, anchorOf(active), true);
 }
 
 /**
@@ -216,6 +264,8 @@ function nameOf(kind: TargetKind): string {
       return 'Change lines';
     case 'notice':
       return 'Dismiss';
+    case 'link':
+      return 'Link actions';
     case 'none':
       return 'Actions';
     default:

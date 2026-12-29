@@ -1,5 +1,5 @@
 import { cva } from 'class-variance-authority';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { Button } from './Button.tsx';
 import { Key } from './Key.tsx';
@@ -7,6 +7,20 @@ import { LogoMotion } from './LogoMotion.tsx';
 
 /** How long a view waits with nothing shown before `Loading` appears: a quick load never shows it. */
 export const LOADING_DELAY_MS = 300;
+
+/** Whether `busy` has held for `delay`, {@link LOADING_DELAY_MS}: a shorter wait says nothing. */
+export function useSlow(busy: boolean, delay = LOADING_DELAY_MS): boolean {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!busy) return undefined;
+    const timer = setTimeout(() => setSlow(true), delay);
+    return () => {
+      clearTimeout(timer);
+      setSlow(false);
+    };
+  }, [busy, delay]);
+  return busy && slow;
+}
 
 /** How long a wait runs before `Loading` says what's slow and offers to cancel. */
 export const LOADING_SLOW_MS = 8000;
@@ -156,16 +170,21 @@ export function Loading({
 
 /**
  * Whether a wait that began at `since`, or as this was first drawn, has run long enough for what
- * stands in for its content to show: a quick load shows none of it.
+ * stands in for its content to show: a quick load shows none of it. One that begins at another time
+ * is another wait, and `null` none.
  */
-export function useWaited(since?: number): boolean {
+export function useWaited(since?: number | null): boolean {
   const [drawn] = useState(Date.now);
-  const began = since ?? drawn;
-  const [waited, setWaited] = useState(() => Date.now() - began >= LOADING_DELAY_MS);
+  const began = since === undefined ? drawn : since;
+  // One that had run long enough as it's first heard of shows it in that frame.
+  const already = useMemo(() => began !== null && Date.now() - began >= LOADING_DELAY_MS, [began]);
+  /** When the last wait that ran long enough here began. */
+  const [long, setLong] = useState<number>();
+  const waited = already || long === began;
   useEffect(() => {
-    if (waited) return undefined;
+    if (waited || began === null) return undefined;
     const timer = setTimeout(
-      () => setWaited(true),
+      () => setLong(began),
       Math.max(0, began + LOADING_DELAY_MS - Date.now()),
     );
     return () => clearTimeout(timer);

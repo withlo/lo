@@ -20,10 +20,11 @@ import {
 } from '@lo/ui';
 import { keyLabels, NO_TARGET, setScopeSource, type Target } from '@lo/ui/commands';
 import { createFileView, type FileView, type Mark } from '@lo/ui/code';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
 import { openMenu } from '../../../window/commands/menus.tsx';
 import { inCodeOf, registry, setMiddle, useKeys } from '../../../window/commands/registry.ts';
+import { FindIn, findKey } from '../../find/window/shared.ts';
 import {
   besideNow,
   focusNowhere,
@@ -39,10 +40,12 @@ import type { TreePath } from '../../tree/contract.ts';
 import { followFile } from '../../tree/window/shared.ts';
 import type { FileVersions, Version, WholeRefusal } from '../contract.ts';
 import { hintsShown, restedIn } from './code.ts';
-import { shownPath } from './files.ts';
+import { spotOf } from './drawing.ts';
+import { shownPath, tooLargeReason } from './files.ts';
 import { usePage } from './page.ts';
 import { placesFor } from './places.ts';
 import { loaderOf, useSnapshot } from './tabs.ts';
+import { threader } from './threads.ts';
 import {
   changedIn,
   type Content,
@@ -54,8 +57,12 @@ import {
   reads,
   readWhole,
   setWholeDrawn,
-  tooLargeReason,
+  WHOLE_VIEW,
+  openedAt,
   wholeFrom,
+  wholeNow,
+  wholePlace,
+  wholePlaces,
   wholeWork,
 } from './whole.ts';
 
@@ -75,10 +82,8 @@ declare global {
   }
 }
 
-/** Where each tab's whole file's cursor was when its view last went, to come back to. */
-const cursors = tabState<{ key: string; version: Version; at: Target } | undefined>(
-  () => undefined,
-);
+/** How long the reader is still in it before where they are is kept, in milliseconds. */
+const STILL_AFTER = 150;
 
 /** The last ask each tab's view answered, so it answers each once. */
 const answered = tabState<number>(() => 0);
@@ -152,6 +157,8 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
   const scope = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const view = useRef<FileView>(undefined);
+  /** The code view once more, for the find bar over it to follow. */
+  const [drawn, setDrawn] = useState<FileView>();
   // What a new code view is made with, read as it's made.
   const latest = useRef({ path, tokens, shown });
   latest.current = { path, tokens, shown };
@@ -216,11 +223,12 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
     };
   }, [tab.id, shown]);
 
-  // The code, once its lines are read.
+  // The code, once its lines are read. A layout effect ends while the view's still on the page, so
+  // where the reader is can be read as their tab goes from the screen.
   const id = open?.id;
   const version = open?.version;
   const marked = open?.marked;
-  useEffect(() => {
+  useLayoutEffect(() => {
     const parent = box.current;
     const filePath = latest.current.path;
     if (
@@ -235,6 +243,20 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
       return undefined;
     }
     const keys = registry();
+    const keep = () => {
+      const { target } = made.keyState();
+      const spot = spotOf(target);
+      const cursor = spot?.kind === 'line' ? spot.at.line : 1;
+      wholePlaces.set(
+        tab.id,
+        wholePlace({ key, version }, lines, { cursor, top: made.viewport() }),
+      );
+    };
+    let still: ReturnType<typeof setTimeout> | undefined;
+    const rest = () => {
+      clearTimeout(still);
+      still = setTimeout(keep, STILL_AFTER);
+    };
     const made = createFileView(
       parent,
       {
@@ -248,12 +270,14 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
         nonce: page.nonce,
       },
       {
-        cursor() {},
+        cursor: rest,
         mode() {},
         jumped: (left) => keys.history.record({ view: 'file', at: left }),
         menu: (target, x, y) => {
           openMenu(target, { x, y });
         },
+        find: findKey,
+        threadAt: (line) => threader()?.on?.(tab.id, { file: id, side: version, line }),
         // For a type hover, while the file is on screen.
         rested: (at) => {
           if (latest.current.shown || at === undefined) restedIn(tab.id, 'file', at);
@@ -261,18 +285,27 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
       },
     );
     view.current = made;
+    setDrawn(made);
     const stop = keys.subscribe(() => made.setVimKeys(keys.vimKeys()));
-    // Shown again without a new ask, as after `` ` ``: back where its cursor was.
-    const before = cursors.get(tab.id);
+    // Shown again without a new ask, as when its tab's back, after a restart or at a newer push: where
+    // the reader was.
+    const before = wholePlaces.get(tab.id);
     const asked = opened.get(tab.id)?.ask.count;
     if (answered.get(tab.id) === asked && before?.key === key && before.version === version) {
-      made.reveal(before.at);
+      const { cursor, top } = wholeNow(before, lines);
+      made.reveal({ kind: 'line', at: { file: id, side: version, line: cursor } });
+      made.scrollTo(top);
     }
+    parent.addEventListener('scroll', rest, { capture: true, passive: true });
     if (latest.current.shown && focusIsFree(scope.current)) made.focus();
     return () => {
-      cursors.set(tab.id, { key, version, at: made.keyState().target });
+      parent.removeEventListener('scroll', rest, { capture: true });
+      clearTimeout(still);
+      // Its lines gone, as while a newer push's are read, it's off the page already.
+      if (parent.isConnected) keep();
       stop();
       view.current = undefined;
+      setDrawn(undefined);
       made.destroy();
     };
   }, [tab.id, lines, page, id, version, key]);
@@ -303,10 +336,14 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
         return;
       }
       answered.set(tab.id, open.ask.count);
-      if (open.ask.at) {
-        made.reveal(open.ask.at);
+      // Asked for by its line in another revision, it's where that is in this one.
+      const now = lines ? openedAt(open, lines) : open;
+      if (now !== open) opened.set(tab.id, now);
+      const { at } = now.ask;
+      if (at) {
+        made.reveal(at);
         // In the code's place beside a reading view, as a link or a follow brought it.
-        if (besideNow()) made.land(open.ask.at);
+        if (besideNow()) made.land(at);
       }
       if (open.ask.focus || focusIsFree(scope.current)) made.focus();
       return;
@@ -353,7 +390,16 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
         />
       )}
       {lines ? (
-        <div ref={box} className="min-h-0 flex-1" />
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <div ref={box} className="min-h-0 flex-1" />
+          <FindIn
+            tab={tab.id}
+            view={WHOLE_VIEW}
+            shown={shown}
+            finder={drawn?.finder}
+            focus={() => drawn?.focus()}
+          />
+        </div>
       ) : (
         <Note
           tab={tab}

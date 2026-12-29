@@ -31,7 +31,9 @@ export class Layout {
     files.forEach((file, index) => {
       for (const side of ['old', 'new'] as const) {
         // The header's line holds the path, so the block that replaces it covers some text.
-        parts[side].push(file.path || '/', ...file[side]);
+        parts[side].push(file.path || '/');
+        // One by one: a file can have more lines than a call takes arguments.
+        for (const line of file[side]) parts[side].push(line);
         this.#counts[side][index] = file[side].length;
       }
     });
@@ -39,10 +41,13 @@ export class Layout {
     this.#place(0);
   }
 
-  /** Gives file `file` `count` lines on `side`, moving the files after it. */
-  setCount(side: Side, file: number, count: number): void {
-    this.#counts[side][file] = count;
-    this.#place(file);
+  /** Gives files as many lines on each side as `counts` says, moving the files after them. */
+  setCounts(counts: readonly { file: number; old: number; new: number }[]): void {
+    for (const count of counts) {
+      this.#counts.old[count.file] = count.old;
+      this.#counts.new[count.file] = count.new;
+    }
+    this.#place(Math.min(this.files.length, ...counts.map(({ file }) => file)));
   }
 
   /** The index of the file that line `line` of `side`'s document belongs to. */

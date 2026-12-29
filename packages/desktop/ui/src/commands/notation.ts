@@ -204,9 +204,14 @@ export function isChord(key: Stroke): boolean {
 /** Keys a text field takes, with or without Shift: characters and moving through the text. */
 const textNames = new Set(['space', 'backspace', 'delete', 'left', 'right', 'home', 'end']);
 
+/** Whether `key` types one character. */
+export function isCharacterKey(key: Stroke): boolean {
+  return !isChord(key) && isCharacter(key.key);
+}
+
 /** Whether a text field outside a code view takes `key`: typing, or moving through the text. */
 export function isTyping(key: Stroke): boolean {
-  return !isChord(key) && (isCharacter(key.key) || textNames.has(key.key));
+  return isCharacterKey(key) || (!isChord(key) && textNames.has(key.key));
 }
 
 /** The parts of a key event `eventStroke` reads. */

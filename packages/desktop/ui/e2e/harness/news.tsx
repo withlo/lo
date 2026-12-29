@@ -2,6 +2,7 @@
 // and the button that says what's new between them. The spec works it through `window.news`. Nothing
 // moves, so what it measures is where things come to rest.
 
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 
 import { testCommands } from '../../test/commands.ts';
@@ -9,7 +10,6 @@ import { holdRegistry } from '../../src/commands/control.ts';
 import { Registry } from '../../src/commands/registry.ts';
 import { setMotion } from '../../src/motion.ts';
 import { Timeline, TimelineEnd, TimelineNews, TimelineRow } from '../../src/Timeline.tsx';
-import { TooltipGroup } from '../../src/Tooltip.tsx';
 
 holdRegistry(new Registry({ system: 'mac', commands: testCommands() }));
 setMotion('reduce');
@@ -28,34 +28,35 @@ interface Drawn {
 
 const root = createRoot(document.getElementById('root')!);
 
+/** Draws the timeline at once: React would do it when it gets to it, frames late on a slow machine. */
 function draw({ says, above = false, box }: Drawn): void {
-  root.render(
-    <TooltipGroup>
-      <div
-        id="pane"
-        className="relative overflow-y-auto bg-bg text-fg"
-        style={{ height: '400px', width: '700px' }}
+  const timeline = (
+    <div
+      id="pane"
+      className="relative overflow-y-auto bg-bg text-fg"
+      style={{ height: '400px', width: '700px' }}
+    >
+      <Timeline
+        links={{ commit: (oid) => oid, follow: () => undefined }}
+        news={<TimelineNews command={COMMAND} says={says} above={above} />}
+        end={
+          <TimelineEnd
+            marker={{ login: 'tess-okafor' }}
+            news={says !== undefined && above ? { command: COMMAND, says } : undefined}
+          >
+            <div id="box" style={{ height: `${box}px` }} />
+          </TimelineEnd>
+        }
       >
-        <Timeline
-          news={<TimelineNews command={COMMAND} says={says} above={above} />}
-          end={
-            <TimelineEnd
-              marker={{ login: 'tess-okafor' }}
-              news={says !== undefined && above ? { command: COMMAND, says } : undefined}
-            >
-              <div id="box" style={{ height: `${box}px` }} />
-            </TimelineEnd>
-          }
-        >
-          {Array.from({ length: 12 }, (_, row) => (
-            <TimelineRow key={row} marker={{ glyph: 'comment' }}>
-              <div style={{ height: '60px' }}>Row {row + 1}</div>
-            </TimelineRow>
-          ))}
-        </Timeline>
-      </div>
-    </TooltipGroup>,
+        {Array.from({ length: 12 }, (_, row) => (
+          <TimelineRow key={row} marker={{ glyph: 'comment' }}>
+            <div style={{ height: '60px' }}>Row {row + 1}</div>
+          </TimelineRow>
+        ))}
+      </Timeline>
+    </div>
   );
+  flushSync(() => root.render(timeline));
 }
 
 const news = {

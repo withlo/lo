@@ -87,6 +87,15 @@ export function describeRequest(request: Request, body: string): string {
   return `${request.method} ${path}${url.search}${condition}`;
 }
 
+/** The number of the pull request a request is about, from its path or its query's variables. */
+function numberIn(request: Request, body: string): number | undefined {
+  const [, inPath] = /\/pulls\/(\d+)$/.exec(new URL(request.url).pathname) ?? [];
+  if (inPath !== undefined) return Number(inPath);
+  const variables = asJson(parseOrNothing(body));
+  const number = isObject(variables) && isObject(variables['variables']) && variables['variables'];
+  return number && typeof number['number'] === 'number' ? number['number'] : undefined;
+}
+
 /** `json`, if it's JSON. */
 function asJson(json: unknown): Json | undefined {
   return isJson(json) ? json : undefined;
@@ -106,7 +115,7 @@ function bodyText(body: RequestInit['body']): string {
 
 /**
  * Replays a cassette, logging when each request was sent and what it was. It can pretend the
- * network is down, and make every request take a while.
+ * network is down, and make every request take a while. Each answer has its date by GitHub's clock.
  */
 export class Network {
   readonly replay: Replay;
@@ -117,13 +126,16 @@ export class Network {
   offline = false;
   readonly #delay: Delay | undefined;
   readonly #there: There | undefined;
+  readonly #ahead: number;
   readonly #replayed: typeof globalThis.fetch;
 
-  constructor(replay: Replay, { delay, there }: Pick<PollingOptions, 'delay' | 'there'>) {
+  constructor(replay: Replay, options: Pick<PollingOptions, 'delay' | 'there' | 'ahead'>) {
+    const { delay, there, ahead = 0 } = options;
     this.replay = replay;
     this.start = performance.now();
     this.#delay = delay;
     this.#there = there;
+    this.#ahead = ahead;
     this.#replayed = replayFetch(replay);
   }
 
@@ -135,18 +147,22 @@ export class Network {
   readonly fetch: typeof globalThis.fetch = async (input, init) => {
     const request = new Request(input, init);
     const sent = Math.floor((performance.now() - this.start) / 1000);
-    const what = describeRequest(request, bodyText(init?.body));
+    const body = bodyText(init?.body);
+    const what = describeRequest(request, body);
     this.log.push([sent, what]);
     const offline = this.offline;
-    const there = this.#there?.(what)?.response;
+    const there = this.#there?.(what, numberIn(request, body))?.response;
     const delay = typeof this.#delay === 'function' ? this.#delay(what) : this.#delay;
     if (delay !== undefined) await wait(delay, init?.signal ?? undefined);
     if (offline) {
       const down = Object.assign(new Error('the network is down'), { code: 'ENETDOWN' });
       throw new TypeError('fetch failed', { cause: down });
     }
-    if (there) return new Response(JSON.stringify(there.body), there);
-    return this.#replayed(input, init);
+    const answered = there
+      ? new Response(JSON.stringify(there.body), there)
+      : await this.#replayed(input, init);
+    answered.headers.set('date', new Date(Date.now() + this.#ahead * 1000).toUTCString());
+    return answered;
   };
 }
 
@@ -182,15 +198,18 @@ function renew(): Promise<Grant> {
 export type Delay = number | ((what: string) => number | undefined);
 
 /**
- * What GitHub answers a request, as things are when it's sent, however long the answer takes to come.
- * Nothing leaves it to what was recorded.
+ * What GitHub answers a request, as things are when it's sent, however long the answer takes to come,
+ * with the number of the pull request it's about, if it names one. Nothing leaves it to what was
+ * recorded.
  */
-export type There = (what: string) => Interaction | undefined;
+export type There = (what: string, number?: number) => Interaction | undefined;
 
 export interface PollingOptions {
   /** How long each request takes, in milliseconds. */
   delay?: Delay | undefined;
   there?: There | undefined;
+  /** How far GitHub's clock is ahead of this computer's, in seconds: not at all by default. */
+  ahead?: number | undefined;
   /** How the account signed in. */
   source?: AccountSource | undefined;
   /** Reads an account imported from `gh` from `gh` again, given the network. */
@@ -234,6 +253,9 @@ export const readSeeds: ReadNeighbours = async (client, repo, ask) => {
   return { list, rules: read, kept: undefined, short: [] };
 };
 
+/** Many times the events any test has its poller send: one that sends more goes on without end. */
+const MOST_EVENTS = 10_000;
+
 /** One poller for rozed-bot, its accounts and its cache, and what it sends and says. */
 export class Polling {
   poller!: Poller;
@@ -248,6 +270,8 @@ export class Polling {
   readonly logs: string[] = [];
   readonly #options: PollingOptions;
   readonly #events: string[] = [];
+  /** How many events there were, taken or not. */
+  #heard = 0;
   #unsubscribe: () => void = () => {};
 
   private constructor(
@@ -303,9 +327,10 @@ export class Polling {
       accounts: this.accounts,
       login: LOGIN,
       cache: this.cache,
-      // The open pull request in front every 20 s, the schedule these tests were written to;
-      // the governor's tests hold Lo's own intervals.
-      config: { jitter: 0, openInterval: 20_000, ...this.#options.config },
+      // The open pull request in front every 20 s with no glances between, and the others every
+      // 2 minutes, the schedule these tests were written to; the governor's tests hold Lo's own
+      // intervals.
+      config: { jitter: 0, ...PLAIN, ...this.#options.config },
       log: (message) => this.logs.push(message),
       readNeighbours: this.#options.readNeighbours ?? readSeeds,
       guard: this.#options.guard,
@@ -318,7 +343,12 @@ export class Polling {
         return Promise.resolve();
       },
     });
-    this.#unsubscribe = this.poller.onEvent((event) => this.#events.push(describeEvent(event)));
+    this.#unsubscribe = this.poller.onEvent((event) => {
+      this.#events.push(describeEvent(event));
+      this.#heard += 1;
+      // What goes again as soon as it ends holds the test for good, as its clock never moves on.
+      if (this.#heard > MOST_EVENTS) this.poller.stop();
+    });
   }
 
   /** Replaces the poller with a new one on the same accounts and cache, as after a restart. */
@@ -346,13 +376,18 @@ export class Polling {
 
   /** Runs what's ready at the current second. */
   async run(): Promise<void> {
-    await vi.advanceTimersByTimeAsync(0);
+    await this.#advance(0);
   }
 
   /** Moves the clock to `secs` after the start. */
   async runUntil(secs: number): Promise<void> {
     const left = secs * 1000 - (performance.now() - this.http.start);
-    if (left > 0) await vi.advanceTimersByTimeAsync(left);
+    if (left > 0) await this.#advance(left);
+  }
+
+  async #advance(ms: number): Promise<void> {
+    await vi.advanceTimersByTimeAsync(ms);
+    if (this.#heard > MOST_EVENTS) throw new Error('the poller goes on without end');
   }
 
   /** The whole seconds since the start. */
@@ -404,6 +439,8 @@ export function describeEvent(event: PollEvent): string {
       return `rulesets of ${event.repo.toString()}`;
     case 'failed':
       return `failed ${event.target.toString()}: ${new GithubError(event.error).message}`;
+    case 'recovered':
+      return `recovered ${event.target.toString()}`;
     case 'read':
       return `read ${event.name} #${event.pull.number}`;
     case 'confirmed':
@@ -414,6 +451,14 @@ export function describeEvent(event: PollEvent): string {
       throw new Error(`a poll event Lo doesn't know: ${JSON.stringify(event satisfies never)}`);
   }
 }
+
+/** The schedule of the tests that don't give their own. */
+const PLAIN: Partial<PollConfig> = {
+  glanceInterval: Infinity,
+  shownGlanceInterval: Infinity,
+  openInterval: 20_000,
+  watchedInterval: 120_000,
+};
 
 /** What a promise came to: its value, or what it threw. */
 export type Outcome<T> = { ok: true; value: T } | { ok: false; error: unknown };
@@ -561,11 +606,23 @@ function parseOrNothing(text: string): unknown {
   }
 }
 
-/** PR #1 as GitHub has it: its head, which a push moves, its title, and whether it's merged. */
+/**
+ * PR #1 as GitHub has it: its head, which a push moves, its title, and whether it's merged. Anything
+ * else is as it was recorded unless it's given.
+ */
 export interface PullThere {
   head: string;
   title: string;
   merged?: boolean;
+  base?: string;
+  draft?: boolean;
+  /** How many files it changes, and how many comments it has. */
+  files?: number;
+  comments?: number;
+  /** What its checks come to. */
+  checks?: string;
+  /** The account's viewed mark on its file, as its details have it. */
+  mark?: string;
 }
 
 /** GitHub's answers about PR #1 as `pull` has it when each is asked. */
@@ -575,6 +632,8 @@ export function living(r: readonly Interaction[], pull: PullThere): There {
       return withBody(at(r, 0), (body) => {
         object(body)['title'] = pull.title;
         object(body, 'head')['sha'] = pull.head;
+        if (pull.base !== undefined) object(body, 'base')['ref'] = pull.base;
+        if (pull.draft !== undefined) object(body)['draft'] = pull.draft;
         if (pull.merged) object(body)['merged_at'] = NOON[0];
       });
     }
@@ -583,8 +642,19 @@ export function living(r: readonly Interaction[], pull: PullThere): There {
     return withBody(at(r, index), (body) => {
       const found = object(body, 'data', 'repository', 'pullRequest');
       found['headRefOid'] = pull.head;
+      if (pull.base !== undefined) found['baseRefName'] = pull.base;
+      if (pull.draft !== undefined) found['isDraft'] = pull.draft;
       if (pull.merged) found['state'] = 'MERGED';
-      if (what === 'PullRequest') found['title'] = pull.title;
+      if (what === 'PullRequest') {
+        found['title'] = pull.title;
+        if (pull.mark !== undefined) {
+          object(found['files'], 'nodes', 0)['viewerViewedState'] = pull.mark;
+        }
+        return;
+      }
+      if (pull.files !== undefined) found['changedFiles'] = pull.files;
+      if (pull.comments !== undefined) found['comments'] = { totalCount: pull.comments };
+      if (pull.checks !== undefined) found['statusCheckRollup'] = { state: pull.checks };
     });
   };
 }

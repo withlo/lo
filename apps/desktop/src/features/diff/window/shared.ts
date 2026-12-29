@@ -17,12 +17,15 @@ import type {
   OnFile,
   Place,
   Span,
+  ThreadView,
 } from '@lo/ui/code';
+
 import type { ReactNode } from 'react';
 
 import { defineSlot } from '../../../window/slots.tsx';
+import { drawsCompared } from '../../revisions/window/shared.ts';
 import { choiceOf } from '../../settings/window/shared.ts';
-import { showMiddle, viewsShown, type PullTab } from '../../tab/window/shared.ts';
+import { showMiddle, viewsDrawn, viewsShown, type PullTab } from '../../tab/window/shared.ts';
 import type { DiffState } from '../contract.ts';
 import { FILES_PER_JOB, type FileResult } from '../jobs.ts';
 import { layout } from '../settings.ts';
@@ -30,26 +33,32 @@ import { codeViewsOf, onCodeRest as onRest, type CodeViewKind, type CodeViews } 
 import { changed, explainWith, type Explainer } from './explained.ts';
 import { type HunkShown, hunksShown } from './hunks.ts';
 import { addCodeElsewhere, type CodeElsewhere } from './elsewhere.ts';
+import { problemSays } from './loader.ts';
 import { diffJobs } from './main.ts';
 import {
   goToThread as goToThreadAt,
+  leave,
   showPlace as showCode,
   showThread as showThreadAt,
+  type LineOf,
   type ShowHow,
   type ShowWhen,
 } from './places.ts';
 import { noMore as noMoreSaid } from './spent.ts';
-import { drawnFor, loaderOf, onDrawn, useSnapshot } from './tabs.ts';
+import { drawnFor, loaderOf, onDrawn, onLines, useSnapshot } from './tabs.ts';
 import {
+  boxesChanged as changedBoxes,
   changed as changedThreads,
   changedEverywhere,
   type DrawnDiff,
   threadWith,
   type Threader,
 } from './threads.ts';
-import { DIFF_VIEW } from './whole.ts';
+import { type AskedThere, dropAsked as dropAskedThere } from './wanted.ts';
+import { DIFF_VIEW, WHOLE_VIEW } from './whole.ts';
 
 export type { ShowWhen } from './places.ts';
+export type { AskedThere } from './wanted.ts';
 
 export type { CodeFile, CodeViewKind, CodeViews } from './code.ts';
 
@@ -62,13 +71,14 @@ export type { ExplainedLines, Explainer } from './explained.ts';
 export type { DiffThreads, DrawnDiff, ThreadCounts, ThreadedFile, Threader } from './threads.ts';
 
 /**
- * Over a pull request's tab's diff, the same height from its first frame on: a note on what it
- * compares, such as "r3 → r5, since you last looked". A view here draws one line, so what's below
- * never moves when its text changes, and ends it with `end`, the diff's own controls. While the
- * diff is `held`, drawn as it was while the next is on its way, the line stays as it was too, and
- * changes in the frame the next view comes in.
+ * Over a pull request's tab's diff: a note on what it compares, such as "r3 → r5, since you last
+ * looked". A view here draws one line, or nothing while it has nothing to say, and comes and goes in
+ * an Open, over which the diff keeps its lines where they are. While the diff is `held`, drawn as it
+ * was while the next is on its way, the line stays as it was too, at work, and changes in the frame
+ * the next view comes in. Where the next `waits`, for a comment being written, the line says so with
+ * what's given, and is there for that alone where it has nothing else to say.
  */
-export const notes = defineSlot<{ tab: PullTab; end?: ReactNode; held?: boolean }>('diff.notes');
+export const notes = defineSlot<{ tab: PullTab; held?: boolean; waits?: ReactNode }>('diff.notes');
 
 /**
  * Shows pull request's tab `tab`'s diff in its middle, as `` ` `` and `~` step to it, such as when
@@ -81,6 +91,15 @@ export function showDiff(tab: string): boolean {
 /** Whether pull request's tab `tab`'s diff is on screen, alone or beside a reading view. */
 export function diffOnScreen(tab: string): boolean {
   return viewsShown(tab).includes(DIFF_VIEW);
+}
+
+/**
+ * Whether pull request's tab `tab`'s code is on screen, its diff or a file shown whole, for what's
+ * drawn with it or beside it (`viewsDrawn`).
+ */
+export function codeOnScreen(tab: string): boolean {
+  const drawn = viewsDrawn(tab);
+  return drawn.includes(DIFF_VIEW) || drawn.includes(WHOLE_VIEW);
 }
 
 /** Whether pull request's tab `tab`'s diff is drawn, on screen or behind another view. */
@@ -117,6 +136,12 @@ export function diffStateOf(tab: string): DiffState | undefined {
   return loaderOf(tab).snapshot().state;
 }
 
+/** Why pull request's tab `tab`'s diff has nothing to draw, where it couldn't be read. */
+export function diffFailure(tab: string): string | undefined {
+  const { problem, files } = diffStateOf(tab) ?? {};
+  return problem && !files ? problemSays(problem) : undefined;
+}
+
 /** Calls `listener` each time main says pull request's tab `tab`'s diff anew. Returns a function that stops it. */
 export function onDiffState(tab: string, listener: () => void): () => void {
   return loaderOf(tab).subscribe(listener);
@@ -128,11 +153,13 @@ export function onDiffState(tab: string, listener: () => void): () => void {
  * otherwise the file whole, at the head the diff shows, with lines `marked` picked out. Without a
  * line, the file's top. The line and path are on side `side`: the head's, unless it's `old`, the
  * base's, as a definition the syntax index found there is, which shows on the diff's old side, or
- * for a file the comparison leaves alone, which is the same at both, the file whole at the head. A
- * caller with a place at another commit maps it there first. Where the tab was is recorded in its
- * history, so `⌃o` comes back, and focus goes to the code. With code beside a reading view, the
- * line Lands. To `follow`, as the code beside follows what has focus in the reading view, records
- * nothing and leaves focus where it is.
+ * for a file the comparison leaves alone, which is the same at both, the file whole at the head. The
+ * line is of what's on screen, or comes next, unless `of` says which commit it's of: where the diff
+ * on screen shows that one, though another is to take its place, it's shown there, and elsewhere the
+ * line is found again by what it says. Where the tab was is recorded in its history, so `⌃o` comes
+ * back, and focus goes to the code. With code beside a reading view, the line Lands. To `follow`, as
+ * the code beside follows what has focus in the reading view, records nothing and leaves focus where
+ * it is.
  */
 export function showPlace(
   tab: string,
@@ -141,11 +168,12 @@ export function showPlace(
   marked?: { from: number; to: number },
   side: 'old' | 'new' = 'new',
   how: ShowHow = 'go',
+  of?: LineOf,
 ): void {
-  showCode(tab, path, line, marked, side, how);
+  showCode(tab, path, line, marked, side, how, of);
 }
 
-export type { ShowHow };
+export type { LineOf, ShowHow };
 
 /**
  * Pull request's tab `tab`'s code views, the diff and the whole-file view, as code features reach
@@ -221,6 +249,14 @@ export function threadsChanged(tab: string): void {
   changedThreads(tab);
 }
 
+/**
+ * Says the comment boxes open in pull request's tab `tab`'s diff changed: another diff that waits
+ * for one before it takes the place of the one on screen looks again.
+ */
+export function boxesChanged(tab: string): void {
+  changedBoxes(tab);
+}
+
 /** Says how review threads show in code changed: every diff drawn shows them so. */
 export function threadsShowChanged(): void {
   changedEverywhere();
@@ -230,6 +266,8 @@ export function threadsShowChanged(): void {
 export interface WritingDiff {
   /** What it draws now, as its review threads are placed on it: its head and its files. */
   drawn(): DrawnDiff;
+  /** Whether another is on its way, or ready, to take its place: it stays as it is until then. */
+  readonly held: boolean;
   /** The text of a span's lines, as `yy` copies them. */
   lines(span: Span): readonly string[];
   /**
@@ -239,6 +277,8 @@ export interface WritingDiff {
    * pull request's base, or hides changes.
    */
   hunks(id: string): readonly HunkShown[] | undefined;
+  /** Whether file `id`'s lines are on their way: {@link onDiffLines} says once they aren't. */
+  awaits(id: string): boolean;
   /**
    * Opens a comment box with `draft` in it, under a line, the last line of a span, a thread, or a
    * file's header, with `frame` drawn around its editor, and focuses it unless `focus` is false. A
@@ -270,13 +310,13 @@ export interface WritingDiff {
   /** Whether the threads' popover is pinned, with threads in it or a comment box alone. */
   popoverPinned(): boolean;
   /**
-   * Beside lines, the comments not sent its marks show: a new comment's while its box is open, and
-   * each draft whose box closed (the code view's `setDrafts`).
+   * The comments not sent its marks show: a new comment's while its box is open, and each draft
+   * whose box closed (the code view's `setDrafts`).
    */
   setDrafts(drafts: readonly DraftMark[]): void;
   /**
-   * Beside lines, opens the box of the draft whose mark is on a line, or on a thread's, as a click on
-   * the mark does. Says whether there was one (the code view's `openDraft`).
+   * Opens the box of the draft whose mark is on a line, on a file's header (line 0), or on a
+   * thread's, as a click on the mark does. Says whether there was one (the code view's `openDraft`).
    */
   openDraft(at: Place | { readonly thread: string }): boolean;
   /** Closes the threads' popover, focus in it going to its line. Says whether one was open. */
@@ -289,11 +329,16 @@ export interface WritingDiff {
   /**
    * The reader acted on review thread `id` by a write that will change it: what next comes under
    * its line is their doing, until the function returned is called (the code view's
-   * `claimThread`).
+   * `claimThread`). One that isn't drawn comes `at` its line.
    */
-  claimThread(id: string): () => void;
+  claimThread(id: string, at?: ThreadView['at']): () => void;
   /** Whether focus is in it. */
   hasFocus(): boolean;
+  /**
+   * Whether it's seen: not while it's drawn unseen, until it's laid out, over the diff or the view it
+   * takes the place of.
+   */
+  seen(): boolean;
 }
 
 /** Pull request's tab `tab`'s diff while it's drawn, where comments are written. */
@@ -304,6 +349,7 @@ export function writingDiff(tab: string): WritingDiff | undefined {
   const { view } = drawn;
   return {
     drawn: threaded,
+    held: drawn.held,
     lines: (span) => view.lines(span),
     hunks(id) {
       const shown = drawn.shownAs?.(id);
@@ -318,6 +364,7 @@ export function writingDiff(tab: string): WritingDiff | undefined {
             !shown.diff.approximate));
       return hunksShown(shown.diff, !own);
     },
+    awaits: (id) => drawn.awaits(id),
     compose: (at, draft, on, frame, options) => view.compose(at, draft, on, frame, options),
     toTop: (id) => drawn.toTop(id),
     vim: (typed) => view.passKeys(typed),
@@ -329,30 +376,69 @@ export function writingDiff(tab: string): WritingDiff | undefined {
     openDraft: (at) => view.openDraft(at),
     closePopover: () => view.closePopover(),
     threadsDrawn: (at) => view.threadsDrawn(at),
-    claimThread: (id) => view.claimThread(id),
+    claimThread: (id, at) => view.claimThread(id, at),
     hasFocus: () => drawn.hasFocus(),
+    seen: () => drawn.seen(),
   };
 }
 
 /**
- * Calls `listener` with a pull request's tab's id each time its diff is drawn, or shown again.
- * Returns a function that stops it.
+ * Calls `listener` with a pull request's tab's id each time its diff is drawn, or shown again, one
+ * that gives way to another on its way too. Returns a function that stops it.
+ */
+export function onDiffShown(listener: (tab: string) => void): () => void {
+  return onDrawn(listener);
+}
+
+/**
+ * Calls `listener` with a pull request's tab's id each time its diff is drawn, or shown again, of
+ * what the tab compares now: not one that gives way to another on its way, as {@link onDiffShown}
+ * tells of too. Returns a function that stops it.
  */
 export function onDiffDrawn(listener: (tab: string) => void): () => void {
-  return onDrawn(listener);
+  return onDrawn((tab) => {
+    if (!drawnFor(tab)?.held && drawsCompared(tab)) listener(tab);
+  });
+}
+
+/**
+ * Calls `listener` with a pull request's tab's id each time which lines its diff on screen draws
+ * changes: as those of files on their way come, or can't be read, or a file opens. It's said before
+ * they're drawn, or after, in the same task. Returns a function that stops it.
+ */
+export function onDiffLines(listener: (tab: string) => void): () => void {
+  return onLines(listener);
 }
 
 /**
  * Shows review thread `thread` in pull request's tab `tab`'s diff, as the threads panel does: opens
  * it and puts its line at the top of the screen, a jump `⌃o` comes back from. Focus stays where it
- * is. `when` says when: `now`, in the diff on screen, saying whether it has the thread; `drawn`,
+ * is, but with code beside, focus in either view goes to the code, unless it `stays`, as in a list
+ * there. `when` says when: `now`, in the diff on screen, saying whether it has the thread; `drawn`,
  * once the diff is drawn anew, as when another comparison that shows it is coming; or `both`, now
  * and again if the diff is drawn anew, as when a comparison that was coming is called off. A diff
  * not on screen comes on screen and shows it once it's drawn with it. What waits is dropped once
- * the reader does anything else.
+ * the reader does anything else. Something `asked` of the thread there, such as a reply, is told as
+ * it shows, and waits for it where the diff on screen has yet to place it.
  */
-export function showThread(tab: string, thread: string, when: ShowWhen = 'now'): boolean {
-  return showThreadAt(tab, thread, when);
+export function showThread(
+  tab: string,
+  thread: string,
+  when: ShowWhen = 'now',
+  asked?: AskedThere,
+  stays = false,
+): boolean {
+  return showThreadAt(tab, thread, when, asked, stays);
+}
+
+/** Puts where the reader is in the history, as a jump does first: before one to another revision. */
+export function recordHere(): void {
+  leave();
+}
+
+/** What {@link showThread} was `asked` in tab `tab` is given up: the diff no longer waits for it. */
+export function dropAsked(tab: string, asked: AskedThere): void {
+  dropAskedThere(tab, asked);
 }
 
 /**

@@ -22,7 +22,7 @@ function runs(key: string, focus: Focus, system: System = 'mac'): string | undef
   const { outcome } = match(
     bindings,
     undefined,
-    { stroke: stroke!, repeat: false, composing: false, time: 0 },
+    { stroke: stroke!, repeat: false, composing: false },
     focus,
   );
   return outcome.kind === 'run' ? outcome.command.id : undefined;
@@ -44,7 +44,7 @@ function opens(focus: Focus, system: System = 'mac'): boolean {
     ({ pending, outcome } = match(
       bindings,
       pending,
-      { stroke: stroke!, repeat: false, composing: false, time: 0 },
+      { stroke: stroke!, repeat: false, composing: false },
       focus,
     ));
   }

@@ -91,14 +91,14 @@ describe("the tab feature's contract", () => {
       { position: 1 },
       { last: true },
       { step: -1 },
-      { step: 1, within: 3 },
+      { step: 1, strip: ['t1', 't3'] },
     ]) {
       expect(choice.parse(input)).toEqual(input);
     }
     const refused = [
       { position: 0 },
       { step: 2 },
-      { step: 1, within: 0 },
+      { step: 1, strip: [] },
       { last: false },
       { id: 't1', position: 1 },
       {},
@@ -106,11 +106,11 @@ describe("the tab feature's contract", () => {
     expect(refused.filter((input) => choice.safeParse(input).success)).toEqual([]);
   });
 
-  it('closes a tab by its id, or the one on screen', () => {
+  it('closes tabs by their ids, or the one on screen', () => {
     const { input } = contract.requests.close;
     expect(input.parse({})).toEqual({});
-    expect(input.parse({ id: 't1' })).toEqual({ id: 't1' });
-    expect(input.safeParse({ id: '' }).success).toBe(false);
+    expect(input.parse({ ids: ['t1', 't2'] })).toEqual({ ids: ['t1', 't2'] });
+    for (const ids of [[], ['']]) expect(input.safeParse({ ids }).success).toBe(false);
   });
 
   it('moves a tab to a place, or one place along: the one on screen without an id', () => {
@@ -119,7 +119,8 @@ describe("the tab feature's contract", () => {
       { id: 't1', to: 0 },
       { id: 't1', step: 1 },
       { step: -1 },
-      { step: 1, within: 4 },
+      { step: 1, strip: ['t1', 't2'] },
+      { id: 't1', to: 1, strip: ['t2', 't1'] },
     ]) {
       expect(input.parse(move)).toEqual(move);
     }
@@ -127,8 +128,8 @@ describe("the tab feature's contract", () => {
       { to: 0 },
       { id: 't1', to: -1 },
       { step: 2 },
-      { step: 1, within: 0 },
-      { id: 't1', to: 0, within: 2 },
+      { step: 1, strip: [] },
+      { id: 't1', to: 0, strip: [''] },
       { id: 't1', to: 0, step: 1 },
       {},
     ];

@@ -46,7 +46,9 @@ function whyNot(
     case 'checking':
       return inUse ? undefined : CHECKING;
     case 'sending':
-      return `Still sending as ${standing.login}`;
+      return standing.review === undefined
+        ? `Still sending as ${standing.login}`
+        : `Your review of #${standing.review} is waiting`;
     case 'cant': {
       const { cause } = standing;
       if (cause.kind === 'signedOut') return 'Signed out';
@@ -176,7 +178,10 @@ export function refusedWords(
       return {
         login,
         title,
-        reason: `Something is still sending as ${came.login}.`,
+        reason:
+          came.review === undefined
+            ? `Something is still sending as ${came.login}.`
+            : `Your review of #${came.review} waits for a comment that isn’t confirmed yet.`,
         details: undefined,
         action: again,
       };

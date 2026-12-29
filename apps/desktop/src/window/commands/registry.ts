@@ -4,6 +4,9 @@
 import {
   findScope,
   isKeySource,
+  keyLabels,
+  noKey,
+  noSequence,
   Registry,
   SCOPE_ATTRIBUTE,
   textKind,
@@ -13,7 +16,7 @@ import {
 } from '@lo/ui/commands';
 import { useSyncExternalStore } from 'react';
 
-import { refuse } from './notices.tsx';
+import { asksField, onlyBroughtBack, refuse } from './notices.tsx';
 
 /** The view in the middle of the window, as keys see it. */
 export interface Middle {
@@ -44,7 +47,10 @@ let current: Registry | undefined;
 /** The views that are the middle of the window, the newest on top: a cover over a tab's own. */
 const middles: Middle[] = [];
 
-/** What focus was last on in a view side by side with another, to tell which had it last. */
+/**
+ * What focus was last on in a view side by side with another, or that view, clicked on nothing in
+ * since, to tell which had it last.
+ */
 let lastIn: Element | undefined;
 
 /** What focus was last on in each view with an element of its own, by that element. */
@@ -68,14 +74,29 @@ function noteFocus(event: FocusEvent): void {
   lastOn.set(root, event.target);
 }
 
+/** What the pointer was pressed on last, by its first button. */
+let pressed: EventTarget | null = null;
+
+function notePress(event: MouseEvent): void {
+  pressed = event.button === 0 ? event.target : null;
+}
+
 /**
- * A click on nothing in a view, which took focus from what had it there, leaves that behind: keys
- * pressed next are the view's own, and not typed into a box clicked away from.
+ * A press on nothing in a view, which took focus from what had it there or in the view beside it,
+ * leaves that behind, wherever the pointer lets go: keys pressed next are the view's own, and not
+ * typed into a box clicked away from. A press in the box itself, as on its edge or its heading,
+ * leaves the keys to it.
  */
-function leaveFocus(event: MouseEvent): void {
-  const root = rootAround(event.target);
-  const { activeElement, body } = document;
-  if (root && (activeElement === null || activeElement === body)) lastOn.delete(root);
+function leaveFocus(): void {
+  const root = rootAround(pressed);
+  if (!root) return;
+  // Nothing has it now, or what's around the view, as the window's middle takes it.
+  const { activeElement } = document;
+  if (activeElement !== null && (activeElement === root || !activeElement.contains(root))) return;
+  const { name, element } = findScope(lastOn.get(root));
+  const inBox = name === 'box' && pressed instanceof Node && element?.contains(pressed);
+  if (!inBox) lastOn.delete(root);
+  lastIn = root;
 }
 
 /**
@@ -138,9 +159,32 @@ export function createRegistry(commands: readonly Command[], system: System): Re
     onRefused: (reason) => {
       if (reason !== '') refuse(reason);
     },
+    onNoSequence: (strokes, scope, within, onThread) =>
+      refuse(noSequence(created, strokes, scope, within, onThread)),
+    onNoKey: (stroke, scope, within, onThread) => {
+      const why = noKey(created, stroke, scope, within, onThread);
+      if (why !== undefined) refuse(why);
+    },
+    onAsked: ({ opensField }) => asksField(opensField !== undefined),
+    onBroughtBack: ({ id, opensField }) => {
+      if (opensField === undefined) return;
+      const again = pressAgain(created, id, opensField === true ? undefined : opensField);
+      if (again !== undefined) onlyBroughtBack(again);
+    },
   });
   current = created;
   return current;
+}
+
+/**
+ * What says that command `id`'s key, which only showed what it's on, does the rest at the next press:
+ * "Press `c` again to comment", with what that is as `to` has it. Nothing where it has no key.
+ */
+export function pressAgain(from: Registry, id: string, to?: string): string | undefined {
+  const [keys] = from.keysOf(id);
+  if (keys === undefined) return undefined;
+  const key = keyLabels(keys, from.system).join('');
+  return `Press \`${key}\` again${to === undefined ? '' : ` to ${to}`}`;
 }
 
 /** The window's registry. */
@@ -174,7 +218,8 @@ export function setMiddle(view: Middle): () => void {
   if (view.root && !listening) {
     listening = true;
     document.addEventListener('focusin', noteFocus, true);
-    document.addEventListener('click', leaveFocus, true);
+    document.addEventListener('mousedown', notePress, true);
+    document.addEventListener('mouseup', leaveFocus, true);
   }
   middles.push(view);
   return () => {
@@ -183,9 +228,37 @@ export function setMiddle(view: Middle): () => void {
   };
 }
 
+/** What closes something over the middle view for `Esc` with focus on `focused`, if it's open. */
+type CloseOver = (focused: Element | null) => (() => void) | undefined;
+
+const over = new Set<CloseOver>();
+
 /**
- * `Esc`: the middle view closes something of its own it has open, if it has; otherwise focus goes
- * back to it.
+ * Has `Esc` in a middle view close what's over it, as the find bar is, once the view has nothing of
+ * its own to. `close` closes nothing as it's asked, as {@link Middle.escape} doesn't. Returns a
+ * function that stops it.
+ */
+export function closeOnEscape(close: CloseOver): () => void {
+  over.add(close);
+  return () => {
+    over.delete(close);
+  };
+}
+
+/** What `Esc` with focus on `focused` closes: something the middle view has open, or over it. */
+function closes(focused: Element | null): (() => void) | undefined {
+  const own = middle()?.escape?.(focused);
+  if (own) return own;
+  for (const close of over) {
+    const found = close(focused);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/**
+ * `Esc`: the middle view closes something of its own it has open, or what's over it, if there is
+ * something; otherwise focus goes back to it.
  */
 export function escapeToMiddle(): void {
   if (escapeInMiddle()) return;
@@ -197,24 +270,24 @@ export function escapeToMiddle(): void {
 
 /**
  * `Esc` in the middle view, for a command that does something of its own with `Esc` there once
- * nothing nearer takes it: the middle view closes something of its own it has open, if it has, and
- * says whether it did.
+ * nothing nearer takes it: the middle view closes something of its own it has open, or what's over
+ * it, if there is something, and says whether it did.
  */
 export function escapeInMiddle(): boolean {
-  const close = middle()?.escape?.(document.activeElement);
+  const close = closes(document.activeElement);
   close?.();
   return close !== undefined;
 }
 
 /**
  * Whether `Esc` with focus on `focused` would do anything: close something the middle view has
- * open, or give focus back to it. With focus already where the view puts it, and nothing open,
- * it has nowhere to go.
+ * open, or that's over it, or give focus back to it. With focus already where the view puts it, and
+ * nothing open, it has nowhere to go.
  */
 export function canEscape(focused: Element | null): boolean {
   const view = middle();
   if (!view) return !(focused?.hasAttribute('data-lo-middle') ?? false);
-  if (view.escape?.(focused) !== undefined) return true;
+  if (closes(focused) !== undefined) return true;
   return focused === null || !view.holds(focused);
 }
 
@@ -246,15 +319,36 @@ export function returnToMiddle(): void {
 }
 
 /** What `@lo/ui` marks a dialog, a menu or a popover with that takes the keys while it's open. */
-const OVER = '[data-lo-over]';
+const OVER = 'data-lo-over';
+
+/** The dialog, menu or popover that takes the keys now: the last opened, and none on its way out. */
+function overNow(): HTMLElement | undefined {
+  const open = [...document.querySelectorAll<HTMLElement>(`[${OVER}]`)];
+  return open.findLast((each) => each.closest('[inert]') === null);
+}
+
+/** Whether a dialog, a menu or a popover that takes the keys is open. */
+export function isOver(): boolean {
+  return overNow() !== undefined;
+}
+
+/**
+ * Calls `listener` as {@link isOver} may say otherwise, and as much else changes on the page: for no
+ * longer than something waits for it. Returns a function that stops it.
+ */
+export function onOver(listener: () => void): () => void {
+  const changes = new MutationObserver(listener);
+  const attributeFilter = ['inert', OVER];
+  changes.observe(document.body, { subtree: true, childList: true, attributeFilter });
+  return () => changes.disconnect();
+}
 
 /**
  * Gives focus back to a dialog, a menu or a popover that's open and lost it, so no key acts on
  * what's under it, and `Esc` closes it. Says whether one is open.
  */
 function toPopup(): boolean {
-  const open = [...document.querySelectorAll<HTMLElement>(OVER)];
-  const top = open.findLast((each) => each.closest('[inert]') === null);
+  const top = overNow();
   // Its keys may be those of a list in it.
   const scope = `[${SCOPE_ATTRIBUTE}]`;
   const keys = top?.matches(scope) ? top : top?.querySelector<HTMLElement>(scope);

@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest';
 
 import type { FileVersions, Start } from '../contract.ts';
-import { diffFileOf, drawsView, headerOf, inOrder, keepsBox, keptOrder, viewKey } from './files.ts';
+import {
+  diffFileOf,
+  drawnFrom,
+  drawsView,
+  headerOf,
+  inOrder,
+  keepsBox,
+  keptOrder,
+  sameSides,
+  tooLargeReason,
+  viewKey,
+} from './files.ts';
 import type { Entry, Shown } from './loader.ts';
 
 function entry(id: string, path: string, start: Start = 'shown', place = 0): Entry {
@@ -26,6 +37,7 @@ function entry(id: string, path: string, start: Start = 'shown', place = 0): Ent
 
 const shown: Shown = {
   from: 'github',
+  versions: entry('d0', 'a.ts').versions,
   lines: { old: ['', 'a'], new: ['', 'b'] },
   gaps: [
     { side: 'old', from: 1, to: 1 },
@@ -101,6 +113,15 @@ describe('the files as the view gets them', () => {
     const large = diffFileOf(entry('d0', 'big.txt', 'large'), undefined);
     expect(large.skip).toBe('large');
     expect(large).not.toHaveProperty('lines');
+    // One that shows its lines is on its way until they're in, closed where it starts closed.
+    const coming = diffFileOf(entry('d0', 'a.ts'), undefined);
+    expect(coming).toMatchObject({ coming: true });
+    expect(coming).not.toHaveProperty('skip');
+    expect(coming).not.toHaveProperty('collapsed');
+    expect(diffFileOf(entry('d0', 'a.ts'), undefined, 'viewed')).toMatchObject({
+      coming: true,
+      collapsed: true,
+    });
     const loaded = diffFileOf(entry('d0', 'big.txt', 'large'), shown);
     expect(loaded.skip).toBe(undefined);
     expect(loaded.lines).toBe(shown.lines);
@@ -121,6 +142,49 @@ describe('the files as the view gets them', () => {
       'since your review of r1',
     ]);
     expect(headerOf({ ...narrowed, start: 'unchanged' }).tags).toEqual(['no change since r1']);
+  });
+
+  it('are read again only where the lines listed are others, as far as the lists say', () => {
+    const { versions } = entry('d0', 'a.ts');
+    const since = (label: string, why: 'viewed' | 'review') => ({
+      ...versions,
+      since: { label, why },
+    });
+    // Its header says more of it now, and its lines are the same.
+    expect(sameSides(versions, { ...versions, generated: 'attribute', additions: 4 })).toBe(true);
+    expect(sameSides(versions, { ...versions, old: { blob: 'e'.repeat(40), size: 9 } })).toBe(
+      false,
+    );
+    expect(sameSides(versions, { ...versions, new: null })).toBe(false);
+    expect(sameSides(since('r1', 'viewed'), since('r1', 'viewed'))).toBe(true);
+    expect(sameSides(since('r1', 'viewed'), since('r2', 'viewed'))).toBe(false);
+    expect(sameSides(since('r1', 'viewed'), since('r1', 'review'))).toBe(false);
+    expect(sameSides(versions, since('r1', 'viewed'))).toBe(false);
+    // GitHub's list says nothing of the sides, and its diff stands in for the local copy's.
+    expect(sameSides({ ...versions, old: null, new: null }, versions)).toBe(true);
+  });
+
+  it('say in their headers what the lines under them are of, until those listed now are in', () => {
+    const file = entry('d0', 'a.ts');
+    const listed = {
+      ...file.versions,
+      additions: 1,
+      since: { label: 'r1', why: 'viewed' as const },
+    };
+    expect(drawnFrom(listed, undefined)).toBe(listed);
+    expect(drawnFrom(listed, { ...shown, versions: listed })).toBe(listed);
+    expect(drawnFrom(listed, shown)).toBe(shown.versions);
+    // Another list of the same lines says what's new of them.
+    const more = { ...file.versions, generated: 'attribute' as const };
+    expect(drawnFrom(more, shown)).toBe(more);
+
+    const still = diffFileOf({ ...file, versions: listed }, shown);
+    expect(still.header).toMatchObject({ additions: 3 });
+    expect(still.header).not.toHaveProperty('tags');
+    expect(diffFileOf({ ...file, versions: listed }, undefined).header).toMatchObject({
+      additions: 1,
+      tags: ['since r1'],
+    });
   });
 });
 
@@ -198,5 +262,19 @@ describe('what the middle shows', () => {
     );
     expect(keepsBox({ drawable: false, held: false, said: waiting, waiting })).toBe(false);
     expect(keepsBox({ drawable: false, held: false, said: undefined, waiting: null })).toBe(false);
+  });
+});
+
+describe('a file too large to show', () => {
+  it('says which limit it is over, in MB', () => {
+    expect(tooLargeReason({ kind: 'size', size: 60 * 1024 ** 2 })).toBe(
+      'It’s 60 MB, over the 50 MB limit.',
+    );
+    // Just over the limit, it never reads as the limit itself.
+    expect(tooLargeReason({ kind: 'size', size: 50 * 1024 ** 2 + 1 })).toBe(
+      'It’s 50.1 MB, over the 50 MB limit.',
+    );
+    expect(tooLargeReason({ kind: 'size', size: null })).toBe('It’s over the 50 MB limit.');
+    expect(tooLargeReason({ kind: 'longLine' })).toBe('It has a line over 1 MB long.');
   });
 });

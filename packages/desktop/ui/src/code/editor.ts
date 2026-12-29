@@ -2,21 +2,25 @@
 // (`plain.ts`), or, with Vim keys on, Vim, with the rules `keys.ts` gives it, saying its mode for the
 // status bar; a caret that doesn't blink, and the cursor line's number marked, so where the cursor
 // is shows in every frame, with Vim keys off too; read-only text split into lines at `\n` alone, as
-// the diff splits it; long lines wrapped, each continuing past its own indent (`hang.ts`); their
-// style elements carrying the window's nonce, which its content security policy lets in; the
-// scroll Lo's screen keys leave alone (`screen.ts`); and the cursor's row of text said to be shown
-// each time the cursor moves (`askToShow`), so a block around the editor that cut it off shows it
-// whole.
+// the diff splits it; long lines wrapped, each continuing past its own indent (`hang.ts`); the
+// matches of a search highlighted (`find.ts`); their style elements carrying the window's nonce,
+// which its content security policy lets in; the scroll Lo's screen keys leave alone (`screen.ts`);
+// the cursor's row of text said to be shown each time the cursor moves (`askToShow`), so a block
+// around the editor that cut it off shows it whole; and one selection at a time among all of them
+// (`single.ts`).
 
 import { EditorState, type Extension } from '@codemirror/state';
-import { drawSelection, EditorView, highlightActiveLineGutter } from '@codemirror/view';
+import { EditorView, highlightActiveLineGutter } from '@codemirror/view';
 
 import { askToShow } from '../reveal.ts';
+import { matchMarks } from './find.ts';
 import { hang } from './hang.ts';
 import { handlingKey, readOnly, switchVim } from './keys.ts';
 import { landings } from './landing.ts';
 import { plainCode } from './plain.ts';
 import { bodyOf, caretOf, leaveOnScreen } from './screen.ts';
+import { stillSelection } from './selection.ts';
+import { oneSelection } from './single.ts';
 
 /**
  * A code view's editor, whose view hears through `moved` when its cursor moves, its text changes
@@ -26,13 +30,18 @@ import { bodyOf, caretOf, leaveOnScreen } from './screen.ts';
 export function codeEditor(nonce: string, moved: () => void): Extension {
   return [
     switchVim(plainCode()),
-    drawSelection({ cursorBlinkRate: 0 }),
+    stillSelection,
+    oneSelection(),
     highlightActiveLineGutter(),
     EditorState.lineSeparator.of('\n'),
     readOnly(),
     EditorView.lineWrapping,
     hang(),
     landings(),
+    matchMarks,
+    // `⌘C` with nothing selected on a blank line copies its line break: an empty text would empty
+    // the clipboard.
+    EditorView.clipboardOutputFilter.of((text) => (text === '' ? '\n' : text)),
     EditorView.cspNonce.of(nonce),
     leaveOnScreen,
     EditorView.updateListener.of((update) => {

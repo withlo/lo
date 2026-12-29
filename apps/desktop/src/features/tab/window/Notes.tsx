@@ -72,10 +72,13 @@ import {
   hiddenFrom,
   localNote,
   newestOf,
+  NO_PICTURES,
+  stoppedOn,
   systemClock,
   type BannerDo,
   type BannerSpec,
 } from './banners.ts';
+import { asksForDiff } from './asks.ts';
 import { answerLocalCopies } from './localCopy.ts';
 import { main } from './main.ts';
 import { dismissedNewer, useSaysNewer } from './newer.ts';
@@ -86,6 +89,7 @@ import {
   tabState,
   useTabs,
   useTabState,
+  useWithout,
   type BannerSaid,
   type BannerSwitch,
   type PullTab,
@@ -121,7 +125,10 @@ export function run(id: string, action: BannerDo): Promise<boolean> {
         return Promise.resolve();
       }
       case 'reload':
+        asksForDiff(id);
         return main().reload({ id });
+      case 'whole':
+        return main().showWhole({ id });
       case 'choose':
         return main().choose({ id, login: action.login });
       case 'signIn':
@@ -129,7 +136,7 @@ export function run(id: string, action: BannerDo): Promise<boolean> {
         else registry().run('accounts.addAccount', NO_TARGET);
         return Promise.resolve();
       case 'close':
-        return main().close({ id });
+        return main().close({ ids: [id] });
       case 'link':
         return main().openExternal({ url: action.url });
       case 'clearCache':
@@ -170,13 +177,19 @@ function useOwn(tab: PullTab): number | undefined {
 
 /**
  * What takes the place of a tab's view while it can't show its pull request: why, with what to do
- * about it, or the account to open it as. Nothing while it can, nor for a read that failed after
- * the view was drawn, which stays, with the header's chip saying why.
+ * about it, or the account to open it as; or since the window stopped each time it was drawn.
+ * Nothing while it can, nor for a read that failed after the view was drawn, which stays, with the
+ * header's chip saying why.
  */
 export function TabFailed({ tab, view }: { tab: PullTab; view: PullView | undefined }) {
   const own = useOwn(tab);
   const others = useOthers(tab, view);
-  const failure = blocked(view) ? failureOf(view, tab, own, others) : undefined;
+  const stopped = useWithout(tab.id) === 'all';
+  const failure = stopped
+    ? stoppedOn(tab, own)
+    : blocked(view)
+      ? failureOf(view, tab, own, others)
+      : undefined;
   const choice = accountChoice(view, tab);
   const mainButton = useRef<HTMLButtonElement>(null);
   if (failure) {
@@ -565,7 +578,11 @@ export function Banners({ tab, view }: { tab: PullTab; view: PullView | undefine
     pushed ? revisions?.revisions : undefined,
     pushed ? revisions?.status === 'loading' || revisions?.status === 'ready' : refreshing,
   );
-  const own = says ? bannersFor(view, dismissed, revisions?.revisions) : [];
+  const without = useWithout(tab.id);
+  const own = [
+    ...(without === 'media' ? [NO_PICTURES] : []),
+    ...(says ? bannersFor(view, dismissed, revisions?.revisions) : []),
+  ];
   const views: readonly BannerView[] = useViews(bannerSlot);
   const drawn = useRef(new Map<string, BannerProps>()).current;
   const row = useRef<HTMLDivElement>(null);
@@ -677,7 +694,8 @@ export function Banners({ tab, view }: { tab: PullTab; view: PullView | undefine
 
 /**
  * One of the tab's own banners: a newer push, or a base branch that changed, which it can show, or
- * put away until another. `newer` is the commit it's about.
+ * put away until another, `newer` being the commit it's about; or that it's drawn without its
+ * pictures, which stays while it is.
  */
 function OwnBanner({ tab, spec, newer }: { tab: PullTab; spec: BannerSpec; newer: string | null }) {
   const [first] = spec.actions;
@@ -687,7 +705,7 @@ function OwnBanner({ tab, spec, newer }: { tab: PullTab; spec: BannerSpec; newer
       title={spec.title}
       detail={spec.detail}
       action={first && { label: first.label, onClick: () => void run(tab.id, first.do) }}
-      onDismiss={() => dismissedNewer.set(tab.id, newer)}
+      onDismiss={spec.id === NO_PICTURES.id ? undefined : () => dismissedNewer.set(tab.id, newer)}
     />
   );
 }

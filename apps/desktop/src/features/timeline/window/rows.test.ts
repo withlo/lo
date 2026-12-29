@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import type { ComparisonView, RevisionRow } from '../../revisions/contract.ts';
+import type { RevisionRow } from '../../revisions/contract.ts';
 import type { Item, Sidebar, Timeline } from '../contract.ts';
 import { reviewersOf, rowNamed, rowsOf, sentence, type Row, type RowsContext } from './rows.ts';
 
 const AT = '2026-11-06T12:00:00Z';
+const LATER = '2026-11-07T09:30:00Z';
 const REPOSITORY = 'rozed-dev/e2e';
 const head = (letter: string) => letter.repeat(40);
 const user = (login: string) => ({ login, type: 'User' });
@@ -48,28 +49,7 @@ function revision(letter: string, number: number, change: Partial<RevisionRow> =
   };
 }
 
-function revisions(...rows: RevisionRow[]): ComparisonView {
-  return {
-    id: 'tab-1',
-    status: 'ready',
-    revisions: rows,
-    base: { branch: 'main', commit: null },
-    markers: { review: null, lastSeen: null },
-    shown: null,
-    comparison: null,
-    pending: null,
-    offered: null,
-    waitingFor: null,
-    settled: true,
-    nothingNewSince: null,
-    replay: null,
-    conflicted: 0,
-    uncertain: false,
-    problem: null,
-  };
-}
-
-const none: RowsContext = { sidebar: undefined, revisions: undefined, author: undefined };
+const none: RowsContext = { sidebar: undefined, revisions: [], author: undefined };
 
 /** The rows of `items` past the description. */
 function rowsAfter(items: Item[], context: Partial<RowsContext> = {}): Row[] {
@@ -81,6 +61,13 @@ function said(item: Item): string {
   const [row] = rowsAfter([item]);
   if (row?.kind !== 'event') throw new Error(`Not an event: ${row?.kind}`);
   return sentence(row.parts);
+}
+
+/** The links in the rows `item` makes. */
+function linksOf(item: Item) {
+  return rowsAfter([item]).flatMap((row) =>
+    row.kind === 'event' ? row.parts.filter((part) => part.kind === 'link') : [],
+  );
 }
 
 /** A mention of the pull request from issue #7 in `repository`. */
@@ -108,7 +95,7 @@ function force(
   before: string,
   after: string,
   { branch = 'head', login }: { branch?: 'head' | 'base'; login?: string } = {},
-): Item {
+): Extract<Item, { kind: 'forcePushed' }> {
   return {
     kind: 'forcePushed',
     event: event(login),
@@ -198,7 +185,7 @@ function keysOf(items: Item[]): string[] {
  */
 function reviewedOn(committedAt: string, change: Partial<RevisionRow> = {}): number | undefined {
   const rows = rowsAfter([commit('a'), review('b'), commit('b', { committedAt })], {
-    revisions: revisions(revision('a', 1), revision('b', 2, change)),
+    revisions: [revision('a', 1), revision('b', 2, change)],
   });
   return rows.find((row) => row.kind === 'review')?.revision;
 }
@@ -245,14 +232,14 @@ describe('rowsOf', () => {
         commit('c'),
         commit('d', { checks: 'SUCCESS', authorLogin: undefined, authorName: 'Mona' }),
       ],
-      { revisions: revisions(revision('b', 1, { pusher: 'ravi-k' }), revision('d', 2)) },
+      { revisions: [revision('b', 1, { pusher: 'ravi-k' }), revision('d', 2)] },
     );
     expect(rows).toEqual([
       {
         kind: 'push',
         key: 'c0',
         also: ['c1'],
-        actor: 'ravi-k',
+        actor: user('ravi-k'),
         at: AT,
         commits: [
           { oid: head('a'), headline: 'Commit a' },
@@ -271,7 +258,7 @@ describe('rowsOf', () => {
         kind: 'push',
         key: 'c2',
         also: ['c3'],
-        actor: 'Mona',
+        actor: user('Mona'),
         at: AT,
         commits: [
           { oid: head('c'), headline: 'Commit c' },
@@ -289,16 +276,41 @@ describe('rowsOf', () => {
     ]);
   });
 
-  it('splits pushes only by revisions that are settled', () => {
+  it('names a bot one way, whoever names it, and says that it’s a bot', () => {
+    const renovate = { login: 'renovate', type: 'Bot' };
+    const rows = rowsAfter([
+      commit('a', { authorLogin: undefined, authorName: 'renovate[bot]' }),
+      { ...force('a', 'b'), event: { actor: renovate, at: AT } },
+      { kind: 'closed', event: { actor: renovate, at: AT } },
+    ]);
+    const [push, forced, closing] = rows;
+    expect(push).toMatchObject({ kind: 'push', actor: renovate });
+    expect(forced).toMatchObject({ kind: 'forcePush', actor: renovate });
+    const words = { kind: 'text', text: ' closed this' };
+    expect(closing).toMatchObject({
+      parts: [{ kind: 'name', name: 'renovate', bot: true }, words],
+    });
+  });
+
+  it('says when a post was last edited, if it was', () => {
+    const { description } = timeline([]);
+    const edited = timeline([review('a'), review('a', { lastEditedAt: LATER })], {
+      description: { ...description, lastEditedAt: LATER },
+    });
+    expect(rowsOf(edited, REPOSITORY, none)).toMatchObject([
+      { kind: 'description', at: AT, edited: LATER },
+      { kind: 'review', at: AT, edited: undefined },
+      { kind: 'review', at: AT, edited: LATER },
+    ]);
+  });
+
+  it('splits pushes by the revisions they made, and by none before those are known', () => {
     const items = [commit('a'), commit('b'), commit('c')];
-    const unsettled = { ...revisions(revision('a', 1), revision('c', 2)), settled: false };
-    expect(rowsAfter(items, { revisions: unsettled })).toEqual(rowsAfter(items));
-    expect(rowsAfter(items, { revisions: unsettled })).toEqual([
+    expect(rowsAfter(items)).toEqual([
       expect.objectContaining({ kind: 'push', key: 'c0', revision: undefined }),
     ]);
-    expect(
-      rowsAfter(items, { revisions: { ...unsettled, settled: true } }).map((row) => row.key),
-    ).toEqual(['c0', 'c1']);
+    const revisions = [revision('a', 1), revision('c', 2)];
+    expect(rowsAfter(items, { revisions }).map((row) => row.key)).toEqual(['c0', 'c1']);
   });
 
   it('ends a push at the next row, and leaves out what has none', () => {
@@ -370,6 +382,7 @@ describe('rowsOf', () => {
             author: user('mona'),
             body: 'Thanks!',
             createdAt: AT,
+            lastEditedAt: LATER,
             url: 'https://github.com/rozed-dev/e2e/pull/23#issuecomment-1',
             hidden: 'outdated',
             viewerCanUpdate: true,
@@ -405,7 +418,7 @@ describe('rowsOf', () => {
           },
         },
       ],
-      { revisions: revisions(revision('a', 1)) },
+      { revisions: [revision('a', 1)] },
     );
     expect(rows).toEqual([
       expect.objectContaining({
@@ -413,6 +426,8 @@ describe('rowsOf', () => {
         // Not its cursor, which one a write answered with doesn't have yet.
         key: 'IC_1',
         id: 'IC_1',
+        at: AT,
+        edited: LATER,
         byAuthor: true,
         hidden: 'outdated',
         author: { login: 'mona', type: 'User' },
@@ -432,11 +447,7 @@ describe('rowsOf', () => {
   });
 
   it('offers to compare a force-push’s revisions only when both are there, in order', () => {
-    const view = revisions(
-      revision('a', 1),
-      revision('b', 2),
-      revision('c', 3, { available: false }),
-    );
+    const view = [revision('a', 1), revision('b', 2), revision('c', 3, { available: false })];
     const forced = (item: Item) => {
       const [row] = rowsAfter([item], { revisions: view });
       return row?.kind === 'forcePush' && [row.revision, row.compare];
@@ -508,7 +519,7 @@ describe('what one person does at once', () => {
   });
 
   it('is one row of their force-pushes with nothing between, comparing the first with the last', () => {
-    const view = revisions(revision('a', 1), revision('b', 2), revision('c', 3));
+    const view = [revision('a', 1), revision('b', 2), revision('c', 3)];
     const rows = rowsAfter([force('a', 'b'), force('b', 'c')], { revisions: view });
     const [r1, r2, r3] = ['a', 'b', 'c'].map((letter, at) => ({
       number: at + 1,
@@ -638,6 +649,24 @@ describe('the words of an event', () => {
     );
     const [row] = rowsAfter([mention('rozed-dev/other')]);
     expect(row).toMatchObject({ url: 'https://github.com/rozed-dev/other/issues/7' });
+  });
+
+  it('links a mention to where it was made, and a merge to its commit', () => {
+    expect(linksOf(mention('rozed-dev/other'))).toEqual([
+      {
+        kind: 'link',
+        url: 'https://github.com/rozed-dev/other/issues/7',
+        code: 'rozed-dev/other#7',
+        title: 'Cache misses',
+      },
+    ]);
+    expect(linksOf(merged(0))).toEqual([
+      {
+        kind: 'link',
+        url: `https://github.com/rozed-dev/e2e/commit/${head('f')}`,
+        code: 'fffffff',
+      },
+    ]);
   });
 
   it('says merges, the merge queue, closing and drafts, each in its tone', () => {

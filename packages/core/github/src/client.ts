@@ -5,6 +5,7 @@ import {
   classifyNetworkError,
   classifyProxy,
   GithubError,
+  neverSent,
   parseSsoHeader,
   type GithubErrorDetail,
   type NetworkFailure,
@@ -106,7 +107,9 @@ export interface FetchInit extends RequestInit {
    * must send it at most once, whatever the network does: never again by itself, as Chromium's
    * network stack does a request whose reused connection drops before any of the answer came. A
    * write that gets no answer fails, and the client counts its answer as lost
-   * ({@link GithubError.mayHavePosted}).
+   * ({@link GithubError.mayHavePosted}). The system can say the same of a connection that went away
+   * with the write on it as of one that never opened, so a `fetch` that knows the write had gone
+   * throws an error named `AnswerLost`, and one that knows it never started, `NeverSent`.
    */
   once?: boolean | undefined;
 }
@@ -148,11 +151,14 @@ export class RestResponse {
   readonly status: number;
   readonly headers: Headers;
   readonly body: Uint8Array;
+  /** Where the answer came from, if GitHub sent Lo on there, as for a repository since renamed. */
+  readonly movedTo: string | undefined;
 
-  constructor(status: number, headers: Headers, body: Uint8Array) {
+  constructor(status: number, headers: Headers, body: Uint8Array, movedTo?: string) {
     this.status = status;
     this.headers = headers;
     this.body = body;
+    this.movedTo = movedTo;
   }
 
   header(name: string): string | undefined {
@@ -564,7 +570,8 @@ export class GithubClient {
       const redirected = [301, 302, 303, 307, 308].includes(response.status);
       const follow = options.followRedirects ?? true;
       if (!follow || !redirected || location === undefined || redirects === MAX_REDIRECTS) {
-        return response;
+        const { status, headers, body: answer } = response;
+        return redirects === 0 ? response : new RestResponse(status, headers, answer, at);
       }
       at = this.url(new URL(location, at).href);
       if (
@@ -660,6 +667,7 @@ export class GithubClient {
           failure: this.#classify(error),
           message: describeThrown(error),
           proxy: classifyProxy(error),
+          unsent: neverSent(error) || undefined,
         },
         { cause: error },
       );
@@ -692,28 +700,12 @@ export class GithubClient {
   }
 
   /** A GET that's free when nothing changed: sends `etag` as `If-None-Match`, and answers `notModified` on a `304`. */
-  getConditional<T>(
+  async getConditional<T>(
     path: string,
     etag: string | undefined,
     read: Read<T>,
   ): Promise<Conditional<T>> {
-    return this.#getIf(path, etag === undefined ? undefined : { ifNoneMatch: etag }, read);
-  }
-
-  /**
-   * A GET that's free when nothing changed since `since`, an HTTP date such as an earlier
-   * answer's `Last-Modified`. Unlike an ETag, which changes with anything in the body, this asks
-   * only whether the resource itself was updated.
-   */
-  getModifiedSince<T>(
-    path: string,
-    since: string | undefined,
-    read: Read<T>,
-  ): Promise<Conditional<T>> {
-    return this.#getIf(path, since === undefined ? undefined : { ifModifiedSince: since }, read);
-  }
-
-  async #getIf<T>(path: string, condition: Condition, read: Read<T>): Promise<Conditional<T>> {
+    const condition = etag === undefined ? undefined : { ifNoneMatch: etag };
     const response = await this.send('GET', path, { condition });
     if (response.status === 304) return { notModified: true };
     return { notModified: false, value: response.json(read), etag: response.etag };
@@ -807,10 +799,7 @@ export class GithubClient {
         throw new GithubError({ kind: 'decode', message: String(error) }, { cause: error });
       }
       if (decoded.rateLimit) this.#shared.state.rateLimits.recordGraphQLField(decoded.rateLimit);
-      const error =
-        decoded.errors.length > 0
-          ? GithubError.fromGraphQL(decoded.errors, answer.headers)
-          : undefined;
+      const error = errorIn(decoded, answer.headers, once);
       if (error) this.#heard(error);
       // The generated types follow GitHub's schema, and the data is taken as they describe it.
       const data = decoded.data === undefined ? undefined : unchecked<TResult>(decoded.data);
@@ -952,13 +941,33 @@ function within(url: URL, base: URL): boolean {
 
 /** `text` parsed as JSON and read by `read`. A failure to do either is GitHub's answer not being what Lo expected. */
 function parseJson<T>(text: string, read: Read<T>): T {
-  let json: unknown;
   try {
-    json = JSON.parse(text);
+    return read(JSON.parse(text));
   } catch (error) {
+    if (error instanceof GithubError) throw error;
     throw new GithubError({ kind: 'decode', message: String(error) }, { cause: error });
   }
-  return read(json);
+}
+
+/**
+ * The error in the GraphQL answer `decoded`, if it has one. A write whose errors are all below what it
+ * answers, such as a field this account may not read, was done all the same: it's an answer Lo
+ * couldn't read all of, and never GitHub's refusal.
+ */
+function errorIn(
+  { data, errors }: GraphQLResponse,
+  headers: Headers,
+  isMutation: boolean,
+): GithubError | undefined {
+  if (errors.length === 0) return undefined;
+  if (isMutation && data !== undefined && errors.every((error) => isBelow(error, 1))) {
+    const said = errors.map(({ message }) => message).join('; ');
+    const message = `GitHub made the change, and left part of its answer out: ${said}`;
+    return new GithubError({ kind: 'decode', message });
+  }
+  return isMutation
+    ? GithubError.fromMutation(errors, headers)
+    : GithubError.fromGraphQL(errors, headers);
 }
 
 /** What `fetch` threw, in a few words, with its cause's. */

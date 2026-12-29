@@ -44,7 +44,8 @@
  * takes the pointer itself, so what's under it always gets a press: the view finds a press, or
  * the pointer, on its grip over code, its line numbers or the room between rows, and nothing else
  * drawn there, and then draws it under the pointer (`is-near`, and its cursor over everything in
- * the view, `data-lo-seam`) or drags it.
+ * the view, `data-lo-seam`) or drags it. Its line is drawn by the new side's gutters, so what's
+ * drawn across the seam, as a file's header, covers it, and nothing in the code does.
  */
 .lo-diffseam {
   position: sticky;
@@ -64,8 +65,26 @@
   height: calc(var(--lo-seam-h, 0px) - var(--lo-file-header-h));
   pointer-events: none;
 }
-.lo-diffseam > .splitter.is-near:not([data-dragging], [data-stepped])::after {
+.lo-diffseam > .splitter::after {
+  content: none;
+}
+.lo-diffview > .cm-editor[data-side='new'] .cm-gutters::after {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 2px;
+  background-color: transparent;
+  pointer-events: none;
+  transition: background-color var(--lo-dur-fast) var(--lo-ease-out);
+}
+.lo-diffseam:has(> .splitter.is-near) ~ .cm-editor[data-side='new'] .cm-gutters::after {
   background-color: var(--lo-border);
+}
+.lo-diffseam:has(> .splitter:is([data-dragging], [data-stepped]))
+  ~ .cm-editor[data-side='new']
+  .cm-gutters::after {
+  background-color: var(--lo-accent);
 }
 .lo-diffseam > .splitter[data-dragging] {
   pointer-events: auto;
@@ -104,29 +123,6 @@
 .lo-diffview > .lo-diffpin[hidden] {
   display: none;
 }
-/*
- * Side by side, the pinned copy is two columns as wide as the sides, as the header it copies is:
- * its start in the old side's, from where its code starts (`--lo-pin-start`), and its end in the
- * new side's, short of where that side's code starts (`--lo-pin-end`). The room after the start is
- * a margin, as the header's own is outside its start: a path run into a padding isn't past its
- * box's end, so it would give up less than the header it copies, and change as it pins.
- */
-.lo-diffview > .lo-diffpin.is-split > .lo-diffhead {
-  display: grid;
-  grid-template-columns: var(--lo-side-old) minmax(0, 1fr);
-  padding: 0;
-}
-.lo-diffpin.is-split > .lo-diffhead > .lo-diffhead__start {
-  grid-column: 1;
-  padding-inline-start: calc(var(--lo-pin-start, 0px) + 8px);
-  margin-inline-end: 8px;
-}
-.lo-diffpin.is-split > .lo-diffhead > .lo-filehead__end {
-  grid-column: 2;
-  justify-self: end;
-  max-width: calc(100% - var(--lo-pin-end, 0px) - 16px);
-  margin-right: 8px;
-}
 .lo-diffview > .cm-editor + .cm-editor {
   box-shadow: inset 1px 0 0 var(--lo-border);
 }
@@ -153,8 +149,8 @@
 }
 
 /*
- * The cursor on a file's header, or the row under it, is the ring around the header's band: no
- * column draws a cursor there, focused or hollow.
+ * The cursor on a file's header, or the row under it, is the ball on the header's band, and the ring
+ * around it once a key brought it there: no column draws a cursor there, focused or hollow.
  */
 .lo-diffview .cm-editor.lo-onheader :is(.cm-cursorLayer, .cm-vimCursorLayer) {
   visibility: hidden;
@@ -177,8 +173,12 @@
   background: var(--lo-fg-muted);
   box-shadow: none;
 }
-/* Its review threads, as the file tree counts them: bright while any is unresolved. */
-.lo-diffhead .lo-count {
+/*
+ * Its review threads, as the file tree counts them: bright while any is unresolved. So is what a
+ * fold's row says of those that came inside it.
+ */
+.lo-diffhead .lo-count,
+.lo-collapsed .lo-count {
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -186,7 +186,8 @@
   font: var(--lo-text-micro);
   color: var(--lo-fg-muted);
 }
-.lo-diffhead .lo-count.is-open {
+.lo-diffhead .lo-count.is-open,
+.lo-collapsed .lo-count.is-open {
   color: var(--lo-fg);
 }
 .lo-diffhead__ball.is-stale {
@@ -223,10 +224,12 @@
  * The control that follows the pointer down the gutter, over its line's number and the threads'
  * lane: a click on it comments on its line, and a drag from it on the lines it crosses. It tints
  * the gutter under the pointer, takes no room, and moves nothing. Its `+` sits in the lane, where
- * the comment's mark will be, so it covers no number and no other mark.
+ * the comment's mark will be, so it covers no number and no other mark. It's placed among the lines
+ * it's beside, never from the window: Chromium gives a wheel over what's placed from the window to
+ * the window's own scroll, and the lines under it would stay still.
  */
 .lo-gutteradd {
-  position: fixed;
+  position: absolute;
   z-index: 3;
   display: flex;
   align-items: flex-start;
@@ -332,6 +335,16 @@
 .lo-diffview .lo-filerow,
 .lo-diffview .lo-diffthread {
   contain: inline-size;
+}
+/*
+ * Where what has focus waits, out of sight, while the block that draws it is off the page
+ * (`keepfocus.ts`): over the window's top, so nothing takes it as on screen.
+ */
+.lo-away {
+  position: fixed;
+  bottom: 100%;
+  left: 0;
+  pointer-events: none;
 }
 /*
  * Vim's block cursor glows, as the design has it, without blinking, in every code view: Vim's
@@ -552,15 +565,17 @@
 }
 /*
  * Between them, on the range's side, a fold and empty space take the same ground, over all of their
- * own (a gap's hatch, a fold's hover), so the range reads as one block (`ranges.ts` marks them).
+ * own (a gap's hatch, a fold's hover), so the range reads as one block (`ranges.ts` marks them). A
+ * fold in what's selected takes the picked one too, as its lines are copied and commented on.
  */
 .lo-app .cm-editor :is(.lo-spacer, .lo-collapsed).is-lit {
   --lo-ground: var(--lo-selected);
 }
-.lo-app .cm-editor :is(.lo-spacer, .lo-collapsed).is-picked {
+.lo-app .cm-editor :is(.lo-spacer, .lo-collapsed).is-picked,
+.lo-app .cm-editor .lo-collapsed.is-selected {
   --lo-ground: var(--lo-code-line-selected);
 }
-.lo-app .cm-editor :is(.lo-spacer, .lo-collapsed):is(.is-lit, .is-picked) {
+.lo-app .cm-editor :is(.lo-spacer, .lo-collapsed):is(.is-lit, .is-picked, .is-selected) {
   box-shadow: inset 0 0 0 100vmax var(--lo-ground);
 }
 /*
@@ -788,6 +803,10 @@
   cursor: pointer;
   user-select: none;
 }
+/* On a fold it came inside of, it's beside the row's words, and a press on it is one on the row. */
+.lo-collapsed .lo-arrived {
+  position: static;
+}
 /* It's a button, which a keyboard can reach: its ring is the focus ring, round its own edge. */
 .lo-arrived:focus-visible {
   box-shadow:
@@ -844,64 +863,7 @@
   border-radius: 0 0 var(--lo-r-md) var(--lo-r-md);
   background: var(--lo-bg-raised);
 }
-/*
- * A comment that's been sent is a card from that moment: the box shows only its `sent` part, and
- * keeps the editor, out of sight, for a send that fails.
- */
-.lo-diffcomposer.is-sent > :not(.lo-diffcomposer__sent) {
-  display: none;
-}
-/*
- * Sent, it's drawn as the card that takes its place will be. In a card or a popover, in the slot
- * kept for it there, the frame steps aside and so does the slot's own room, so the comment's text is
- * where the card's will be. Between lines, a new comment's or a reply's box is a card of its own in
- * the flow, as its thread's is: it keeps its frame, as wide as a card is.
- */
-.lo-diffcomposer.is-sent {
-  background: transparent;
-}
-.lo-diffcomposer.is-sent::after {
-  box-shadow: none;
-}
-.lo-diffthread > .lo-diffcomposer.is-sent {
-  max-width: var(--lo-read-measure);
-  background: var(--lo-bg-raised);
-}
-.lo-diffthread > .lo-diffcomposer.is-sent::after {
-  box-shadow: inset 0 0 0 1px var(--lo-border);
-}
-/*
- * Between lines, a reply on its way is the next comment of the thread right above it, as it will be
- * once that thread has it: it joins that thread's card, under the line between its comments, with
- * no room between, its frame going on where the card's stops.
- */
-.lo-diffthread
-  > .lo-diffthread__thread:has(+ .lo-diffcomposer.is-sent.is-reply)
-  .lo-diffthread__host
-  > :first-child {
-  border-bottom-left-radius: 0;
-  border-bottom-right-radius: 0;
-}
-.lo-diffthread > .lo-diffcomposer.is-sent.is-reply {
-  margin-top: 0;
-  border-top: 1px solid var(--lo-border-subtle);
-  border-top-left-radius: 0;
-  border-top-right-radius: 0;
-}
-.lo-diffthread > .lo-diffcomposer.is-sent.is-reply::after {
-  border-top-left-radius: 0;
-  border-top-right-radius: 0;
-  box-shadow:
-    -1px 0 0 0 var(--lo-border),
-    1px 0 0 0 var(--lo-border),
-    0 1px 0 0 var(--lo-border);
-}
-[data-new-slot]:has(> .lo-diffcomposer.is-sent),
-[data-edit-slot]:has(> .lo-diffcomposer.is-sent),
-[data-thread-pop] :has(> [data-reply-slot] > .lo-diffcomposer.is-sent) {
-  padding: 0;
-}
-/* Held as text, as a review's summary is while it's sent, the box stays as written: its text dims.
+/* Held, as a review's summary is while it's sent, the box stays as written: its text dims.
    With no text, it says so as an empty state's row does: a 14px icon, then its words. */
 .lo-diffcomposer.is-held .cm-content,
 .lo-diffcomposer.is-held .cm-placeholder {
@@ -919,13 +881,6 @@
 }
 .lo-diffcomposer.is-held .cm-cursor {
   display: none;
-}
-.lo-diffcomposer__sent {
-  outline: none;
-}
-/* Sent, a comment or a reply, it's a card like the ones around it: focus in it draws no ring. */
-.lo-diffcomposer > .lo-diffcomposer__sent:focus-visible {
-  box-shadow: none;
 }
 .lo-diffcomposer__head:empty,
 .lo-diffcomposer__note:empty,
@@ -963,25 +918,4 @@
 .lo-diffcomposer .cm-editor[hidden],
 .lo-diffcomposer [hidden] {
   display: none !important;
-}
-/*
- * The search of a code view's text with Vim keys off: one field, docked at the foot of the code as
- * Vim's command line is with them on.
- */
-.lo-codesearch {
-  display: flex;
-  padding: 0 10px;
-}
-.lo-codesearch__field {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  background: none;
-  color: var(--lo-fg);
-  font: 400 12px/24px var(--lo-font-mono);
-  font-variant-ligatures: none;
-  outline: none;
-}
-.lo-codesearch__field::placeholder {
-  color: var(--lo-fg-subtle);
 }

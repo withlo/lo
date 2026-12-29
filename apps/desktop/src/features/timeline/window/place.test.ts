@@ -1,13 +1,21 @@
 // @vitest-environment jsdom
 // Where the reader is in a timeline, kept as what main sent goes on screen: the box at its end only
 // while they write in it or the list is at its end, else the keyboard's row on screen, else the
-// first row on screen, else the box; whether what comes would move anything there; and which rows
-// they've seen.
+// first row on screen, else the box; the part of a post it's left at; whether what comes would move
+// anything there; and which rows they've seen.
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
 
 import { changesOf } from './news.ts';
-import { endsAbove, keepPlace, movesNothing, readingPlace, seenIn } from './place.ts';
+import {
+  endsAbove,
+  keepPlace,
+  movesNothing,
+  openAt,
+  placeLeft,
+  readingPlace,
+  seenIn,
+} from './place.ts';
 import type { Row } from './rows.ts';
 
 /** Gives `element` a fixed box on screen, from `top`, `height` tall. */
@@ -76,8 +84,76 @@ describe('readingPlace', () => {
     if (!kept || !row) throw new Error('No place.');
     // A comment came above it: it's 80 pixels further down.
     at(row, 130, 100);
-    keepPlace(root, kept);
+    keepPlace(root, kept, []);
     expect(root.scrollTop).toBe(480);
+  });
+});
+
+/** Row `a`'s post in `root`, `height` tall from `top`: a picture, `tall`, and a line under it. */
+function posts(root: HTMLElement, top: number, tall: number, line = '<p></p>'): void {
+  const row = root.querySelector('li[data-key="a"]')!;
+  row.innerHTML = `<div data-lo-post="a"><img>${line}</div>`;
+  at(row, top, tall + 100);
+  at(row.firstElementChild!, top, tall + 100);
+  at(row.querySelector('img')!, top, tall);
+  at(row.querySelector('p:last-child')!, top + tall, 100);
+}
+
+describe('placeLeft', () => {
+  it('is at the words at the top of the screen, whatever the pictures above them are then', () => {
+    const { root } = timeline({ a: 0, b: 80 }, 180, 1000);
+    posts(root, -420, 404);
+    const left = placeLeft(root, 'b');
+    if (!left) throw new Error('No place.');
+    // Drawn again, scrolled to its top, the picture is as tall as it is.
+    root.scrollTop = 0;
+    posts(root, 0, 190);
+    keepPlace(root, left, []);
+    expect(root.scrollTop).toBe(190 + 16);
+  });
+
+  it('is as far down the post as it was once that was edited', () => {
+    const { root } = timeline({ a: 0, b: 80 }, 180, 1000);
+    posts(root, -420, 404);
+    const left = placeLeft(root, 'b');
+    if (!left) throw new Error('No place.');
+    root.scrollTop = 0;
+    posts(root, 0, 404, '<p></p><p></p>');
+    keepPlace(root, left, []);
+    expect(root.scrollTop).toBe(420);
+  });
+
+  it.each([
+    ['is put back once its post is drawn, which can be after its row is', false, 190 + 16],
+    ['isn’t once the reader has done something meanwhile', true, 500],
+  ])('%s', async (_, acts, top) => {
+    const { root } = timeline({ a: 0, b: 80 }, 180, 1000);
+    posts(root, -420, 404);
+    const left = placeLeft(root, 'b');
+    if (!left) throw new Error('No place.');
+    root.scrollTop = 500;
+    const post = root.querySelector('[data-lo-post]')!;
+    post.replaceChildren();
+    at(post, -500, 90);
+    const opening = openAt(root, left, []);
+    onTestFinished(() => opening.stop());
+    expect(opening.coming()).toBe(true);
+    // As far down as the post goes for now.
+    expect(root.scrollTop).toBe(500 - 500 + 90 - 40);
+    if (acts) window.dispatchEvent(new Event('wheel'));
+    root.scrollTop = 500;
+    posts(root, -500, 190);
+    await Promise.resolve();
+    expect(opening.coming()).toBe(false);
+    expect(root.scrollTop).toBe(top);
+  });
+
+  it('is at the next row once the post at the top has gone by', () => {
+    const { root } = timeline({ a: -90, b: 10 }, 700);
+    const row = root.querySelector('li[data-key="a"]')!;
+    row.innerHTML = '<div data-lo-post="a"></div>';
+    at(row.firstElementChild!, -90, 80);
+    expect(placeLeft(root, undefined)).toEqual({ key: 'b', offset: 10 });
   });
 });
 
@@ -89,6 +165,7 @@ function comment(key: string, login = 'ravi-k', body = 'Looks right.'): Row {
     id: key,
     author: { login, type: 'User' },
     at: '2026-11-13T12:00:00Z',
+    edited: undefined,
     body,
     url: `https://github.com/rozed-dev/e2e/pull/94#${key}`,
     byAuthor: false,
@@ -124,6 +201,14 @@ describe('movesNothing', () => {
   it('isn’t for what comes where the reader looks, as above the box at the end', () => {
     expect(still(0, [a, b], [a, b, late])).toBe(false);
     expect(still(-50, [a, b, c, d], [a, late, b, c, d])).toBe(false);
+  });
+
+  it('takes the threads under a review for part of it', () => {
+    // The review's card ends on screen, and its last thread's line at the screen's foot.
+    const { root } = timeline({ r1: 0, 'r1/t1': 100, 'r1/t2': 200 }, 300);
+    expect(movesNothing(root, changesOf([comment('r1')], [comment('r1'), late], 'rozed-bot'))).toBe(
+      true,
+    );
   });
 
   it('is so for an edit or a deletion off screen, and isn’t for one on it', () => {

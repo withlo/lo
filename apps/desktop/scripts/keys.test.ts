@@ -32,6 +32,13 @@ const diff = defineCommands('diff', {
     bar: { menu: 'App', section: 'app', order: 2 },
     menu: { on: 'none', order: 2 },
   },
+  copyLink: {
+    label: 'Copy link',
+    group: 'Tabs',
+    keys: [],
+    targets: ['link'],
+    menu: { on: 'link', order: 1 },
+  },
   about: {
     label: 'About',
     group: 'Tabs',
@@ -121,6 +128,12 @@ describe('docs/keys.md', () => {
     );
   });
 
+  it('says the command palette has none that only acts on a link', () => {
+    expect(section('## Tabs')).toContain(
+      '| Copy link | None: its right-click menu | Anywhere | `diff.copyLink` |',
+    );
+  });
+
   it('says where a command with no key in both the app menu and a right-click menu is found', () => {
     expect(section('## Tabs')).toContain(
       '| Licenses | None: the app menu, its right-click menu or the command palette | Anywhere | `diff.licenses` |',
@@ -182,7 +195,7 @@ describe('docs/keys.md', () => {
     );
     expect(lines.join('\n')).toContain('Elsewhere digits are a count only in `tree`');
     expect(section('## Where keys apply').join('\n')).toContain(
-      'In a code view it waits however long it takes',
+      'waits for the rest, however long it takes',
     );
   });
 

@@ -111,6 +111,19 @@ const COMMIT = z.object({ message: z.string(), tree: z.string(), parents: z.arra
 export const WENT_WRONG =
   'Something went wrong while executing your query. Please include `F00D:1234` when reporting this issue.';
 
+/** GitHub's answer for a file asked for by its path: base64 in lines, or nothing of it past 1 MB. */
+function givenByPath(item: Item, bytes: Uint8Array): Response {
+  const given = bytes.length <= 1024 * 1024;
+  return Response.json({
+    type: 'file',
+    path: item.path,
+    sha: item.sha,
+    size: bytes.length,
+    encoding: given ? 'base64' : 'none',
+    content: given ? Buffer.from(bytes).toString('base64').replaceAll(/.{60}/g, '$&\n') : '',
+  });
+}
+
 /** A request the fake GitHub was sent: its method and path, and the ETag it sent. */
 export interface Asked {
   path: string;
@@ -319,6 +332,14 @@ export class FakeGithub {
       const bytes = this.blobs.get(match[1] ?? '');
       if (!bytes) return notFound();
       return new Response(new Uint8Array(bytes), { headers: { 'content-type': 'text/plain' } });
+    }
+    match = /^[^/]+\/[^/]+\/contents\/([^?]+)\?ref=([0-9a-f]+)$/.exec(path);
+    if (match) {
+      const [, named = '', sha = ''] = match;
+      const items = this.trees.get(this.commits.get(sha)?.tree ?? sha)?.items ?? [];
+      const item = items.find((each) => each.path === decodeURIComponent(named));
+      const bytes = this.blobs.get(item?.sha ?? '');
+      return item && bytes ? givenByPath(item, bytes) : notFound();
     }
     return notFound();
   }

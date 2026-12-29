@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 
-import { Key } from './Key.tsx';
+import { Key, keyAria } from './Key.tsx';
 import { Tooltip } from './Tooltip.tsx';
 
 /** One segment: what it stands for, and what it says. */
@@ -26,6 +26,11 @@ export interface Segment<T extends string> {
    * has one some of the time, so it's the same element throughout.
    */
   tip?: string | null | undefined;
+  /**
+   * The key that goes straight to it, as this system shows it: in its tooltip, after `tip`, which is
+   * then its name even while its label says it.
+   */
+  keys?: readonly string[] | undefined;
   /**
    * Why it can't be chosen, in a few words, while the others can: it's dimmed, with that as its
    * tooltip, and the keys pass it over.
@@ -232,7 +237,8 @@ export function SegmentedControl<T extends string>({
               aria-checked={kind === 'choice' ? chosen : undefined}
               tabIndex={item.value === tabbable ? 0 : -1}
               aria-disabled={off || undefined}
-              aria-description={reason}
+              {...keyAria(item.keys, undefined)}
+              {...(reason !== undefined && { 'aria-description': reason })}
               aria-label={item.name}
               className={segment({
                 chosen: chosen || onScreen ? (thumb ? 'thumb' : true) : false,
@@ -251,7 +257,11 @@ export function SegmentedControl<T extends string>({
           return item.tip === undefined && why === undefined && !('off' in item) ? (
             button
           ) : (
-            <Tooltip key={item.value} label={reason ?? item.tip ?? null}>
+            <Tooltip
+              key={item.value}
+              label={reason ?? item.tip ?? null}
+              keys={reason === undefined ? item.keys : undefined}
+            >
               {button}
             </Tooltip>
           );

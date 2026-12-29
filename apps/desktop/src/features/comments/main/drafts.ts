@@ -1,15 +1,16 @@
 // The drafts of comment boxes, in main: what the reader typed and hasn't posted, by account, pull
 // request and place, saved in the database as the window hands it over, so quitting Lo or a crash
-// loses none of it. Those saved before Lo started come back marked restored. An edit's keeps the
-// text it started from, while it's kept at all, and one written on an overview's code block keeps
-// the block, where its box opens again. Besides the boxes' drafts (new threads, replies, edits and
-// the pull request's own), a pull request has one summary, the submit dialog's, which the review
-// feature keeps here through the `comments.drafts` service. A place of a kind this version of Lo
-// doesn't know, written by a later one, stays in the database as it is and is never opened.
-// Nothing here calls Electron.
+// loses none of it. Those saved before Lo started come back marked restored, but for one never
+// pressed to go whose text is still what its box started from, which nobody wrote: it goes. So an
+// edit's keeps the comment's text as it started, while it's kept at all, and a suggestion's its
+// block until it's pressed to go. One written on an overview's code block keeps the block, where its
+// box opens again. Besides the boxes' drafts (new threads, replies, edits and the pull request's
+// own), a pull request has one summary, the submit dialog's, which the review feature keeps here
+// through the `comments.drafts` service. A place of a kind this version of Lo doesn't know, written
+// by a later one, stays in the database as it is and is never opened. Nothing here calls Electron.
 
 import { PullRef } from '@lo/github';
-import { Drafts, type DraftPlace, type ThreadDraftPlace } from '@lo/review';
+import { Drafts, type DraftPlace, sameCommentText, type ThreadDraftPlace } from '@lo/review';
 
 import type { Database } from '../../../main/database.ts';
 import {
@@ -17,6 +18,8 @@ import {
   draftPlace,
   type DraftHomeRow,
   type DraftPlaceRow,
+  goesIn,
+  type GoesIn,
   oldSide,
   type OldSide,
   onOldSide,
@@ -50,13 +53,34 @@ export interface Kept<P extends StoredPlace = DraftPlaceRow> {
   readonly sent: string | null;
   /** When it was sent, while it's marked sent. */
   readonly sentAt: number | null;
-  /** For an edit, the comment's text on GitHub when it started. */
+  /**
+   * The text its box started from: for an edit, the comment's on GitHub then, and for a suggestion
+   * never pressed to go, its block.
+   */
   readonly base: string | null;
   /** The overview's code block its box was written on, if it was. */
   readonly home: DraftHomeRow | null;
   /** What its lines were numbered in as it was written, for a comment on the diff's old side. */
   readonly old: OldSide | null;
+  /**
+   * What it goes in, once it was pressed to go and its window has it wait for a file in it to
+   * upload: nothing for one that doesn't wait.
+   */
+  readonly waits: GoesIn | null;
+  /**
+   * What it was last pressed to go in, until GitHub has it, whatever's typed in it since: one that
+   * isn't on its way didn't go, or nobody can tell.
+   */
+  readonly pressed: GoesIn | null;
 }
+
+/**
+ * What else a draft is saved with, each as {@link Kept} has it: nothing of one left out, but `pressed`,
+ * which stays as it is then.
+ */
+export type SavedWith = {
+  readonly [key in 'waits' | 'pressed' | 'base']?: Kept[key] | undefined;
+};
 
 /** A new thread's draft that goes from a place to another. */
 export interface DraftMove {
@@ -249,19 +273,28 @@ export class DraftStore {
     { readonly was: OldSide | null; readonly to: ThreadPlaceRow; readonly now: OldSide }
   >();
 
-  /** The drafts in `database`, each marked restored. */
+  /**
+   * The drafts in `database`, each marked restored, but those still as they started that were never
+   * pressed to go, which go.
+   */
   constructor(database: Database, now: () => number = Date.now) {
     this.#database = database;
     this.#now = now;
     const rows = database
       .prepare(
-        'SELECT account, owner, repo, number, place, body, sent, sent_at, saved_at, base, home, old_side FROM comments_drafts',
+        'SELECT account, owner, repo, number, place, body, sent, sent_at, saved_at, base, home, old_side, waits, pressed FROM comments_drafts',
       )
       .all();
     for (const row of rows) {
       const place = readPlace(String(row.place));
       if (!place) continue;
       const pull = new PullRef(String(row.owner), String(row.repo), integer(row.number));
+      const base = row.base === null ? null : String(row.base);
+      const pressed = row.sent !== null || row.pressed !== null || row.waits !== null;
+      if (!pressed && base !== null && sameCommentText(String(row.body), base)) {
+        this.#delete(String(row.account), pull, String(row.place));
+        continue;
+      }
       this.#own(String(row.account), pull).set(placeJson(place), {
         place,
         text: String(row.body),
@@ -269,9 +302,11 @@ export class DraftStore {
         restored: true,
         sent: row.sent === null ? null : String(row.sent),
         sentAt: row.sent === null || row.sent_at === null ? null : integer(row.sent_at),
-        base: row.base === null ? null : String(row.base),
+        base,
         home: readHome(row.home),
         old: readOldSide(row.old_side),
+        waits: goesIn.safeParse(row.waits).data ?? null,
+        pressed: goesIn.safeParse(row.pressed).data ?? null,
       });
     }
   }
@@ -306,6 +341,31 @@ export class DraftStore {
         if (kept.sent !== null && is(kept)) found.push({ ...named, kept });
     }
     return found;
+  }
+
+  /**
+   * The boxes' drafts whose comments wait for a file to upload, each with its account and pull
+   * request: from here on they didn't go.
+   */
+  takeWaiting(): { account: string; pull: PullRef; place: DraftPlaceRow }[] {
+    const waiting = [...this.#kept].flatMap(([key, own]) => {
+      const named = this.#named.get(key);
+      const kept = [...own.values()].filter(isBoxDraft).filter(({ waits }) => waits !== null);
+      return named ? kept.map((each) => ({ ...named, kept: each })) : [];
+    });
+    return waiting.map(({ account, pull, kept }) => {
+      this.#put(account, pull, placeJson(kept.place), {
+        ...kept,
+        waits: null,
+        pressed: kept.waits,
+      });
+      return { account, pull, place: kept.place };
+    });
+  }
+
+  /** Whether one of `account`'s comments that goes in their pending review of `pull` waits so. */
+  reviewWaits(account: string, pull: PullRef): boolean {
+    return this.of(account, pull).some(({ waits }) => waits === 'review');
   }
 
   /** The draft at `place`, if there is one. */
@@ -405,7 +465,11 @@ export class DraftStore {
    * started from until it's sent or discarded. `home`, when it's given, is the code block its box
    * was written on, or none; otherwise it keeps the one it has. `old` is what the old side's lines
    * are numbered in where it's written, for a comment there: a draft keeps what it had where that
-   * says nothing. Says whether anything changed.
+   * says nothing. `waits` says what it goes in, for one pressed to go that waits for a file in it
+   * to upload. `pressed` says what it was just pressed to go in, or, taken back, nothing (`null`): a
+   * save of what's typed says nothing of it, since its window may not have heard yet what GitHub has.
+   * `base` is the text its box started from, if anything: an edit keeps the one it has. Says whether
+   * anything changed.
    */
   save(
     account: string,
@@ -414,14 +478,19 @@ export class DraftStore {
     text: string,
     home?: DraftHomeRow | null,
     old: OldSide | null = null,
+    { waits = null, pressed, base = null }: SavedWith = {},
   ): boolean {
     const json = placeJson(place);
     const was = this.#kept.get(keyOf(account, pull))?.get(json);
-    if (text.trim() === '' && was?.sent == null && was?.base == null)
+    const started = place.kind === 'edit' ? (was?.base ?? base) : base;
+    if (text.trim() === '' && was?.sent == null && (place.kind !== 'edit' || was?.base == null))
       return this.take(account, pull, place) !== undefined;
     const kept = home === undefined ? (was?.home ?? null) : home;
     const numbered = was && (old === null || old.unsure) ? was.old : old;
-    if (was?.text === text && sameJson(was.home, kept) && sameJson(was.old, numbered)) return false;
+    const goes = pressed === undefined ? (was?.pressed ?? null) : pressed;
+    const same =
+      was?.text === text && was.waits === waits && was.pressed === goes && was.base === started;
+    if (same && sameJson(was.home, kept) && sameJson(was.old, numbered)) return false;
     this.#put(account, pull, json, {
       place,
       text,
@@ -429,9 +498,11 @@ export class DraftStore {
       restored: false,
       sent: was?.sent ?? null,
       sentAt: was?.sentAt ?? null,
-      base: was?.base ?? null,
+      base: started,
       home: kept,
       old: numbered,
+      waits,
+      pressed: goes,
     });
     return true;
   }
@@ -517,12 +588,24 @@ export class DraftStore {
 
   /**
    * Starts the draft of an edit at `place`, its text `base`, the comment's on GitHub now, which it
-   * keeps as what the edit started from. A draft there already stays as it is. Says whether it
-   * started one.
+   * keeps as what the edit started from. A draft there already stays as it is, but one `written` in
+   * the edit itself, before this started it, which gets what it's from. Says whether it started one.
    */
-  startEdit(account: string, pull: PullRef, place: DraftPlaceRow, base: string): boolean {
+  startEdit(
+    account: string,
+    pull: PullRef,
+    place: DraftPlaceRow,
+    base: string,
+    written = false,
+  ): boolean {
+    if (place.kind !== 'edit') return false;
     const json = placeJson(place);
-    if (place.kind !== 'edit' || this.#kept.get(keyOf(account, pull))?.has(json)) return false;
+    const was = this.#kept.get(keyOf(account, pull))?.get(json);
+    if (was) {
+      if (!written) return false;
+      this.#put(account, pull, json, { ...was, base });
+      return true;
+    }
     this.#put(account, pull, json, {
       place,
       text: base,
@@ -533,6 +616,8 @@ export class DraftStore {
       base,
       home: null,
       old: null,
+      waits: null,
+      pressed: null,
     });
     return true;
   }
@@ -564,29 +649,42 @@ export class DraftStore {
             base: null,
             home: null,
             old: null,
+            waits: null,
+            pressed: null,
           }
         : undefined);
     if (!was || (was.sent === null && sent === null)) return;
     this.#put(account, pull, json, { ...was, sent, sentAt: sent === null ? null : at });
   }
 
-  /** Removes the draft at `place` and returns it: once it's posted, or discarded. */
+  /** Removes the draft at `place` and returns it, as once it's discarded. */
   take<P extends StoredPlace>(account: string, pull: PullRef, place: P): Kept<P> | undefined {
-    const own = this.#kept.get(keyOf(account, pull));
-    const json = placeJson(place);
     const was = this.get(account, pull, place);
     if (!was) return undefined;
-    own!.delete(json);
-    if (own!.size === 0) {
-      this.#kept.delete(keyOf(account, pull));
-      this.#named.delete(keyOf(account, pull));
-    }
-    this.#database
-      .prepare(
-        'DELETE FROM comments_drafts WHERE account = ? AND owner = ? AND repo = ? AND number = ? AND place = ?',
-      )
-      .run(account, pull.repo.owner, pull.repo.name, pull.number, json);
+    this.#letGo(account, pull, placeJson(place));
+    this.#delete(account, pull, placeJson(place));
     return was;
+  }
+
+  /**
+   * GitHub has `sent`, sent from the draft at `place`: the draft goes, but text typed there since
+   * stays, as one that was never sent. That holds until Lo quits though it can't be saved, which it
+   * throws: a Lo started again finds the draft marked sent, and looks for it on GitHub. `also` is
+   * saved with it, both or neither.
+   */
+  took(account: string, pull: PullRef, place: StoredPlace, sent: string, also?: () => void): void {
+    const json = placeJson(place);
+    const was = this.get(account, pull, place);
+    const isBlank = was?.text.trim() === '' && was.base === null;
+    const typed = was && !isBlank && !sameCommentText(was.text, sent) ? was : undefined;
+    const rest = typed && { ...typed, sent: null, sentAt: null, pressed: null };
+    if (rest) this.#own(account, pull).set(json, rest);
+    else this.#letGo(account, pull, json);
+    this.#database.transaction(() => {
+      if (rest) this.#save(account, pull, json, rest);
+      else this.#delete(account, pull, json);
+      also?.();
+    });
   }
 
   /**
@@ -661,15 +759,37 @@ export class DraftStore {
 
   #put(account: string, pull: PullRef, json: string, kept: Kept<StoredPlace>): void {
     this.#own(account, pull).set(json, kept);
+    this.#save(account, pull, json, kept);
+  }
+
+  /** Keeps the draft at `json` no more, but in the database. */
+  #letGo(account: string, pull: PullRef, json: string): void {
+    const key = keyOf(account, pull);
+    const own = this.#kept.get(key);
+    if (!own?.delete(json) || own.size > 0) return;
+    this.#kept.delete(key);
+    this.#named.delete(key);
+  }
+
+  #delete(account: string, pull: PullRef, json: string): void {
+    this.#database
+      .prepare(
+        'DELETE FROM comments_drafts WHERE account = ? AND owner = ? AND repo = ? AND number = ? AND place = ?',
+      )
+      .run(account, pull.repo.owner, pull.repo.name, pull.number, json);
+  }
+
+  #save(account: string, pull: PullRef, json: string, kept: Kept<StoredPlace>): void {
     this.#database
       .prepare(
         `INSERT INTO comments_drafts
-           (account, owner, repo, number, place, body, sent, sent_at, saved_at, base, home, old_side)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           (account, owner, repo, number, place, body, sent, sent_at, saved_at, base, home, old_side,
+            waits, pressed)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (account, owner, repo, number, place) DO UPDATE SET
            body = excluded.body, sent = excluded.sent, sent_at = excluded.sent_at,
            saved_at = excluded.saved_at, base = excluded.base, home = excluded.home,
-           old_side = excluded.old_side`,
+           old_side = excluded.old_side, waits = excluded.waits, pressed = excluded.pressed`,
       )
       .run(
         account,
@@ -684,6 +804,8 @@ export class DraftStore {
         kept.base,
         kept.home === null ? null : JSON.stringify(kept.home),
         kept.old === null ? null : JSON.stringify(kept.old),
+        kept.waits,
+        kept.pressed,
       );
   }
 }

@@ -25,6 +25,7 @@ import {
   type PeekView,
   type Place,
 } from './api.ts';
+import { longFirst } from './hang.ts';
 import { lineStarts, tokenClass, tokensFrom } from './highlight.ts';
 
 /** How many lines show above the answer's, where the code has them, as a doc comment above it. */
@@ -209,8 +210,8 @@ export class PeekBlock {
 
   // Keys: Lo's alone. There's no Vim in a peek.
 
-  keyState(): { mode: Mode; pending: boolean; target: Target } {
-    return { mode: 'normal', pending: false, target: { kind: 'line', at: this.at } };
+  keyState(): { mode: Mode; pending: boolean; target: Target; plain: boolean } {
+    return { mode: 'normal', pending: false, target: { kind: 'line', at: this.at }, plain: true };
   }
 
   passKeys(): void {}
@@ -403,6 +404,11 @@ export class PeekWidget extends WidgetType {
     return other.block === this.block;
   }
 
+  /** The peek, if `part` is in it, which goes into the block drawn next. */
+  holding(part: Element): HTMLElement | undefined {
+    return this.block.dom.contains(part) ? this.block.dom : undefined;
+  }
+
   toDOM(): HTMLElement {
     // The room around it is padding, which the editor measures, not margin.
     const holder = element('div', 'lo-filepeek');
@@ -470,6 +476,11 @@ function spans(
     for (let at = name.from; at < Math.min(name.to, text.length); at++) {
       classes[at] = `${classes[at]} lo-diffpeek__name`.trim();
     }
+  }
+  // A tab's stops are eight columns apart, as a page has them.
+  const first = longFirst(text, 8);
+  if (first) {
+    for (let at = first.from; at < first.to; at++) classes[at] = `${classes[at]} lo-first`.trim();
   }
   const out: Node[] = [];
   let from = 0;

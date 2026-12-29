@@ -49,6 +49,8 @@ test('a draft is saved as typed, comes back restored, and blank text removes it'
       base: null,
       home: null,
       old: null,
+      waits: null,
+      pressed: null,
     },
   ]);
   const again = new DraftStore(db);
@@ -83,6 +85,68 @@ test('a draft keeps the code block it was written from through a restart, until 
   expect(new DraftStore(db).of('rozed-bot', PULL)).toMatchObject([{ home: null }]);
   db.prepare('UPDATE comments_drafts SET home = ?').run('{"commit":"nope"}');
   expect(new DraftStore(db).of('rozed-bot', PULL)).toMatchObject([{ home: null }]);
+});
+
+test('a draft pressed to go that waits for a file says so once, through a restart, until it’s saved without, and which go in the review', () => {
+  const db = database();
+  const store = new DraftStore(db);
+  const [waits, sent, alone] = [on(R1, 'a.ts', 4), on(R1, 'b.ts', 4), on(R1, 'c.ts', 4)];
+  store.save('rozed-bot', PULL, alone, 'Typed');
+  for (const place of [waits, sent]) {
+    store.save('rozed-bot', PULL, place, 'With a file');
+    expect(
+      store.save('rozed-bot', PULL, place, 'With a file', null, null, { waits: 'review' }),
+    ).toBe(true);
+  }
+  expect(store.reviewWaits('rozed-bot', PULL)).toBe(true);
+  expect(store.reviewWaits('elle-kzn', PULL)).toBe(false);
+  // Sent, as its file came in.
+  expect(store.save('rozed-bot', PULL, sent, 'With a file')).toBe(true);
+  expect(store.save('rozed-bot', PULL, waits, 'With a file', null, null, { waits: 'alone' })).toBe(
+    true,
+  );
+  expect(store.reviewWaits('rozed-bot', PULL)).toBe(false);
+  const again = new DraftStore(db);
+  expect(again.takeWaiting()).toEqual([{ account: 'rozed-bot', pull: PULL, place: waits }]);
+  expect(again.takeWaiting()).toEqual([]);
+  expect(new DraftStore(db).takeWaiting()).toEqual([]);
+  // It didn't go, from then on.
+  const kept = { text: 'With a file', pressed: 'alone' };
+  expect(again.get('rozed-bot', PULL, waits)).toMatchObject(kept);
+  expect(new DraftStore(db).get('rozed-bot', PULL, waits)).toMatchObject(kept);
+});
+
+test('a draft pressed to go says what it was to go in until GitHub has it, whatever’s typed in it since', () => {
+  const db = database();
+  const store = new DraftStore(db);
+  const place = on(R1, 'a.ts', 4);
+  const kept = () => {
+    const now = store.get('rozed-bot', PULL, place)?.pressed;
+    expect(new DraftStore(db).get('rozed-bot', PULL, place)?.pressed).toBe(now);
+    return now;
+  };
+  store.save('rozed-bot', PULL, place, 'Sent', undefined, null, { pressed: 'review' });
+  store.markSent('rozed-bot', PULL, place, 'Sent');
+  expect(kept()).toBe('review');
+  // Its answer was lost, and words were added to it before it was found.
+  store.save('rozed-bot', PULL, place, 'Sent, and more');
+  expect(kept()).toBe('review');
+  store.took('rozed-bot', PULL, place, 'Sent');
+  expect(store.get('rozed-bot', PULL, place)).toMatchObject({ text: 'Sent, and more' });
+  expect(kept()).toBeNull();
+  // Typed before its window heard that, too.
+  store.save('rozed-bot', PULL, place, 'Sent, and yet more');
+  expect(kept()).toBeNull();
+  // Refused, it's still that, until the reader takes it back.
+  store.save('rozed-bot', PULL, place, 'Sent, and more', undefined, null, { pressed: 'alone' });
+  store.markSent('rozed-bot', PULL, place, 'Sent, and more');
+  store.markSent('rozed-bot', PULL, place, null);
+  expect(kept()).toBe('alone');
+  expect(store.save('rozed-bot', PULL, place, 'Sent, and more')).toBe(false);
+  expect(kept()).toBe('alone');
+  const back = { pressed: null };
+  expect(store.save('rozed-bot', PULL, place, 'Sent, and more', undefined, null, back)).toBe(true);
+  expect(kept()).toBeNull();
 });
 
 test('a place of a kind Lo doesn’t know is kept in the database and never opened', () => {
@@ -261,6 +325,43 @@ test('drafts go with a repository GitHub names anew, each once, but those on the
   }
 });
 
+test('a draft GitHub has goes, but text typed since stays, as never sent', () => {
+  const db = database();
+  const store = new DraftStore(db, () => 500);
+  const [same, typed, cleared] = [on(R1, 'a.ts', 1), on(R1, 'a.ts', 2), on(R1, 'a.ts', 3)];
+  for (const place of [same, typed, cleared]) {
+    store.save('rozed-bot', PULL, place, 'Sent.');
+    store.markSent('rozed-bot', PULL, place, 'Sent.');
+  }
+  store.save('rozed-bot', PULL, typed, 'Typed since.');
+  store.save('rozed-bot', PULL, cleared, '');
+  for (const place of [same, typed, cleared]) store.took('rozed-bot', PULL, place, 'Sent.');
+
+  const left = [{ place: typed, text: 'Typed since.', sent: null, sentAt: null }];
+  for (const each of [store, new DraftStore(db)]) {
+    expect(each.of('rozed-bot', PULL)).toMatchObject(left);
+    expect(each.of('rozed-bot', PULL)).toHaveLength(1);
+  }
+});
+
+/** What the database throws on a full disk. */
+function full(): never {
+  throw new Error('database or disk is full');
+}
+
+test('a draft GitHub has goes until Lo quits though that can’t be saved, and is found marked sent then', () => {
+  const db = database();
+  const store = new DraftStore(db, () => 500);
+  store.save('rozed-bot', PULL, SUMMARY, 'Sent.');
+  store.markSent('rozed-bot', PULL, SUMMARY, 'Sent.');
+
+  // Nor is it let go of where what's saved with it can't be.
+  expect(() => store.took('rozed-bot', PULL, SUMMARY, 'Sent.', full)).toThrow(/full/);
+
+  expect(store.get('rozed-bot', PULL, SUMMARY)).toBeUndefined();
+  expect(new DraftStore(db).markedSummaries()).toMatchObject([{ kept: { sent: 'Sent.' } }]);
+});
+
 test('an edit’s draft keeps the text it started from through blank text and a restart', () => {
   const db = database();
   const store = new DraftStore(db, () => 500);
@@ -281,6 +382,65 @@ test('an edit’s draft keeps the text it started from through blank text and a 
   });
   store.take('rozed-bot', PULL, place);
   expect(new DraftStore(db).of('rozed-bot', PULL)).toEqual([]);
+});
+
+/** An edit of comment `comment`. */
+const edit = (comment: string): DraftPlaceRow => ({ kind: 'edit', thread: 'PRRT_1', comment });
+
+test('a draft still as its box started goes as Lo starts, with nobody’s words in it, but one pressed to go', () => {
+  const db = database();
+  const store = new DraftStore(db, () => 500);
+  store.startEdit('rozed-bot', PULL, edit('untouched'), 'GitHub’s\r\ntext');
+  store.save('rozed-bot', PULL, edit('untouched'), 'GitHub’s\ntext');
+  store.startEdit('rozed-bot', PULL, edit('typed'), 'GitHub’s text');
+  store.save('rozed-bot', PULL, edit('typed'), 'GitHub’s text, longer');
+  store.startEdit('rozed-bot', PULL, edit('sent'), 'GitHub’s text');
+  store.markSent('rozed-bot', PULL, edit('sent'), 'GitHub’s text');
+  // An edit keeps what it started from as it's pressed.
+  for (const how of ['pressed', 'waits'] as const) {
+    store.startEdit('rozed-bot', PULL, edit(how), 'GitHub’s text');
+    store.save('rozed-bot', PULL, edit(how), 'GitHub’s text', undefined, null, { [how]: 'alone' });
+  }
+  const suggest = (line: number, text: string, base?: string) =>
+    store.save('rozed-bot', PULL, on(R1, 'a.ts', line), text, null, null, { base });
+  suggest(1, 'A block', 'A block');
+  suggest(2, 'Why? A block', 'A block');
+  // Pressed to go, and not gone: it says no more what it started from.
+  suggest(3, 'A block', 'A block');
+  suggest(3, 'A block');
+  const left = new DraftStore(db).of('rozed-bot', PULL).map(({ place, text }) => [place, text]);
+  expect(left).toEqual([
+    [edit('pressed'), 'GitHub’s text'],
+    [edit('sent'), 'GitHub’s text'],
+    [edit('typed'), 'GitHub’s text, longer'],
+    [edit('waits'), 'GitHub’s text'],
+    [on(R1, 'a.ts', 2), 'Why? A block'],
+    [on(R1, 'a.ts', 3), 'A block'],
+  ]);
+  // Those that went are gone from the database too.
+  expect(db.prepare('SELECT count(*) AS n FROM comments_drafts').get()).toMatchObject({ n: 6 });
+});
+
+test('blank text takes a suggestion’s draft, whatever it started from', () => {
+  const db = database();
+  const store = new DraftStore(db);
+  const place = on(R1, 'a.ts', 4);
+  store.save('rozed-bot', PULL, place, 'A block', null, null, { base: 'A block' });
+  expect(store.get('rozed-bot', PULL, place)).toMatchObject({ base: 'A block' });
+  expect(store.save('rozed-bot', PULL, place, '')).toBe(true);
+  expect(store.of('rozed-bot', PULL)).toEqual([]);
+});
+
+test('an edit discarded and brought back keeps what it started from', () => {
+  const store = new DraftStore(database());
+  const place: DraftPlaceRow = { kind: 'edit', thread: 'PRRT_1', comment: 'PRRC_1' };
+  store.startEdit('rozed-bot', PULL, place, 'GitHub’s text');
+  store.take('rozed-bot', PULL, place);
+  store.save('rozed-bot', PULL, place, 'Mine', undefined, null, { base: 'GitHub’s text' });
+  expect(store.get('rozed-bot', PULL, place)).toMatchObject({
+    text: 'Mine',
+    base: 'GitHub’s text',
+  });
 });
 
 test('a reply’s draft is kept by its thread, and stays where it is as a newer push is shown', () => {

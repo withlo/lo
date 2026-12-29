@@ -97,6 +97,19 @@ export class Runner {
   }
 
   /**
+   * What decides what a git that only reads says, besides its command and the repository: which git
+   * it is, and every setting and variable of Lo's own it's given.
+   */
+  get given(): readonly string[] {
+    const variables = gitEnvironment({}, { home: '', ceiling: '' }, this.remote, undefined);
+    return [
+      String(this.git),
+      ...settingsOf(this.#settings, this.remote, false),
+      ...Object.entries(variables).map(([name, value]) => `${name}=${value}`),
+    ];
+  }
+
+  /**
    * A git command on the repository at `location`, which git is always told, so it never looks
    * for one. With `fetching`, git may download from the remote and signs in to it with the token,
    * and only then. Once the runner has stopped, it fails: nothing more runs.
@@ -168,6 +181,12 @@ export class Runner {
     };
     child.gone.then(done, done);
   }
+}
+
+/** The settings a git gets on its command line: Lo's own, then a test's. */
+function settingsOf({ test }: RunnerSettings, remote: Remote, signIn: boolean): string[] {
+  const more = (test?.config ?? []).flatMap((setting) => ['-c', setting]);
+  return [...configArguments(remote, signIn), ...more];
 }
 
 export interface RunOptions {
@@ -270,7 +289,6 @@ export class GitCommand {
     const fetching = this.#fetching;
     // A token that can't be given to git safely isn't given at all: git signs in as nobody.
     const token = fetching?.token?.usable ? fetching.token : undefined;
-    const config = (this.#settings.test?.config ?? []).flatMap((setting) => ['-c', setting]);
     const env = gitEnvironment(
       this.#git.inherited,
       this.#settings,
@@ -281,8 +299,7 @@ export class GitCommand {
     const child = new Child(this.#git.program, {
       args: [
         ...repo,
-        ...configArguments(this.#remote, token !== undefined),
-        ...config,
+        ...settingsOf(this.#settings, this.#remote, token !== undefined),
         ...this.#args,
       ],
       env: { ...this.#env, ...env },

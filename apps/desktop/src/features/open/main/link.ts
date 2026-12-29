@@ -7,6 +7,7 @@ import {
   causeOf,
   decideAccount,
   GithubError,
+  isIssue,
   pullMerged,
   PullRef,
   readPullSummary,
@@ -24,7 +25,7 @@ import { parsePullLink, type PullLink } from '@lo/review';
 
 import { detailsOf, githubCause } from '../../../ipc/cause.ts';
 import type { GithubAccess } from '../../accounts/service.ts';
-import type { PullState } from '../../tab/contract.ts';
+import type { Heading, PullState } from '../../tab/contract.ts';
 import {
   accountOfTabs,
   accountToOpen,
@@ -228,9 +229,16 @@ export interface LinkOptions extends LookOptions {
 /**
  * Opens `text`, wherever it came from: a pull request in its tab, asking GitHub nothing first, as
  * the account the reader `chose`, or the one Lo's own keeping says ({@link accountToOpen}), which the
- * tab checks; any other web link in the browser. Anything else opens nothing, and says why.
+ * tab checks; any other web link in the browser. Anything else opens nothing, and says why. The tab
+ * shows `heading`, what the row the reader chose said of the pull request, until GitHub says how it
+ * is.
  */
-export async function link(text: string, options: LinkOptions, chose?: Chosen): Promise<Opened> {
+export async function link(
+  text: string,
+  options: LinkOptions,
+  chose?: Chosen,
+  heading?: Heading,
+): Promise<Opened> {
   const read = readLink(text);
   switch (read.kind) {
     case 'empty':
@@ -265,6 +273,7 @@ export async function link(text: string, options: LinkOptions, chose?: Chosen): 
   const id = tabs.open(
     { kind: 'pull', owner, repo, number },
     as === undefined ? undefined : { login: as },
+    heading,
   );
   return { kind: 'tab', id };
 }
@@ -341,8 +350,11 @@ async function lookAtPull(named: PullLink, options: LookOptions): Promise<Previe
     case 'open': {
       const { acting } = choice;
       if (acting.kind === 'account') {
-        const read = await readSummary(await github.client(acting.login), pull);
-        if (read.kind === 'missing') return blocked({ kind: 'missing' });
+        const client = await github.client(acting.login);
+        const read = await readSummary(client, pull);
+        if (read.kind === 'missing') {
+          return blocked({ kind: (await isIssue(client, pull)) ? 'issue' : 'missing' });
+        }
         return { kind: 'pull', owner, repo, number, as: acting, ...read.shown };
       }
       const read = await readSummary(github.anonymous, pull);

@@ -1,63 +1,9 @@
-// What of a code view the reader can see, since a key never acts on a line or a thread they can't.
-// Being on the pane's screen isn't enough: a popover, or a panel over a narrow window, can hide it.
+// Whether the reader can see a line of a code view, since a key never acts on one they can't.
 
 import type { EditorView } from '@codemirror/view';
 
+import { onScreen, uncovered, type Down } from '../sight.ts';
 import { drawnBottom, drawnTop } from './aligner.ts';
-
-/** A stretch of the page, down it, as the part a pane shows code in is. */
-export interface Down {
-  readonly top: number;
-  readonly bottom: number;
-}
-
-/** A part of the page, by its edges. */
-export interface Area extends Down {
-  readonly left: number;
-  readonly right: number;
-}
-
-/** How far apart the points looked at are, down the page: less than a line's height, in pixels. */
-const APART = 14;
-
-/** Where the points looked at are across, as shares of the width. */
-const ACROSS: readonly number[] = [0.5, 0.05, 0.95, 0.25, 0.75];
-
-/** Whether half a line, `line` pixels tall, of what's drawn over `down` is on `screen`, or all of it. */
-export function onScreen({ top, bottom }: Down, screen: Down, line: number): boolean {
-  const half = Math.min(bottom - top, line) / 2;
-  return bottom - half >= screen.top && top + half < screen.bottom;
-}
-
-/**
- * Whether any of `area` on `screen` shows `own`, rather than something over all of it: looked at in a
- * few places of each line's height, since the page can only be asked what's at a point.
- */
-export function uncovered(area: Area, own: Element, screen: Down = area): boolean {
-  // Where the page can't be asked, as in one with no layout, nothing is over anything. Nor can it be
-  // of what the pointer goes through, as a view that's drawn but not yet shown, which takes keys.
-  if (typeof document.elementFromPoint !== 'function') return true;
-  if (getComputedStyle(own).pointerEvents === 'none') return true;
-  const top = Math.max(area.top, screen.top);
-  const height = Math.min(area.bottom, screen.bottom) - top;
-  const width = area.right - area.left;
-  if (width <= 0) return false;
-  for (let down = Math.min(APART, height) / 2; down < height; down += APART) {
-    for (const share of ACROSS) {
-      const at = document.elementFromPoint(area.left + share * width, top + down);
-      if (at && own.contains(at)) return true;
-    }
-  }
-  return false;
-}
-
-/** Whether the reader can see `card`, of a view whose lines are `line` tall, on `screen`. */
-export function cardInSight(card: Element, screen: Down, line: number): boolean {
-  // Out of the page, its line far off the screen.
-  if (card.getClientRects().length === 0) return false;
-  const area = card.getBoundingClientRect();
-  return onScreen(area, screen, line) && uncovered(area, card, screen);
-}
 
 /** Where the line at `pos` in `view` is drawn, not the blocks around it, if it's on `screen`. */
 export function lineOn(view: EditorView, pos: number, screen: Down): Down | undefined {
@@ -73,4 +19,35 @@ export function lineInSight(view: EditorView, pos: number, screen: Down): boolea
   if (!line) return false;
   const { left, right } = view.dom.getBoundingClientRect();
   return uncovered({ ...line, left, right }, view.scrollDOM, screen);
+}
+
+/**
+ * Has `bring` bring the line at `pos` in `view` back, and says whether that moved it on the page: by
+ * half a line at least, as less is the editor putting a line that's there already a pixel or two off.
+ * The editor scrolls to it as it measures, which it does here.
+ */
+export function movesLine(view: EditorView, pos: number, bring: () => void): boolean {
+  const from = drawnTop(view, pos);
+  bring();
+  view.lineBlockAtHeight(0);
+  const to = drawnTop(view, pos);
+  // Far off the screen, a line isn't drawn.
+  if (from === undefined || to === undefined) return from !== to;
+  return Math.abs(to - from) >= view.defaultLineHeight / 2;
+}
+
+/**
+ * Where the cursor's line in `view` is drawn, from the cursor on, if it's drawn: of one that wraps,
+ * the row the cursor is on, and a header whole, as the cursor is on all of it.
+ */
+export function cursorBox(view: EditorView): DOMRect | undefined {
+  const { head } = view.state.selection.main;
+  const top = drawnTop(view, head);
+  const bottom = drawnBottom(view, head);
+  if (top === undefined || bottom === undefined) return undefined;
+  const caret = view.coordsAtPos(head);
+  if (caret && caret.top >= top && caret.bottom <= bottom) {
+    return new DOMRect(caret.left, caret.top, 0, caret.bottom - caret.top);
+  }
+  return new DOMRect(view.contentDOM.getBoundingClientRect().left, top, 0, bottom - top);
 }

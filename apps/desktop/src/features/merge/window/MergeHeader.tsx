@@ -1,7 +1,8 @@
 // The header's merge status, a dot and one line, and the merge panel that hangs from it, which a click
 // on it opens where it was clicked, and `m` at its end. Before the first read it says "Checking…". A
 // merge Lo sent shows there from the press: "Checking…" while it's held, "Merging…", then "Merged", with
-// the way on to the pull request above it, or that it couldn't, and why.
+// the way on to the pull request above it, or that it couldn't, and why. A pull request already
+// merged or closed as it's shown has no status: its state, first in the header, says so.
 
 import { Button, MergeStatus } from '@lo/ui';
 import { keyLabels } from '@lo/ui/commands';
@@ -18,7 +19,7 @@ import { endedWhy, openPull } from './merging.ts';
 import { catchUpQueue, queues } from './queued.ts';
 import { headerDrawn, sentOf } from './sent.ts';
 import { standingLine } from './standing.ts';
-import { merging, panels, shipping, statuses, takeStatus } from './store.ts';
+import { merging, panels, statuses, takeStatus } from './store.ts';
 import { readTyped } from './typed.ts';
 import { nextOf } from './words.ts';
 
@@ -39,15 +40,15 @@ function catchUp(id: string): void {
 }
 
 /**
- * Whether the pull request the header stands for has just merged, from a status drawn before, with
- * approve and ship's dialog not open to end on the mark's kiss: then the header's dot fills instead.
+ * Whether the pull request the header stands for has just merged, from a status drawn before: then
+ * the status stays, until the tab is shown again.
  */
 function useLanded(kind: string | undefined): boolean {
   const [seen, setSeen] = useState(kind);
   const [landed, setLanded] = useState(false);
   if (seen !== kind) {
     setSeen(kind);
-    setLanded(kind === 'merged' && seen !== undefined && shipping.getState().dialog === undefined);
+    setLanded(kind === 'merged' && seen !== undefined);
   }
   return landed;
 }
@@ -84,33 +85,38 @@ export function MergeHeader({ tab }: { tab: PullTab }) {
         : undefined;
   const why = sent?.needs ? endedWhy(tab.id, sent.job) : '';
   const line = standingLine(view, queue, sent, ended, why);
-  const landed = useLanded(line?.kind);
+  // "Checking…", before the first read, says nothing of where it stood.
+  const landed = useLanded(view?.kind === 'known' ? line?.kind : undefined);
   const drawn = line !== undefined;
   // How a merge ended is said in a toast while this isn't here to say it.
   useLayoutEffect(() => (drawn ? headerDrawn(tab.id) : undefined), [drawn, tab.id]);
   if (!line) return null;
   const next = line.kind === 'merged' && sent && !sent.job.earlier ? nextOf(sent.job) : undefined;
+  // Over, with nothing more to say than its state does.
+  const over = (state === 'merged' || state === 'closed') && !line.opens && !landed;
   return (
     <>
-      <span className="contents" {...(line.opens ? statusMenu : {})}>
-        <MergeStatus
-          kind={line.kind}
-          verdict={line.verdict}
-          detail={line.detail}
-          busy={line.busy}
-          keys={keyOf('merge.panel')}
-          onClick={
-            line.opens
-              ? // A key pressed on it is no click, and has no place.
-                (event) =>
-                  openPanel(tab.id, tab.number, event.detail === 0 ? undefined : event.clientX)
-              : undefined
-          }
-          expanded={line.opens ? open : undefined}
-          ref={setButton}
-          landed={landed}
-        />
-      </span>
+      {!over && (
+        <span className="contents" {...(line.opens ? statusMenu : {})}>
+          <MergeStatus
+            kind={line.kind}
+            verdict={line.verdict}
+            detail={line.detail}
+            busy={line.busy}
+            keys={keyOf('merge.panel')}
+            onClick={
+              line.opens
+                ? // A key pressed on it is no click, and has no place.
+                  (event) =>
+                    openPanel(tab.id, tab.number, event.detail === 0 ? undefined : event.clientX)
+                : undefined
+            }
+            expanded={line.opens ? open : undefined}
+            ref={setButton}
+            landed={landed}
+          />
+        </span>
+      )}
       {next !== undefined && sent && (
         <Button size="sm" onClick={() => openPull(sent.job, next)}>
           Open #{next}

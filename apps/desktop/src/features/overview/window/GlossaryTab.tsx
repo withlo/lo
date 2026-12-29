@@ -14,16 +14,14 @@ import {
   EmptyState,
   HintButton,
   HintRow,
-  Input,
-  Key,
   LinkButton,
   Page,
   PageStatus,
   Problem,
+  SearchField,
   Skeleton,
   Skeletons,
   StatusBar,
-  StatusKeys,
   type HeaderConnection,
   type ProblemAction,
 } from '@lo/ui';
@@ -37,18 +35,12 @@ import {
   termDetails,
 } from '@lo/ui/overview';
 import type { Overview } from '@lo/artifact';
-import {
-  memo,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type RefObject,
-} from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useStore } from 'zustand';
 
+import { HeldKeys } from '../../../window/commands/held.tsx';
 import { useMenuTarget } from '../../../window/commands/menus.tsx';
+import { RefusedStatus } from '../../../window/commands/notices.tsx';
 import { registry, setMiddle, useKeys } from '../../../window/commands/registry.ts';
 import { offlineLabel } from '../../../window/explain.ts';
 import { useSetting } from '../../settings/window/shared.ts';
@@ -105,15 +97,6 @@ import { working, workKey, type Working } from './working.ts';
 function keyOf(id: string): string[] | undefined {
   const [first] = registry().keysOf(id);
   return first && keyLabels(first, registry().system);
-}
-
-const onHeldKeys = (listener: () => void) => registry().onHeldKeys(listener);
-const heldKeys = () => registry().heldKeys();
-
-/** The keys held for a command still to come, as `g` before `g l`, or `d` before `d d`. */
-function HeldKeys() {
-  const held = useSyncExternalStore(onHeldKeys, heldKeys);
-  return held === '' ? null : <StatusKeys keys={held} />;
 }
 
 /** "214 terms", "1 term". */
@@ -207,40 +190,25 @@ function Filter({
   disabled: boolean;
 }) {
   const filter = useTabState(filters, tab.id);
-  const [focused, setFocused] = useState(false);
-  const keys = keyOf('glossary.filter');
   return (
-    <div
-      // Its key chip dims with it.
-      data-disabled={disabled ? '' : undefined}
-      className={`relative min-w-0 flex-1 ${disabled ? 'text-fg-disabled' : ''}`}
-    >
-      <Input
-        ref={field}
-        type="search"
-        aria-label="Filter terms"
-        placeholder="Filter terms"
-        value={filter}
-        disabled={disabled}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
-        onChange={(event) => filters.set(tab.id, event.target.value)}
-        onKeyDown={(event) => {
-          // Down from the field, or `⏎`, to the list, on its first row: not as an input method
-          // takes `⏎` to finish what it's composing.
-          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-          if (event.key !== 'ArrowDown' && event.key !== 'Enter') return;
-          event.preventDefault();
-          cursors.set(tab.id, undefined);
-          list.current?.focus();
-        }}
-      />
-      {!focused && filter === '' && keys && (
-        <span className="pointer-events-none absolute inset-y-0 end-8 flex items-center">
-          <Key keys={keys} quiet decorative />
-        </span>
-      )}
-    </div>
+    <SearchField
+      ref={field}
+      aria-label="Filter terms"
+      placeholder="Filter terms"
+      keys={keyOf('glossary.filter')}
+      value={filter}
+      disabled={disabled}
+      onChange={(event) => filters.set(tab.id, event.target.value)}
+      onKeyDown={(event) => {
+        // Down from the field, or `⏎`, to the list, on its first row: not as an input method
+        // takes `⏎` to finish what it's composing.
+        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+        if (event.key !== 'ArrowDown' && event.key !== 'Enter') return;
+        event.preventDefault();
+        cursors.set(tab.id, undefined);
+        list.current?.focus();
+      }}
+    />
   );
 }
 
@@ -640,7 +608,11 @@ export function GlossaryTabView({ tab }: { tab: GlossaryTab }) {
   return (
     <div
       ref={root}
+      // A click on the page anywhere but on a control goes to the list, for its keys.
       tabIndex={-1}
+      onFocus={(event) => {
+        if (event.target === event.currentTarget) list.current?.focus({ preventScroll: true });
+      }}
       data-lo-glossary-tab={tab.id}
       // With no list for its keys to be in, New term…'s is the tab's.
       data-lo-scope={shown && none ? 'glossary' : undefined}
@@ -708,19 +680,22 @@ export function GlossaryTabView({ tab }: { tab: GlossaryTab }) {
       </Page>
       <StatusBar
         start={
-          <PageStatus
-            checkedAt={state?.checkedAt ?? null}
-            now={now}
-            failed={
-              failed && failed.kind !== 'offline'
-                ? {
-                    label: 'Glossary',
-                    details: <NotChecked tab={tab} problem={failed} />,
-                    container: container(),
-                  }
-                : undefined
-            }
-          />
+          <>
+            <PageStatus
+              checkedAt={state?.checkedAt ?? null}
+              now={now}
+              failed={
+                failed && failed.kind !== 'offline'
+                  ? {
+                      label: 'Glossary',
+                      details: <NotChecked tab={tab} problem={failed} />,
+                      container: container(),
+                    }
+                  : undefined
+              }
+            />
+            <RefusedStatus />
+          </>
         }
         end={
           empty ? (

@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { markdownTree } from '@lo/markdown';
 
 import { IpcError } from '../../../ipc/contract.ts';
+import { notice, withdraw } from '../../../window/commands/notices.tsx';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { RightKept } from '../../tab/window/shared.ts';
 import type { Status } from '../contract.ts';
@@ -20,6 +21,7 @@ import {
   definition,
   followHints,
   goToAnswer,
+  goToReference,
   hints,
   hovers,
   listed,
@@ -35,7 +37,6 @@ import {
   typeOutline,
   viewClosed,
 } from './navigate.ts';
-import { said } from './said.ts';
 import { servers } from './servers.ts';
 import { statuses } from './status.ts';
 
@@ -185,6 +186,12 @@ async function settle(): Promise<void> {
   for (let round = 0; round < 5; round++) await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+/** Takes back why the last key did nothing, if it says so. */
+function unsay(): void {
+  const said = notice();
+  if (said) withdraw(said.title, said.body);
+}
+
 beforeEach(() => {
   seen.local = { kind: 'ready' };
   seen.commit = HEAD;
@@ -201,7 +208,7 @@ beforeEach(() => {
   seen.active = 't1';
   seen.saved.length = 0;
   closePeek(peekIn('t1') ?? '');
-  said.set('t1', undefined);
+  unsay();
   hints.setState({ on: false, pressed: undefined }, true);
   statuses.set('t1', null);
   servers.set('t1', null);
@@ -211,15 +218,15 @@ describe('gd', () => {
   it('asks nothing before the local copy, or without git, and says why', async () => {
     seen.local = { kind: 'fetching' };
     await definition(AT);
-    expect(said.get('t1')?.text).toBe('Fetching local copy…');
+    expect(notice()?.title).toBe('Fetching local copy…');
     seen.local = { kind: 'noGit' };
     await definition(AT);
-    expect(said.get('t1')?.text).toBe('Git wasn’t found');
+    expect(notice()?.title).toBe('Git wasn’t found');
     // Nor while the side's commit isn't known.
     seen.local = { kind: 'ready' };
     seen.commit = undefined;
     await definition(AT);
-    expect(said.get('t1')?.text).toBe('Fetching local copy…');
+    expect(notice()?.title).toBe('Fetching local copy…');
     expect(seen.asked).toEqual([]);
   });
 
@@ -234,7 +241,7 @@ describe('gd', () => {
       job: 'definitions',
       input: { view: 't1', key: HEAD, path: 'src/format.ts', line: 1, column: 14 },
     });
-    expect(said.get('t1')?.text).toBe('No definition of `parse`');
+    expect(notice()?.title).toBe('No definition of `parse`');
     expect(seen.peeks).toEqual([]);
   });
 
@@ -243,7 +250,7 @@ describe('gd', () => {
       throw new IpcError('unavailable', 'Fetching local copy…');
     });
     await definition(AT).catch(() => undefined);
-    expect(said.get('t1')?.text).toBe('Fetching local copy…');
+    expect(notice()?.title).toBe('Fetching local copy…');
   });
 
   it('cancels the question before when it’s asked again', async () => {
@@ -288,7 +295,9 @@ describe('gd', () => {
     goToAnswer();
     expect(peekIn('t1')).toBeUndefined();
     expect(seen.peeks.at(-1)).toEqual({ at: AT.at, shown: undefined, lines: undefined });
-    expect(seen.places).toEqual([['t1', 'src/parse.ts', 2, { from: 2, to: 2 }, 'old']]);
+    // It says which revision its line is of, with the lines there to find it by in another.
+    const of = { commit: HEAD, around: { from: 1, lines: ['export interface Line {}'] } };
+    expect(seen.places).toEqual([['t1', 'src/parse.ts', 2, { from: 2, to: 2 }, 'old', 'go', of]]);
   });
 
   it('draws an answer picked the first time as tall as the code it came with', async () => {
@@ -315,7 +324,7 @@ describe('gd', () => {
       fallback: 'TypeScript is starting',
     }));
     await definition(AT);
-    expect(said.get('t1')?.text).toBe('No definition of `parse`');
+    expect(notice()?.title).toBe('No definition of `parse`');
   });
 
   it('closes the peek on Esc, back on its line', async () => {
@@ -352,7 +361,12 @@ describe('gr', () => {
     });
     await settle();
     // Lines that came without theirs are read.
-    expect(listed.get('t1')?.texts.get(0)).toBe('export interface Line {');
+    const read = { from: 1, text: ['a', 'export interface Line {'] };
+    expect(listed.get('t1')?.texts.get(0)).toEqual(read);
+    // The line is found again by those around it, as for one that came with them.
+    goToReference('t1', 0);
+    const of = { commit: HEAD, around: { from: 1, lines: read.text } };
+    expect(seen.places.at(-1)).toEqual(expect.arrayContaining([of]));
 
     closeReferences();
     expect(seen.put).toEqual([{ open: true, right: undefined }]);
@@ -389,7 +403,7 @@ describe('gr with every reference outside the repository', () => {
       outside: 3,
     }));
     await references(AT);
-    expect(said.get('t1')?.text).toBe('3 references, all outside this repo');
+    expect(notice()?.title).toBe('3 references, all outside this repo');
     expect(seen.right).toEqual([]);
   });
 });
@@ -441,7 +455,7 @@ describe('gh', () => {
       job: 'hints',
       input: { view: 't1', key: HEAD, path: 'src/format.ts', from: 1, to: 9 },
     });
-    expect(said.get('t1')?.text).toBe(UNTRUSTED);
+    expect(notice()?.title).toBe(UNTRUSTED);
     expect(hints.getState()).toEqual({ on: false, pressed: undefined });
     // Nothing came, so nothing was turned on: the next gh asks again.
     seen.asked.length = 0;
@@ -453,7 +467,7 @@ describe('gh', () => {
     statuses.set('t1', statusOf('t1'));
     seen.answers.set('hints', (): Hints => ({ hints: [] }));
     await toggleHints();
-    expect(said.get('t1')?.text).toBe(UNTRUSTED);
+    expect(notice()?.title).toBe(UNTRUSTED);
     // Trusted, and TypeScript ready.
     statuses.set('t1', statusOf('t1', { kind: 'trusted', by: 'repo' }));
     seen.answers.set('hints', (): Hints => ({ hints: [HINT], label: 'TypeScript' }));
@@ -478,7 +492,7 @@ describe('gh', () => {
     for (const [found, text] of cases) {
       seen.answers.set('hints', () => found);
       await toggleHints();
-      expect(said.get('t1')?.text).toBe(text);
+      expect(notice()?.title).toBe(text);
       expect(hints.getState().on).toBe(false);
       expect(drawnIn('t1')).toEqual([]);
     }
@@ -487,7 +501,7 @@ describe('gh', () => {
   it('asks nothing before the local copy, and stays off', async () => {
     seen.local = { kind: 'fetching' };
     await toggleHints();
-    expect(said.get('t1')?.text).toBe('Fetching local copy…');
+    expect(notice()?.title).toBe('Fetching local copy…');
     expect(seen.asked).toEqual([]);
     expect(hints.getState().on).toBe(false);
   });
@@ -499,7 +513,7 @@ describe('gh', () => {
     }));
     await toggleHints();
     expect(drawnIn('t1')).toEqual([{ ...MARK, padding: { before: true, after: false } }]);
-    expect(said.get('t1')).toBeUndefined();
+    expect(notice()).toBeUndefined();
     await toggleHints();
     expect(drawnIn('t1')).toEqual([]);
     expect(hints.getState().on).toBe(false);
@@ -538,7 +552,7 @@ describe('gh', () => {
     redrawn('t3');
     await settle();
     expect(viewsAsked()).toEqual(['t1', 't2', 't3']);
-    expect(said.get('t2')).toBeUndefined();
+    expect(notice()).toBeUndefined();
     expect(drawnIn('t2')).toEqual([]);
     expect(drawnIn('t3')).toEqual([MARK]);
     // gh again, in any view: off in every view.
@@ -562,7 +576,7 @@ describe('gh', () => {
     redrawn('t1');
     await settle();
     expect(first?.aborted).toBe(true);
-    expect(said.get('t1')?.text).toBe(UNTRUSTED);
+    expect(notice()?.title).toBe(UNTRUSTED);
     expect(hints.getState()).toEqual({ on: false, pressed: undefined });
     // So the first gh once it's trusted shows them.
     statuses.set('t1', statusOf('t1', { kind: 'trusted', by: 'repo' }));
@@ -583,7 +597,7 @@ describe('gh', () => {
     late?.({ hints: [HINT], label: 'TypeScript' });
     await settle();
     expect(seen.hints).toEqual([]);
-    expect(said.get('t1')).toBeUndefined();
+    expect(notice()).toBeUndefined();
     expect(hints.getState().on).toBe(false);
     // Nor while hints are on: a view that closed while it asked draws nothing, and turning them
     // off leaves it be.
@@ -637,21 +651,21 @@ describe('K and the pointer resting', () => {
     seen.answers.set('hover', (): Hover => ({ ...read, tree: undefined }));
     await typeOf(AT);
     expect(hovers.getState()).toBeUndefined();
-    expect(said.get('t1')?.text).toBe('No type for this name');
+    expect(notice()?.title).toBe('No type for this name');
   });
 
   it('says so when K finds nothing, but a rest that finds nothing says nothing', async () => {
     seen.answers.set('hover', () => ({ none: true }));
     await typeOf(AT);
-    expect(said.get('t1')?.text).toBe('No type for this name');
+    expect(notice()?.title).toBe('No type for this name');
     // Why the server didn't answer, when one could have, is on its own status item, not here.
     seen.answers.set('hover', () => ({ none: true, fallback: 'TypeScript is starting' }));
     await typeOf(AT);
-    expect(said.get('t1')?.text).toBe('No type for this name');
-    said.set('t1', undefined);
+    expect(notice()?.title).toBe('No type for this name');
+    unsay();
     rested('t1', 'diff', PLACE);
     await settle();
-    expect(said.get('t1')).toBeUndefined();
+    expect(notice()).toBeUndefined();
   });
 
   it('shows no card when the reader presses a key while K asks', async () => {

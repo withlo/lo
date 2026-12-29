@@ -28,13 +28,23 @@ A request is matched by its key:
   recorded write matches only a body serialized exactly as it was then: compact JSON, keys in the
   same order.
 
-A conditional read has no recording when it carries the ETag or time of the last answer recorded for
-its resource, but the recording never sent it back: how often an app polls depends on how long a
-test takes, so a poll can come after the last one recorded. When the recording polled that resource
-with the same kind of condition, an ETag or a time, the replay answers it as GitHub does for a state
-that hasn't changed, a `304` with the state's ETag, time and API headers and no content. Any other
-conditional read the cassette has no answer for, such as an ETag where the recording polled by time,
-an earlier state's, or a resource it only read, is still a request it can't answer.
+A conditional read may have no recording: how often an app asks whether something changed depends on
+how long a test takes. The replay answers it as GitHub does for a state that hasn't changed, a `304`
+with the state's ETag, time and API headers and no content, in two cases:
+
+- it carries the ETag of the last answer the replay gave for its resource, whether or not the
+  recording ever asked by ETag. So a test no longer fails when Lo starts to ask by ETag what it read
+  another way before: count the requests in `seen` where that matters;
+- it carries the ETag or time of the last answer recorded for its resource, and the recording polled
+  that resource with the same kind of condition.
+
+Any other conditional read, such as one with an earlier state's ETag, or by time for a resource the
+recording only read, is still a request it can't answer.
+
+To show what Lo does when something changes on GitHub after all that was recorded, a test says so
+with `replay.now(what, change)`: `what` is a resource's address or a GraphQL operation's name, and
+`change` edits the last body recorded for it. The resource gets an ETag of its own then, so Lo gets
+the change the next time it asks, and a `304` after.
 
 Each key's responses come back in the order they were recorded, and the last one repeats, the steady
 state of a poll. Where an app's test could poll past the answers recorded before a write, it serves
@@ -62,6 +72,31 @@ shows of the layers (`StackLayers`) is asked for as they're found, so some of th
 recorded together are answered out of that. An answer a cassette did record always comes first. The
 `neighbours` cassette holds GitHub's own answers to every step, asked one at a time, so their order
 doesn't turn on how long GitHub took over each.
+
+### A timeline nobody looks at
+
+Lo reads a pull request's timeline, and what goes beside its description (`Timeline` and
+`PullRequestSidebar`), as its tab comes on screen, whatever view the tab opens on. Most cassettes
+were recorded when it read them only once the timeline was shown. For a pull request a cassette
+recorded none of, the replay answers as for one nothing has happened to since it was opened, with no
+description (`src/timelines.ts`), so a test of the diff or the overview needs nothing of it. Record
+a cassette's own for a test that looks at one. Once it has an answer to either about a pull request,
+only that answers it.
+
+### Check runs that go on
+
+While some of a head's check runs are going, Lo looks every few seconds whether another has finished
+(`GET commits/<head>/check-runs`), and checks the pull request at once when one has. How many times
+it does depends on how long it runs, and most cassettes were recorded before it did. For a head a
+cassette recorded none of, the replay says that none has since the last check it answered with
+(`src/runs.ts`), so what a test sees change comes with the checks recorded, as it did.
+
+### An overview's text
+
+Lo asks for an overview's `artifact.md` by its path in the overview's commit
+(`GET contents/artifact.md?ref=<commit>`) beside the commit's tree, not by its ID once the tree has
+named it. For a cassette that recorded the tree and the file by its ID, the replay answers with that
+file (`src/overviews.ts`), as GitHub gives one by its path.
 
 ### When a query changes
 
@@ -443,10 +478,8 @@ repository leaves out. `app_merge_ship_queued` is Lo turning on "Merge when read
 way while its `ci` ran again; rozed-bot turned it off on GitHub after, before `ci` passed, so #277
 never joined the queue and `e4/queued` is still at `MERGE_E4.queued`. As GitHub takes no approval
 from a pull request's author, `app_merge_ship_queued_others`, with someone else as #277's author and
-approve and ship approving it first, is derived, and so are `app_merge_ship_queued_conflict`, where
-it then reads as conflicting, `app_merge_ship_queued_moved`, where a push came after the plan, and
-`app_merge_ship_watched`, where someone pushed once "Merge when ready" was on and the watch turned
-it off.
+approve and ship approving it first, is derived, and so is `app_merge_ship_watched`, where someone
+pushed once "Merge when ready" was on and the watch turned it off.
 
 ## The fake language server
 

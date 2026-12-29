@@ -15,7 +15,7 @@ import { HintButton } from './HintButton.tsx';
 import { HintRow } from './HintRow.tsx';
 import { MoreButton } from './MoreButton.tsx';
 import { menuOpenedByKey, menuOpener } from './opener.ts';
-import { TOOLTIP_DELAY, TooltipGroup } from './Tooltip.tsx';
+import { TOOLTIP_DELAY } from './Tooltip.tsx';
 import { useControl } from './useControl.ts';
 
 const LINE: LineTarget = { kind: 'line', at: { file: 'a.ts', side: 'new', line: 3 } };
@@ -31,7 +31,7 @@ function draw(node: ReactNode): HTMLElement {
   host.className = 'lo-app';
   document.body.append(host);
   const root = createRoot(host);
-  act(() => root.render(<TooltipGroup>{node}</TooltipGroup>));
+  act(() => root.render(node));
   onTestFinished(() => {
     act(() => root.unmount());
     host.remove();
@@ -46,7 +46,7 @@ function held(): { registry: Registry; ran: Ran[] } {
   return { registry, ran };
 }
 
-test('a hint is a button: its command’s label, then its key, and a click runs the command', () => {
+test('a hint is a button: its command’s label, then its key, and a click runs the command', async () => {
   const { registry, ran } = held();
   const host = draw(<HintButton command="diff.comment" target={LINE} />);
   const button = host.querySelector('button')!;
@@ -56,7 +56,7 @@ test('a hint is a button: its command’s label, then its key, and a click runs 
   act(() => button.click());
   expect(ran).toEqual([['diff.comment', LINE]]);
   // The keymap file moves its key, and the hint follows.
-  act(() => void registry.setKeymap('bind C diff.comment'));
+  await act(async () => void registry.setKeymap('bind C diff.comment'));
   expect(button.querySelector('kbd')?.textContent).toBe('C');
 });
 
@@ -67,14 +67,14 @@ test('a hint whose command can’t run is dimmed, says why, and runs nothing', (
   expect(button.textContent).toBe('Comment on the linec');
   expect(button.getAttribute('aria-disabled')).toBe('true');
   expect(document.getElementById(button.getAttribute('aria-describedby')!)?.textContent).toBe(
-    'Comment doesn’t apply here.',
+    'Go to a line first',
   );
   act(() => button.click());
   expect(ran).toEqual([]);
   expect(draw(<HintButton command="diff.nothing" />).querySelector('button')).toBeNull();
 });
 
-test('a hint whose command has nothing to say is dimmed with no tooltip, and follows the history', () => {
+test('a hint whose command has nothing to say is dimmed with no tooltip, and follows the history', async () => {
   vi.useFakeTimers();
   onTestFinished(() => {
     vi.useRealTimers();
@@ -101,7 +101,7 @@ test('a hint whose command has nothing to say is dimmed with no tooltip, and fol
   });
   expect(host.querySelector('.tooltip')).toBeNull();
   // Somewhere to go back to, and it's drawn again, ready.
-  act(() => {
+  await act(async () => {
     registry.history.register('', 'diff', () => true);
     registry.history.record({ view: 'diff', at: { kind: 'none' } });
   });
@@ -139,7 +139,7 @@ test('a command’s button has a tooltip only where it says more than the button
   expect(tipOn(<CommandButton command="app.add" />)).toBe('Offline');
 });
 
-test('a control is drawn again only when what it shows changes, not at each step of the history', () => {
+test('a control is drawn again only when what it shows changes, not at each step of the history', async () => {
   const { registry } = held();
   let draws = 0;
   function Counted() {
@@ -148,12 +148,12 @@ test('a control is drawn again only when what it shows changes, not at each step
   }
   draw(<Counted />);
   const before = draws;
-  act(() => {
+  await act(async () => {
     registry.history.register('', 'diff', () => true);
     registry.history.record({ view: 'diff', at: { kind: 'none' } });
   });
   expect(draws).toBe(before);
-  act(() => void registry.setKeymap('bind C diff.comment'));
+  await act(async () => void registry.setKeymap('bind C diff.comment'));
   expect(draws).toBe(before + 1);
 });
 

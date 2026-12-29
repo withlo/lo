@@ -16,13 +16,21 @@ describe('Layout', () => {
     expect(layout.fileLine('old', 1)).toBe(0);
   });
 
+  test('holds a file of more lines than a call takes arguments', () => {
+    const lines = Array.from({ length: 130_000 }, (_, at) => `line ${at + 1}`);
+    const layout = new Layout([{ path: 'lock.json', old: [], new: lines }]);
+
+    expect(layout.files[0]!.new).toEqual({ header: 1, count: 130_000 });
+    expect(layout.text.new === `lock.json\n${lines.join('\n')}`).toBe(true);
+  });
+
   test('moves the files after one whose lines are loaded', () => {
     const layout = new Layout([
       { path: 'big', old: [], new: [] },
       { path: 'next', old: ['1'], new: ['1'] },
     ]);
 
-    layout.setCount('old', 0, 5000);
+    layout.setCounts([{ file: 0, old: 5000, new: 0 }]);
 
     expect(layout.files[1]!.old).toEqual({ header: 5002, count: 1 });
     expect(layout.files[1]!.new).toEqual({ header: 2, count: 1 });

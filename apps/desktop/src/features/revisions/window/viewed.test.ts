@@ -12,6 +12,7 @@ import {
   markedByKey,
   oneTooMany,
   passedOver,
+  showsRevision,
   toggleViewed,
   viewedFailureOf,
   viewedMarkOf,
@@ -76,7 +77,6 @@ function comparing(from: string | null, to = HEAD): ComparisonView {
     offered: null,
     waitingFor: null,
     settled: true,
-    nothingNewSince: null,
     replay: null,
     conflicted: 0,
     uncertain: false,
@@ -189,6 +189,34 @@ describe('e on a file', () => {
     expect(failure()).toBeUndefined();
   });
 
+  it.for(['src/a.ts', 'src/b.ts'])(
+    'a mark on %s whose answer was lost says so only until GitHub shows it went',
+    async (path) => {
+      const failure = () => viewedFailureOf(viewedMarksOf(TAB), { text: path });
+      const reason = 'GitHub didn’t respond.';
+      answers['revisions.markViewed'] = () => ({ kind: 'failed', reason, details: 'x' });
+      toggleViewed(TAB, file(path));
+      await answered();
+      expect(failure()?.reason).toBe(reason);
+      // Read again, GitHub has neither.
+      listed(
+        files([
+          ['src/a.ts', 'unviewed'],
+          ['src/b.ts', 'viewed'],
+        ]),
+      );
+      expect(failure()?.reason).toBe(reason);
+      // It has both by now.
+      listed(
+        files([
+          ['src/a.ts', 'viewed'],
+          ['src/b.ts', 'unviewed'],
+        ]),
+      );
+      expect(failure()).toBeUndefined();
+    },
+  );
+
   it('a failure goes as the repo is switched to another account, and one that comes later shows nowhere', async () => {
     const failure = () => viewedFailureOf(viewedMarksOf(TAB), { text: 'src/a.ts' });
     answers['revisions.markViewed'] = () => ({ kind: 'failed', reason: null, details: 'x' });
@@ -292,6 +320,35 @@ describe('what e refuses before anything is sent', () => {
 
     said.pull = pull({ newer: NEWER });
     expect(toggleViewed(TAB, file('src/b.ts'))).toEqual({ kind: 'clearing' });
+  });
+
+  it('marking until a push the reader loaded is on screen, by its name, but not clearing', async () => {
+    const heads = [OLDER, HEAD].map((head, at) => ({
+      head,
+      number: at + 4,
+      pushedAt: { kind: 'unknown' as const },
+      forced: false,
+      pusher: null,
+      rebased: false,
+      available: true,
+    }));
+    const loaded = { ...comparing(null), comparison: null, revisions: heads };
+    // The tab says it's on it before the revisions do.
+    showView({ ...loaded, shown: OLDER });
+    const gone = showsRevision(TAB, OLDER, null);
+    expect(await refused('src/a.ts')).toBe('r5 isn’t on screen yet');
+    showView(loaded);
+    expect(await refused('src/a.ts')).toBe('r5 isn’t on screen yet');
+    expect(toggleViewed(TAB, file('src/b.ts'))).toEqual({ kind: 'clearing' });
+    gone();
+    showsRevision(TAB, HEAD, null);
+    expect(toggleViewed(TAB, file('src/a.ts'))).toEqual({ kind: 'marking' });
+  });
+
+  it('marking in two older revisions compared, with the newest loaded and nothing on its way', async () => {
+    showView({ ...comparing(null, OLDER), revisions: [] });
+    onTestFinished(showsRevision(TAB, OLDER, 'r1..r3'));
+    expect(await refused('src/a.ts')).toBe('Compare up to the latest revision first');
   });
 
   it('either while GitHub has asked Lo to hold off, or can’t be reached', async () => {

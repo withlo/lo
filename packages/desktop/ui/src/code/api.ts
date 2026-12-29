@@ -16,7 +16,10 @@ import type {
   Target,
   VimKey,
 } from '../commands/index.ts';
+import type { ViewFinder } from '../find.ts';
+import type { SideRoom } from '../fit.ts';
 import type { IconName } from '../icons.ts';
+import type { Selected } from './selected.ts';
 
 export type {
   Away,
@@ -133,13 +136,22 @@ export interface DiffFile {
   change: 'added' | 'modified' | 'deleted';
   /**
    * Each side's lines, none on a side the file isn't on. Absent, the file is kept out of the view
-   * until it's loaded: `za` asks for it with the `load` event, and `setLines` brings it.
+   * until it's loaded, unless it's `coming`: `za` asks for it with the `load` event, and `setLines`
+   * brings it.
    */
   lines?: { old: readonly string[]; new: readonly string[] };
+  /**
+   * Its lines are on their way, with nobody asking: until `setLines` brings them, its header has a
+   * wait under it, or, `collapsed`, the row that opens it. `setSkip` or `loadFailed` says none
+   * come.
+   */
+  coming?: boolean;
   /** Why the file isn't shown as a diff: its note says so in place of its lines. */
   skip?: 'binary' | 'large' | 'generated' | 'empty';
   /** Starts closed into one block, as a viewed or generated file does; `za` opens it. */
   collapsed?: boolean;
+  /** What's open of the unchanged lines its diff collapses, as another view had it (`left`). */
+  opened?: Opened | undefined;
   header: FileHeader;
   /**
    * Lines, first to last, that `lines` holds only as placeholders, as GitHub's diff leaves out the
@@ -151,6 +163,51 @@ export interface DiffFile {
   diff?: FileDiff;
   /** Its highlighting, when it's known as the view is made, as `setTokens` gives it. */
   tokens?: { old?: Uint32Array | undefined; new?: Uint32Array | undefined };
+}
+
+/** The unchanged lines of a file the reader has open, of those its diff collapses. */
+export interface Opened {
+  /** Runs of the older side's lines, first to last, in order. */
+  readonly lines: readonly { readonly first: number; readonly last: number }[];
+  /** Whether it's opened whole, as `zR` does, so what's collapsed later is open too. */
+  readonly whole: boolean;
+}
+
+/** Where the reader is in a thread's popover. */
+export interface Reading {
+  /**
+   * What has focus in it: a comment, by its id, or, as `''`, anything else in it. Nothing while
+   * focus is elsewhere.
+   */
+  readonly focus: string | undefined;
+  /** How far down its comments are scrolled, in pixels. */
+  readonly scrolled: number;
+}
+
+/** The thread whose popover is pinned in a view, by its id, and where the reader is there. */
+export interface PinnedLeft extends Reading {
+  readonly thread: string;
+}
+
+/** What the reader has open in a diff view, for the view that takes its place to have it so too. */
+export interface Left {
+  /** Each file with its lines in: whether it's closed into one block, and what's open of it. */
+  readonly files: ReadonlyMap<string, { readonly closed: boolean; readonly opened: Opened }>;
+  /** The threads between lines they opened or closed since the caller last said, by their ids. */
+  readonly threads: ReadonlyMap<string, boolean>;
+  /** The threads' popover, while one is pinned beside lines. */
+  readonly pinned: PinnedLeft | undefined;
+}
+
+/**
+ * A file's lines as `setLines` brings them, with what's known of them, as {@link DiffFile} has it.
+ */
+export interface BroughtFile {
+  id: string;
+  lines: { old: readonly string[]; new: readonly string[] };
+  diff?: DiffFile['diff'];
+  tokens?: DiffFile['tokens'];
+  gaps?: DiffFile['gaps'];
 }
 
 /** One end of moved code: a file's lines, first to last, on the side it's on. */
@@ -179,6 +236,8 @@ export interface DiffInit {
   files: readonly DiffFile[];
   note?: DiffNote;
   layout: DiffLayout;
+  /** How it's laid out where two sides are tight (`room`): as `layout` says, unless this does. */
+  tight?: DiffLayout | undefined;
   /** The keys Vim runs Lo's motions with, and the keymap's `vim` lines, from the registry. */
   vimKeys: readonly VimKey[];
   /** The nonce the window's content security policy lets the view's style elements carry. */
@@ -443,7 +502,10 @@ export type RenderNotes = (
 export type JumpTo = 'change' | 'file' | 'thread' | 'note';
 
 /** How the reader went from the thread `]t` took them to: see `strayed`. */
-export type Strayed = 'moved' | 'jump';
+export type Strayed = 'moved' | 'jump' | 'short';
+
+/** What a code view's own key that searches asks for: the find bar, or a match on or back. */
+export type FindKey = 'open' | 'next' | 'previous';
 
 /**
  * What `fold` does at a place. To the unchanged lines there, or those above and below what's shown
@@ -499,8 +561,7 @@ export interface ComposerEvents {
   lines?(at: Place | Span): void;
 }
 
-/** A comment box's handle. */
-/** How a box held as text, not as a card, shows. */
+/** What a box held, as while what its text goes with is sent, shows where it has no text. */
 export interface HeldText {
   /** What it says where it has no text, as an empty state's row: "No summary". */
   readonly empty: string;
@@ -508,6 +569,7 @@ export interface HeldText {
   readonly icon: IconName;
 }
 
+/** A comment box's handle. */
 export interface Composer {
   /** The text so far. */
   readonly text: string;
@@ -520,6 +582,11 @@ export interface Composer {
    * While its preview shows, that takes focus.
    */
   focus(): void;
+  /**
+   * Brings the box on screen whole, by the least scroll that does, as it does as it's focused: for
+   * one opened as it was ({@link ComposeOptions.kept}) where the reader asked for it to go.
+   */
+  reveal(): void;
   /**
    * Types `text` at the cursor as the reader sees it: where it is in insert mode, and after the
    * character it's on otherwise.
@@ -537,26 +604,21 @@ export interface Composer {
    */
   preview(on: boolean): void;
   /**
-   * Takes the text as it is, to be sent: no key changes it, and focus in the box goes back to its
-   * line, as `hold` has it, while the box still shows it as it was written. `hold` follows: `true`
-   * as the comment is ready to draw, or `false` to write on.
+   * Takes the text as it is, to be sent, so that nothing typed then is lost as the box closes: no
+   * key changes it, insert mode ends, and in a code view focus in the box goes back to its line at
+   * once, so the next key is the code's. The box shows it as it was written until it's closed, as
+   * its comment's card is drawn; `false` has it written in again, as where nothing goes.
    */
-  freeze(): void;
+  freeze(on: boolean): void;
   /**
-   * Holds the text as it is, as while it's being sent, so that nothing typed then is lost as the
-   * box closes once it's sent: no key changes it, and insert mode ends. While it's held the box
-   * shows only its `sent` part, the comment as its card will draw it, as tall as that card, its
-   * frame stepping aside where a card or a popover holds it. In a code view, focus in it goes back
-   * to its line at once, so the next key is the code's; `Esc` in it does the same. `false` lets it
-   * go, and the box is back as it was, with its text.
-   *
-   * Held with `text`, as a review's summary is while the review is sent, the box stays as it was
-   * written, in the room it took, head and foot too: only its text is held, read-only and muted.
+   * Holds the text as it is, as a review's summary is while the review is sent: the box stays as it
+   * was written, in the room it took, head and foot too, its text read-only and muted, or `text`
+   * where it has none. `false` lets it go, focus where it was.
    */
-  hold(on: boolean, text?: HeldText): void;
+  hold(on: boolean, text: HeldText): void;
   /**
-   * Closes the box, as after it was sent: in a code view, taking what comes under its line next as
-   * what was sent, at once. On screen, the box stays as it is, held, the comment on it, until the
+   * Closes the box, as its comment is sent: in a code view, taking what comes under its line next as
+   * what was sent, at once. On screen, the box stays as it is, the comment on it, until the
    * comment's own card is drawn there, which takes its place in one step; or until the reader's
    * next input. With `landed`, that card is drawn already, or about to be: the box goes with it
    * if it's measured in the next two frames, and by itself then. All of it
@@ -619,11 +681,6 @@ export interface BoxParts {
   note: HTMLElement;
   /** In the editor's place while the box previews: the text rendered. */
   preview: HTMLElement;
-  /**
-   * In place of everything else while the box's text is held (`hold`), as from the moment it's
-   * sent: the comment as its card will draw it, marked as being sent.
-   */
-  sent: HTMLElement;
   /** Over the editor, shown while files are dragged over the box. */
   dropzone: HTMLElement;
   /** Under the editor: the files being attached. */
@@ -750,30 +807,50 @@ export interface Probe {
   spotBottom(spot: Spot): number | undefined;
 }
 
+/**
+ * What the reader has in hand in a diff: code they `selected`; `words` they selected in a card, as a
+ * thread's, while some of them can be seen; a popover of `threads` they opened; and a `peek`, or an
+ * overview's `note`, open in it. Each is the number it got as they took it up, which no other has in
+ * any diff, so the same taken up again is another.
+ */
+export interface InHand {
+  readonly selected?: number | undefined;
+  readonly words?: number | undefined;
+  readonly threads?: number | undefined;
+  readonly peek?: number | undefined;
+  readonly note?: number | undefined;
+}
+
 /** A pull request's diff, both sides in one scroll. */
 export interface DiffView extends KeySource {
   /** Shows a file's diff. Its lines must be in the view already. */
   setDiff(file: string, diff: FileDiff): void;
+  /**
+   * Whether its files are only some of the diff's, the rest still to come: a search says so.
+   */
+  setPartial(partial: boolean): void;
   /** Shows the code the pull request moves. */
   setMoves(moves: readonly MovedCode[]): void;
   /** Highlights a side of a file from `@lo/syntax`'s `[from, to, token]` triples over its text. */
   setTokens(file: string, side: Side, triples: Uint32Array): void;
   /**
-   * Brings in a file's lines: those of a file kept out, as after `load`, or the whole of one in
-   * place of what it showed, its gaps filled, as when the local copy replaces GitHub's diff. When
-   * the new lines hold every old one at the same place, gaps aside, with any more after them, only
-   * the lines that differ change, so the cursor keeps its line and the scroll its place; otherwise
-   * every line is replaced, and the cursor goes to the nearest line with the text it was on.
-   * `diff`, given, shows with the new lines at once: pass it when swapping a shown file. Without
-   * it, a kept-out file's diff follows with `setDiff`, and a shown file keeps its own only while
-   * its lines outside its gaps stay as they were, and as many, and otherwise waits for `setDiff`.
-   * Highlighting follows with `setTokens`.
+   * Brings in files' lines, drawing once for them all: those of a file on its way or kept out, as
+   * after `load`, or the whole of one in place of what it showed, its gaps filled, as when the
+   * local copy replaces GitHub's diff. When the new lines hold every old one at the same place,
+   * gaps aside, with any more after them, only the lines that differ change, so the cursor keeps
+   * its line and the scroll its place; otherwise every line is replaced, and the cursor goes to the
+   * nearest line with the text it was on. A file's `diff`, given, shows with the new lines at once:
+   * pass it when swapping a shown file. Without it, a kept-out file's diff follows with `setDiff`,
+   * and a shown file keeps its own only while its lines outside its gaps stay as they were, and as
+   * many, and otherwise waits for `setDiff`. Highlighting not given follows with `setTokens`. A
+   * `reveal` or `showThread` that got as far as the header of a file on its way goes on to its line
+   * then, unless the reader has done something else since.
    */
-  setLines(
-    file: string,
-    lines: { old: readonly string[]; new: readonly string[] },
-    diff?: FileDiff,
-  ): void;
+  setLines(files: readonly BroughtFile[]): void;
+  /**
+   * Says no lines come for a file on its way after all, and why, as {@link DiffFile.skip} has it.
+   */
+  setSkip(file: string, skip: 'binary' | 'large' | 'empty'): void;
   /**
    * Whether `setLines` with these lines and diff would draw a shown file in the rows it has now,
    * each a line or a collapsed run, on the same sides: so swapping it in moves nothing on screen.
@@ -784,31 +861,47 @@ export interface DiffView extends KeySource {
     diff: FileDiff,
   ): boolean;
   /**
-   * Says a file asked for with `load` couldn't be loaded, and why, as `failure` has it: its
-   * `Problem` says so under its header, and `za` asks again.
+   * Gives the view a shown file's whole lines and their diff, which wait for `setLines` to bring
+   * them, so nothing on screen moves. Until then the file stays as it is, but what it has only as
+   * placeholders is copied from them, and its folds say they open. `canFold` goes by them, for a
+   * caller that brings them before `fold`.
+   */
+  setWaiting(
+    file: string,
+    lines: { old: readonly string[]; new: readonly string[] },
+    diff: FileDiff,
+  ): void;
+  /**
+   * Says a file on its way, or asked for with `load`, couldn't be loaded, and why, as `failure` has
+   * it: its `Problem` says so under its header, and `za` asks again.
    */
   loadFailed(file: string, failure?: ReadFailure): void;
   setHeader(file: string, header: FileHeader): void;
   /**
-   * Lays the diff out again, keeping the cursor's line on screen: or, with focus in the peek, the
-   * peek's line, where the cursor goes, as it does as the peek closes, and focus stays in the peek.
-   * The reader changed it, so focus comes to the code, unless `focus` is false, as when the code
-   * goes beside another view: then focus stays where it is. Side by side is drawn only while the
-   * box is wide enough for it (`narrow`): until then the diff stays inline.
+   * Lays the diff out again. The line the reader is at stays where it is on screen, or the line at
+   * the top where that's off it, as when the room changes (`room`); so does focus, and what's open.
+   * The reader changed it, so focus from outside the view comes to the code, unless `focus` is
+   * false, as when the code goes beside another view. `tight` is the layout where two sides are
+   * tight, `layout` unless given, and with room for none the diff is inline. It's the room the box
+   * has now (`room`) that counts.
    */
-  setLayout(layout: DiffLayout, options?: { readonly focus?: boolean }): void;
+  setLayout(
+    layout: DiffLayout,
+    options?: { readonly focus?: boolean; readonly tight?: DiffLayout | undefined },
+  ): void;
   /**
-   * Whether the box is too narrow to draw side by side: under 480 px, twice the narrowest a side is
-   * drawn. Meanwhile a diff asked for side by side draws inline, and is side by side again as soon
-   * as the box is 480 px, keeping the line at the top of the screen where it is; `narrowed` says
-   * when this changes.
+   * The box's room for two sides: `full` from 900 px, `tight` under that, and `none` under 480, where
+   * the diff is inline whatever was asked for. As it changes, the diff is drawn as asked for in it,
+   * and `roomed` says so. The line the reader is at stays where it is, or the line at the top of the
+   * screen where that's off it. More room, while an edge is dragged or the window changes width,
+   * counts once that's over: dragged back and forth over 900 px, the diff turns inline once.
    */
-  readonly narrow: boolean;
+  readonly room: SideRoom;
   /**
    * Shares the width between the sides, side by side: the old side `share` of it, or half with
    * none, as the reader keeps it for every side-by-side diff. Each side keeps its minimum, the
    * larger of 240 px and a quarter of the width, and at 480 px they split evenly, with no edge
-   * between them; narrower, the diff is inline (`narrow`). The code under the file's header pinned
+   * between them; narrower, the diff is inline (`room`). The code under the file's header pinned
    * at the top of the screen stays where it is, the rows level as the lines wrap anew.
    */
   setSides(share: number | undefined): void;
@@ -835,7 +928,9 @@ export interface DiffView extends KeySource {
    * the room the box left, where that's tall enough. What comes with the reader's input leaves what
    * they read where it is: the comment box they write in, or the thread they clicked; or else the
    * cursor's line, while it's on screen; or else the top of the screen. `]t` counts the threads
-   * waiting on screen, which come as it's pressed. What the reader does to a thread, such as
+   * waiting on screen, which come as it's pressed. One that comes inside a fold on screen leaves it
+   * closed, however threads show: its row says so, until a press on that, or going to the thread,
+   * opens it there. What the reader does to a thread, such as
    * opening it, keeps its line where it is. With `now`, lines on screen take their threads at once
    * too: for a view the reader hasn't seen yet, as one made in the same task.
    */
@@ -856,16 +951,17 @@ export interface DiffView extends KeySource {
    */
   setThreadsMode(mode: ThreadsMode): void;
   /**
-   * Replaces the drafts the marks show beside lines: a new comment's while its box is open, and the
-   * words of each comment not sent once its box closed. Nothing on screen moves for them, and
-   * between lines nothing draws them.
+   * Replaces the drafts the marks show: a new comment's while its box is open, and the words of each
+   * comment not sent once its box closed. A line one is on shows among collapsed ones, and a file that
+   * shows none of its lines says in its header which are on them. What's at the top of the screen
+   * stays where it is.
    */
   setDrafts(drafts: readonly DraftMark[]): void;
   /**
-   * Beside lines, opens the box of the draft whose mark is on line `at`, or on thread `thread`'s
-   * line, as a click on the mark does: one closed, one in a thread the popover there shows first,
-   * else focuses one open there. Says whether there was one. A key's line target says where there
-   * is (`draft`).
+   * Opens the box of the draft whose mark is on line `at`, line 0 being its file's header, or on
+   * thread `thread`'s line, as a click on the mark does: one closed, one in a thread there first,
+   * else focuses one open there. A file that shows none of its lines opens first for one on them, the
+   * first of several. Says whether there was one. A key's target says where there is (`draft`).
    */
   openDraft(at: Place | { readonly thread: string }): boolean;
   /**
@@ -895,9 +991,16 @@ export interface DiffView extends KeySource {
   pinned(): readonly string[];
   /** Whether the popover is pinned, with threads in it or a comment box alone. */
   popoverPinned(): boolean;
+  /** What the reader has in hand in it. */
+  inHand(): InHand;
+  /** Goes back to `what` they have in hand, wherever they've scrolled since, with focus there. */
+  backTo(what: keyof InHand): void;
+  /** Ends what they've selected of the words in a card. */
+  endWords(): void;
   /**
    * Closes the popover, as `Esc` does: focus in it goes to its line. A comment box open in it
-   * closes first, keeping its draft. Says whether one was open.
+   * closes first, keeping its draft. With words of it selected, those end, and it stays. Says
+   * whether one was open.
    */
   closePopover(): boolean;
   /**
@@ -994,6 +1097,29 @@ export interface DiffView extends KeySource {
   /** What's at the top of the screen as the next frame shows it, as `filesOnScreen` reads it. */
   viewport(): Viewport;
   /**
+   * Where the line of the comment box focus is in is, or the header it's under, as `viewport` says of
+   * what's at the top. Nothing while focus is in none that's on screen.
+   */
+  writing(): Viewport | undefined;
+  /** What the reader has open in it now. */
+  left(): Left;
+  /**
+   * Has the threads the reader opened or closed in another view as they were there, and the
+   * popover they had pinned, with focus where it was in it. Nothing on screen moves for it. The
+   * files are a new view's own (`DiffFile.collapsed` and `opened`).
+   */
+  goOn(left: Omit<Left, 'files'>): void;
+  /**
+   * What's selected in the code, if anything is, for `select` in another view (`selectedIn`): the
+   * same object until that changes.
+   */
+  selected(): Selected | undefined;
+  /**
+   * Selects what `selected` has, as it was in another view, and scrolls nothing. Says whether it
+   * could: only where it covers the very lines it says, and the view has the column it's in.
+   */
+  select(selected: Selected): boolean;
+  /**
    * Scrolls so `viewport`'s line or header is at the top of the screen as it was, its own top
    * `offset` pixels above the screen's, and holds it there while the editors measure: as a jump the
    * reader asked for, it gets there however near the end it is, with room after the last file
@@ -1004,20 +1130,28 @@ export interface DiffView extends KeySource {
    */
   scrollTo(viewport: Viewport): boolean;
   /**
-   * Holds `viewport`, as `viewport()` read it before a change to what the view draws, at the top of
-   * the screen while the change is measured, as `scrollTo` does. Unlike `scrollTo`, it keeps the
-   * page through the change and doesn't choose where the reader is: a cursor a key just moved stays
-   * where the key took the screen, which is what `viewport()` reads, and side by side the spacer
-   * pass keeps it on screen, as after any key. Threads showing another way (`setThreadsMode`) end
-   * the hold, and a jump's: the cursor's row stays where it is instead.
+   * Makes `change`, one the reader didn't ask for, to what the view draws, and holds what they're
+   * at where it is on screen while the change is measured, as `scrollTo` does: the line of a
+   * comment box they write in, so the box never moves under them, or else what's at the top of the
+   * screen. Unlike `scrollTo`, it keeps the page through the change and doesn't choose where the
+   * reader is: a cursor a key just moved stays where the key took the screen, which is what
+   * `viewport()` reads, and side by side the spacer pass keeps it on screen, as after any key.
+   * Threads showing another way (`setThreadsMode`) end the hold, and a jump's: the cursor's row
+   * stays where it is instead.
    */
-  holdTop(viewport: Viewport): boolean;
+  keepStill(change: () => void): void;
   /**
    * `]c` and kin: `count` changes, files, threads or overview notes on, or back where it's
    * negative, brought on screen as `reveal` does, a change whole and a file at the top. A note
-   * `] o` lands on opens, as a thread `] t` lands on does.
+   * `] o` lands on opens, as a thread `] t` lands on does. With `file`, as from the arrows in its
+   * header, it goes on from there where the cursor is in another: from the line at the top of the
+   * screen, or from the header while the file starts below it. Where the cursor is past that file
+   * already and on screen, as when the same arrow is pressed again, it goes on from the cursor.
+   * Stops in a file on its way aren't passed unseen: it goes as far as the file's header, and
+   * another from there waits for its lines, and goes on into them once they're in, unless the reader
+   * does something else first.
    */
-  jump(to: JumpTo, count: number): void;
+  jump(to: JumpTo, count: number, file?: string): void;
   /** `Tab`: the cursor goes to its row on the other side. A jump. */
   otherSide(): void;
   /**
@@ -1031,16 +1165,18 @@ export interface DiffView extends KeySource {
    * are collapsed around it. No jump and no key: neither the cursor nor the scroll moves for it.
    */
   uncover(at: Place): void;
-  /** Whether there are lines for `fold` to open or close at `at`. */
-  canFold(at: Target, how: 'open' | 'all' | 'close'): boolean;
+  /** Whether there are lines for `fold` to open or close at `at`, or in its `file`. */
+  canFold(at: Target, how: 'open' | 'all' | 'close' | 'file'): boolean;
   /**
    * What `toggle` does to file `id` now: `collapse` a file drawn, `expand` one closed, `show` one
    * too large to draw unasked, whose lines aren't read or couldn't be, or nothing, as to a binary
    * file or one waited on.
    */
   foldOf(id: string): FileFold | undefined;
-  /** The text of a span's lines, as `yy` copies them. */
+  /** The text of a span's lines, blank where GitHub's diff leaves one out. */
   lines(span: Span): readonly string[];
+  /** The text of `spans`' lines, as `yy` copies them, and how many that's without (`Unloaded`). */
+  loaded(spans: readonly Span[]): { readonly lines: readonly string[]; readonly without: number };
   /**
    * Opens a comment box with `draft` in it, under a line, the last line of a span, or a file's
    * header, for a comment on the file, or in a thread, right after it, with `frame` drawn around
@@ -1074,9 +1210,10 @@ export interface DiffView extends KeySource {
    * changes of size, are their doing, as what comes under a sent comment box's line is. It comes
    * at once, and keeps the line where it is. That lasts until something comes there, the line goes
    * off screen, or the function returned is called, as when the write changed nothing. A thread the
-   * view doesn't have gets a function that does nothing.
+   * view doesn't draw is claimed `at` where it comes, as one deleted that's back since its delete
+   * failed; without that, it gets a function that does nothing.
    */
-  claimThread(id: string): () => void;
+  claimThread(id: string, at?: ThreadView['at']): () => void;
   /**
    * Shows `peek` under the line at `at`, with `frame` drawn around its code as it opens, or shows
    * what the peek there shows now, its frame kept; or, with `peek` undefined, closes the peek
@@ -1108,18 +1245,23 @@ export interface DiffView extends KeySource {
    */
   otherEnd(at: Place): Place | undefined;
   /**
-   * It's on screen, drawn `hidden`: its place on the page is where it is in the next frame, the
-   * first it's seen in. Once it's been seen, nothing.
+   * It's on screen, drawn `hidden`, or back on it, where it's laid out for the width its box has now
+   * (`room`). As it's first seen, its place on the page is where it is in the next frame.
    */
   seen(): void;
   focus(): void;
-  /**
-   * Focuses the code where `focus` puts it and opens its search there, as `/` does: Vim's prompt
-   * with Vim keys on, the search field at the foot of the code with them off.
-   */
-  find(): void;
+  /** Finds text in it, for its find bar: what it shows, on both sides, and in either layout. */
+  readonly finder: ViewFinder;
   destroy(): void;
   readonly probe: Probe;
+}
+
+/** How much of the lines selected in a diff isn't loaded, so a copy of them is without it. */
+export interface Unloaded {
+  /** Lines GitHub's diff leaves out, in files that have the rest of theirs. */
+  readonly lines: number;
+  /** Files that have none of theirs. */
+  readonly files: number;
 }
 
 /** What a diff view tells its caller. */
@@ -1140,7 +1282,9 @@ export interface DiffEvents {
    * The reader went somewhere by another way than `]t`, which goes on from the cursor then: they
    * `moved` the cursor there, by a click, a search, or a line key into another file; or it was a
    * `jump`, to a change, a file or a place asked for. Until then it goes on from the last thread it
-   * went to, wherever they move the cursor in its file to read.
+   * went to, wherever they move the cursor in its file to read. Or `]t` itself stopped `short` of the
+   * next, at the header of a file whose lines are on their way, and goes on from there; a line key
+   * off that header is one they `moved` by.
    */
   strayed?(by: Strayed): void;
   /**
@@ -1162,8 +1306,15 @@ export interface DiffEvents {
   jumped(from: Spot, to: Spot): void;
   /** `za` on a file kept out: load its lines, then `setLines`, or `loadFailed`. */
   load(file: string): void;
+  /**
+   * `⌘C` took lines selected in the code, without those that aren't loaded: how much that is. Where
+   * `none` of them is, it took nothing, and what was copied before stays.
+   */
+  copied?(without: Unloaded, none: boolean): void;
   /** A right-click: the registry's menu for what was clicked. */
   menu(target: Target, x: number, y: number): void;
+  /** A key that searches, pressed in the code with Vim keys off. */
+  find?: ((key: FindKey) => void) | undefined;
   /**
    * The reader moved the edge between the sides somewhere new, side by side, and let go, or put it
    * back with a double-click: keep the old side's share for every side-by-side diff, or the
@@ -1171,11 +1322,10 @@ export interface DiffEvents {
    */
   sides?(share: number | undefined): void;
   /**
-   * The box became too narrow to draw side by side, and the diff inline if it was side by side, or
-   * wide enough again (`narrow`): for what offers the layout, which says why it can't be side by
-   * side meanwhile.
+   * The box came to have another room for two sides (`room`), or the diff another layout: for what
+   * offers the layout, which says which it is, or why it can't be side by side.
    */
-  narrowed?(narrow: boolean): void;
+  roomed?(room: SideRoom): void;
   /**
    * Someone else's new thread came to a line on screen, where it waits for the reader's next
    * input with its line marked "New thread": for the host to tell a screen reader, which isn't
@@ -1381,6 +1531,15 @@ export interface FileInit {
 }
 
 /**
+ * What's at the top of what a whole-file view shows: the line there, and how far above the top its
+ * own top is, in pixels.
+ */
+export interface FileViewport {
+  line: number;
+  offset: number;
+}
+
+/**
  * A whole file, read-only: an unchanged file, a file `gf` opens, a definition's file. Its places
  * are on its file and side, and its cursor is on a line, or on its header when it has no lines.
  */
@@ -1411,6 +1570,13 @@ export interface FileView extends KeySource {
    * jump.
    */
   showLine(line: number): void;
+  /** What's at the top of what it shows. */
+  viewport(): FileViewport;
+  /**
+   * Scrolls the view's own box so the line of `viewport` is where it says, as far as the file goes,
+   * for a file the reader comes back to. Moves neither the cursor nor focus, and isn't a jump.
+   */
+  scrollTo(viewport: FileViewport): void;
   /**
    * Shows `peek` under the line at `at`, as the diff view does (`DiffView.peek`), or with `peek`
    * undefined closes it: the line stays where it is on screen, and all above it, or while it's off
@@ -1422,8 +1588,8 @@ export interface FileView extends KeySource {
   /** Where the word at `at` is drawn, as the diff view finds it (`DiffView.anchor`). */
   anchor(at: Place): Anchor | undefined;
   focus(): void;
-  /** Focuses the code and opens its search, as the diff view does (`DiffView.find`). */
-  find(): void;
+  /** Finds text in it, for its find bar. */
+  readonly finder: ViewFinder;
   destroy(): void;
 }
 
@@ -1440,8 +1606,12 @@ export interface FileEvents {
   jumped(from: Spot, to: Spot): void;
   /** A right-click: the registry's menu for what was clicked. */
   menu(target: Target, x: number, y: number): void;
+  /** A key that searches, pressed in the code with Vim keys off. */
+  find?: ((key: FindKey) => void) | undefined;
   /** The pointer rested on a word, or left it: see {@link Rested}. */
   rested?: Rested;
+  /** The review thread a key on line `line` acts on, if the caller has one there: it draws none. */
+  threadAt?: ((line: number) => string | undefined) | undefined;
 }
 
 /**
@@ -1527,8 +1697,8 @@ export interface ExcerptView extends KeySource {
    */
   lines(side: Side): readonly number[];
   /**
-   * Beside lines, opens the box of the draft whose mark is on line `at`, or on thread `thread`'s
-   * line, as a click on the mark does. Says whether there was one.
+   * Opens the box of the draft whose mark is on line `at`, or on thread `thread`'s line, as a click
+   * on the mark does. Says whether there was one.
    */
   openDraft(at: Place | { readonly thread: string }): boolean;
   /**
@@ -1541,7 +1711,7 @@ export interface ExcerptView extends KeySource {
   pinned(): readonly string[];
   /** Whether its popover is pinned. */
   popoverPinned(): boolean;
-  /** Closes its popover, as `Esc` does: focus in it goes to its line. Says whether one was open. */
+  /** Closes its popover, as `Esc` does, and as {@link DiffView.closePopover} does the diff's. */
   closePopover(): boolean;
   /** Whether focus is in it: its code, a comment box under its lines, or its popover. */
   hasFocus(): boolean;
@@ -1581,6 +1751,8 @@ export interface ExcerptView extends KeySource {
    * which a code view far from the window, whose lines it hasn't measured, may not be yet.
    */
   height(): number;
+  /** Whether its lines are all it draws: no thread, comment box or room one left is under them. */
+  linesOnly(): boolean;
   destroy(): void;
 }
 
@@ -1603,22 +1775,21 @@ export const plainKeys = {
 } as const;
 
 /**
- * Lo's motions the diff view runs, by the ids of the commands that declare them: in a code view,
- * Vim runs them under the keys the registry gives (`setVimKeys`), so counts and visual mode work.
- * A motion the registry gives that isn't here is refused, rather than left a dead key.
- */
-/**
- * The commands a diff view's own controls run, by id, on what they're drawn at: the viewed ball in
- * a file's header, the `+` that follows the pointer down the gutter, the button under the header
- * of a file that's closed, or too large to draw unasked, collapsed lines, a thread's bubble in
- * the gutter, which opens or collapses its thread, or its popover beside lines, and a draft's own
- * bubble beside lines, which opens its box. They run through
+ * The commands a code view's own controls run, by id, on what they're drawn at: the arrows and the
+ * viewed ball in a file's header, the `+` that follows the pointer down the gutter, in the diff and
+ * in a block of code on a page, the button under the header of a file that's closed, or too large to
+ * draw unasked, collapsed lines, a thread's bubble in the gutter, which opens or collapses its
+ * thread, or its popover beside lines, and a draft's own bubble beside lines, which opens its box.
+ * They run through
  * the registry the window's keys go through (`runControl` in `@lo/ui/commands`), so a control does
  * what its key does and says what its command says.
  */
 export const viewControls = {
+  previousChange: 'diff.previousChange',
+  nextChange: 'diff.nextChange',
   viewed: 'diff.markViewed',
   comment: 'comments.comment',
+  commentOnBlock: 'comments.commentOnBlock',
   toggle: 'diff.toggleFile',
   open: 'diff.openRun',
   openAll: 'diff.openAll',
@@ -1627,6 +1798,11 @@ export const viewControls = {
   draft: 'comments.openDraft',
 } as const;
 
+/**
+ * Lo's motions the diff view runs, by the ids of the commands that declare them: in a code view,
+ * Vim runs them under the keys the registry gives (`setVimKeys`), so counts and visual mode work.
+ * A motion the registry gives that isn't here is refused, rather than left a dead key.
+ */
 export const diffMotions: Readonly<Record<string, { to: JumpTo; forward: boolean }>> = {
   'diff.nextChange': { to: 'change', forward: true },
   'diff.previousChange': { to: 'change', forward: false },

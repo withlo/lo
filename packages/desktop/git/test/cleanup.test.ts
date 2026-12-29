@@ -29,6 +29,7 @@ import {
   IMAGES_FOLDER,
   type MaintenanceTimes,
   PACK_LIMIT,
+  POSTS_FOLDER,
   repackArguments,
   repacksGeometrically,
   UNUSED_FOR,
@@ -138,14 +139,15 @@ test('size counts clones and checkouts', async () => {
   expect(used).toBeGreaterThan(8 * 1024);
 });
 
-test('size and the cap leave out the toolchains and images, so they evict no clone', async () => {
+test('size and the cap leave out the toolchains, images and comments, so they evict no clone', async () => {
   const cache = await cacheFor(server());
   const old = await useRepo(cache, 'old');
   const used = await cache.size();
   // Each far larger than the clone, in a folder the cap leaves out.
   const toolchain = join(cache.toolchainsFolder, 'go', '1.0.0', 'go');
   const image = join(cache.root, IMAGES_FOLDER, 'avatars', 'an-image');
-  for (const file of [toolchain, image]) {
+  const post = join(cache.root, POSTS_FOLDER, 'account', 'a-post');
+  for (const file of [toolchain, image, post]) {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, Buffer.alloc(4 * 1024 * 1024, 1));
   }
@@ -154,9 +156,9 @@ test('size and the cap leave out the toolchains and images, so they evict no clo
   expect(await cache.setCap(used)).toEqual([]);
   expect(existsSync(old)).toBe(true);
   expect(existsSync(checkoutOf(cache, 'old'))).toBe(true);
-  // Clearing the cache leaves them too: the app clears the images itself.
+  // Clearing the cache leaves them too: the app clears the images and comments itself.
   await cache.clear();
-  expect([toolchain, image].map((file) => existsSync(file))).toEqual([true, true]);
+  expect([toolchain, image, post].map((file) => existsSync(file))).toEqual([true, true, true]);
 });
 
 test('clear removes every clone and checkout', async () => {

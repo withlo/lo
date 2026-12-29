@@ -12,13 +12,14 @@ import { useEffect, useState } from 'react';
 import { client } from '../../../window/ipc.ts';
 import { showDiff } from '../../diff/window/shared.ts';
 import { contract as revisionsContract } from '../../revisions/contract.ts';
-import { useLocalCopy, useTabState, type PullTab } from '../../tab/window/shared.ts';
+import { asksForDiff, useLocalCopy, useTabState, type PullTab } from '../../tab/window/shared.ts';
 import { sinceCount } from './since.ts';
 import { compareState, labelOf, staleWords } from './stale.ts';
 import { revisions } from './store.ts';
 
 /** Compares revision `from` with `to` in tab `tab`, then shows the diff, which shows it. */
 async function compareSince(tab: string, from: string, to: string): Promise<void> {
+  asksForDiff(tab);
   try {
     await client(revisionsContract).compare({ id: tab, from, to });
   } catch (error) {

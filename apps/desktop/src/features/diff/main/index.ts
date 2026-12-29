@@ -11,7 +11,7 @@ import { github } from '../../accounts/service.ts';
 import { comparisons } from '../../revisions/service.ts';
 import { settings } from '../../settings/service.ts';
 import type { Acting } from '../../tab/contract.ts';
-import { tabs } from '../../tab/service.ts';
+import { tabs, type TabService } from '../../tab/service.ts';
 import { contract } from '../contract.ts';
 import { layout, whitespace } from '../settings.ts';
 import { DiffTab } from './diff.ts';
@@ -29,6 +29,20 @@ function diffOf(id: string): DiffTab {
   return diff;
 }
 
+/**
+ * How soon whoever's reading needs what `id`'s diff is drawn from: on screen, the diff waits on it.
+ * Behind another view of its tab, that's the rest of what the tab shows.
+ */
+function priorityOf(service: TabService, id: string): ReadPriority {
+  if (service.list().active !== id) return 'background';
+  return onScreen.has(id) ? 'foreground' : 'next';
+}
+
+/** Has `id`'s diff begin on its files, once it's on screen ({@link DiffTab.begin}). */
+function begin(service: TabService, id: string): void {
+  if (priorityOf(service, id) === 'foreground') diffs.get(id)?.begin();
+}
+
 /** Follows pull request `id`'s tab: its diff made the first time, closed as the tab closes. */
 function follow(context: FeatureContext<typeof contract>, id: string): void {
   const service = context.use(tabs);
@@ -42,12 +56,7 @@ function follow(context: FeatureContext<typeof contract>, id: string): void {
   let diff = diffs.get(id);
   if (!diff) {
     const access = context.use(github);
-    // The diff on screen waits on what it's drawn from. Behind another view of its tab, that's the
-    // rest of what the tab shows.
-    const priority = (): ReadPriority => {
-      if (service.list().active !== id) return 'background';
-      return onScreen.has(id) ? 'foreground' : 'next';
-    };
+    const priority = () => priorityOf(service, id);
     diff = new DiffTab({
       id,
       reads: {
@@ -65,6 +74,10 @@ function follow(context: FeatureContext<typeof contract>, id: string): void {
           const poller = await access.poller(acting.login);
           return poller.pullFiles(pull, head, limits, asker);
         },
+        async beginPullFiles(login, pull, limits, wanted) {
+          const poller = await access.poller(login);
+          poller.beginPullFiles(pull, limits, { wanted, priority });
+        },
       },
       publish: (state) => context.publish('state', state),
       drawn: (head) => {
@@ -77,6 +90,7 @@ function follow(context: FeatureContext<typeof contract>, id: string): void {
     diffs.set(id, diff);
   }
   diff.update(info, context.use(comparisons).onScreen(id));
+  begin(service, id);
 }
 
 export default defineFeature(contract, {
@@ -88,9 +102,10 @@ export default defineFeature(contract, {
     drawn({ id, at, compareFrom }) {
       diffOf(id).drawn(at, compareFrom);
     },
-    shown({ id, shown }) {
+    shown({ id, shown }, context) {
       if (shown) onScreen.add(id);
       else onScreen.delete(id);
+      begin(context.use(tabs), id);
     },
   },
   start(context) {

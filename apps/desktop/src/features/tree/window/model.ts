@@ -425,10 +425,50 @@ export function panelOrder(changes: readonly Changed[], mode: Mode): readonly st
   if (mode === 'review') {
     return reviewModel(changes, new Map()).order;
   }
+  return inTree(changes.map(({ path }) => path)).map(keyOf);
+}
+
+/**
+ * `paths` in the order the panel would list changed files of those names in, told by the names
+ * alone: so it's known before the files are, and stays whatever else the pull request changes. In
+ * review order it's the panel's but for a test whose source file isn't among them, and a file that's
+ * generated only as the repository marks it.
+ */
+export function namesInOrder(paths: readonly string[], mode: Mode): readonly string[] {
+  if (mode === 'tree') return inTree(paths.map((text) => ({ text }))).map(({ text }) => text);
+  const files = paths.map((path) => ({ path, additions: 0, deletions: 0, binary: false }));
+  return reviewRows(files).flatMap(({ index }) => paths[index] ?? []);
+}
+
+/**
+ * `paths` as `order`, the panel's, has them. One it doesn't have, as a file the pull request changes
+ * no more, goes after the one before it by their names alone ({@link namesInOrder}): so it stays put
+ * as the files come and change, and with none known yet, they're all in their names' order.
+ */
+export function pathsInOrder(
+  paths: readonly string[],
+  order: readonly string[],
+  mode: Mode,
+): readonly string[] {
+  const place = new Map(order.map((path, at) => [path, at]));
+  const named = namesInOrder(paths, mode);
+  const known = named
+    .filter((path) => place.has(path))
+    .toSorted((a, b) => (place.get(a) ?? 0) - (place.get(b) ?? 0));
+  for (const [at, path] of named.entries()) {
+    if (place.has(path)) continue;
+    // First, where none is before it.
+    known.splice(known.indexOf(named[at - 1] ?? '') + 1, 0, path);
+  }
+  return known;
+}
+
+/** `paths` in the tree's order: each folder's folders, then its files, by name. */
+function inTree(paths: readonly TreePath[]): TreePath[] {
   // Each by the place it shows at, which for a path too long to key a map by is short.
-  const split = changes.map((change) => {
-    const { folder, name } = placed(change.path);
-    return { key: keyOf(change.path), names: [...(folder?.text.split('/') ?? []), name] };
+  const split = paths.map((path) => {
+    const { folder, name } = placed(path);
+    return { path, names: [...(folder?.text.split('/') ?? []), name] };
   });
   return split
     .toSorted((a, b) => {
@@ -443,7 +483,7 @@ export function panelOrder(changes: readonly Changed[], mode: Mode): readonly st
       }
       return a.names.length - b.names.length;
     })
-    .map(({ key }) => key);
+    .map(({ path }) => path);
 }
 
 /** The row `key` names, and where it is. */

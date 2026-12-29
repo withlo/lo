@@ -5,7 +5,8 @@
 // typed; so does a second click where the first opened it, and a double click never. The panel closes,
 // and the header says "Merging…", then "Merged". A head that moved just before the press is merged by
 // nobody: GitHub fails it, the header says so, and the panel offers the newer revision
-// (`app_merge_write_moved`).
+// (`app_merge_write_moved`). With the window's page crashed on the way, the page that loads in its
+// place says so, and nothing is left for the next start to say.
 // With GitHub's answer lost (`app_merge_write_lost`), Lo reads the pull request to tell, and never
 // sends the merge again, nor does a Lo started again after it quit right after the press. Into
 // `e4/queued`, `⌘⏎` adds it to the merge queue, and the header says where it is there
@@ -14,6 +15,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 import { MERGE_PULLS, writeMergeRemote } from '@lo/testing/git';
 import { serveReplay, type ReplayServer } from '@lo/testing/server';
@@ -21,9 +23,11 @@ import type { Page } from '@playwright/test';
 
 import {
   appFolder,
+  crash,
   dataFolder,
   DIFF_FIRST,
   expect,
+  inWindow,
   KEYCHAIN,
   startLo,
   test as base,
@@ -145,7 +149,7 @@ test('`⌘⏎` in the panel merges with the title typed, once though it’s held
   await panelOf(page, number);
   await expect(panel(page)).toContainText('r1 into merge/5/base as rozed-bot');
   await roundTo(page, 'Squash');
-  await page.keyboard.press('e');
+  await page.keyboard.press('i');
   await page.keyboard.type('Squash two commits, from Lo');
   await page.keyboard.press('Escape');
 
@@ -193,19 +197,56 @@ test.describe('with its head moved just before the press', () => {
 
   test('GitHub fails the merge, the header says so, and the panel why, with the newer revision', async ({
     page,
+    github,
   }) => {
     const { number } = pulls.moved;
     await panelOf(page, number);
     await page.keyboard.press('ControlOrMeta+Enter');
     await expect(status(page)).toContainText('Couldn’t merge', { timeout: MERGING });
+    expect(mergesOf(github, number)).toHaveLength(1);
     await page.keyboard.press('m');
-    await expect(panel(page)).toContainText(`Couldn’t merge #${number}`);
+    await expect(panel(page).getByRole('heading')).toHaveText('Couldn’t merge');
     await expect(panel(page).getByRole('button', { name: /^Show r2/ })).toBeVisible();
 
     // Seen in the panel, it leaves the header, and no banner says it.
     await page.keyboard.press('Escape');
     await expect(panel(page)).toBeHidden();
     await expect(page.getByText('Couldn’t merge')).toHaveCount(0);
+  });
+
+  test.describe('and the window crashed since', () => {
+    // A trace is of the page that goes.
+    test.use({ traced: false });
+
+    test('the page that loads in its place says so, and nothing is kept for the next start', async ({
+      app,
+      page,
+      github,
+    }) => {
+      test.setTimeout(90_000);
+      const { number } = pulls.moved;
+      await panelOf(page, number);
+      // GitHub takes the merge a while after the press, by when the window is back.
+      const { replay } = github;
+      const answer = replay.answer.bind(replay);
+      replay.answer = (request) => {
+        github.delay = request.method === 'PUT' ? 8_000 : 0;
+        return answer(request);
+      };
+      await page.keyboard.press('ControlOrMeta+Enter');
+      await expect.poll(() => mergesOf(github, number)).toHaveLength(1);
+      await crash(app);
+      await expect
+        .poll(() => inWindow(app, () => document.body.innerText), { timeout: 2 * MERGING })
+        .toContain('Couldn’t merge');
+      expect(mergesOf(github, number)).toHaveLength(1);
+
+      await app.close();
+      const database = new DatabaseSync(join(dataFolder(), 'lo.db'), { readOnly: true });
+      const kept = database.prepare('SELECT number, refusal FROM merge_pressed').all();
+      database.close();
+      expect(kept).toEqual([]);
+    });
   });
 });
 
@@ -247,7 +288,7 @@ test.describe('with GitHub’s answer to the merge lost', () => {
     const { number } = pulls.moved;
     const id = await panelOf(page, number);
     await page.keyboard.press('ControlOrMeta+Enter');
-    await page.evaluate((tab) => window.lo.invoke('tab.close', { id: tab }), id);
+    await page.evaluate((tab) => window.lo.invoke('tab.close', { ids: [tab] }), id);
     await app.close();
     expect(mergesOf(github, number)).toHaveLength(1);
 

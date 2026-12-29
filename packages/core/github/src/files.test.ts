@@ -1,5 +1,5 @@
 import { Replay, replayFetch, type Interaction, type Json } from '@lo/testing';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 
 import { GithubClient } from './client.ts';
 import { GithubError } from './errors.ts';
@@ -7,8 +7,9 @@ import {
   ALL_PAGES,
   fileHead,
   filesHead,
+  firstFilesPage,
+  MAX_PAGES,
   nextLink,
-  Pages,
   parsedPatch,
   pullFiles,
   readPullFiles,
@@ -88,7 +89,7 @@ function twoPages() {
 const signedIn = (fetch: typeof globalThis.fetch) =>
   new GithubClient({ fetch, token: new Token('gho_FAKE') });
 
-test('files are read page by page', async () => {
+test('files are read from every page', async () => {
   const fetch = twoPages();
   const files = await pullFiles(signedIn(fetch), PULL);
 
@@ -135,12 +136,109 @@ test('a next page off githubs api is refused', async () => {
   expect(fetch.seen).toHaveLength(1);
 });
 
-test('a page that links to itself is an error not a loop', async () => {
-  const fetch = replayFetch(new Replay('files', [page(FIRST, `<${FIRST}>; rel="next"`, [])]));
-  const error = await pullFiles(signedIn(fetch), PULL).catch((thrown: unknown) => thrown);
-  expect(error instanceof GithubError && error.detail.kind).toBe('inconsistent');
-  // The first page is read once: its link, a full URL, names the path asked for.
-  expect(fetch.seen).toHaveLength(1);
+/** What a page of a listing links to: page `to`, which is `rel` to it, as GitHub writes it. */
+function linkTo(to: number, rel: 'next' | 'last'): string {
+  return `<https://api.github.com/repositories/9/pulls/7/files?per_page=100&page=${to}>; rel="${rel}"`;
+}
+
+/**
+ * GitHub listing `count` pages of one file each, named by its page, none after them, and the pages it
+ * was asked for, in order. With `left`, that's how many requests it says are left after the first
+ * page.
+ */
+function listing(count: number, left?: number) {
+  const asked: number[] = [];
+  const answers = new Map<number, () => void>();
+  const fetch: typeof globalThis.fetch = (input) => {
+    const at = Number(new URL(new Request(input).url).searchParams.get('page') ?? 1);
+    asked.push(at);
+    const headers = new Headers();
+    if (at < count) {
+      headers.set('link', [linkTo(at + 1, 'next'), linkTo(count, 'last')].join(', '));
+    }
+    if (left !== undefined) {
+      headers.set('x-ratelimit-limit', '60');
+      headers.set('x-ratelimit-remaining', String(left - asked.length + 1));
+      headers.set('x-ratelimit-reset', String(Math.floor(Date.now() / 1000) + 3_600));
+      headers.set('x-ratelimit-resource', 'core');
+    }
+    const file = { filename: `${at}.ts`, status: 'added', additions: 1, deletions: 0, changes: 1 };
+    const files = at > count ? [] : [file];
+    const { promise, resolve } = Promise.withResolvers<Response>();
+    answers.set(at, () => resolve(Response.json(files, { headers })));
+    return promise;
+  };
+  return { asked, answer: (at: number) => answers.get(at)?.(), fetch };
+}
+
+/** Reads a pull request's files from `github`, each page answered as it's asked for. */
+async function readFrom(github: ReturnType<typeof listing>, limits = ALL_PAGES) {
+  const client = new GithubClient({
+    fetch: (...request) => {
+      const answer = github.fetch(...request);
+      github.answer(github.asked.at(-1) ?? 1);
+      return answer;
+    },
+  });
+  const { files, cutShort } = await readPullFiles(client, PULL, limits);
+  return { names: files.map(({ filename }) => filename), cutShort };
+}
+
+test('the pages after the first are asked for at once', async () => {
+  const github = listing(4);
+  const reading = pullFiles(new GithubClient({ fetch: github.fetch }), PULL);
+  await vi.waitFor(() => expect(github.asked).toEqual([1]));
+  github.answer(1);
+  await vi.waitFor(() => expect(github.asked).toEqual([1, 2, 3, 4]));
+  // Whichever comes first, the files stay in GitHub's order.
+  for (const at of [4, 2, 3]) github.answer(at);
+  const files = await reading;
+  expect(files.map(({ filename }) => filename)).toEqual(['1.ts', '2.ts', '3.ts', '4.ts']);
+});
+
+test.for<[string, number, number[][]]>([
+  ['how many files there are', 320, [[1, 2, 3, 4]]],
+  [
+    'fewer than there are',
+    150,
+    [
+      [1, 2],
+      [3, 4],
+    ],
+  ],
+  ['more than there are', 501, [[1, 2, 3, 4, 5, 6]]],
+])('the pages are asked for at once, by %s', async ([, count, rounds]) => {
+  const github = listing(4);
+  const client = new GithubClient({ fetch: github.fetch });
+  const reading = readPullFiles(client, PULL, ALL_PAGES, count);
+  for (const [at, round] of rounds.entries()) {
+    await vi.waitFor(() => expect(github.asked).toEqual(rounds.slice(0, at + 1).flat()));
+    for (const asked of round) github.answer(asked);
+  }
+  const { files, cutShort } = await reading;
+  expect(files.map(({ filename }) => filename)).toEqual(['1.ts', '2.ts', '3.ts', '4.ts']);
+  expect(cutShort).toBeUndefined();
+});
+
+test('a first page asked for before isnt asked for again, and holds no other page up', async () => {
+  const early = listing(3);
+  const begun = firstFilesPage(new GithubClient({ fetch: early.fetch }), PULL, ALL_PAGES);
+  // Of the requests it may take, that page's is taken already.
+  const github = listing(3, 63);
+  const client = new GithubClient({ fetch: github.fetch });
+  const reading = readPullFiles(client, PULL, { ...ALL_PAGES, keepRequests: 60 }, 250, begun);
+  await vi.waitFor(() => expect(github.asked).toEqual([2, 3]));
+  for (const at of github.asked) github.answer(at);
+  early.answer(1);
+  const { files } = await reading;
+  expect(files.map(({ filename }) => filename)).toEqual(['1.ts', '2.ts', '3.ts']);
+  // With none of the requests it may take left, the page there is still counts.
+  const none = await readPullFiles(client, PULL, { ...ALL_PAGES, keepRequests: 5000 }, 50, begun);
+  expect(none.files.map(({ filename }) => filename)).toEqual(['1.ts']);
+  await expect(
+    firstFilesPage(client, PULL, { ...ALL_PAGES, keepRequests: 5000 }),
+  ).resolves.toBeUndefined();
+  expect(github.asked).toEqual([2, 3]);
 });
 
 test('reading stops after the pages asked for', async () => {
@@ -217,12 +315,16 @@ test('the files name the head they were read at', () => {
   expect(error instanceof GithubError && error.detail.kind).toBe('inconsistent');
 });
 
-test('no more than 30 pages are read', () => {
-  const pages = new Pages(PULL);
-  let read = 0;
-  for (let path = pages.nextPath(); path !== undefined; path = pages.nextPath()) {
-    read++;
-    pages.read(`${path}&page=${read + 1}`);
-  }
-  expect(read).toBe(30);
+test('no more than 30 pages are read, nor more than are asked for or left', async () => {
+  const endless = listing(1_000);
+  const read = await readFrom(endless);
+  expect(endless.asked).toHaveLength(MAX_PAGES);
+  // GitHub lists no more, so that's all of them.
+  expect(read.cutShort).toBeUndefined();
+
+  const some = await readFrom(listing(5), { maxPages: 3, keepRequests: 0 });
+  expect(some).toEqual({ names: ['1.ts', '2.ts', '3.ts'], cutShort: 'pages' });
+
+  const few = await readFrom(listing(5, 12), { maxPages: MAX_PAGES, keepRequests: 10 });
+  expect(few).toEqual({ names: ['1.ts', '2.ts', '3.ts'], cutShort: 'rateLimit' });
 });

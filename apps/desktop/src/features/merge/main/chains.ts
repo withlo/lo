@@ -18,7 +18,7 @@ import {
   type StepDone,
 } from '@lo/github';
 
-import type { BaseMove, Method, MoveStatus, Progress, Together } from '../contract.ts';
+import type { BaseMove, Method, Moved, MoveStatus, Progress, Together } from '../contract.ts';
 import { causeOf } from './causes.ts';
 
 /** Where the merged pull request stands, as a read of it says. */
@@ -120,6 +120,8 @@ export class ChainRun {
   #phase: Phase;
   #text: string | null = null;
   #over = false;
+  /** Its first move, while GitHub has it and after, where the bottom layer moves onto the root first. */
+  #first: Promise<boolean> | undefined;
   /** It moves nothing by itself, but looks which layers have moved: Lo quit since it was confirmed. */
   #looks: boolean;
   /** The layers it moves again, as the reader asked once it had stopped without them. */
@@ -184,7 +186,8 @@ export class ChainRun {
   async moveFirst(): Promise<boolean> {
     const first = this.#moves.find((move) => move.before);
     if (!first) return true;
-    const went = await this.#run(first);
+    this.#first = this.#run(first);
+    const went = await this.#first;
     if (this.#over) return false;
     if (!went) {
       this.#skipRest();
@@ -194,6 +197,25 @@ export class ChainRun {
     this.#phase = 'merging';
     this.#changed();
     return true;
+  }
+
+  /**
+   * The bottom layer, and the root it moved onto before the merge, or may have, where nobody can tell;
+   * `moving` until GitHub has answered that; or nothing where it stays where it was, or was there already.
+   */
+  get first(): Moved | 'moving' | undefined {
+    const first = this.#moves.find((move) => move.before);
+    if (first?.status === 'now') return 'moving';
+    if (first?.status !== 'done' && first?.status !== 'unknown') return undefined;
+    const { pr, to } = first.move;
+    return { pr, to, sure: first.status === 'done' };
+  }
+
+  /** {@link first}, once GitHub has answered. */
+  async movedFirst(): Promise<Moved | undefined> {
+    await this.#first;
+    const { first } = this;
+    return first === 'moving' ? undefined : first;
   }
 
   /**
@@ -265,10 +287,13 @@ export class ChainRun {
     else this.#stop(`#${this.#options.number}’s base branch is now ${first.move.to}.`);
   }
 
-  /** Lo is quitting: nothing more is sent, and the steps show where it stopped. */
+  /**
+   * Lo is quitting, or the account that merges it was removed: nothing more is sent, and the steps
+   * show where it stopped.
+   */
   stop(): void {
     if (this.#over) return;
-    this.#stopping.abort(new Error('Lo is quitting.'));
+    this.#stopping.abort(new Error('It was stopped.'));
     this.#skipRest();
     this.#stop(null);
   }

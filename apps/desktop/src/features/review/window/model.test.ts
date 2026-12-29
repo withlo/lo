@@ -1,16 +1,20 @@
+import { Line, type LineRef } from '@lo/review';
 import { clock } from '@lo/ui';
 import { expect, test } from 'vitest';
 
-import type { PendingReviewRow, ThreadRow } from '../../comments/contract.ts';
+import type { PendingReviewRow, ThreadRow, Unsettled } from '../../comments/contract.ts';
+import type { ReviewNow } from '../../comments/window/shared.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
-import type { ReviewEventRow } from '../contract.ts';
+import type { ReviewEventRow, SubmitRefusal } from '../contract.ts';
 import {
   cameAfter,
+  cancelled,
   nextVerdict,
   otherRevisionOf,
   pausedUntil,
   pendingComments,
   pendingDetail,
+  pendingLines,
   showFor,
   standingOf,
   stepOf,
@@ -121,6 +125,38 @@ test('the main button is named for the verdict, and dimmed with why while what c
   expect(off({ subject: subject({ pending: { kind: 'unknown' } }) })).toBeUndefined();
 });
 
+test('an approval goes no more where yours stands, unless something’s new in it', () => {
+  const at = 100_000;
+  const none = subject({ pending: { kind: 'none' } });
+  const approves = { subject: none, event: 'APPROVE', text: ' ' } as const;
+  const off = (overrides: Partial<StepInput>) =>
+    stepOf(input({ ...approves, ...overrides }), label).off;
+  const read = verdictRead(R3, at);
+  expect(off({ read })).toBe('You already approved this revision');
+  const done = sent('APPROVE', { stage: 'done', at });
+  // Not there yet, in a read that may be from before it.
+  expect(off({ sent: done, read: verdictRead(null, at + 1_000) })).toBeDefined();
+  // A comment since leaves it as it is.
+  expect(off({ sent: { ...done, event: 'COMMENT' }, read })).toBeDefined();
+  for (const goes of [
+    { read, text: 'Still good.' },
+    { read, subject: subject() },
+    // Which may hold comments, or there may be a summary, for main to say.
+    { read, subject: subject({ pending: { kind: 'loading' } }) },
+    { read, kept: false },
+    { read, event: 'REQUEST_CHANGES', text: 'Hold on.' },
+    { read: verdictRead(R2, at) },
+    { read: verdictRead(R3, at, 'REQUEST_CHANGES') },
+    { sent: { ...done, event: 'REQUEST_CHANGES' }, read },
+    { sent: { ...done, on: R2 } },
+    // Dismissed since.
+    { sent: done, read: verdictRead(null, at + 60_000) },
+    {},
+  ] satisfies Partial<StepInput>[]) {
+    expect(off(goes)).toBeUndefined();
+  }
+});
+
 test('until Lo knows of a summary it keeps, the button is at work and still takes a press', () => {
   const early = { subject: subject({ pending: { kind: 'none' } }), kept: false };
   const checks = { busy: true, takes: true, working: 'Checking…', off: undefined };
@@ -150,6 +186,38 @@ test('on its way, the button says so by its verdict, and a press does nothing mo
   expect(stepOf(input({ state: 'sending' }), label)).toMatchObject({
     busy: true,
     working: 'Commenting…',
+  });
+});
+
+test('while it waits for a comment in it, the button is at work and a press does nothing', () => {
+  const step = stepOf(input({ sent: sent('APPROVE'), state: 'waiting' }), label);
+  expect(step).toMatchObject({ busy: true, takes: false, working: 'Checking…', off: undefined });
+  expect(step.problem).toBeUndefined();
+});
+
+test.each([
+  ['unsent', 1, '1 comment wasn’t sent.'],
+  ['unsent', 2, '2 comments weren’t sent.'],
+  ['unconfirmed', 1, '1 comment isn’t confirmed.'],
+  ['unconfirmed', 2, '2 comments aren’t confirmed.'],
+  ['checking', 1, '1 comment isn’t confirmed yet.'],
+  ['unsaved', 1, '1 edit wasn’t saved.'],
+  ['unsaved', 2, '2 edits weren’t saved.'],
+  ['undeleted', 1, '1 comment you deleted is still in your pending review.'],
+  ['undeleted', 2, '2 comments you deleted are still in your pending review.'],
+  ['deleted', 1, 'You deleted a comment in it.'],
+  ['changed', 2, 'You changed a comment in it.'],
+] as const)('a review with comments that are %s, %i of them, says so', (why, count, reason) => {
+  const comments = ['PRRC_1', 'PRRC_2'].slice(0, count);
+  const refusal: SubmitRefusal = { kind: 'comments', why, comments };
+  const failed = sent('APPROVE', { stage: 'failed', refusal });
+  const { problem } = stepOf(input({ sent: failed }), label);
+  // The reader settles any but what they did themselves, or Lo still looks for.
+  const settles = !['deleted', 'changed', 'checking'].includes(why);
+  expect(problem).toEqual({
+    title: 'Couldn’t approve r3',
+    reason,
+    ...(settles && { missing: comments }),
   });
 });
 
@@ -183,6 +251,10 @@ test('what went wrong shows until the next review goes, and the button still sub
     'You have a draft summary you haven’t seen.',
   );
   expect(failed({ kind: 'late' }).problem?.reason).toBe('It took too long to send.');
+  const unconfirmed = { kind: 'comments', why: 'unconfirmed', comments: ['C_1'] } as const;
+  expect(failed({ ...unconfirmed, comments: ['C_1'], deletes: 1 }).problem?.reason).toBe(
+    '1 delete isn’t confirmed.',
+  );
   // Its answer lost, and found not to have gone.
   expect(failed({ kind: 'unanswered' }).problem?.reason).toBe('GitHub didn’t respond.');
   expect(failed(undefined).problem?.reason).toBe('GitHub didn’t respond.');
@@ -245,6 +317,19 @@ test('the header says your review from the press, then as GitHub has it', () => 
     text: 'You requested changes on r3',
     going: true,
   });
+  // One that waits for a comment in it is nobody's yet.
+  expect(says({ sent: sent('APPROVE'), state: 'waiting' })).toEqual({
+    kind: 'waiting',
+    event: 'APPROVE',
+    going: true,
+    text: 'Checking… then approves r3',
+  });
+  expect(says({ sent: sent('COMMENT'), state: 'waiting' })?.text).toBe(
+    'Checking… then comments on r3',
+  );
+  expect(says({ sent: sent('REQUEST_CHANGES'), state: 'waiting' })?.text).toBe(
+    'Checking… then requests changes on r3',
+  );
   // GitHub took it, and the merge status read just before or just after doesn't show it yet.
   const done = sent('APPROVE', { stage: 'done', at });
   expect(says({ sent: done, read: read(null, R3, at + 1_000) })?.text).toBe('You approved r3');
@@ -261,7 +346,60 @@ test('the header says your review from the press, then as GitHub has it', () => 
     going: true,
   });
   expect(says({ sent: lost, state: 'unknown' })).toMatchObject({ kind: 'unknown', going: false });
-  expect(says({ state: 'notSubmitted' })?.text).toBe('Couldn’t submit the review');
+  expect(says({ state: 'notSubmitted' })).toMatchObject({
+    text: 'Couldn’t submit the review',
+    why: 'GitHub didn’t respond',
+  });
+});
+
+/** What the header says of an approval of r3 that didn't go, for `refusal`. */
+function failedFor(refusal: SubmitRefusal | undefined) {
+  return standingOf(
+    {
+      sent: sent('APPROVE', { stage: 'failed', refusal }),
+      state: null,
+      on: R3,
+      newer: false,
+      read: undefined,
+    },
+    label,
+  );
+}
+
+test('the header says why a review didn’t go, once it didn’t', () => {
+  expect(failedFor({ kind: 'comments', why: 'deleted', comments: ['PRRC_1'] })).toEqual({
+    kind: 'failed',
+    event: 'APPROVE',
+    going: false,
+    text: 'Couldn’t approve r3',
+    why: 'You deleted a comment in it',
+  });
+  expect(failedFor(undefined)?.why).toBe('GitHub didn’t respond');
+});
+
+test('under the comments it lists, the dialog says what the review waits for, and what’s left out', () => {
+  const none = { unsent: 0, unconfirmed: 0, unsaved: 0, unsure: 0 };
+  const lines = (checked: Unsettled[], left: Partial<ReviewNow['left']> = {}) =>
+    pendingLines({
+      threads: [],
+      checked: new Map(checked.map((what, at) => [`C_${at}`, what])),
+      left: { ...none, ...left },
+    });
+  expect(lines([])).toEqual([]);
+  expect(lines(['comment'])).toEqual(['1 comment isn’t confirmed yet. The review waits for it.']);
+  expect(lines(['delete'])).toEqual(['1 delete isn’t confirmed yet. The review waits for it.']);
+  expect(lines(['delete', 'comment'])).toEqual([
+    '1 comment and 1 delete aren’t confirmed yet. The review waits for them.',
+  ]);
+  expect(lines(['edit', 'comment', 'delete', 'comment'])).toEqual([
+    '2 comments, 1 edit and 1 delete aren’t confirmed yet. The review waits for them.',
+  ]);
+  expect(lines([], { unsent: 1, unconfirmed: 2, unsaved: 1, unsure: 2 })).toEqual([
+    '1 comment wasn’t sent, so it’s left out.',
+    '2 comments aren’t confirmed, so they’re left out.',
+    '1 edit wasn’t saved, so the old text goes.',
+    '2 edits aren’t confirmed.',
+  ]);
 });
 
 /** Your verdict as GitHub had it at `readAt`: `event` on revision `on`, or none with no revision. */
@@ -372,6 +510,12 @@ function thread(path: string, line: number | null, comments: ThreadRow['comments
   };
 }
 
+/** What a thread is on: two lines on r2, or the file. */
+const on = ({ line }: ThreadRow): LineRef =>
+  line === null
+    ? { lines: null }
+    : { lines: { start: Line.left(line - 2), end: Line.left(line) }, revision: 'r2' };
+
 test('your pending comments are listed with where and their opening, and nobody else’s', () => {
   const threads = [
     thread('src/rate-limit.ts', 30, [
@@ -382,10 +526,10 @@ test('your pending comments are listed with where and their opening, and nobody 
       comment('\n```suggestion\nlimit: 2000\n```\nOr 2,000?', 'PENDING'),
     ]),
   ];
-  expect(pendingComments(threads, 'rozed-bot')).toMatchObject([
+  expect(pendingComments(threads, 'rozed-bot', on)).toMatchObject([
     {
       file: 'rate-limit.ts',
-      line: 'line 30, removed',
+      line: 'line 30, removed · r2',
       reply: true,
       opening: 'Thanks, linked is fine.',
     },
@@ -400,6 +544,12 @@ test('the result names the verdict and the pull request', () => {
   expect(toastOf('COMMENT', 4821)).toBe('Commented on #4821');
   expect(toastOf('REQUEST_CHANGES', 4821)).toBe('Requested changes on #4821');
   expect(toastOf(null, 4821)).toBe('Submitted review of #4821');
+});
+
+test('one taken back is named by what it was', () => {
+  const all = (['APPROVE', 'COMMENT', 'REQUEST_CHANGES', undefined] as const).map(cancelled);
+  const review = 'Cancelled your review';
+  expect(all).toEqual(['Cancelled your approval', review, review, review]);
 });
 
 test('the banner shows while your pending review is on another revision than the one on screen', () => {

@@ -11,14 +11,28 @@
 // no box has taken since. What it keeps of a view goes as the view's tab closes.
 
 import { vimOn } from '@lo/ui/code';
-import { handlers, type HeaderTarget, type LineTarget, type Target } from '@lo/ui/commands';
+import {
+  handlers,
+  type HeaderTarget,
+  type LineTarget,
+  type Target,
+  type ThreadTarget,
+} from '@lo/ui/commands';
 import { createElement } from 'react';
 
-import { registry } from '../../../window/commands/registry.ts';
+import { refuse } from '../../../window/commands/notices.tsx';
+import { pressAgain, registry } from '../../../window/commands/registry.ts';
 import type { WindowFeature } from '../../../window/features.ts';
 import { redrawBot } from '../../../window/images.ts';
 import { defineView } from '../../../window/slots.tsx';
-import { onDiffDrawn, setThreader, threadsChanged, writingDiff } from '../../diff/window/shared.ts';
+import {
+  boxesChanged,
+  onDiffLines,
+  onDiffShown,
+  setThreader,
+  threadsChanged,
+  writingDiff,
+} from '../../diff/window/shared.ts';
 import {
   blockLines,
   blockThreadsChanged,
@@ -35,10 +49,14 @@ import { setLayerCounts } from '../../stacks/window/shared.ts';
 import { viewIds } from '../../tab/contract.ts';
 import {
   activeTab,
+  copy,
   dialogs,
+  floating,
+  onActiveTab,
   onClosing,
   onFront,
   onSwitch,
+  onViewsShown,
   right,
   showTabOf,
   status,
@@ -52,17 +70,18 @@ import { DiscardedToast } from './Discarded.tsx';
 import KeptRow from './KeptRow.tsx';
 import {
   atWork,
+  commentThere,
   edit,
   followFailures,
   keepActsOf,
   leaveActs,
   leaveAsking,
   markFailures,
+  pageOf,
   remove,
   reply,
   resolve,
-  resolvedNow,
-  settleActs,
+  sayUnsaidActs,
   takeActs,
   takeEarlyActs,
   threadFor,
@@ -70,21 +89,29 @@ import {
   whyNotOn,
 } from './acts.ts';
 import { threadsOnBlock } from './blocks.ts';
+import { BoxAhead } from './BoxAhead.tsx';
 import {
+  aheadBoxes,
   canWrite,
   catchUpDrafts,
   changingLines,
   comment,
   commentOnBlock,
   commentOnFile,
+  crossBoxes,
   discarding,
   draftsIn,
+  fileSought,
+  filesWritten,
   focusAgainIn,
   frameWith,
+  goOnInBox,
   keepBoxesOf,
+  keepsDiff,
+  keepOpenAcross,
   keptAway,
   knowPull,
-  landBoxes,
+  landEdits,
   leaveBoxes,
   leavingFrom,
   linesTaken,
@@ -93,12 +120,15 @@ import {
   movingToFile,
   noDiff,
   noteFocusIn,
+  noteSoon,
   offering,
-  openDraftsBetween,
   reopenAll,
   restore,
+  restoreSoon,
   restoreBlock,
   saveAll,
+  sayUnsaid,
+  seekForNext,
   showKeptDrafts,
   takeDrafts,
   takeEarlyDrafts,
@@ -112,23 +142,27 @@ import { KeptStatus } from './KeptStatus.tsx';
 import { StopStatus } from './StopStatus.tsx';
 import { main, tabs } from './main.ts';
 import {
-  canClearFilter,
-  clearFilter,
+  canShowAll,
   inPanel,
   lastStop,
   stoppedOn,
+  movePage,
   moveRow,
   onThread,
+  pullOnScreen,
+  putKeyboard,
   renameRows,
   rowsListed,
+  showAll,
   showTarget,
   stepFilter,
   stopsAt,
   strayed,
   threadsSpent,
+  unresolvedOf,
 } from './panel.ts';
 import { Said, tell } from './Said.tsx';
-import { ThreadsPanel, UnresolvedCount, unresolvedOf } from './ThreadsPanel.tsx';
+import { ThreadsPanel, UnresolvedCount } from './ThreadsPanel.tsx';
 import { followThreadsMode, threadsMode } from './mode.ts';
 import { askNonce } from './page.ts';
 import {
@@ -148,11 +182,16 @@ import {
   catchUp,
   countsIn,
   drawThreadsWith,
+  hearThreads,
   held,
   placedIn,
+  placeIn,
+  rowsSaid,
   sameCounts,
+  shownAt,
   takeReview,
-  takeThreads,
+  threadOn,
+  whenThreadsCome,
 } from './threads.ts';
 import { followVim, switchVim } from './vim.ts';
 import { commentedOn, commentOnText } from './writing.ts';
@@ -183,8 +222,8 @@ function enabled(check: () => PullTab | string) {
 
 /**
  * Whether a thread can be resolved, or a comment of it deleted, on `target`: a comment can be
- * written, and no change to the thread is at work, which is one at a time. Otherwise why not, as
- * the thread's control says it: "Resolving…".
+ * written, and no change to the thread is on its way, which is one at a time. Otherwise why not:
+ * "Resolving…".
  */
 function free(target: ThreadKeyTarget): true | string {
   const tab = writable();
@@ -195,7 +234,8 @@ function free(target: ThreadKeyTarget): true | string {
 
 /**
  * Whether `change` can be made on `target`, as `check` says, and to the comment it names, where a
- * right-click on one or its `⋯` named it: one that isn't yours is dimmed in its menu, with why.
+ * right-click on one or its `⋯` named it, or to your newest in the thread it names: where that isn't
+ * yours, or none there is, it's dimmed in the menu, with why.
  */
 function onComment(change: 'edit' | 'delete', check: (target: ThreadKeyTarget) => true | string) {
   return (target: ThreadKeyTarget): true | string => {
@@ -206,12 +246,12 @@ function onComment(change: 'edit' | 'delete', check: (target: ThreadKeyTarget) =
   };
 }
 
-/** Whether the thread on `target` shows as resolved now, a resolve or unresolve asked counted. */
+/** Whether the thread on `target` shows as resolved. */
 function onResolved(target: ThreadKeyTarget): boolean {
   const tab = activeTab();
   if (tab?.kind !== 'pull') return false;
   const row = threadFor(tab.id, target);
-  return typeof row !== 'string' && resolvedNow(tab.id, row);
+  return typeof row !== 'string' && row.resolved;
 }
 
 /** The pull request's tab on screen, where a comment can be written on `target`, a code block's. */
@@ -228,8 +268,22 @@ function changed(view: string): void {
   blockThreadsChanged(view);
 }
 
+/** What follows main's threads of tab `view` as they change. */
+function threadsCame(view: string): void {
+  renameRows(view, rowsSaid(view));
+  changed(view);
+  // A reply's or an edit's mark is on its thread's, which may have come only now, and so is its box.
+  marksSoon(view);
+  restoreSoon(view);
+  // Once they're drawn: an edit they show GitHub has is done with.
+  landEdits(view);
+  // The next diff may have a box's thread now.
+  boxesChanged(view);
+}
+
 /** On lines selected, what Comment's row in their right-click menu says: "Comment on lines 35–38". */
-function commentOnNamed(target: LineTarget | HeaderTarget): string | undefined {
+function commentOnNamed(target: CommentTarget): string | undefined {
+  if (target.kind === 'thread') return undefined;
   const on = commentedOn(target);
   if (on.kind !== 'line' || !('from' in on.at) || on.at.from === on.at.to) return undefined;
   const tab = activeTab();
@@ -237,18 +291,33 @@ function commentOnNamed(target: LineTarget | HeaderTarget): string | undefined {
   return commentOnText(on.at, taken?.on(on.at));
 }
 
-/** Opens a box as `c`, `C` or `s` do. */
-function writing(how: 'review' | 'now', suggest = false) {
-  return (target: LineTarget | HeaderTarget): void => {
-    const tab = inDiff();
-    if (typeof tab !== 'string') void comment(tab, commentedOn(target), how, suggest);
+/** What `c` and `C` comment on: lines, a file by its header, or the lines a thread is on. */
+type CommentTarget = LineTarget | HeaderTarget | ThreadTarget;
+
+/** Opens a box as `c` or `C` do. */
+function writing(how: 'review' | 'now') {
+  return (target: CommentTarget): void => {
+    const tab = target.kind === 'thread' ? writable() : inDiff();
+    if (typeof tab === 'string') return;
+    if (target.kind === 'thread') commentThere(tab, target, how);
+    else void comment(tab, commentedOn(target), how);
   };
 }
 
-/** Whether view `view`'s threads' first read has ended: asked of main once, if it's said nothing. */
+/** Whether `c` or `C` can open a box on `target`: a thread off the diff on screen shows there first. */
+function canComment(target: CommentTarget): true | string {
+  return enabled(target.kind === 'thread' ? writable : inDiff)();
+}
+
+/**
+ * Whether what view `view`'s threads are on is drawn without waiting for them: beside lines, where
+ * one moves nothing as it comes, and between them once their first read has ended. Main is asked
+ * for them once, if it's said nothing.
+ */
 function settled(view: string): boolean {
   const threads = held.get(view).threads;
-  if (threads === undefined) catchUp(view, () => changed(view));
+  if (threads === undefined) catchUp(view);
+  if (threadsMode() === 'beside') return true;
   return threads !== undefined && threads.status !== 'loading';
 }
 
@@ -256,15 +325,41 @@ function settled(view: string): boolean {
 function actOn(run: (tab: PullTab, target: ThreadKeyTarget) => unknown) {
   return (target: ThreadKeyTarget): void => {
     const tab = writable();
-    if (typeof tab !== 'string') void run(tab, target);
+    if (typeof tab === 'string') return;
+    // Where the keyboard came to a row by itself, as to the first, it's the reader's from here on.
+    if (target.kind === 'thread' && target.row) putKeyboard(tab.id, target.thread);
+    void run(tab, target);
+  };
+}
+
+/** Does `act` with the page on GitHub of the comment, or the thread, that `target` names. */
+function onPage(act: (url: string) => Promise<void>) {
+  return {
+    run: async (target: ThreadTarget): Promise<void> => {
+      const tab = pullOnScreen();
+      const page = typeof tab === 'string' ? undefined : pageOf(tab.id, target);
+      if (page && 'url' in page) await act(page.url);
+    },
+    enabled: (target: ThreadTarget): true | string => {
+      const tab = pullOnScreen();
+      if (typeof tab === 'string') return tab;
+      const page = pageOf(tab.id, target);
+      return 'url' in page || page.why;
+    },
   };
 }
 
 export default {
   commands: handlers(keys, {
-    comment: { run: writing('review'), enabled: enabled(inDiff), named: commentOnNamed },
-    commentNow: { run: writing('now'), enabled: enabled(inDiff) },
-    suggest: { run: writing('review', true), enabled: enabled(inDiff) },
+    comment: { run: writing('review'), enabled: canComment, named: commentOnNamed },
+    commentNow: { run: writing('now'), enabled: canComment },
+    suggest: {
+      run: (target) => {
+        const tab = inDiff();
+        if (typeof tab !== 'string') void comment(tab, commentedOn(target), 'review', true);
+      },
+      enabled: enabled(inDiff),
+    },
     commentOnBlock: {
       run: (target) => {
         const tab = onBlock(target);
@@ -274,6 +369,7 @@ export default {
         const tab = onBlock(target);
         return typeof tab === 'string' ? tab : true;
       },
+      labelled: (target) => (target.kind === 'line' && 'line' in target.at ? 'Comment' : undefined),
       // On a block's menu, only a code block's.
       listed: (target) => {
         const tab = activeTab();
@@ -323,10 +419,15 @@ export default {
     },
     reply: { run: actOn(reply), enabled: enabled(writable) },
     resolve: {
-      // From the line beside lines, the thread's popover pins first, and that's all: where it
-      // can't, nothing changes a thread that isn't on screen.
+      // From the line beside lines, the thread's popover pins first, and the status bar says the next
+      // press resolves it: where it can't pin, nothing changes a thread that isn't on screen.
       run: actOn((tab, target) => {
-        if (pinFirst(tab, target) === 'shown') resolve(tab, target);
+        const was = pinFirst(tab, target);
+        if (was === 'shown') resolve(tab, target);
+        if (was !== 'pinned') return;
+        const act = onResolved(target) ? 'unresolve' : 'resolve';
+        const again = pressAgain(registry(), 'comments.resolve', act);
+        if (again !== undefined) refuse(again);
       }),
       enabled: free,
       // Named by what it would do to the thread it's on, as its card shows it: in the thread's own
@@ -346,6 +447,8 @@ export default {
       }),
       enabled: onComment('delete', free),
     },
+    openOnGithub: onPage((url) => tabs().openExternal({ url })),
+    copyLink: onPage((url) => copy(url, 'link')),
     discard: discarding,
     undiscard: undiscarding,
     sendAnyway: offering('sendAgain'),
@@ -379,17 +482,14 @@ export default {
     },
     nextThread: { run: () => moveRow(1), enabled: rowsListed },
     previousThread: { run: () => moveRow(-1), enabled: rowsListed },
-    showThread: { run: showTarget, enabled: onThread },
+    top: { run: () => movePage('top'), enabled: rowsListed },
+    bottom: { run: () => movePage('bottom'), enabled: rowsListed },
+    pageDown: { run: () => movePage('pageDown'), enabled: rowsListed },
+    pageUp: { run: () => movePage('pageUp'), enabled: rowsListed },
+    // In the menu of a thread's row, not of its card, which is in the code already.
+    showThread: { run: showTarget, enabled: onThread, listed: ({ row }) => row === true },
     filterThreads: { run: stepFilter, enabled: inPanel },
-    clearFilter: { run: clearFilter, enabled: canClearFilter },
-    resolveInPanel: {
-      run: actOn(resolve),
-      labelled: (target) => (onResolved(target) ? 'Unresolve thread' : undefined),
-      enabled: (target) => {
-        const on = onThread(target);
-        return on === true && target.kind === 'thread' ? free(target) : on;
-      },
-    },
+    clearFilter: { run: showAll, enabled: canShowAll },
   }),
   views: [
     // Settings › Keyboard, first.
@@ -403,6 +503,11 @@ export default {
       label: 'Threads',
       render: ({ tab }) => createElement(ThreadsPanel, { tab }),
       count: UnresolvedCount,
+    }),
+    defineView(floating, {
+      id: 'comments.ahead',
+      order: 10,
+      render: ({ tab }) => createElement(BoxAhead, { tab }),
     }),
     // After the other features' dialogs: one opens at a time.
     defineView(dialogs, {
@@ -439,9 +544,9 @@ export default {
     void askNonce();
     followSizes();
     followVim();
-    // Between lines no mark shows a draft: each one's box opens in the flow, as Lo starts.
-    followThreadsMode((next) => {
-      if (next === 'between') queueMicrotask(openDraftsBetween);
+    followThreadsMode(() => {
+      const open = keepOpenAcross();
+      return () => queueMicrotask(open);
     });
     // An overview's code blocks are gone while overviews are off, and the comments on them.
     followOverviews((on) => registry().setOff(['comments.commentOnBlock'], !on));
@@ -476,12 +581,20 @@ export default {
       if (left !== undefined) noteFocusIn(left);
       if (came !== undefined) focusAgainIn(came);
     });
+    // The box being written in, for the page that takes this one's place after a crash.
+    onViewsShown(noteSoon);
+    onActiveTab(noteSoon);
+    goOnInBox();
     main().subscribe('drafts', takeDrafts);
     main().subscribe('joined', takeJoined);
     main().subscribe('uploads', takeProgress);
     main().subscribe('bots', ({ login }) => redrawBot(login));
+    // What the window before this one had wait for its files didn't go.
+    sayUnsaid().catch((error: unknown) => {
+      console.error("Lo couldn't ask which comments didn't go:", error);
+    });
     frameWith(frameOf);
-    onDiffDrawn((view) => {
+    onDiffShown((view) => {
       catchUpDrafts(view);
       // Beside lines, its marks show the drafts no box shows.
       markDrafts(view);
@@ -490,40 +603,54 @@ export default {
       void checkUploads(view);
       queueMicrotask(() => restore(view));
     });
+    // A box whose lines weren't drawn yet opens as they are.
+    onDiffLines(restoreSoon);
     // A draft written on a block opens under it while the overview has it, and otherwise where it
     // would with none: which, as the overview changes.
     onOverviewChanged(() => queueMicrotask(reopenAll));
     // What waits to be saved is saved as the window goes.
     window.addEventListener('pagehide', saveAll);
-    main().subscribe('threads', (view) => {
-      if (!takeThreads(view)) return;
-      renameRows(view.id, view.threads);
-      // A change GitHub took that the threads now show is done with, in the same drawing.
-      settleActs(view.id);
-      changed(view.id);
-      // A reply's or an edit's mark is on its thread's, which may have come only now.
-      marksSoon(view.id);
-      // Once they're drawn: an edit's box that showed its comment until its card did goes with it.
-      landBoxes(view.id);
-    });
-    // A comment sent from here is drawn with them from the press, until they have GitHub's.
+    whenThreadsCome(threadsCame);
+    main().subscribe('threads', hearThreads);
+    // A comment sent from here, and a change asked, are drawn with them from the press, until they
+    // have GitHub's.
     drawThreadsWith(changed);
     main().subscribe('review', takeReview);
     main().subscribe('acts', takeActs);
+    // What was asked of a thread and didn't go, or may not have, with no window there to hear it.
+    main().subscribe('undone', sayUnsaidActs);
+    sayUnsaidActs();
     // A thread's mark has the dot while its card says a change asked of it failed.
     followFailures(changed);
     setThreader({
       threadsIn(view, drawn) {
         // A view drawn before main said anything of it asks main once.
-        if (held.get(view).threads === undefined) catchUp(view, () => changed(view));
+        if (held.get(view).threads === undefined) catchUp(view);
         const before = countsIn(view);
         const placed = placedIn(view, drawn);
         if (!sameCounts(before, placed.byKey)) fileCountsChanged(view);
         return { ...placed, threads: markFailures(view, placed.threads) };
       },
+      pathOf: (view, thread) =>
+        held.get(view).threads?.threads.find((row) => row.id === thread)?.path,
+      has: (view, thread) => shownAt(view, thread) !== undefined,
+      goesOn: (view, next, thread) => placeIn(view, next).threads.some(({ id }) => id === thread),
+      on: threadOn,
+      sought: fileSought,
+      written: filesWritten,
+      keeps: keepsDiff,
+      seeks: seekForNext,
+      crosses: crossBoxes,
+      enters: (view) => aheadBoxes.get(view) !== undefined,
       render(tab, toggle) {
         knowPull(tab);
-        return renderThreads(tab, toggle);
+        const draw = renderThreads(tab, toggle);
+        return (host, thread) => {
+          // A reply's or an edit's box opens only once its thread is drawn, which can be a while
+          // after it came.
+          restoreSoon(tab.id);
+          return draw(host, thread);
+        };
       },
       mode: threadsMode,
       popover(tab) {
@@ -545,7 +672,7 @@ export default {
     setBlockThreads({
       threadsOn(block) {
         const threads = held.get(block.tab).threads;
-        if (threads === undefined) catchUp(block.tab, () => changed(block.tab));
+        if (threads === undefined) catchUp(block.tab);
         if (threads?.status === 'run') return [];
         const known = revisionsOf(block.tab);
         const label = (head: string) => revisionLabel(known, head);
