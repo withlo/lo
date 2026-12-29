@@ -792,8 +792,9 @@ export class Writer {
    * or none. `on` is what the window says numbers its lines, on the diff's old side: where the view
    * starts elsewhere by now, it goes to its lines there. `waits` says what the comment goes in, for
    * one pressed to go that waits for a file in it to upload, and `pressed`, for one just pressed, or
-   * nothing (`null`), taken back: otherwise that stays as it is. `base` is the text its box started from, if anything. Refused where
-   * another view has written it since this one closed: what's there is newer.
+   * nothing (`null`), taken back: otherwise that stays as it is. `base` is the text its box started
+   * from, if anything. Refused where another view has written it since this one closed: what's there
+   * is newer.
    */
   save(
     id: string,

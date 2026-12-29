@@ -2990,7 +2990,10 @@ describe('approve and ship', () => {
 
     it('once its approval left, with Lo quit before GitHub answers, counts that at the next start, or says why not', async () => {
       for (const [kind, facts] of FOLLOWS) {
-        /** Cancels it, and has a Lo started again take it up, GitHub's answer there `before` or `after` it stopped. */
+        /**
+         * Cancels it, and has a Lo started again take it up, with GitHub's answer there `before` or
+         * `after` the first stopped.
+         */
         const startsAgain = async (
           { before, after }: { before?: Approved; after?: Approved },
           more: Setup = {},
