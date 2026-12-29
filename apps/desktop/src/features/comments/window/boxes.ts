@@ -620,6 +620,8 @@ export class Box {
    * typed in it since, and before this window was there, as main keeps it.
    */
   pressed = false;
+  /** What main keeps that it was pressed to go in, as it last said. */
+  keptAs: GoesIn | undefined;
   /**
    * Its comment is drawn as the comment it is, and the box is closed: from the press, until it's
    * known not to have gone ({@link follow}).
@@ -2441,6 +2443,7 @@ function takeRow(box: Box, row: DraftRow): void {
   // taken back: what's typed in it since is a draft like any other.
   if (row.pressed !== undefined || !box.state.busy) box.pressed = row.pressed !== undefined;
   if (row.pressed !== undefined) box.joins = row.pressed === 'review';
+  box.keptAs = row.pressed;
   box.writtenAt = Math.max(box.writtenAt, row.savedAt);
   // When it went, by GitHub's clock, once main knows: a send here, or one before, as after a restart.
   if (row.sentAt !== null) box.sentAt = row.sentAt;
@@ -3847,8 +3850,9 @@ export async function send(box: Box, how: Send): Promise<void> {
   } finally {
     handed();
   }
-  // Main may not have heard that it was pressed, where it was refused here.
-  if (box.notSent && !isGone(box) && boxesOf(box.view).get(box.key) === box) keepNow(box);
+  // Refused before main took it, main hasn't heard that it was pressed.
+  const here = !isGone(box) && boxesOf(box.view).get(box.key) === box;
+  if (here && box.notSent && box.keptAs !== goesOf(box)) keepNow(box);
 }
 
 /**

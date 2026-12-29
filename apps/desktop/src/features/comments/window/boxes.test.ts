@@ -3933,7 +3933,7 @@ describe('sending', () => {
     await vi.advanceTimersByTimeAsync(50);
     await going;
     expect(asked('comments.send')).toEqual([
-      { id: VIEW, place: onLines(null, 5), text: 'Ship it.', how: 'review' },
+      { id: VIEW, place: onLines(null, 5), text: 'Ship it.', how: 'review', goes: 'review' },
     ]);
   });
 
@@ -4312,7 +4312,7 @@ describe('sending', () => {
     heard.length = 0;
     const { answer, done } = await sendLater(box);
     expect(asked('comments.send')).toEqual([
-      { id: VIEW, place: onLines(null, 5), text: 'Ship it?', how: 'review' },
+      { id: VIEW, place: onLines(null, 5), text: 'Ship it?', how: 'review', goes: 'review' },
     ]);
     expect(drawn[0]!.composer.closed).toBe('close');
     const going = sentId(box.send!);
@@ -5240,7 +5240,7 @@ describe('changing a new comment’s lines on a code block', () => {
     held[0]!();
     await vi.waitFor(() => expect(asked('comments.send')).toHaveLength(1));
     expect(asked('comments.send')).toEqual([
-      { id: VIEW, place: onLines(5, 6), text: 'Look here', how: 'review' },
+      { id: VIEW, place: onLines(5, 6), text: 'Look here', how: 'review', goes: 'review' },
     ]);
     expect(drawn.composer.closed).toBe('dismiss');
   });
@@ -5424,6 +5424,11 @@ function standsOnFive(changes: Partial<DraftRow>): void {
 /** Main says how the comment on line 5 whose answer was lost stands. */
 function standsAs(sending: 'checking' | 'notPosted' | 'unknown'): void {
   standsOnFive({ sending, ...(sending !== 'notPosted' && { sent: 'Ship it?' }) });
+}
+
+/** How main has a draft on line `at` whose answer was lost before this window was there. */
+function looked(sending: 'checking' | 'unknown', at: number): Partial<DraftRow> {
+  return { sending, sent: 'Ship it?', send: `e1d1a1b2-52a5-4d0b-8a53-0f6a4b0f1a0${at}` };
 }
 
 /** What's missed of a comment that goes in the review: it wasn't sent, or nobody can say. */
@@ -5796,19 +5801,18 @@ describe('beside lines', () => {
       expect(missed.get(VIEW)).toEqual([]);
     });
 
-    test.each(['before Lo looked again', 'as Lo looked again'])(
+    test.each([
+      ['before Lo looked again', ['unknown'], [UNSURE]],
+      ['as Lo looked again', ['unknown', 'checking'], []],
+    ] as const)(
       'one found on GitHub isn’t left out, though words were added to it %s',
-      async (when) => {
+      async (_when, stands, before) => {
         const { box, drawn } = await reviewed();
         standsAs('unknown');
         drawn.at(-1)!.on.change('Ship it now?');
         const typed = { text: 'Ship it now?' };
-        standsOnFive({ ...typed, sending: 'unknown', sent: 'Ship it?' });
-        expect(missed.get(VIEW)).toEqual([UNSURE]);
-        if (when.startsWith('as')) {
-          standsOnFive({ ...typed, sending: 'checking', sent: 'Ship it?' });
-          expect(missed.get(VIEW)).toEqual([]);
-        }
+        for (const sending of stands) standsOnFive({ ...typed, sending, sent: 'Ship it?' });
+        expect(missed.get(VIEW)).toEqual(before);
         // Main has its new words as a draft that was never pressed.
         standsOnFive({ ...typed, pressed: undefined });
         expect(box.state).toMatchObject({ ...typed, sending: null });
@@ -5827,6 +5831,11 @@ describe('beside lines', () => {
       expect(last()).toEqual({ ...kept, pressed: 'review' });
       await send(box, 'now');
       expect(last()).toEqual({ ...kept, pressed: 'alone' });
+      // One main has so already isn't told again.
+      standsOnFive({ pressed: 'alone' });
+      const before = asked('comments.draft').length;
+      await send(box, 'now');
+      expect(asked('comments.draft')).toHaveLength(before);
     });
 
     test.each(['GitHub refused it', 'Lo found it never came'])(
@@ -5876,11 +5885,6 @@ describe('beside lines', () => {
       fakeDiff();
       const pressed = (at: number, changes: Partial<DraftRow>) =>
         row(onLines(null, at), 'Ship it?', { restored: true, pressed: 'review', ...changes });
-      const looked = (sending: 'checking' | 'unknown', at: number) => ({
-        sending,
-        sent: 'Ship it?',
-        send: `e1d1a1b2-52a5-4d0b-8a53-0f6a4b0f1a0${at}`,
-      });
       const drafts = [
         pressed(5, looked('checking', 5)),
         pressed(6, { ...looked('checking', 6), pressed: 'alone' }),

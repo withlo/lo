@@ -750,10 +750,10 @@ describe('sending', () => {
     ['now', 'alone', undefined],
   ] as const)(
     'one sent to go %s that GitHub refuses is a draft that was to go in %s, through a restart, until that’s taken back',
-    async (how, pressed, goes) => {
+    async (how, pressed, given) => {
       const fake = poller([{ refusal: 'other', message: 'No.' }]);
       const { made, last, published, database } = writer(fake);
-      const sent = made.send('t1', onLine(), 'Refused.', how, goes && { goes });
+      const sent = made.send('t1', onLine(), 'Refused.', how, given && { goes: given });
       expect(published.at(-1)?.drafts).toMatchObject([{ sending: 'sending', pressed }]);
       expect(await sent).toMatchObject({ kind: 'refused' });
       expect(last()).toMatchObject([{ sending: null, pressed }]);
