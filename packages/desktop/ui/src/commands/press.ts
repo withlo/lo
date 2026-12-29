@@ -62,6 +62,11 @@ export function pressedElsewhere(): void {
   last = undefined;
 }
 
+/** Now, on the clock events are stamped by. */
+export function now(): number {
+  return new Event('lo-now').timeStamp;
+}
+
 /**
  * When the press or click being answered now was made, on the clock events are stamped by, or
  * nothing while none is. React draws what a press changes before its event is over, so what's drawn

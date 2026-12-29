@@ -112,14 +112,14 @@ const render: RenderThread = (host, thread) => {
 const ignore = (): void => {};
 
 /**
- * The threads' popover, beside lines, as a caller draws it: a card 120 px tall for each thread, and
- * the slot a new comment's box goes in, where one is open in it.
+ * The threads' popover, beside lines, as a caller draws it, scrolling as Lo's does (`thread-pop`): a
+ * card 120 px tall for each thread, and the slot a new comment's box goes in, where one is open in
+ * it.
  */
 const popover: RenderPopover = (host, shown) => {
   const pane = document.createElement('div');
   pane.setAttribute('data-thread-pop', '');
-  pane.style.maxHeight = 'var(--lo-pop-max)';
-  pane.style.overflowY = 'auto';
+  pane.className = 'thread-pop';
   const list = document.createElement('div');
   pane.append(list);
   const slot = document.createElement('div');
@@ -465,6 +465,7 @@ const harness = {
    * in it, threads shown `mode`.
    */
   openComing(layout: DiffLayout, mode: ThreadsMode): void {
+    shown?.destroy();
     const b = linesOf('b', 60);
     const header = { additions: 60, deletions: 0 };
     shown = createDiffView(
@@ -488,6 +489,69 @@ const harness = {
       submit: ignore,
       close: ignore,
     });
+  },
+  /**
+   * Draws the diff anew in `layout`, threads shown `mode`, as the next one is drawn in place of the
+   * last, under a note 38 px tall: new line `line` 100 px down from the top of the screen, the cursor
+   * on it, and the comment box under it open as it was, with focus back in it, or in the code.
+   */
+  openAnew(layout: DiffLayout, mode: ThreadsMode, line: number, focus: 'box' | 'code'): void {
+    shown?.destroy();
+    document.body.style.cssText = 'display: flex; flex-direction: column; height: 638px';
+    root().style.cssText = 'flex: 1; min-height: 0; width: 1000px';
+    harness.note(38);
+    harness.open(layout);
+    harness.threadsMode(mode);
+    harness.cursor(line);
+    harness.scrollTo(line, 100);
+    harness.composeLines(line, line, mode, 'words', 'new', true);
+    if (focus === 'code') view().focus();
+    else document.querySelector<HTMLElement>('.lo-diffcomposer .cm-content')!.focus();
+  },
+  /**
+   * Draws two files in `layout`, threads shown `mode`, as a push of them comes: `src/a.ts`, `lines`
+   * lines long, with the cursor on its line 2, and under it `src/b.ts`, with a comment box open on its
+   * line 3, with focus. With `push`, it's drawn anew in place of the last, whose box is where it was.
+   */
+  openTwo(layout: DiffLayout, mode: ThreadsMode, lines: number, push = false): void {
+    const was = push ? view().writing() : undefined;
+    shown?.destroy();
+    const files = [
+      { id: 'a', path: 'src/a.ts', text: linesOf('a', lines) },
+      { id: 'b', path: 'src/b.ts', text: linesOf('b', 60) },
+    ];
+    shown = createDiffView(
+      root(),
+      {
+        files: files.map(({ id, path, text }) => ({
+          id,
+          path,
+          change: 'added',
+          lines: { old: [], new: text },
+          header: { additions: text.length, deletions: 0 },
+        })),
+        layout,
+        vimKeys: [],
+        nonce: 'harness',
+        threads: mode,
+      },
+      { cursor: ignore, mode: ignore, file: ignore, jumped: ignore, load: ignore, menu: ignore },
+    );
+    for (const { id, text } of files) shown.setDiff(id, diffText(undefined, textOf(text)));
+    shown.setThreads([], render, { popover });
+    harness.cursor(2);
+    if (was) shown.scrollTo(was);
+    const on = { change: ignore, submit: ignore, close: ignore };
+    const kept = push ? { text: 'words', editor: undefined } : undefined;
+    shown.compose({ file: 'b', side: 'new', line: 3 }, 'words', on, undefined, { kept });
+    document.querySelector<HTMLElement>('.lo-diffcomposer .cm-content')!.focus();
+  },
+  /** Makes the note over the view `height` pixels tall, which the view gives room, or takes it back. */
+  note(height: number): void {
+    const note = document.getElementById('note') ?? document.createElement('div');
+    note.id = 'note';
+    note.style.cssText = `flex: none; height: ${height}px`;
+    root().before(note);
   },
   /** `src/a.ts`'s 60 lines come, in the scene where they're on their way, as the app has them come. */
   come(): void {
@@ -615,9 +679,17 @@ const harness = {
    * In the scene that picks lines, threads shown `mode`, opens a new comment's box on `src/a.ts`'s
    * lines `from` to `to` of `side`, holding `text`, focus in it, with its draft's mark. As Lo does,
    * the box goes to the lines it asks for (`ComposerEvents.lines`), its mark with it, where they
-   * take a comment: `relined` says which it asked for.
+   * take a comment: `relined` says which it asked for. With `kept`, it's one opened as it was, in a
+   * view drawn anew.
    */
-  composeLines(from: number, to: number, mode: ThreadsMode, text = '', side: Side = 'new'): void {
+  composeLines(
+    from: number,
+    to: number,
+    mode: ThreadsMode,
+    text = '',
+    side: Side = 'new',
+    kept = false,
+  ): void {
     const diff = view();
     diff.setThreads([], render, { popover });
     diff.setThreadsMode(mode);
@@ -628,21 +700,27 @@ const harness = {
       open: ignore,
     });
     const at: Span = { file: 'a', side, from, to };
-    const composer: Composer = diff.compose(at.from === at.to ? mark(at).at : at, text, {
-      change: ignore,
-      submit: ignore,
-      close: ignore,
-      lines: (asked) => {
-        const span =
-          'from' in asked
-            ? asked
-            : { file: asked.file, side: asked.side, from: asked.line, to: asked.line };
-        relined.push(span);
-        if (takes(span.file, span.side, span.from) && takes(span.file, span.side, span.to)) {
-          if (composer.move(asked)) diff.setDrafts([mark(span)]);
-        }
+    const composer: Composer = diff.compose(
+      at.from === at.to ? mark(at).at : at,
+      text,
+      {
+        change: ignore,
+        submit: ignore,
+        close: ignore,
+        lines: (asked) => {
+          const span =
+            'from' in asked
+              ? asked
+              : { file: asked.file, side: asked.side, from: asked.line, to: asked.line };
+          relined.push(span);
+          if (takes(span.file, span.side, span.from) && takes(span.file, span.side, span.to)) {
+            if (composer.move(asked)) diff.setDrafts([mark(span)]);
+          }
+        },
       },
-    });
+      undefined,
+      kept ? { kept: { text, editor: undefined } } : {},
+    );
     diff.setDrafts([mark(at)]);
     composing = { composer, mark };
   },

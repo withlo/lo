@@ -1025,6 +1025,11 @@ export interface DiffView extends KeySource {
   /** What's at the top of the screen as the next frame shows it, as `filesOnScreen` reads it. */
   viewport(): Viewport;
   /**
+   * Where the line of the comment box focus is in is, or the header it's under, as `viewport` says of
+   * what's at the top. Nothing while focus is in none that's on screen.
+   */
+  writing(): Viewport | undefined;
+  /**
    * Scrolls so `viewport`'s line or header is at the top of the screen as it was, its own top
    * `offset` pixels above the screen's, and holds it there while the editors measure: as a jump the
    * reader asked for, it gets there however near the end it is, with room after the last file

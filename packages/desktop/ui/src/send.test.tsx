@@ -212,6 +212,29 @@ it('takes a key typed as soon as it’s there, and a click where nothing was cli
   clock.mockRestore();
 });
 
+it('takes a key where it opened by itself only once it’s been there a moment', async () => {
+  const clock = vi.spyOn(Event.prototype, 'timeStamp', 'get').mockReturnValue(1_000);
+  render(
+    <Dialog
+      open
+      onOpenChange={leave}
+      unasked
+      title="Couldn’t merge #264"
+      action={{ label: 'Merge #264', onRun: run }}
+    />,
+  );
+  await settle();
+  for (const ms of [10, 340]) {
+    clock.mockReturnValue(1_000 + ms);
+    send();
+  }
+  expect(run).not.toHaveBeenCalled();
+  clock.mockReturnValue(1_360);
+  send();
+  expect(run).toHaveBeenCalledTimes(1);
+  clock.mockRestore();
+});
+
 it('leaves every press to an action that keeps them, for what was on screen as each was made', async () => {
   const ran = vi.fn<(which: string) => void>();
   const refused = vi.fn<() => void>();

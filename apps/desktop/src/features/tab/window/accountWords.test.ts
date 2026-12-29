@@ -77,6 +77,7 @@ describe('the menu of accounts', () => {
       away: cant({ kind: 'offline' }),
       odd: cant({ kind: 'unknown' }),
       sending: { kind: 'sending', login: 'rozed-bot' },
+      waiting: { kind: 'sending', login: 'rozed-bot', review: 94 },
       unchecked: { kind: 'checking' },
     });
     expect(rows(given)).toEqual([
@@ -94,6 +95,7 @@ describe('the menu of accounts', () => {
         'away | Offline',
         'odd | Can’t check access',
         'sending | Still sending as rozed-bot',
+        'waiting | Your review of #94 is waiting',
         'unchecked | Checking… | …',
       ],
       ['Add account…'],
@@ -195,6 +197,11 @@ describe('a switch that came to nothing', () => {
     expect(words({ kind: 'sending', login: 'rozed-bot' })).toEqual([
       TITLE,
       'Something is still sending as rozed-bot.',
+      'Try again',
+    ]);
+    expect(words({ kind: 'sending', login: 'rozed-bot', review: 94 })).toEqual([
+      TITLE,
+      'Your review of #94 waits for a comment that isn’t confirmed yet.',
       'Try again',
     ]);
     expect(refused({ kind: 'sso', org: 'rozed-dev' }, SSO)).toEqual([

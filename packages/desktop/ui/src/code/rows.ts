@@ -1,8 +1,9 @@
 // The rows the two sides of the diff line up on. Each file starts with its header, on both sides.
-// Unchanged lines pair one for one, a change's lines pair by index, and a run of collapsed lines is
-// one row on both sides. A file drawn as one block has it as its second row, or as part of its
-// header's where one side has none of its lines. A row has its lines on each side as a range of document lines, or none
-// on a side with nothing there.
+// Unchanged lines pair one for one, and a change's lines by index, with the rest of its longer side
+// as one row: an added file is its header and one row, however long. A run of collapsed lines is one
+// row on both sides. A file drawn as one block has it as its second row, or as part of its header's
+// where one side has none of its lines. A row has its lines on each side as a range of document
+// lines, or none on a side with nothing there.
 
 import type { FileDiff } from '@lo/diff';
 
@@ -275,10 +276,16 @@ export function fileRows(old: FileLines, added: FileLines, state: FileState): Fi
   let run = 0;
   for (const block of state.diff.rows) {
     if (block.changed) {
-      for (let index = 0; index < Math.max(block.oldCount, block.newCount); index++) {
-        const o = index < block.oldCount ? oldLine(block.old + index) : -1;
-        const n = index < block.newCount ? newLine(block.new + index) : -1;
+      const { old: oldStart, oldCount, new: newStart, newCount } = block;
+      const paired = Math.min(oldCount, newCount);
+      for (let index = 0; index < paired; index++) {
+        const [o, n] = [oldLine(oldStart + index), newLine(newStart + index)];
         rows.push(o, o, n, n, false);
+      }
+      if (oldCount > paired) {
+        rows.push(oldLine(oldStart + paired), oldLine(oldStart + oldCount - 1), -1, -1, false);
+      } else if (newCount > paired) {
+        rows.push(-1, -1, newLine(newStart + paired), newLine(newStart + newCount - 1), false);
       }
       continue;
     }

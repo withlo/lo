@@ -8,6 +8,7 @@ import { lineRefText, REVIEW_EVENTS, YourReview, type ReviewRefusal } from '@lo/
 import { ago, clock } from '@lo/ui';
 
 import { QUIT, type PendingReviewRow, type ThreadRow } from '../../comments/contract.ts';
+import type { ReviewNow } from '../../comments/window/shared.ts';
 import type { VerdictRead } from '../../merge/window/shared.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
 import {
@@ -15,6 +16,7 @@ import {
   CANT_READ,
   CATCHES_UP,
   holdsUnseen,
+  changesIn,
   howComments,
   IN_A_LAYER,
   LATE,
@@ -25,7 +27,7 @@ import {
   type SubmitRefusal,
   type Submitting,
 } from '../contract.ts';
-import type { Sent } from './store.ts';
+import { missingIn, type Sent } from './store.ts';
 
 /** Why nothing goes while the pull request hasn't been read. */
 export const READING = 'Reading pull request…';
@@ -139,6 +141,32 @@ export function pendingComments(
         : [],
     ),
   );
+}
+
+/** What the row of a comment the review waits for ends in. */
+export const CHECKED = 'Checking…';
+
+/** That `count` comments aren't in the review, for `why`, or nothing where none is. */
+function leftOutFor(why: 'unsent' | 'unconfirmed', count: number): readonly string[] {
+  if (count === 0) return [];
+  return [`${howComments(why, count)}, so ${count === 1 ? 'it’s' : 'they’re'} left out.`];
+}
+
+/**
+ * What the dialog says under the comments it lists: that a review waits for those `checked`, or their
+ * edits, or the deletes of others; what's `left` out of it; and which edits aren't.
+ */
+export function pendingLines({ checked, left }: ReviewNow): readonly string[] {
+  const { unsent, unconfirmed, unsaved, unsure } = left;
+  const waits = `The review waits for ${checked.size === 1 ? 'it' : 'them'}.`;
+  const looks = howComments('checking', checked.size, changesIn(checked.values()));
+  return [
+    ...(checked.size === 0 ? [] : [`${looks}. ${waits}`]),
+    ...leftOutFor('unsent', unsent),
+    ...leftOutFor('unconfirmed', unconfirmed),
+    ...(unsaved === 0 ? [] : [`${howComments('unsaved', unsaved)}, so the old text goes.`]),
+    ...(unsure === 0 ? [] : [`${howComments('unconfirmed', unsure, { edits: unsure })}.`]),
+  ];
 }
 
 /** The line over the summary's foot for a summary kept from before: "Draft from 12 min ago". */
@@ -342,7 +370,7 @@ export function reasonOf(
     case 'uploading':
       return UPLOADING;
     case 'comments':
-      return howComments(refusal.why, refusal.count);
+      return howComments(refusal.why, refusal.comments.length, refusal);
     case 'quit':
       return QUIT;
     case 'late':
@@ -370,6 +398,8 @@ export interface Why {
   readonly details?: string | undefined;
   /** It can go on github.com, and not from here. */
   readonly onGithub?: true;
+  /** The comments it didn't go for ({@link missingIn}), to show the first of. */
+  readonly missing?: readonly string[] | undefined;
 }
 
 /** Why a review that was sent didn't go, for `refusal`: a sentence. */
@@ -384,7 +414,9 @@ export function whyOf(
   if (refusal.kind === 'github') return { reason: GITHUB_FAILED, details: refusal.message };
   const reason = reasonOf(refusal, label, now);
   const why = { reason: reason && `${reason}.` };
-  return refusal.kind === 'pendingUnread' ? { ...why, onGithub: true } : why;
+  if (refusal.kind === 'pendingUnread') return { ...why, onGithub: true };
+  const missing = missingIn(refusal);
+  return missing ? { ...why, missing } : why;
 }
 
 /** What went wrong with the review last sent, as the line in the dialog says it. */
@@ -395,6 +427,11 @@ export interface Problem extends Why {
 /** What a review of `pull` that didn't go is titled away from it: "Couldn’t approve #94". */
 export function couldntSubmit(event: ReviewEventRow | undefined, pull: string): string {
   return event === undefined ? `Couldn’t submit the review of ${pull}` : `${DIDNT[event]} ${pull}`;
+}
+
+/** What a review of `pull` that had left by the time it was canceled is titled. */
+export function couldntCancel(event: ReviewEventRow | undefined, pull: string): string {
+  return `Couldn’t cancel the ${event === 'APPROVE' ? 'approval' : 'review'} of ${pull}`;
 }
 
 /** What a review of `pull` that may be on GitHub is titled away from it. */
@@ -482,8 +519,8 @@ export function stepOf(input: StepInput, label: (head: string) => string, now = 
       problem: { title, reason: NO_ANSWER },
     };
   }
-  // On its way, or waiting to be, its text is held as it is.
-  if (sent?.stage === 'going' || state === 'sending' || state === 'waiting') {
+  // Its text is held as it is.
+  if (isGoing(sent, state)) {
     const working = state === 'waiting' ? CHECKING : WORKING[sent?.event ?? event];
     return { ...submits, busy: true, takes: false, working };
   }
@@ -535,6 +572,8 @@ export interface Standing {
   readonly event: ReviewEventRow | undefined;
   readonly going: boolean;
   readonly text: string;
+  /** Why one that `failed` didn't go, with no full stop, where Lo knows. */
+  readonly why?: string | undefined;
 }
 
 /** What each verdict did, as the header says it: "You approved r5". */
@@ -598,16 +637,18 @@ export function standingOf(
     readonly read: VerdictRead | undefined;
   },
   label: (head: string) => string,
+  now = Date.now(),
 ): Standing | undefined {
   if (state === 'checking' || state === 'unknown') {
     const text = notConfirmed(sent?.event);
     return { kind: 'unknown', event: sent?.event, going: state === 'checking', text };
   }
-  if (sent?.stage === 'failed') {
-    return { kind: 'failed', event: sent.event, going: false, text: couldntOn(sent, label) };
+  const problem = lastProblem(sent, state, label, now);
+  if (problem) {
+    const event = sent?.stage === 'failed' ? sent.event : undefined;
+    const why = problem.reason?.replace(/\.$/u, '');
+    return { kind: 'failed', event, going: false, text: problem.title, why };
   }
-  if (state === 'notSubmitted')
-    return { kind: 'failed', event: undefined, going: false, text: COULDNT };
   const did = (event: ReviewEventRow, head: string, going: boolean): Standing => ({
     kind: 'yours',
     event,
@@ -637,6 +678,15 @@ export function pausedUntil(until: number | null | undefined, now: number): numb
 /** Whether a review can't be sent now, as submitting stands: one goes, or may be on GitHub. */
 export function held(state: Submitting | null): boolean {
   return state !== null && state !== 'notSubmitted';
+}
+
+/**
+ * Whether the review last sent, `sent`, is on its way, or waiting to be, while submitting stands as
+ * `state`: the dialog's Cancel takes it back.
+ */
+export function isGoing(sent: Sent | undefined, state: Submitting | null): boolean {
+  if (state === 'checking' || state === 'unknown') return false;
+  return sent?.stage === 'going' || state === 'sending' || state === 'waiting';
 }
 
 /** What a review submitted did, as its toast says it, where its header isn't on screen: "Approved #4821". */

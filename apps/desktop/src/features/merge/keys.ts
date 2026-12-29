@@ -81,6 +81,7 @@ export default defineCommands(
       label: 'Edit commit message',
       group: 'Merge',
       keys: ['i'],
+      opensField: true,
       when: panel,
       control: 'the merge panel’s Commit title field',
     },

@@ -287,6 +287,7 @@ export {
   type FileTreeFolder,
   type FileTreeGroup,
   type FileTreePanelProps,
+  type FileTreePlace,
   type FileTreeProps,
   type FileTreeRow,
   type FileTreeViewed,

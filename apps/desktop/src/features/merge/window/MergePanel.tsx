@@ -46,7 +46,7 @@ import { useStore } from 'zustand';
 
 import { currentMenu, useMenuTarget } from '../../../window/commands/menus.tsx';
 import { registry } from '../../../window/commands/registry.ts';
-import { useReviewUploading } from '../../comments/window/shared.ts';
+import { useReviewNow, useReviewUploading } from '../../comments/window/shared.ts';
 import {
   revisionLabel,
   revisionsOf,
@@ -926,10 +926,11 @@ export function MergePanel({
   const { id, number } = tab;
   const panel = useTabState(panels, id);
   // Read for their changes: a merge Lo sent, what's being checked again, the revisions' labels, and
-  // whether a comment that goes with your approval waits for a file.
+  // whether a comment that goes with your approval waits for a file, or isn't confirmed yet.
   useStore(merging);
   useRevisions(id);
   useReviewUploading(id);
+  useReviewNow(id);
   const pull = usePull(id);
   const list = useRef<HTMLUListElement>(null);
   const open = panel.open && line.opens;

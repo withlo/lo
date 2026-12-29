@@ -77,11 +77,36 @@ describe('fileRows', () => {
     ]);
   });
 
-  test('gives an added file no lines on the old side', () => {
-    const diff = diffText(undefined, 'a\nb\n');
-    const rows = fileRows({ header: 5, count: 0 }, { header: 7, count: 2 }, { kind: 'diff', diff });
+  test('makes what one side of a change has more of one row', () => {
+    const [short, long] = ['a\nb\nc\n', 'a\nx\ny\nz\nw\nc\n'];
+    const [from, to] = [
+      { header: 10, count: 3 },
+      { header: 20, count: 6 },
+    ];
+    const added = fileRows(from, to, { kind: 'diff', diff: diffText(short, long) });
+    expect(describeRows(added)).toEqual([
+      '10 -> 20',
+      '11 -> 21',
+      '12 -> 22',
+      '. -> 23-25',
+      '13 -> 26',
+    ]);
+    const deleted = fileRows(to, from, { kind: 'diff', diff: diffText(long, short) });
+    expect(describeRows(deleted)).toEqual([
+      '20 -> 10',
+      '21 -> 11',
+      '22 -> 12',
+      '23-25 -> .',
+      '26 -> 13',
+    ]);
+  });
 
-    expect(describeRows(rows)).toEqual(['5 -> 7', '. -> 8', '. -> 9']);
+  test('gives an added file no lines on the old side, and all of its own one row', () => {
+    const diff = diffText(undefined, numbered(10_000));
+    const lines = { header: 7, count: 10_000 };
+    const rows = fileRows({ header: 5, count: 0 }, lines, { kind: 'diff', diff });
+
+    expect(describeRows(rows)).toEqual(['5 -> 7', '. -> 8-10007']);
   });
 
   test('collapses a whole file into one row under its header until its diff is ready', () => {

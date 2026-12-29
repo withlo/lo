@@ -677,7 +677,8 @@ that floats.
   control that opens it (`over`): no scrim, the view behind it live, and its buttons beside its
   title, the main one over that control, so a second click in the same place presses it. A double
   click doesn't, however slow, nor any click within 350 ms of it coming up, nor `⌘⏎` doubled where
-  it opened the dialog: the second comes before what the first brought up could be read. Its
+  it opened the dialog: the second comes before what the first brought up could be read. One that
+  opens by itself (`unasked`) takes no `⌘⏎` in that time, whatever was pressed before. Its
   `description` is the line over both, so what the main button acts on is read before it, and keeps
   its height with nothing to say. What comes in later grows it downward and moves no button, and its
   `Problem` is first in its body, beside them. It comes with the Pop move. `onStep` is what `⇥` and
@@ -1129,14 +1130,16 @@ by its address: the empty disc, then the Swap, once.
   command.
 - **A `+` follows the pointer down the gutter** beside each line that takes a comment. It sits in
   the threads' lane, where the comment's mark will be, so it covers no number, takes no room and
-  moves nothing, and it's gone over a header, a thread or a box. **The line's number is its control
-  too:** a click anywhere from the number to the `+` comments on that line, as `c` does, and that
-  much of the gutter tints under the pointer (`lo-hover`). A line whose lane already holds a mark
-  shows no `+`, and its number comments all the same. The `+` is an outline until it's pressed, when
-  it fills: the accent is spent on the press, not the hover. On a line that takes no comment it's
-  dimmed from the first frame. A drag from it comments on the lines it crosses, which take the
-  picked ground (`lo-code-line-selected`) as it goes, with the folds and empty space between them. A
-  code block in an overview has the same `+` beside its lines.
+  moves nothing, and it's gone over a header, a thread or a box, and once the view scrolls or the
+  seam moves. It's placed in what scrolls, so a wheel or a swipe over it scrolls the view, as on the
+  code beside it: Chromium gives one over a `position: fixed` control to the window. **The line's
+  number is its control too:** a click anywhere from the number to the `+` comments on that line, as
+  `c` does, and that much of the gutter tints under the pointer (`lo-hover`). A line whose lane
+  already holds a mark shows no `+`, and its number comments all the same. The `+` is an outline
+  until it's pressed, when it fills: the accent is spent on the press, not the hover. On a line that
+  takes no comment it's dimmed from the first frame. A drag from it comments on the lines it
+  crosses, which take the picked ground (`lo-code-line-selected`) as it goes, with the folds and
+  empty space between them. A code block in an overview has the same `+` beside its lines.
 - **What you open is in view when it opens.** A comment box, a thread or a peek that opens scrolls
   its pane the least that shows all of it, at once, with `reveal` (`block: 'nearest'`), and never
   with `scrollIntoView`. One taller than its pane shows from its top. A comment box does this itself
@@ -1235,7 +1238,9 @@ text is read-only in `lo-fg-muted`, and Write | Preview and "Attach files…" di
   offers "Check again", which only looks. Its buttons are dimmed with "Check again first" until Lo
   knows: found, the card takes the box's place; not found, the box's action sends it again. An edit
   and a resolve follow the same rule: a card's "Resolve not confirmed" offers "Check again", and
-  "Try again" only once Lo has read that the thread isn't resolved.
+  "Try again" only once Lo has read that the thread isn't resolved. A comment the reader deleted is
+  back in its place, saying "Checking…", once the first look finds it still there. One sent while
+  the reader's review waits for another comment says "After your review" where its time will be.
 - **A change shows as done.** A resolve, an unresolve or a delete shows from the frame after the
   press, wherever its thread is drawn or counted: the card is resolved and folds, or the comment is
   gone, and its thread with it when that was its only one. After 300 ms a small ring takes the place

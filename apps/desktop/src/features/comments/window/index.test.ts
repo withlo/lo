@@ -8,7 +8,7 @@ import { installBridge } from '../../../window/test/bridge.ts';
 import type * as DiffShared from '../../diff/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type * as Boxes from './boxes.ts';
-import { leavingFrom, restoreSoon } from './boxes.ts';
+import { joinReview, leavingFrom, restoreSoon } from './boxes.ts';
 import feature from './index.ts';
 
 type Threader = Parameters<typeof DiffShared.setThreader>[0];
@@ -40,6 +40,7 @@ vi.mock('../../diff/window/shared.ts', async (original) => ({
 }));
 vi.mock('./boxes.ts', async (original) => ({
   ...(await original<typeof Boxes>()),
+  joinReview: vi.fn<typeof Boxes.joinReview>(),
   restoreSoon: vi.fn<typeof Boxes.restoreSoon>(),
 }));
 vi.mock('./render.ts', () => ({
@@ -47,7 +48,7 @@ vi.mock('./render.ts', () => ({
   renderPopover: () => () => ({ update() {}, destroy() {} }),
 }));
 
-installBridge({});
+const bridge = installBridge({});
 
 beforeAll(() => {
   const stop = startCommands();
@@ -57,6 +58,11 @@ beforeAll(() => {
 
 test('a tab’s closing waits for the comments sent from it', () => {
   expect(heard.closing).toContain(leavingFrom);
+});
+
+test('what main says was sent joins your pending review as that comes', () => {
+  bridge.push('comments.review', { id: 't1', review: { kind: 'none' } });
+  expect(joinReview).toHaveBeenCalledWith('t1');
 });
 
 test('a box that waits opens as its file’s lines come, or as its thread is drawn', () => {

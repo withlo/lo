@@ -64,8 +64,11 @@ export default defineFeature(contract, {
     kept: ({ id, as }) => started().kept(id, as),
     submit: ({ id, as, on, event, body, ...pressed }, { use }, { page }) =>
       started().keeping(id, as, body, () =>
-        use(tabs).sending(id, as, () =>
-          started().submit(id, on, event, body, { ...pressed, page }),
+        use(tabs).sending(
+          id,
+          as,
+          () => started().submit(id, on, event, body, { ...pressed, page }),
+          () => submitter?.waitingOn(id),
         ),
       ),
     takeBack: ({ id }) => started().takeBack(id),

@@ -1117,6 +1117,8 @@ class View implements DiffView {
    * row don't walk it away a fraction of a pixel at a time.
    */
   #holdEnds = 0;
+  /** The scroll, and the view's own, as the line held was last put back, to tell the reader's since. */
+  #heldFrom = { scroll: 0, own: 0 };
   /** The scroll when the line held last settled, to tell a scroll since that the view didn't make. */
   #heldScroll = 0;
   /**
@@ -1138,14 +1140,16 @@ class View implements DiffView {
   #noting = false;
 
   /** The reader moves: what's at the top is theirs to choose again. */
-  readonly #letGo = (): void => {
+  readonly #letGo = (event: Event): void => {
+    // The input acts on what they see: what the text changing width moved goes back first, and so
+    // does a line the view has yet to put back, as in the frame a file's lines land over it.
+    this.#unwrap();
+    this.#settleHeld(event.type === 'wheel');
     // What they act on is where it is now, wherever its box was going.
-    if (this.#seen === 'settling') {
+    if (this.#seen === 'next' || this.#seen === 'settling') {
       this.#seen = 'yes';
       this.#takePlace();
     }
-    // The input acts on what they see: what the text changing width moved goes back first.
-    this.#unwrap();
     this.#holding = undefined;
     this.#jumped = undefined;
     // What changes while the input is handled is the reader's doing.
@@ -1208,6 +1212,7 @@ class View implements DiffView {
     // Where the content is in that frame is its place, taken before the frame's resizes are told,
     // so a box that moved before then isn't made up for.
     this.#seenFrame = requestAnimationFrame(() => {
+      if (this.#seen !== 'next') return;
       this.#seen = 'settling';
       this.#takePlace();
       this.#followBox(this.dom.getBoundingClientRect(), 0);
@@ -3881,6 +3886,11 @@ class View implements DiffView {
     return { at: this.#spot(this.#placeAt(pane, line)), offset };
   }
 
+  writing(): Viewport | undefined {
+    const writing = this.#writing();
+    return writing && this.#lineKept(writing);
+  }
+
   /**
    * Has the editors on screen do the measuring they have waiting, as the next frame would, so what
    * a reading finds on screen is what that frame shows. A cursor a key or `reveal` moves comes on
@@ -3937,6 +3947,10 @@ class View implements DiffView {
     // it: brought back on screen, it would take the line away again each frame the hold puts it
     // back.
     this.#aligner.unfollow();
+    // It's there at once: what comes before the next frame finds it there, as a comment box opened
+    // under a line, whose popover goes over the line or under it by where that is.
+    if (this.#showing()) this.#putBack(viewport);
+    this.#heldFrom = this.#scrollNow();
     return true;
   }
 
@@ -4055,6 +4069,7 @@ class View implements DiffView {
     }
     const roomy = room || this.#jumped !== undefined;
     this.#holdEnds = Infinity;
+    this.#heldFrom = this.#scrollNow();
     const run = ++this.#holds;
     let still = 0;
     let frames = 0;
@@ -4069,6 +4084,7 @@ class View implements DiffView {
       } else {
         still += 1;
       }
+      this.#heldFrom = this.#scrollNow();
       frames += 1;
       // Put back, it stays for a while; one that can't be, as past the end, is let go.
       if (still >= 2) {
@@ -4485,17 +4501,18 @@ class View implements DiffView {
     const other = this.#placeAt(pane, anchorLine);
     const taken = this.#takes(pane, anchorLine, end);
     const { across, ...missing } = taken;
+    const [top] = across;
+    const bottom = across.at(-1);
+    // Only headers: the cursor's, as with nothing selected.
+    if (!top || !bottom) return target;
     if (other.file === last.file && other.side === last.side) {
       const from = Math.max(1, Math.min(last.line, other.line));
       const to = Math.max(1, last.line, other.line);
       const span: Span = { file: this.#ids[last.file]!, side: last.side, from, to };
-      return across.length === 0 || isOnly(across, span)
+      return isOnly(across, span)
         ? { kind: 'line', at: span, ...missing }
         : { kind: 'line', at: span, ...taken };
     }
-    const [top] = across;
-    const bottom = across.at(-1);
-    if (!top || !bottom) return target;
     // From a line to a header: the lines of one file on one side after all.
     if (across.length === 1) return { kind: 'line', at: top, ...missing };
     if (target.kind === 'line') return { ...target, ...taken };
@@ -5996,7 +6013,6 @@ class View implements DiffView {
       // From the sheet's edge, clear of the edge between the sides.
       inset: (view) => (this.#paneOf(view) === 'new' ? this.#seamReach() : 0),
       band: () => this.#pickBand(),
-      origin: () => ({ left: 0, top: 0 }),
       held: () => this.#pick !== undefined,
     };
   }
@@ -6513,6 +6529,26 @@ class View implements DiffView {
     return { at: this.#spot(this.#placeAt(kept.side, line)), offset: -kept.offset };
   }
 
+  /** The scroll now, and how much of it the view, its editors and the spacer pass made themselves. */
+  #scrollNow(): { scroll: number; own: number } {
+    return { scroll: this.dom.scrollTop, own: this.#ownScroll + this.#aligner.kept };
+  }
+
+  /**
+   * Puts the line the view holds where it goes now, if it isn't settled there yet, as input comes.
+   * A `wheel` may have scrolled the box before the view hears of it: the line goes as far from its
+   * place as that took it.
+   */
+  #settleHeld(wheel: boolean): void {
+    const held = this.#holding;
+    if (!held || this.#holdEnds !== Infinity) return;
+    const now = this.#scrollNow();
+    const { scroll, own } = this.#heldFrom;
+    const scrolled = wheel ? now.scroll - scroll - (now.own - own) : 0;
+    this.#putBack(held);
+    if (scrolled !== 0) this.dom.scrollTop += scrolled;
+  }
+
   /**
    * Puts the line `#hold` holds, `top`, where it goes before the frame is drawn, as after a change
    * of layout, or from far away: the editors measure what they now draw, the sides line up, and the
@@ -6609,8 +6645,10 @@ class View implements DiffView {
   /**
    * Draws the old side at `share` of the width, or half with none, as a drag or what's kept has it:
    * the stylesheet sizes both sides from it (`--lo-side-old`), and the boxes and the edge follow.
+   * The `+` goes, as on a scroll: the gutter it's over moves.
    */
   #drawSides(share: number | undefined): void {
+    this.#plus.hide();
     this.#shownSides = share;
     if (share === undefined) this.dom.style.removeProperty('--lo-sides');
     else this.dom.style.setProperty('--lo-sides', String(share));
@@ -8319,15 +8357,26 @@ function sameCounts(
   return before.old.length === after.old.length && before.new.length === after.new.length;
 }
 
-/** Whether two files' rows draw alike: as many, each collapsed or not, with the same sides. */
+/**
+ * Whether two files' rows draw alike: as many, each collapsed or not, with the same sides, and as
+ * many lines where only one side has any.
+ */
 function sameShape(a: FileRows, b: FileRows): boolean {
   if (a.collapsed.length !== b.collapsed.length) return false;
   for (let row = 0; row < a.collapsed.length; row++) {
     if (a.collapsed[row] !== b.collapsed[row]) return false;
     if (a.oldFirst[row]! < 0 !== b.oldFirst[row]! < 0) return false;
     if (a.newFirst[row]! < 0 !== b.newFirst[row]! < 0) return false;
+    const paired = a.oldFirst[row]! >= 0 && a.newFirst[row]! >= 0;
+    if (!paired && linesIn(a, row) !== linesIn(b, row)) return false;
   }
   return true;
+}
+
+/** How many lines row `row` has, both sides' together: a side with none is -1 at both ends. */
+function linesIn(rows: FileRows, row: number): number {
+  const old = rows.oldLast[row]! - rows.oldFirst[row]!;
+  return old + rows.newLast[row]! - rows.newFirst[row]! + 1;
 }
 
 /** The moves at each file's ends, by file, written out to compare. */

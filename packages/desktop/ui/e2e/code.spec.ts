@@ -3,7 +3,8 @@
 // side by side and inline: the cursor's line as `j` moves it, the comment box they type in, and the
 // thread they click. A change the view takes on its own as the view narrows, lines wrapping anew,
 // leaves the line at the top of the screen where it is, and the reader's own scroll as it narrows,
-// by key, wheel or jump, goes where it says. A peek opens under its line and closes, leaving the
+// by key, wheel or jump, goes where it says. A view drawn anew is where the last one was before
+// anything is done in it, however soon that is. A peek opens under its line and closes, leaving the
 // line where it is, the sides level, unless it would end below the foot of the screen: then the
 // least scroll shows it whole. A word is found where it's drawn, and under the pointer. Beside
 // lines, threads, their popover and a comment box in it lay out no row other than the same diff
@@ -15,7 +16,8 @@ import { readFileSync } from 'node:fs';
 
 import type { ElectronApplication, Page } from '@playwright/test';
 
-import type { DiffLayout } from '../src/code/index.ts';
+import { buildCss, declarations } from '../scripts/stylesheet.ts';
+import type { DiffLayout, ThreadsMode } from '../src/code/index.ts';
 import { buildPage, expect, launch, test, utilities } from './electron.ts';
 
 /** How tall the file's header pinned over the top of the diff is, as `--lo-file-header-h` has it. */
@@ -39,8 +41,12 @@ const CODE_STYLE = readFileSync(
   'utf8',
 );
 
+/** The page's styles, with how a threads' popover scrolls, as the app's own stylesheet has it. */
+const styles = async () =>
+  `${STYLE}\n.thread-pop { ${declarations(await buildCss(['thread-pop']), 'thread-pop')} }`;
+
 /** Where the page is built, once in each worker. */
-const harness = () => buildPage('code.ts', 'Code', STYLE);
+const harness = () => buildPage('code.ts', 'Code', styles);
 
 let app: ElectronApplication | undefined;
 
@@ -208,6 +214,11 @@ async function comesBack(page: Page, line: number): Promise<void> {
   await frames(page);
   await still(page, before);
   expect(await page.evaluate(() => window.harness.cursorLine())).toBe(line);
+}
+
+/** What the event of a press of `key` says, as the page's own events of input do. */
+function press(key: string): { key: string; bubbles: boolean; cancelable: boolean } {
+  return { key, bubbles: true, cancelable: true };
 }
 
 /** Each of `after` is within a pixel of the same of `before`. */
@@ -902,6 +913,14 @@ test('the whole file drawn again is back where it was, partway down a line, thou
   await page.evaluate(() => window.harness.fileAgain(2));
   await frames(page);
   await still(page, before);
+
+  // And it goes as far as the wheel goes before its first frame.
+  await page.evaluate(() => {
+    window.harness.fileAgain(2);
+    document.querySelector('.lo-fileview')!.scrollTop += 40;
+  });
+  await frames(page);
+  near([await lineTop(page, 20)], [-48]);
 });
 
 test('in the whole file, a search that finds nothing has the screen as it was before it', async () => {
@@ -1363,6 +1382,112 @@ for (const [layout, mode] of [
     near([await box()], [before]);
     // All its rows are above the box, which the scroll made up for.
     expect(scroll).toBeGreaterThan(60 * 15);
+
+    // And with a letter typed as they come, or the wheel turned, before the frame that shows them.
+    for (const turned of [0, 20]) {
+      await page.evaluate(([shown, threads]) => window.harness.openComing(shown, threads), [
+        layout,
+        mode,
+      ] as const);
+      await frames(page);
+      const was = (await box())!;
+      await page.evaluate(
+        async ([letter, by]) => {
+          window.harness.come();
+          const focused = document.activeElement!;
+          if (by === 0) focused.dispatchEvent(new KeyboardEvent('keydown', letter));
+          else {
+            // Its scroll is there as it's heard, as the browser has it.
+            document.querySelector('.lo-diffview')!.scrollTop += by;
+            focused.dispatchEvent(new WheelEvent('wheel', letter));
+          }
+          await window.waits.frames('the file to come in, and what it moves', 10);
+        },
+        [press('x'), turned] as const,
+      );
+      near([await box()], [was - turned]);
+    }
+  });
+}
+
+for (const [layout, mode] of [
+  ['split', 'between'],
+  ['inline', 'between'],
+  ['split', 'beside'],
+  ['inline', 'beside'],
+] as const) {
+  test(`${layout}, threads ${mode} lines, a comment box being written in stays where it is as a push comes with more lines over it, and then fewer, the cursor above them`, async () => {
+    app = await launch(await harness());
+    const page = await app.firstWindow();
+    await page.waitForFunction(() => 'harness' in window);
+    const draw = (lines: number, push: boolean) =>
+      page.evaluate(
+        ([shown, threads, count, next]) => {
+          window.harness.openTwo(shown, threads, count, next);
+        },
+        [layout, mode, lines, push] as const,
+      );
+    const box = () => page.evaluate(() => window.harness.top('.lo-diffcomposer'));
+    await draw(12, false);
+    await frames(page);
+    const before = await box();
+    expect(before).toBeGreaterThan(200);
+    for (const lines of [30, 20]) {
+      await draw(lines, true);
+      near([await box()], [before]);
+      await frames(page);
+      near([await box()], [before]);
+    }
+  });
+
+  test(`${layout}, threads ${mode} lines, a view drawn anew has its line and the box under it where they were, whatever the reader does before its first frame, and as the note over it goes`, async () => {
+    app = await launch(await harness());
+    const page = await app.firstWindow();
+    await page.waitForFunction(() => 'harness' in window);
+    // Near the top, and so far down that the view draws none of it until it has scrolled there.
+    for (const line of [20, 150]) {
+      for (const does of ['a letter in the box', 'j', 'a press', 'the wheel'] as const) {
+        const seen = await page.evaluate(
+          async ([shown, threads, at, input, letter, down]) => {
+            window.harness.vim(true);
+            window.harness.openAnew(shown, threads, at, input === 'j' ? 'code' : 'box');
+            const view = document.querySelector('.lo-diffview')!;
+            const tops = () => {
+              const { top } = view.getBoundingClientRect();
+              return {
+                line: top + window.harness.lineTop(at)!,
+                box: top + window.harness.top('.lo-diffcomposer')!,
+              };
+            };
+            const focused = document.activeElement!;
+            if (input === 'a press') focused.dispatchEvent(new PointerEvent('pointerdown', letter));
+            else if (input === 'the wheel') {
+              focused.dispatchEvent(new WheelEvent('wheel', letter));
+              view.scrollTop += 40;
+            } else {
+              focused.dispatchEvent(new KeyboardEvent('keydown', input === 'j' ? down : letter));
+            }
+            const first = tops();
+            for (const height of [31, 24, 17, 10, 3, 0]) {
+              await window.waits.frames('the note to go a little further');
+              window.harness.note(height);
+            }
+            await window.waits.frames('the view to follow the note, and hold still', 6);
+            return [first, tops()];
+          },
+          [layout, mode, line, does, press('x'), press('j')] as const,
+        );
+        // Where it was, under the note, or as far from there as the wheel went.
+        const top = 138 - (does === 'the wheel' ? 40 : 0);
+        for (const each of seen) {
+          const said = JSON.stringify({ line, does, seen });
+          expect(Math.abs(each.line - top), said).toBeLessThan(1);
+          // Under its line, its foot a row down, not over it.
+          expect(each.box - each.line, said).toBeGreaterThan(10);
+          expect(each.box - each.line, said).toBeLessThan(40);
+        }
+      }
+    }
   });
 }
 
@@ -1791,6 +1916,29 @@ test('a row the new side alone has, first under the pinned header, stays where i
     near([await first()], [before]);
     expect(await page.evaluate(() => window.harness.misalignment())).toBeLessThan(1);
   }
+});
+
+test('over the end of 3,000 lines the new side alone has, the wheel moves what’s on screen as far as it turns, both ways, the sides level', async () => {
+  const page = await open('split', { added: 3000 });
+  // The lines after them, line 20 at the top.
+  await page.evaluate(() => window.harness.scrollTo(3020));
+  await frames(page);
+  const { top } = await viewBox(page);
+  const before = await lineTop(page, 22);
+  expect(before).toBeGreaterThan(0);
+  const wheel = async (by: number) => {
+    await wheelBy(page, by, top + 200);
+    expect(await page.evaluate(() => window.harness.misalignment())).toBeLessThan(1);
+  };
+  await wheel(-300);
+  near([await lineTop(page, 22)], [before! + 300]);
+  // On until no line both sides have is drawn, each step within what's drawn off screen, and back.
+  for (let step = 0; step < 8; step += 1) await wheel(-400);
+  expect(await lineTop(page, 22)).toBeUndefined();
+  for (let step = 0; step < 8; step += 1) await wheel(400);
+  near([await lineTop(page, 22)], [before! + 300]);
+  await wheel(300);
+  near([await lineTop(page, 22)], [before]);
 });
 
 test('what’s drawn under the edge between the sides keeps the pointer and the press, even arriving under a pointer at rest, and code gives them to the edge', async () => {
@@ -2587,6 +2735,263 @@ test('a drag from the `+` whose column stops being drawn, let go before the poin
   const now = await picking(page);
   expect(now.commented).toEqual([]);
   expect(now.tip).toBeUndefined();
+});
+
+// The wheel, wherever the pointer is -------------------------------------------------------------
+
+/**
+ * The page in `layout`, 480 px wide, with the folds between its hunks, the file's header pinned over
+ * its code, and a thread and an open box: each under its line, or both in the popover of one, which
+ * makes the diff no taller.
+ */
+async function openAll(layout: DiffLayout, mode: ThreadsMode): Promise<Page> {
+  const page = await openPicking(layout);
+  await page.evaluate((beside) => {
+    window.harness.setHeight(beside ? 360 : 480);
+    window.harness.narrow(480);
+    if (beside) {
+      window.harness.threadsMode('beside');
+      window.harness.markedThreads([{ id: 't', line: 8 }]);
+      window.harness.pin('t');
+      window.harness.compose(8, 'a comment');
+    } else {
+      window.harness.threads([{ id: 't', line: 8, height: 60 }], true);
+      window.harness.compose(48, 'a comment');
+    }
+  }, mode === 'beside');
+  await drawn(page, ['t']);
+  await wheelBy(page, 60);
+  return page;
+}
+
+/** What a point of the view can be on, each by what it's in; anywhere else is code. */
+const PARTS = [
+  ['the `+`', '.lo-gutteradd'],
+  ['a file’s header', '.lo-diffpin, .lo-diffhead'],
+  ['a box in the popover', '.lo-threadpop .lo-diffcomposer'],
+  ['a thread in the popover', '.lo-threadpop .card'],
+  ['a box', '.lo-diffcomposer'],
+  ['a thread', '.card'],
+  ['a fold', '.lo-collapsed'],
+] as const;
+
+/**
+ * Turns the wheel by 40 px at points 40 px apart over all that scrolls in `scroller`, the pointer
+ * resting at each first: down, and back up at the next. What was under the pointer at each, and
+ * how far it scrolled.
+ */
+async function wheelOver(
+  page: Page,
+  scroller: string,
+): Promise<{ x: number; y: number; under: string; by: number }[]> {
+  const box = (await page.locator(scroller).boundingBox())!;
+  const turned: { x: number; y: number; under: string; by: number }[] = [];
+  let next = 40;
+  for (let y = box.y + 10; y < box.y + box.height; y += 40) {
+    for (let x = box.x + 20; x < box.x + box.width; x += 40) {
+      await page.mouse.move(x, y);
+      const { under, from } = await page.evaluate(
+        async ({ selector, parts, at }) => {
+          await window.waits.frames('the view to follow the pointer');
+          const on = document.elementFromPoint(at.x, at.y);
+          return {
+            under: parts.find(([, part]) => on?.closest(part))?.[0] ?? 'code',
+            from: document.querySelector(selector)!.scrollTop,
+          };
+        },
+        { selector: scroller, parts: PARTS, at: { x, y } },
+      );
+      await page.mouse.wheel(0, next);
+      const by = await page.evaluate(
+        async ({ selector, was }) => {
+          const view = document.querySelector(selector)!;
+          for (let waited = 0; waited < 5 && view.scrollTop === was; waited += 1) {
+            await window.waits.frames('the wheel’s scroll');
+          }
+          return view.scrollTop - was;
+        },
+        { selector: scroller, was: from },
+      );
+      turned.push({ x, y, under, by });
+      if (by !== 0) next = -next;
+    }
+  }
+  return turned;
+}
+
+for (const [layout, mode, parts] of [
+  ['split', 'between', ['a fold', 'a box', 'a thread']],
+  // The popover is over the folds.
+  ['inline', 'beside', ['a box in the popover', 'a thread in the popover']],
+] as const) {
+  test(`${layout}, a thread and a box ${mode} lines, the wheel scrolls the diff wherever the pointer is, on them and on the \`+\` as on the code`, async () => {
+    const page = await openAll(layout, mode);
+    const turned = await wheelOver(page, '.lo-diffview');
+    expect(turned.filter(({ by }) => by === 0)).toEqual([]);
+    expect(new Set(turned.map(({ under }) => under))).toEqual(
+      new Set(['code', 'the `+`', 'a file’s header', ...parts]),
+    );
+  });
+}
+
+/**
+ * Swipes the page `by` pixels on from `at`, as on a trackpad: one gesture, all of which goes to what
+ * was under it as it began.
+ */
+async function swipe(page: Page, at: { x: number; y: number }, by: number): Promise<void> {
+  const devtools = await page.context().newCDPSession(page);
+  await devtools.send('Input.synthesizeScrollGesture', {
+    ...at,
+    yDistance: -by,
+    gestureSourceType: 'mouse',
+  });
+  await frames(page);
+}
+
+for (const [where, layout, editor, line, scroller] of [
+  ['split', 'split', 'After', 'a 5', '.lo-diffview'],
+  ['inline', 'inline', 'Changes', 'a 5', '.lo-diffview'],
+  ['in a block of code on a page', undefined, 'src/a.ts', 'line 24', '#root'],
+] as const) {
+  test(`${where}, a swipe that starts on the \`+\` takes it away and scrolls all the way`, async () => {
+    app = await launch(await harness());
+    const page = await app.firstWindow();
+    await page.waitForFunction(() => 'harness' in window);
+    await page.evaluate((shown) => {
+      if (shown === undefined) window.harness.openExcerpt('between');
+      else {
+        window.harness.openPicking(shown);
+        window.harness.setHeight(300);
+      }
+    }, layout);
+    await frames(page);
+    const scrolled = () =>
+      page.evaluate((selector) => document.querySelector(selector)!.scrollTop, scroller);
+    const from = await scrolled();
+    await swipe(page, await plusAt(page, editor, line), 100);
+    expect((await scrolled()) - from).toBe(100);
+    await expect(page.locator('.lo-gutteradd')).toBeHidden();
+  });
+}
+
+test('a swipe over a thread’s popover scrolls the diff, the popover going with its line, open, and the box in it as it was; one over a popover longer than it shows stays in it to its end, and the next goes on to the diff', async () => {
+  const page = await openAll('inline', 'beside');
+  await page.evaluate(() =>
+    document.querySelector<HTMLElement>('.lo-threadpop .cm-content')!.focus(),
+  );
+  await page.keyboard.type(', now');
+  await frames(page);
+  /** Where the popover is, and its line, what's scrolled, and what's in the box. */
+  const now = () =>
+    page.evaluate(() => {
+      const pop = document.querySelector('[data-thread-pop]')!;
+      const { left, top, width } = pop.getBoundingClientRect();
+      const text = pop.querySelector('.cm-content');
+      return {
+        at: { x: left + width / 2, y: top + 20 },
+        under: top - window.harness.textTop('a 8')!,
+        pop: pop.scrollTop,
+        diff: document.querySelector('.lo-diffview')!.scrollTop,
+        box: { text: text?.textContent, focus: text === document.activeElement },
+      };
+    });
+  const before = await now();
+  expect(before.box).toEqual({ text: 'a comment, now', focus: true });
+  await swipe(page, before.at, -40);
+  const after = await now();
+  expect(after).toMatchObject({ diff: before.diff - 40, pop: 0, box: before.box });
+  expect(after.under).toBeCloseTo(before.under, 0);
+
+  // Six threads on the line, more than the popover shows at once.
+  await page.evaluate(() =>
+    window.harness.markedThreads(
+      Array.from({ length: 6 }, (_, index) => ({ id: `t${index}`, line: 8 })),
+    ),
+  );
+  await frames(page);
+  const long = await now();
+  await swipe(page, long.at, 2000);
+  const end = await now();
+  expect(end.diff).toBe(long.diff);
+  expect(end.pop).toBeGreaterThan(0);
+  await swipe(page, end.at, 40);
+  expect(await now()).toMatchObject({ diff: end.diff + 40, pop: end.pop, box: before.box });
+});
+
+test('a swipe over a thread’s preview scrolls the diff, the preview going with its line, open for as long as the pointer is on it', async () => {
+  const page = await openPicking('inline');
+  await page.evaluate(() => {
+    window.harness.setHeight(300);
+    window.harness.threadsMode('beside');
+    window.harness.markedThreads([{ id: 't', line: 8 }]);
+  });
+  await frames(page);
+  const mark = (await page.locator('.lo-threadlane .lo-bubble:visible').boundingBox())!;
+  await page.mouse.move(mark.x + mark.width / 2, mark.y + mark.height / 2);
+  const preview = page.locator('.lo-threadpop');
+  await expect(preview).toBeVisible();
+  const { x, y, width, height } = (await preview.boundingBox())!;
+  const at = { x: x + width / 2, y: y + height / 2 };
+  await page.mouse.move(at.x, at.y);
+  await frames(page);
+  await swipe(page, at, 20);
+  await expect(preview).toBeVisible();
+  expect((await preview.boundingBox())!.y).toBeCloseTo(y - 20, 0);
+  await swipe(page, at, 80);
+  await expect(preview).toBeHidden();
+});
+
+test('through a drag from the `+` that scrolls, the `+` stays beside its first line, cut where that’s under the pinned header, gone while the line is out of sight, and back with it', async () => {
+  const page = await openPicking('split');
+  await page.evaluate(() => window.harness.setHeight(300));
+  await frames(page);
+  /** The `+`, and the row of its first line, down the page. */
+  const held = async () => {
+    const row = await rowOf(page, 'After', 'a 8');
+    const add = await page.evaluate(() => {
+      const plus = document.querySelector<HTMLElement>('.lo-gutteradd:not([hidden])')!;
+      const { top, height } = plus.getBoundingClientRect();
+      const { visibility } = getComputedStyle(plus);
+      return { top, middle: top + height / 2, height, seen: visibility === 'visible' };
+    });
+    return { row: row.y, ...add };
+  };
+  await plusAt(page, 'After', 'a 8');
+  const { height, row } = await held();
+  await page.mouse.down();
+  await dragTo(page, 'After', 'a 9');
+  // The line's first 6 px go under the header.
+  const under = row - height / 2 - (PINNED - 6);
+  await page.mouse.wheel(0, under);
+  await frames(page);
+  let now = await held();
+  expect(now.seen).toBe(true);
+  expect(now.top).toBeCloseTo(PINNED, 0);
+  expect(now.top + now.height).toBeCloseTo(now.row + height / 2, 0);
+  await page.mouse.wheel(0, 40);
+  await frames(page);
+  expect((await held()).seen).toBe(false);
+  await page.mouse.wheel(0, -40 - under);
+  await frames(page);
+  now = await held();
+  expect(now).toMatchObject({ height, seen: true });
+  expect(now.middle).toBeCloseTo(now.row, 0);
+  await page.mouse.up();
+});
+
+test('a drag of the edge between the sides takes the `+` beside it away', async () => {
+  const page = await openPicking('split');
+  const { y } = await rowOf(page, 'After', 'a 5');
+  const { x } = (await seam(page))!;
+  await page.mouse.move(x + 1, y);
+  await frames(page);
+  await expect(page.locator('.lo-gutteradd')).toBeVisible();
+  await page.mouse.down();
+  await page.mouse.move(x + 60, y, { steps: 3 });
+  await frames(page);
+  expect((await sideWidths(page)).old).toBeGreaterThan(540);
+  await expect(page.locator('.lo-gutteradd')).toBeHidden();
+  await page.mouse.up();
 });
 
 // Changing a box's lines by its bracket's ends ---------------------------------------------------

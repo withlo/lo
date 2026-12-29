@@ -313,7 +313,7 @@ describe('searching', () => {
       closeFinder();
     });
     act(() => finderClosed());
-    act(() => showState({ ...TREE, at: null, listing: { kind: 'loading' }, changes: null }));
+    act(() => states.set(TAB.id, undefined));
     answers['tree.find'] = () => ({ query: '', at: null, found: [], total: 0 });
     act(() => {
       registry().run('tree.find', NO_TARGET);

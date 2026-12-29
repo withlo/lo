@@ -24,6 +24,7 @@ export default defineCommands(
       label: 'Go to file…',
       group: 'Go',
       keys: ['cmd+p'],
+      opensField: true,
       bar: { menu: 'Go', section: 'find', order: 10 },
       overVim: true,
       when: { except: ['dialog', 'palette'] },

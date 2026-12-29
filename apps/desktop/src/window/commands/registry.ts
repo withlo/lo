@@ -4,6 +4,7 @@
 import {
   findScope,
   isKeySource,
+  keyLabels,
   Registry,
   SCOPE_ATTRIBUTE,
   textKind,
@@ -13,7 +14,7 @@ import {
 } from '@lo/ui/commands';
 import { useSyncExternalStore } from 'react';
 
-import { refuse } from './notices.tsx';
+import { asksField, onlyBroughtBack, refuse } from './notices.tsx';
 
 /** The view in the middle of the window, as keys see it. */
 export interface Middle {
@@ -137,6 +138,13 @@ export function createRegistry(commands: readonly Command[], system: System): Re
     // A command with no reason to give, as one only a note offers, does nothing, and says nothing.
     onRefused: (reason) => {
       if (reason !== '') refuse(reason);
+    },
+    onAsked: ({ opensField }) => asksField(opensField !== undefined),
+    onBroughtBack: ({ id, opensField }) => {
+      const [keys] = created.keysOf(id);
+      if (opensField === undefined || keys === undefined) return;
+      const to = opensField === true ? '' : ` to ${opensField}`;
+      onlyBroughtBack(`Press \`${keyLabels(keys, system).join('')}\` again${to}`);
     },
   });
   current = created;
