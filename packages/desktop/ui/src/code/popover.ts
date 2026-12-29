@@ -400,7 +400,8 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
     const alone = (event: KeyboardEvent): void => {
       if (MODIFIERS.includes(event.key)) this.#lone = true;
     };
-    // The pane's scroll closes a preview, not a scroll of the comments in it.
+    // A wheel over the pane closes a preview, not one over the preview: that scrolls the comments in
+    // it, or once there's no more of them, the pane, which the preview goes with.
     const wheeled = (event: WheelEvent): void => {
       const { target } = event;
       if (this.#state !== 'preview' || (target instanceof Node && this.dom.contains(target)))

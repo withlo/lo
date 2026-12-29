@@ -770,12 +770,12 @@
 
 /* A thread's popover over the code (`ThreadPopover`): as wide as the code view places it, and as
    tall as its threads, up to the most the view lets it be (`--lo-pop-max`), past which they scroll
-   inside it. */
+   inside it. A wheel over it with no more to scroll there scrolls the code under it, which it goes
+   with: `overscroll-behavior: contain` would hold every wheel over one that fits its threads. */
 @utility thread-pop {
   width: 100%;
   max-height: var(--lo-pop-max, var(--lo-thread-pop-h));
   overflow-y: auto;
-  overscroll-behavior: contain;
 }
 
 /* A side panel's toolbar narrower than its one step gives up the words of a control that keeps an
