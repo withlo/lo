@@ -3638,7 +3638,8 @@ class View implements DiffView {
           : undefined;
     if (place) this.reveal(this.#lineTarget(place, 0));
     else if (what !== 'selected' && this.#beside.backToPinned()) return;
-    this.focus();
+    if (what === 'peek' && this.#peek) this.#peek.block.focus();
+    else this.focus();
   }
 
   endWords(): void {
@@ -4164,9 +4165,7 @@ class View implements DiffView {
 
   goOn({ threads, pinned }: Omit<Left, 'files'>): void {
     if (this.#mode === 'between') {
-      this.#keepTop(() => {
-        for (const [id, open] of threads) this.#openThread(id, open, false);
-      }, true);
+      for (const [id, open] of threads) this.#openThread(id, open, false);
     }
     if (pinned) this.#beside.goOn(pinned);
   }

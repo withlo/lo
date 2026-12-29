@@ -1831,6 +1831,26 @@ describe('copying what’s selected', () => {
     expect(next.selected()).toBeUndefined();
   });
 
+  test.each([
+    ['a triple click on one', 'line 19', 'line 20'],
+    ['a drag up from the start of one', 'line 20', '9\nline 20'],
+  ])('is the same whole lines again in another view, after %s and `V`', (_, from, to) => {
+    const picked = (shown: DiffView) => {
+      shown.focus();
+      const { vim, across } = shown.selected()!;
+      return { state: shown.keyState(), vim, across, copied: copiedFrom('After') };
+    };
+    const shown = open();
+    select('After', from, to);
+    vimIn('After').keys('V');
+    const [was, selected] = [picked(shown), shown.selected()!];
+    expect(was.copied).toBe('line 19\nline 20');
+    closeView(shown);
+    const next = open();
+    expect(next.select(selected)).toBe(true);
+    expect(picked(next)).toEqual(was);
+  });
+
   test('is selected again in another view only in its own column, with no other lines among it', () => {
     const shown = open(events(), { layout: 'inline' });
     shown.reveal(onLine('a', 'new', 4));
@@ -5502,7 +5522,7 @@ describe('what the reader has in hand', () => {
     shown.reveal(onLine('a', 'new', 20));
     goesBack('peek');
     expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 4));
-    expect(document.activeElement).toBe(vimIn('After').content);
+    expect(document.activeElement).toBe(parent!.querySelector('.lo-diffpeek'));
   });
 
   test('words selected in a card are while any of them can be seen', async () => {
