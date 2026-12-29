@@ -1001,16 +1001,22 @@ const harness = {
     const head = pin.querySelector<HTMLElement>('[data-path]');
     return { path: head?.dataset.path, transform: pin.style.transform };
   },
-  /** Draws the file's new version whole, new line `line` at the top of the screen. */
-  openFile(line: number): void {
-    setLines(0);
+  /**
+   * Draws the file's new version whole, new line `line` at the top of the screen, the first `wrapped`
+   * of its lines long enough to wrap.
+   */
+  openFile(line: number, wrapped = 0): void {
+    setLines(wrapped);
     drawFile();
     harness.fileScrollTo(line);
   },
-  /** A push has `added` lines that wrap before line `before` of the whole file, in place of any there. */
-  pushFile(added: number, before = 20): void {
+  /**
+   * A push has `added` lines that wrap before line `before` of the whole file, in place of any there,
+   * and its first `wrapped` others wrap.
+   */
+  pushFile(added: number, before = 20, wrapped = 0): void {
     const was = changed;
-    setLines(0, added, before);
+    setLines(wrapped, added, before);
     pushedFrom(was);
   },
   /** A push leaves the whole file its first `count` lines alone. */

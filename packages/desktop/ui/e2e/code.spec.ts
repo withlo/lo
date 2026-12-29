@@ -1015,6 +1015,23 @@ test('a push’s lines come and go above the screen in the whole file, and what�
   }
 });
 
+test('a push that puts many long lines far above the screen in the whole file, of long lines too, leaves what’s read where it is', async () => {
+  const page = await openWhole();
+  await page.evaluate(() => window.harness.openFile(80, 300));
+  await frames(page);
+  for (const added of [30, 90, 150, 0]) {
+    await page.evaluate(() => window.harness.fileScrollTo(80, -8));
+    await frames(page);
+    const before = await lineTop(page, 81);
+    const at = await page.evaluate((more) => {
+      window.harness.pushFile(more, 2, 300);
+      return window.harness.lineTop(81);
+    }, added);
+    await frames(page);
+    near([at, await lineTop(page, 81)], [before, before]);
+  }
+});
+
 test('a push leaves the whole file’s cursor its column and its place on the screen, and a jump just made where it goes', async () => {
   const page = await openWhole();
   // Line 36 is shorter than 37, which the arrow goes to the end of from its own.

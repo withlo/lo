@@ -329,7 +329,14 @@ class WholeFile implements FileView {
     peek?.block.destroy();
     if (focused) view.focus();
     // It's there at once, as the editor measures now, so the frame it's drawn in has it in place.
-    if (this.#showing()) view.lineBlockAtHeight(0);
+    if (this.#showing()) {
+      view.lineBlockAtHeight(0);
+      // It scrolls once more as it measures long lines above, whose height it only guessed.
+      const top = read && drawnTop(view, view.state.doc.line(read.line).from);
+      if (read && top !== undefined) {
+        this.dom.scrollTop += top - this.dom.getBoundingClientRect().top - read.down;
+      }
+    }
     this.finder.changed();
   }
 
