@@ -16,8 +16,8 @@ import {
   withdraw,
 } from '../../../window/commands/notices.tsx';
 import { client } from '../../../window/ipc.ts';
-import { pendingIn, reviewUploading } from '../../comments/window/shared.ts';
-import { SUBMIT_THERE } from '../../review/contract.ts';
+import { pendingIn, reviewNow, reviewUploading } from '../../comments/window/shared.ts';
+import { changesIn, howComments, SUBMIT_THERE, UPLOADING } from '../../review/contract.ts';
 import {
   headLoading,
   headOnScreen,
@@ -92,6 +92,15 @@ export function oldWhy(tab: PullTab, state: MergeState): string | undefined {
   return `Showing ${label(newer.from) ?? 'an older revision'}. ${newest === undefined ? 'A newer one is on GitHub' : `${newest} is newest`}`;
 }
 
+/** Why an approval from view `view` can't go now, for a comment that goes with it. */
+function heldIn(view: string): string | undefined {
+  if (reviewUploading(view)) return UPLOADING;
+  const { checked } = reviewNow(view);
+  return checked.size === 0
+    ? undefined
+    : howComments('checking', checked.size, changesIn(checked.values()));
+}
+
 /** What `tab`'s merge panel shows of `state`, for its main button and `a`. */
 function nowIn(tab: PullTab, state: MergeState): PanelNow {
   const sent = sentOf(tab);
@@ -105,7 +114,7 @@ function nowIn(tab: PullTab, state: MergeState): PanelNow {
     sent,
     checking: sent !== undefined && checking(sent.job.key),
     off: sendsOff(pull),
-    uploading: reviewUploading(tab.id),
+    held: heldIn(tab.id),
     old: oldWhy(tab, state),
   };
 }

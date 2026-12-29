@@ -22,6 +22,7 @@ import { beforeAll, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { notices, withdraw } from '../../../window/commands/notices.tsx';
 import { createRegistry, registry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
+import type { Unsettled } from '../../comments/contract.ts';
 import type * as CommentsShared from '../../comments/window/shared.ts';
 import type * as RevisionsShared from '../../revisions/window/shared.ts';
 import { showsRevision } from '../../revisions/window/shared.ts';
@@ -84,7 +85,16 @@ vi.mock('../../revisions/window/shared.ts', async (original) => ({
 }));
 
 /** Whether a comment that goes in your pending review waits for a file to upload, and who hears it. */
-const written = vi.hoisted(() => ({ uploading: false, heard: new Set<() => void>() }));
+const written = vi.hoisted(() => ({
+  uploading: false,
+  /** What goes with a review now, of which `checked` are looked for. */
+  review: {
+    threads: [],
+    checked: new Map<string, string>(),
+    left: { unsent: 0, unconfirmed: 0, unsaved: 0, unsure: 0 },
+  },
+  heard: new Set<() => void>(),
+}));
 
 /** Tells `listener` as that changes, until the returned function. */
 function hearUploads(listener: () => void): () => void {
@@ -96,11 +106,17 @@ function isUploading(): boolean {
   return written.uploading;
 }
 
+function goesNow(): typeof written.review {
+  return written.review;
+}
+
 vi.mock('../../comments/window/shared.ts', async (original) => ({
   ...(await original<typeof CommentsShared>()),
   pendingIn: (view: string, login: string) => [`PRRC_1 of ${login} in ${view}`],
   reviewUploading: isUploading,
   useReviewUploading: () => useSyncExternalStore(hearUploads, isUploading),
+  reviewNow: goesNow,
+  useReviewNow: () => useSyncExternalStore(hearUploads, goesNow),
 }));
 
 /** The panel as a tab has it before it's opened. */
@@ -165,6 +181,7 @@ beforeEach(() => {
   trying = () => true;
   kept = undefined;
   written.uploading = false;
+  written.review = { ...written.review, checked: new Map() };
   on.shown = HEAD;
   on.newer = null;
   on.compared = undefined;
@@ -220,6 +237,15 @@ function says(state: MergeState): void {
 function uploads(now: boolean): void {
   act(() => {
     written.uploading = now;
+    for (const listener of written.heard) listener();
+  });
+}
+
+/** Lo looks for `unsettled`, each of a comment of your pending review. */
+function looksFor(...unsettled: Unsettled[]): void {
+  act(() => {
+    const checked = new Map(unsettled.map((what, at) => [`PRRC_${at}`, what]));
+    written.review = { ...written.review, checked };
     for (const listener of written.heard) listener();
   });
 }
@@ -1076,6 +1102,24 @@ it('approves nothing while a comment that goes with it waits for a file, and can
   await later();
   send();
   await until(() => asked('merge.confirm').length === 1);
+});
+
+it('approves nothing while Lo looks for a comment that goes with it, says so, and merges as ever', async () => {
+  await opened(owedOf());
+  looksFor('comment');
+  // Merging waits for none.
+  expect(primary()?.getAttribute('aria-disabled')).not.toBe('true');
+  act(() => ship());
+  expect(primary()?.getAttribute('aria-disabled')).toBe('true');
+  expect(panel()?.textContent).toContain('1 comment isn’t confirmed yet.');
+  await later();
+  send();
+  await later();
+  expect(asked('merge.confirm')).toEqual([]);
+  looksFor('delete', 'comment');
+  expect(panel()?.textContent).toContain('1 comment and 1 delete aren’t confirmed yet.');
+  looksFor();
+  expect(primary()?.getAttribute('aria-disabled')).not.toBe('true');
 });
 
 it('says at once why it can’t approve from there, and merges where there’s nothing to approve', async () => {

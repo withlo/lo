@@ -677,7 +677,8 @@ that floats.
   control that opens it (`over`): no scrim, the view behind it live, and its buttons beside its
   title, the main one over that control, so a second click in the same place presses it. A double
   click doesn't, however slow, nor any click within 350 ms of it coming up, nor `⌘⏎` doubled where
-  it opened the dialog: the second comes before what the first brought up could be read. Its
+  it opened the dialog: the second comes before what the first brought up could be read. One that
+  opens by itself (`unasked`) takes no `⌘⏎` in that time, whatever was pressed before. Its
   `description` is the line over both, so what the main button acts on is read before it, and keeps
   its height with nothing to say. What comes in later grows it downward and moves no button, and its
   `Problem` is first in its body, beside them. It comes with the Pop move. `onStep` is what `⇥` and
@@ -1237,7 +1238,9 @@ text is read-only in `lo-fg-muted`, and Write | Preview and "Attach files…" di
   offers "Check again", which only looks. Its buttons are dimmed with "Check again first" until Lo
   knows: found, the card takes the box's place; not found, the box's action sends it again. An edit
   and a resolve follow the same rule: a card's "Resolve not confirmed" offers "Check again", and
-  "Try again" only once Lo has read that the thread isn't resolved.
+  "Try again" only once Lo has read that the thread isn't resolved. A comment the reader deleted is
+  back in its place, saying "Checking…", once the first look finds it still there. One sent while
+  the reader's review waits for another comment says "After your review" where its time will be.
 - **A change shows as done.** A resolve, an unresolve or a delete shows from the frame after the
   press, wherever its thread is drawn or counted: the card is resolved and folds, or the comment is
   gone, and its thread with it when that was its only one. After 300 ms a small ring takes the place

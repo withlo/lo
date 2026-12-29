@@ -170,18 +170,19 @@ function poller(
   const since = new Map<string, ReturnType<WriterPoller['readSince']>>();
   /** The reads asked for afresh, by name, in order. */
   const afresh: string[] = [];
-  const told = (name: string) => {
-    for (const listener of listeners) listener({ kind: 'read', pull: PULL, name });
+  const told = (name: string, kind: 'read' | 'confirmed' = 'read') => {
+    for (const listener of listeners) listener({ kind, pull: PULL, name });
   };
   /**
-   * What a read of the threads made now gets, what the poller has of them, and how far GitHub's
-   * clock is ahead.
+   * What a read of the threads made now gets, what the poller has of them, read when, and how far
+   * GitHub's clock is ahead.
    */
   const threads: {
     now: ReviewThreadList | Error | Promise<ReviewThreadList>;
     had: ReviewThreadList | undefined;
+    hadAt: number;
     ahead: number | undefined;
-  } = { now: { nodes: [], missing: 0 }, had: undefined, ahead: undefined };
+  } = { now: { nodes: [], missing: 0 }, had: undefined, hadAt: 0, ahead: undefined };
   /** When each read of the threads was made. */
   const readAt: number[] = [];
   /**
@@ -265,7 +266,8 @@ function poller(
         : undefined,
     cachedRead(_pull: PullRef, kind: { name: string }) {
       const value = shown.now ? kept[kind.name]?.() : undefined;
-      return value === undefined ? undefined : { value, fetchedAt: 0 };
+      const fetchedAt = kind.name === 'ReviewThreads' ? threads.hadAt : 0;
+      return value === undefined ? undefined : { value, fetchedAt };
     },
     async sendReview(_pull: PullRef, write: ReviewWrite, { going, made }: SendHooks = {}) {
       going?.();
@@ -327,7 +329,13 @@ function poller(
     timeline,
     /** The threads the poller keeps, read again, as it does for what's on screen. */
     threadsRead(now: ReviewThreadList): void {
-      threads.had = now;
+      const same = JSON.stringify(threads.had) === JSON.stringify(now);
+      Object.assign(threads, { had: now, hadAt: Date.now() });
+      told('ReviewThreads', same ? 'confirmed' : 'read');
+    },
+    /** The threads an earlier run of Lo kept, read at `at`, which the poller has first. */
+    threadsKept(before: ReviewThreadList, at: number): void {
+      Object.assign(threads, { had: before, hadAt: at });
       told('ReviewThreads');
     },
     /** The timeline the poller keeps read again after the mark, as the poller tells it. */
@@ -521,7 +529,7 @@ function goes(
     deleted: [],
     changed: [],
   };
-  return { left: 0, checking: 0, ...but, not: { ...none, ...not } };
+  return { left: 0, checking: [], changes: new Map(), ...but, not: { ...none, ...not } };
 }
 
 const SEND = '00000000-0000-4000-8000-000000000001';
@@ -551,7 +559,7 @@ describe('what a review pressed goes with', () => {
   test('is told as its answer is lost, and as a read has it', async () => {
     const { fake, made, heard } = pressedWith([lost()]);
     await vi.advanceTimersByTimeAsync(0);
-    const checked = goes({ left: 1, checking: 1 });
+    const checked = goes({ left: 1, checking: [sentId(SEND)] });
     expect(heard).toEqual([goes({ left: 1 }), checked]);
     // A review pressed by now waits as well.
     const later = follows(made, [sentId(SEND)]);
@@ -583,7 +591,7 @@ describe('what a review pressed goes with', () => {
     const { fake, made, heard, last } = pressedWith([lost()]);
     fake.threads.now = new GithubError({ kind: 'network', failure: 'offline', message: 'down' });
     await vi.advanceTimersByTimeAsync(69_000);
-    expect(heard.at(-1)).toEqual(goes({ left: 1, checking: 1 }));
+    expect(heard.at(-1)).toEqual(goes({ left: 1, checking: [sentId(SEND)] }));
     expect(last()).toMatchObject([{ sending: 'checking' }]);
     await vi.advanceTimersByTimeAsync(1_000);
     const unconfirmed = goes({}, { unconfirmed: [sentId(SEND)] });
@@ -595,7 +603,7 @@ describe('what a review pressed goes with', () => {
     fake.threads.now = { nodes: [node('src/backoff.ts', 'Lost?')], missing: 0 };
     made.check('t1', onLine());
     const again = follows(made, [sentId(SEND)]);
-    expect(again.heard).toEqual([goes({ left: 1, checking: 1 })]);
+    expect(again.heard).toEqual([goes({ left: 1, checking: [sentId(SEND)] })]);
     await vi.advanceTimersByTimeAsync(0);
     expect(again.heard.at(-1)).toEqual(goes());
   });
@@ -2497,6 +2505,30 @@ test('a comment a read shows didn’t post is back in its box though nothing can
   expect(last()).toMatchObject([{ sending: 'notPosted', sent: null, text: 'Lost?' }]);
 });
 
+/** A comment whose answer was lost with GitHub out of reach, looked for as `how` until given up. */
+async function untold(how: 'once' | 'again' | 'after a restart') {
+  vi.useFakeTimers();
+  const fake = poller([lost()]);
+  fake.threads.ahead = 0;
+  const sentAt = Date.now();
+  let now = writer(fake);
+  await now.made.send('t1', onLine(), 'Lost?', 'review');
+  await vi.advanceTimersByTimeAsync(1_000);
+  fake.threads.now = new GithubError({ kind: 'network', failure: 'offline', message: 'down' });
+  if (how === 'after a restart') {
+    now.made.stop();
+    now = writer(fake, info(), now.database);
+  }
+  await vi.advanceTimersByTimeAsync(70_000);
+  if (how === 'again') {
+    now.made.check('t1', onLine());
+    await vi.advanceTimersByTimeAsync(70_000);
+  }
+  const there = { nodes: [node('src/backoff.ts', 'Lost?')], missing: 0 };
+  return { ...now, fake, sentAt, there };
+}
+const UNTOLD = [{ sending: 'unknown', sent: 'Lost?' }];
+
 describe('a lost answer', () => {
   test('is looked for with a read made the wait after it was sent, which finds what came late', async () => {
     vi.useFakeTimers();
@@ -2626,6 +2658,40 @@ describe('a lost answer', () => {
     expect(absent.last()).toMatchObject([{ sending: 'notPosted' }]);
   });
 
+  test('nobody could tell of is settled by the first threads read since that hold it', async () => {
+    const { fake, last, there } = await untold('once');
+    expect(last()).toMatchObject(UNTOLD);
+    fake.threadsRead({ nodes: [], missing: 0 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(last()).toMatchObject(UNTOLD);
+    fake.threadsRead(there);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(last()).toEqual([]);
+    expect(fake.sent).toHaveLength(1);
+  });
+
+  test.each(['again', 'after a restart'] as const)(
+    'nobody could tell of when asked %s is settled so too, but not by threads kept from before',
+    async (how) => {
+      const { made, fake, last, sentAt, there } = await untold(how);
+      // They may be older than what GitHub has: named by them, it's looked for still.
+      fake.threadsKept(there, sentAt);
+      made.named('rozed-bot', PULL, threadRowsOf(there));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(last()).toMatchObject(UNTOLD);
+      // Nor do those read since that don't hold it, though it was named.
+      fake.threadsRead({ nodes: [], missing: 0 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(last()).toMatchObject(UNTOLD);
+      fake.threadsKept(there, sentAt);
+      // Read again just as they were, they're GitHub's now.
+      fake.threadsRead(there);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(last()).toEqual([]);
+      expect(fake.sent).toHaveLength(1);
+    },
+  );
+
   test('to the delete of one GitHub put on a newer push keeps its draft until a read says it’s there', async () => {
     const kept = await maybeGone(THERE);
     expect(kept.last()).toEqual([]);
@@ -2648,6 +2714,7 @@ describe('a lost answer', () => {
       before.made.stop();
       // The threads kept from before still have it.
       const kept = { nodes: [node('src/backoff.ts', 'Kept?')], missing: 0 };
+      const keptAt = Date.now();
       await vi.advanceTimersByTimeAsync(2_000);
       const fake = poller([]);
       fake.threads.ahead = 0;
@@ -2655,7 +2722,7 @@ describe('a lost answer', () => {
       fake.threads.now = gate.promise;
       const { made, last } = writer(fake, info(), database);
       made.named('rozed-bot', PULL, threadRowsOf(kept));
-      fake.threadsRead(kept);
+      fake.threadsKept(kept, keptAt);
       await vi.advanceTimersByTimeAsync(5_000);
       expect(last()).toMatchObject([{ sending: 'checking', sent: 'Kept?', text: 'Kept?' }]);
       made.named('rozed-bot', PULL, threadRowsOf(kept));
@@ -2683,6 +2750,21 @@ describe('a lost answer', () => {
       expect(last()).toMatchObject(left);
       expect(last()).toHaveLength(left.length);
     }
+  });
+
+  test('to that delete, which nobody could tell of, is settled by threads read once GitHub is done with it', async () => {
+    const down = new GithubError({ kind: 'network', failure: 'offline', message: 'down' });
+    const { fake, last } = await maybeGone(down);
+    await vi.advanceTimersByTimeAsync(60_000);
+    const unknown = [{ sending: 'unknown', sent: 'Kept?', text: 'Kept?' }];
+    expect(last()).toMatchObject(unknown);
+    const kept = { nodes: [{ ...startedBy('C_1', 'Kept?'), id: 'T_1' }], missing: 0 };
+    fake.threadsKept(kept, Date.now() - 61_000);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(last()).toMatchObject(unknown);
+    fake.threadsRead(kept);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(last()).toEqual([]);
   });
 
   test('to that delete, where the pull request can’t be seen either, isn’t taken for one that went', async () => {

@@ -18,11 +18,13 @@ export interface Submitted {
   /**
    * It's on its way (`going`), or waits for a comment in it first (`waiting`), or GitHub took it
    * (`taken`); or, its answer lost, Lo looks whether it went (`checking`), or couldn't tell
-   * (`unknown`).
+   * (`unknown`); or it didn't go for comments in it that weren't sent, or nobody can say were (`left`).
    */
-  readonly stands: 'going' | 'waiting' | 'checking' | 'unknown' | 'taken';
+  readonly stands: 'going' | 'waiting' | 'checking' | 'unknown' | 'taken' | 'left';
   /** The ID of the review it became, once GitHub's answer, or what Lo found, names it. */
   readonly made?: string | undefined;
+  /** The comments one that's `left` didn't go for, by the IDs it showed them by. */
+  readonly without?: readonly string[] | undefined;
 }
 
 /** A pending review submitted from a view, with what went with it. */
@@ -38,7 +40,13 @@ export interface Posting {
    * those on their way into it.
    */
   readonly sends: ReadonlySet<string>;
+  /** When it was submitted, by this computer's clock. */
+  readonly at: number;
+  /** The pending comments an edit of was on its way by then. */
+  readonly edits: ReadonlySet<string>;
   readonly stands: Submitted['stands'];
+  /** {@link Submitted.without}. */
+  readonly without: readonly string[];
 }
 
 /** The pending review last submitted from each view, unless it didn't go. */
@@ -59,7 +67,7 @@ export function postingOf(
   const id = now.made ?? kept.id;
   const made = kept.made || now.made !== undefined;
   if (kept.stands === now.stands && kept.made === made && kept.id === id) return kept;
-  return namedBy({ ...kept, id, made, stands: now.stands }, rows);
+  return namedBy({ ...kept, id, made, stands: now.stands, without: now.without ?? [] }, rows);
 }
 
 /** Whether a review that `stands` so has been pressed and has no answer yet. */
@@ -68,10 +76,73 @@ function goesYet(stands: Submitted['stands'] | undefined): boolean {
 }
 
 /** View `view`'s pending review as it's submitted, with the comments that go with it. */
-function pressedAs(view: string, { id, stands }: Submitted, rows: readonly ThreadRow[]): Posting {
-  const going = outbox.get(view).flatMap(({ pending, send }) => (pending ? [send] : []));
+function pressedAs(
+  view: string,
+  { id, stands, without = [] }: Submitted,
+  rows: readonly ThreadRow[],
+): Posting {
+  const out = outbox.get(view);
+  const going = out.flatMap(({ pending, send }) => (pending ? [send] : []));
   const sends = new Set([...sendsIn(rows), ...going]);
-  return namedBy({ pressed: id, id, made: false, sends, stands }, rows);
+  const edits = new Set(
+    out.flatMap(({ place, state }) =>
+      place.kind === 'edit' && state !== 'sent' && isPending(rows, place.comment)
+        ? [place.comment]
+        : [],
+    ),
+  );
+  const at = Date.now();
+  return namedBy({ pressed: id, id, made: false, sends, at, edits, stands, without }, rows);
+}
+
+/**
+ * When the review that `now` is was submitted, while it waits for a comment in it: what's sent since
+ * goes after it.
+ */
+export function waitsSince(now: Posting | undefined): number | undefined {
+  return now?.stands === 'waiting' ? now.at : undefined;
+}
+
+/** Whether comment `id` among `rows` is in the reader's pending review. */
+export function isPending(rows: readonly ThreadRow[], id: string): boolean {
+  return rows.some(({ comments }) =>
+    comments.some((each) => each.id === id && each.state === 'PENDING'),
+  );
+}
+
+/**
+ * Whether the review submitted from view `view` says it where the comment sent as `send`, or an edit
+ * of `comment`, wasn't sent, or nobody can say it was: it went with that, and waits for it, or didn't
+ * go for it.
+ */
+export function goesUnsaid(
+  view: string,
+  { send, comment }: { readonly send?: string | undefined; readonly comment?: string | undefined },
+): boolean {
+  const now = posting.get(view);
+  if (!now) return false;
+  if (!goesYet(now.stands)) return saysReview(view, comment ?? sentId(send ?? ''));
+  return comment === undefined ? send !== undefined && now.sends.has(send) : now.edits.has(comment);
+}
+
+/**
+ * Whether the review last submitted from view `view` says what became of comment `id`, or of its edit
+ * or delete, as it didn't go for that. It says how that stood then, and nothing of it once it's
+ * {@link askedAgain}.
+ */
+export function saysReview(view: string, id: string | null): boolean {
+  const now = posting.get(view);
+  return id !== null && now?.stands === 'left' && now.without.includes(id);
+}
+
+/**
+ * Comment `id` of view `view`'s is sent again, or its edit or its delete is, or Lo looks for it again:
+ * how that goes is for it to say, whatever the review said of it before.
+ */
+export function askedAgain(view: string, id: string | null): void {
+  const now = posting.get(view);
+  if (!now || !saysReview(view, id)) return;
+  posting.set(view, { ...now, without: now.without.filter((each) => each !== id) });
 }
 
 /**
@@ -89,9 +160,16 @@ export function namedBy(now: Posting, rows: readonly ThreadRow[]): Posting {
   return id ? { ...now, id } : now;
 }
 
-/** `now`, if its comments are posted: not while it waits, or nobody knows whether it went. */
+/** How a review stands while its comments are pending: it waits, didn't go, or nobody knows. */
+const PENDING: ReadonlySet<Submitted['stands'] | undefined> = new Set([
+  'waiting',
+  'unknown',
+  'left',
+]);
+
+/** `now`, if its comments are posted: not while it waits, didn't go, or nobody knows whether it did. */
 export function postedNow(now: Posting | undefined): Posting | undefined {
-  return now?.stands === 'waiting' || now?.stands === 'unknown' ? undefined : now;
+  return PENDING.has(now?.stands) ? undefined : now;
 }
 
 /** Whether reviews `a` and `b` post the same comments. */

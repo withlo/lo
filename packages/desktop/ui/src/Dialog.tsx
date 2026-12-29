@@ -174,6 +174,11 @@ export interface DialogProps {
    * field included: a review's verdict. Without one they move focus, as in any form.
    */
   onStep?: ((by: 1 | -1) => void) | undefined;
+  /**
+   * It opened by itself, not at a press of the reader's: `⌘⏎` does nothing in its first 350 ms, as it
+   * was meant for what was there before.
+   */
+  unasked?: boolean | undefined;
   /** Where the dialog is put in the page: an element inside `.lo-app`. */
   container?: HTMLElement | null | undefined;
   /**
@@ -304,6 +309,7 @@ export function Dialog(props: DialogProps) {
     over,
     at,
     scope,
+    unasked,
   } = useHeld(open, props);
   const hangs = over != null;
   const returnFocus = useReturnFocus(open);
@@ -387,11 +393,12 @@ export function Dialog(props: DialogProps) {
       if (!sends && !pressesAgain(event)) return;
       event.preventDefault();
       event.stopPropagation();
-      if (sends && !event.repeat) press(event.timeStamp, { double: Number.isFinite(after) });
+      if (!sends || event.repeat) return;
+      press(event.timeStamp, { double: Number.isFinite(after), unasked });
     };
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
-  }, [open, press]);
+  }, [open, press, unasked]);
   const lined = description !== undefined;
   const place = usePlace(open, over, at, lined);
   // Asked for again as it leaves, it's the panel it was, which has given focus back.

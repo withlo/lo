@@ -18,6 +18,9 @@ export const SENT = 'Sending…';
 /** Why one just edited can't be changed yet: its edit is on its way. */
 export const SAVING = 'Saving…';
 
+/** Why one can't be changed whose delete Lo looks for, as GitHub's answer to it was lost. */
+export const DELETING = 'Deleting…';
+
 /**
  * The comment on the pull request `row` is, to edit or delete, or why it isn't one Lo changes.
  * `hidden` says it's a hidden comment the reader hasn't shown, which they see first.
@@ -56,7 +59,7 @@ export function commentIn(row: Row, hidden: boolean): PullComment | string {
 
 /**
  * The comment `row` is, which `login` can make `change` to, or why not: it isn't a comment, it's
- * someone else's, GitHub doesn't let them, or an edit of it is on its way.
+ * someone else's, GitHub doesn't let them, or an edit of it, or its delete, is on its way.
  */
 export function changeTarget(
   row: Row,
@@ -68,7 +71,8 @@ export function changeTarget(
   if (typeof comment === 'string') return comment;
   const why = whyNotChange(comment, login, change);
   if (why !== undefined) return why;
-  return row.kind === 'comment' && row.going !== undefined ? SAVING : comment;
+  if (row.kind !== 'comment' || row.going === undefined) return comment;
+  return row.going.edit === true ? SAVING : DELETING;
 }
 
 /**

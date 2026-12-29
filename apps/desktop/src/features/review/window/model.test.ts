@@ -1,9 +1,10 @@
 import { clock } from '@lo/ui';
 import { expect, test } from 'vitest';
 
-import type { PendingReviewRow, ThreadRow } from '../../comments/contract.ts';
+import type { PendingReviewRow, ThreadRow, Unsettled } from '../../comments/contract.ts';
+import type { ReviewNow } from '../../comments/window/shared.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
-import type { ReviewEventRow } from '../contract.ts';
+import type { ReviewEventRow, SubmitRefusal } from '../contract.ts';
 import {
   cameAfter,
   nextVerdict,
@@ -11,6 +12,7 @@ import {
   pausedUntil,
   pendingComments,
   pendingDetail,
+  pendingLines,
   showFor,
   standingOf,
   stepOf,
@@ -172,10 +174,17 @@ test.each([
   ['deleted', 1, 'You deleted a comment in it.'],
   ['changed', 2, 'You changed a comment in it.'],
 ] as const)('a review with comments that are %s, %i of them, says so', (why, count, reason) => {
-  const refusal = { kind: 'comments', why, count } as const;
+  const comments = ['PRRC_1', 'PRRC_2'].slice(0, count);
+  const refusal: SubmitRefusal = { kind: 'comments', why, comments };
   const failed = sent('APPROVE', { stage: 'failed', refusal });
   const { problem } = stepOf(input({ sent: failed }), label);
-  expect(problem).toEqual({ title: 'Couldn’t approve r3', reason });
+  // The reader settles any but what they did themselves, or Lo still looks for.
+  const settles = !['deleted', 'changed', 'checking'].includes(why);
+  expect(problem).toEqual({
+    title: 'Couldn’t approve r3',
+    reason,
+    ...(settles && { missing: comments }),
+  });
 });
 
 test('what went wrong shows until the next review goes, and the button still submits', () => {
@@ -299,7 +308,60 @@ test('the header says your review from the press, then as GitHub has it', () => 
     going: true,
   });
   expect(says({ sent: lost, state: 'unknown' })).toMatchObject({ kind: 'unknown', going: false });
-  expect(says({ state: 'notSubmitted' })?.text).toBe('Couldn’t submit the review');
+  expect(says({ state: 'notSubmitted' })).toMatchObject({
+    text: 'Couldn’t submit the review',
+    why: 'GitHub didn’t respond',
+  });
+});
+
+/** What the header says of an approval of r3 that didn't go, for `refusal`. */
+function failedFor(refusal: SubmitRefusal | undefined) {
+  return standingOf(
+    {
+      sent: sent('APPROVE', { stage: 'failed', refusal }),
+      state: null,
+      on: R3,
+      newer: false,
+      read: undefined,
+    },
+    label,
+  );
+}
+
+test('the header says why a review didn’t go, once it didn’t', () => {
+  expect(failedFor({ kind: 'comments', why: 'deleted', comments: ['PRRC_1'] })).toEqual({
+    kind: 'failed',
+    event: 'APPROVE',
+    going: false,
+    text: 'Couldn’t approve r3',
+    why: 'You deleted a comment in it',
+  });
+  expect(failedFor(undefined)?.why).toBe('GitHub didn’t respond');
+});
+
+test('under the comments it lists, the dialog says what the review waits for, and what’s left out', () => {
+  const none = { unsent: 0, unconfirmed: 0, unsaved: 0, unsure: 0 };
+  const lines = (checked: Unsettled[], left: Partial<ReviewNow['left']> = {}) =>
+    pendingLines({
+      threads: [],
+      checked: new Map(checked.map((what, at) => [`C_${at}`, what])),
+      left: { ...none, ...left },
+    });
+  expect(lines([])).toEqual([]);
+  expect(lines(['comment'])).toEqual(['1 comment isn’t confirmed yet. The review waits for it.']);
+  expect(lines(['delete'])).toEqual(['1 delete isn’t confirmed yet. The review waits for it.']);
+  expect(lines(['delete', 'comment'])).toEqual([
+    '1 comment and 1 delete aren’t confirmed yet. The review waits for them.',
+  ]);
+  expect(lines(['edit', 'comment', 'delete', 'comment'])).toEqual([
+    '2 comments, 1 edit and 1 delete aren’t confirmed yet. The review waits for them.',
+  ]);
+  expect(lines([], { unsent: 1, unconfirmed: 2, unsaved: 1, unsure: 2 })).toEqual([
+    '1 comment wasn’t sent, so it’s left out.',
+    '2 comments aren’t confirmed, so they’re left out.',
+    '1 edit wasn’t saved, so the old text goes.',
+    '2 edits aren’t confirmed.',
+  ]);
 });
 
 /** Your verdict as GitHub had it at `readAt`: `event` on revision `on`, or none with no revision. */

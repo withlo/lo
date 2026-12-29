@@ -4,8 +4,10 @@
 // chosen. Pressed, it closes, and the header says how the review stands. It opens again on one that
 // didn't go, with why over its verdict, and "Submit it on GitHub" where that's what is left, or, once
 // GitHub's answer was lost and Lo can't tell whether it was submitted, with "Check again", which only
-// looks. One that waits for a comment in it is taken back by the button that leaves; a click outside
-// leaves it waiting. What can't go dims the button, or the verdict, with why.
+// looks, or, where a comment in it wasn't sent, with the way to that. One that waits for a comment in
+// it is taken back by the button that leaves; a click outside leaves it waiting. The dialog says so
+// before the press too, and what's left out. What can't go dims the button, or the verdict, with why.
+// `⇧⇥` goes from the summary to the button of what's wrong, and `⇥` back.
 
 import { Button, Dialog, Problem, SegmentedControl } from '@lo/ui';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -13,7 +15,8 @@ import { useStore } from 'zustand';
 
 import { loginImage } from '../../../window/images.ts';
 import { useAccounts } from '../../accounts/window/shared.ts';
-import { useThreads } from '../../comments/window/shared.ts';
+import { SHOW_COMMENT } from '../../comments/contract.ts';
+import { type ReviewNow, useReviewNow } from '../../comments/window/shared.ts';
 import { useYourVerdict } from '../../merge/window/shared.ts';
 import { usePull, useTabState } from '../../tab/window/shared.ts';
 import { SUBMIT_THERE, type ReviewEventRow } from '../contract.ts';
@@ -26,6 +29,7 @@ import {
   named,
   runPrimary,
   showRevision,
+  showsMissing,
   stepNow,
   stepVerdict,
   subjectOf,
@@ -34,11 +38,13 @@ import {
   tried,
 } from './actions.ts';
 import {
+  CHECKED,
   counted,
   draftLine,
   pausedUntil,
   pendingComments,
   pendingCount,
+  pendingLines,
   revisionLabel,
   showFor,
   subtitleOf,
@@ -52,15 +58,27 @@ import { Summary } from './Summary.tsx';
 /** `⇥`, which chooses the next verdict, as every system shows it. */
 const NEXT = ['⇥'];
 
-/** The other way on, where Lo can't read all that would go. */
-const THERE = [{ label: SUBMIT_THERE, onClick: submitThere }];
-
-/** The comments of your pending review that go with it, each with where it is and its opening. */
-function Pending({ count, comments }: { count: number; comments: readonly PendingComment[] }) {
-  if (count === 0) return null;
+/**
+ * The comments of your pending review that go with it, each with where it is and its opening, and
+ * whether the review waits for it, as `now` has it; and under them what it waits for, and what's
+ * left out.
+ */
+function Pending({
+  count,
+  comments,
+  now,
+}: {
+  count: number;
+  comments: readonly PendingComment[];
+  now: ReviewNow;
+}) {
+  const lines = pendingLines(now);
+  if (count === 0 && lines.length === 0) return null;
   return (
     <section aria-label="Pending comments" className="flex flex-col gap-6">
-      <h3 className="m-0 text-small-medium text-fg-muted">{counted(count, 'pending comment')}</h3>
+      {count > 0 && (
+        <h3 className="m-0 text-small-medium text-fg-muted">{counted(count, 'pending comment')}</h3>
+      )}
       {comments.length > 0 && (
         <ul className="m-0 flex list-none flex-col gap-4 p-0">
           {comments.map((comment) => (
@@ -68,13 +86,24 @@ function Pending({ count, comments }: { count: number; comments: readonly Pendin
               <span className="flex-none code-small">
                 {comment.line === undefined ? comment.file : `${comment.file} · ${comment.line}`}
               </span>
-              <span className="min-w-0 truncate text-fg-muted">
+              <span className="min-w-0 flex-1 truncate text-fg-muted">
                 {comment.reply ? `Reply: ${comment.opening}` : comment.opening}
               </span>
+              {now.checked.has(comment.id) && (
+                <span className="flex-none text-fg-muted">{CHECKED}</span>
+              )}
             </li>
           ))}
         </ul>
       )}
+      {/* There before it says anything, and with no gap over it until it does. */}
+      <div role="status" className="-mt-6">
+        {lines.map((line) => (
+          <p key={line} className="m-0 mt-6 text-warning text-small">
+            {line}
+          </p>
+        ))}
+      </div>
     </section>
   );
 }
@@ -102,10 +131,25 @@ export function SubmitDialog() {
   const comparison = useTabState(revisions, view);
   useYourVerdict(view);
   usePull(view);
-  const threads = useThreads(view);
+  const now = useReviewNow(view);
   usePauseEnd(useTabState(kepts, view)?.pausedUntil);
   const accounts = useAccounts();
   const editor = useRef<HTMLElement>(null);
+  // The button of what's wrong, if it has one.
+  const way = useRef<HTMLButtonElement>(null);
+  // One that opened by itself, for a comment in it, starts on the way to that.
+  const [first] = useState(() => ({
+    get current(): HTMLElement | null {
+      const { back } = reviewStore.getState().dialog ?? {};
+      return (back === true ? way.current : null) ?? editor.current;
+    },
+  }));
+  const onStep = (by: 1 | -1) => {
+    const { activeElement: at } = document;
+    if (by === 1 && at !== null && at === way.current) editor.current?.focus();
+    else if (by === -1 && way.current && editor.current?.contains(at) === true) way.current.focus();
+    else stepVerdict(by);
+  };
   const label = (head: string) => revisionLabel(comparison, head);
 
   const step = stepNow();
@@ -125,6 +169,11 @@ export function SubmitDialog() {
   const show = subject && showFor(subject);
   const off = step?.off;
   const why = open?.tried === true ? off : undefined;
+  const problem = step?.problem;
+  // The other way on, where Lo can't read all that would go.
+  const there = [{ label: SUBMIT_THERE, onClick: submitThere, ref: way }];
+  const missing = open && problem?.missing && showsMissing(open.view, problem.missing);
+  const comment = missing && [{ label: SHOW_COMMENT, onClick: missing, ref: way }];
 
   return (
     <Dialog
@@ -138,8 +187,9 @@ export function SubmitDialog() {
       description={subject && open && subtitleOf(subject, open.number, label)}
       size="md"
       over={open?.over}
-      onStep={stepVerdict}
-      state={step?.problem ? 'failed' : 'ask'}
+      onStep={onStep}
+      unasked={open?.back === true}
+      state={problem ? 'failed' : 'ask'}
       action={
         step && {
           label: step.label,
@@ -159,10 +209,8 @@ export function SubmitDialog() {
           widest: 'Request changes',
         }
       }
-      problem={
-        step?.problem && { ...step.problem, others: step.problem.onGithub ? THERE : undefined }
-      }
-      initialFocus={editor}
+      problem={problem && { ...problem, others: problem.onGithub ? there : comment }}
+      initialFocus={first}
       container={document.getElementById('root')}
       testId="submit-review"
     >
@@ -217,7 +265,10 @@ export function SubmitDialog() {
           {subject && (
             <Pending
               count={pendingCount(subject.pending)}
-              comments={pendingCount(subject.pending) === 0 ? [] : pendingComments(threads, login)}
+              comments={
+                pendingCount(subject.pending) === 0 ? [] : pendingComments(now.threads, login)
+              }
+              now={now}
             />
           )}
         </>

@@ -39,13 +39,14 @@ import {
   tryAgain,
   unfailed,
 } from './acts.ts';
-import { type Act, acting, underWay } from './asked.ts';
+import { type Act, acting, isBack, underWay } from './asked.ts';
 import { drafted, editing, replacedIn, replying } from './boxes.ts';
 import { useExcerpt } from './excerpts.ts';
 import { landed } from './landed.ts';
 import { refOf } from './marks.ts';
 import { type Going, isAhead, isGoing, outbox, savingOf, sentId, threadNamed } from './outbox.ts';
 import { Post, type PostPull } from './Post.tsx';
+import { posting, waitsSince } from './posting.ts';
 import { held } from './threads.ts';
 
 /** The tag on a thread holding a draft in a box that's closed, in a popover's head. */
@@ -124,6 +125,7 @@ export function Card({
   // Drawn once more under the ID it had until GitHub's, as main's threads come.
   const row = threadNamed(threads?.threads ?? [], id);
   const going = useTabState(outbox, view);
+  const waits = useTabState(posting, view, waitsSince);
   // Its first comment's opening, as plain words, which it shows while it's collapsed.
   const opening = useExcerpt(row?.comments[0]?.body, !open);
   // Every hook comes before this: a card's row comes and goes while the card is drawn.
@@ -168,6 +170,8 @@ export function Card({
         }
         login={login}
         going={going}
+        since={waits}
+        deleting={isBack(asked) ? asked : undefined}
         // In a popover, only the box it holds takes the place of the row that offers a reply, or of
         // a comment, as it goes in its slot as the popover is drawn, before the boxes say it's open.
         // One open elsewhere, as in the diff while this is a code block's, leaves the card whole.
@@ -303,13 +307,23 @@ function resolvingAs(asked: Act | undefined): Resolving | undefined {
   return { since: asked.since, checking: asked.stands === 'checking' };
 }
 
-/** How `comment`, or its edit, stands on its way to GitHub, among `going`: nothing once it's there. */
-function goingAs({ id, sent }: ThreadCommentRow, going: readonly Going[]): ThreadComment['going'] {
+/**
+ * How `comment`, or its edit, stands on its way to GitHub, among `going`, after a review that waits
+ * `since` its press, or its delete, `deleting`: nothing once it's there.
+ */
+function goingAs(
+  { id, sent }: ThreadCommentRow,
+  going: readonly Going[],
+  since: number | undefined,
+  deleting: Act | undefined,
+): ThreadComment['going'] {
+  if (deleting?.comment === id) return { since: deleting.since, checking: true };
   const edit = !isGoing(id);
   const found = edit ? savingOf(going, id) : going.find((each) => each.send === sent);
   if (!found || found.state === 'sent') return undefined;
   const { at, state } = found;
-  return { since: at, uploading: state === 'uploading', checking: state === 'checking', edit };
+  const [uploading, checking] = [state === 'uploading', state === 'checking'];
+  return { since: at, uploading, checking, edit, after: since !== undefined && at > since };
 }
 
 /**
@@ -335,6 +349,8 @@ export function ThreadCard({
   landed: newer,
   login,
   going = NONE_GOING,
+  since,
+  deleting,
   replying: replied = false,
   editing: edited,
   reply: replySlot,
@@ -369,6 +385,10 @@ export function ThreadCard({
   login?: string | undefined;
   /** The view's comments on their way, each of which says so where its time will be. */
   going?: readonly Going[] | undefined;
+  /** When a review that waits was submitted: what's sent since goes after it. */
+  since?: number | undefined;
+  /** The delete of one of its comments, that's back on it while Lo looks whether GitHub did it. */
+  deleting?: Act | undefined;
   /** A reply box is open in it, right after it, in place of its own row that offers one. */
   replying?: boolean;
   /**
@@ -388,7 +408,7 @@ export function ThreadCard({
   const comments = row.comments.map((comment): ThreadComment => ({
     id: comment.id,
     was: comment.sent === undefined ? undefined : sentId(comment.sent),
-    going: goingAs(comment, going),
+    going: goingAs(comment, going, since, deleting),
     // GitHub shows a deleted account as "ghost".
     author: comment.author ?? 'ghost',
     bot: comment.authorType === 'Bot',

@@ -8,6 +8,7 @@
 // choosing Vim keys and how threads show in code, for the welcome; and the comment on a file a
 // refused line offers, for a key that would take its `⏎`.
 
+import type { CommentGoing } from '@lo/ui';
 import { createElement, type ReactNode, useMemo } from 'react';
 
 import { choiceOf } from '../../settings/window/shared.ts';
@@ -19,15 +20,18 @@ import {
   useUploads as uploadsOf,
 } from './Attached.tsx';
 import type { BoxUploads } from './Attached.tsx';
-import { acting, underWay } from './asked.ts';
+import { acting, isBack, underWay } from './asked.ts';
 import {
   aheadBoxes,
   aheadOfRows,
   boxFocused,
   boxOpen,
   leavingFrom as leaving,
+  missed,
+  showDraft,
   takeBack as takeBackBox,
   takeOffer,
+  unsentAmong,
 } from './boxes.ts';
 import { boxKeys as keysOf, type BoxKey } from './boxkeys.ts';
 import {
@@ -44,6 +48,7 @@ import {
   remove,
   reply,
   resolveThread as resolveIt,
+  showActed,
   type ThreadKeyTarget,
   whyNotOn,
 } from './acts.ts';
@@ -78,7 +83,8 @@ import { onPull, type OnPull, type OnScreen, readOnScreenWith, settleOnPull } fr
 import type { ReviewView, ThreadRow } from '../contract.ts';
 import { isGoing, outbox, reviewWaits } from './outbox.ts';
 import { readyPosts as ready } from './store.ts';
-import type { Submitted } from './posting.ts';
+import { posting, type Submitted, waitsSince } from './posting.ts';
+import { goesNow, type ReviewNow } from './reviewing.ts';
 import { held, layPosting, onReview, pendingOf, threadOfReview } from './threads.ts';
 import { onPullWrite, type PullWrite } from './written.ts';
 
@@ -91,6 +97,7 @@ export type { Attachable, Saved } from './uploads.ts';
 export type { BoxUploads } from './Attached.tsx';
 export type { PullBoxProps, PullEditProps, PullNoteProps } from './TimelineBox.tsx';
 export type { PullWrite } from './written.ts';
+export type { ReviewNow } from './reviewing.ts';
 export type { Reply, ReviewLine, ReviewThreads } from './reviews.ts';
 export type { OnPull, SentBefore } from './onpull.ts';
 
@@ -208,11 +215,37 @@ export function threadsOf(view: string): readonly ThreadRow[] {
 const NO_THREADS: readonly ThreadRow[] = [];
 
 /**
- * The node IDs of `login`'s pending comments in view `view`'s threads, as {@link useThreads} has
- * them: what goes with a review submitted from what's on screen.
+ * The node IDs of `login`'s pending comments in view `view`'s threads: what goes with a review
+ * submitted from what's on screen ({@link reviewNow}).
  */
 export function pendingIn(view: string, login: string): string[] {
-  return pendingOf(threadsOf(view), login);
+  return pendingOf(reviewNow(view).threads, login);
+}
+
+/** What goes with a review submitted from view `view` now. */
+export function reviewNow(view: string): ReviewNow {
+  return goesNow(threadsOf(view), acting.get(view), outbox.get(view), missed.get(view));
+}
+
+/** {@link reviewNow}, again as it changes. */
+export function useReviewNow(view: string): ReviewNow {
+  const rows = useThreads(view);
+  const acts = useTabState(acting, view);
+  const going = useTabState(outbox, view);
+  const left = useTabState(missed, view);
+  return useMemo(() => goesNow(rows, acts, going, left), [rows, acts, going, left]);
+}
+
+/**
+ * What shows the first of view `view`'s comments `ids`, by the IDs a review showed them by, that the
+ * review didn't go for: its box, open again with its text, or its card, as where its delete didn't
+ * go. Nothing where there's none left, as once each was sent again, or discarded.
+ */
+export function showing(view: string, ids: readonly string[]): (() => void) | undefined {
+  const box = unsentAmong(view, ids);
+  if (box) return () => showDraft(box);
+  const row = threadsOf(view).find(({ comments }) => comments.some(({ id }) => ids.includes(id)));
+  return row && (() => showActed(view, row.id));
 }
 
 /**
@@ -468,19 +501,30 @@ export function useSentOnPull(view: string): readonly OnPull[] {
   return useTabState(onPull, view);
 }
 
-const NONE_DELETED: ReadonlySet<string> = new Set();
+/**
+ * When the review submitted from view `view` was, by this computer's clock, while it waits for a
+ * comment in it: what's sent since goes after it.
+ */
+export function useReviewWaits(view: string): number | undefined {
+  return useTabState(posting, view, waitsSince);
+}
+
+const NONE_DELETED: ReadonlyMap<string, undefined> = new Map();
 
 /**
  * The reader's comments on view `view`'s pull request itself that they deleted, by their node IDs,
  * from the press: gone from its timeline, unless GitHub refuses one, or it isn't known that it went.
+ * One that a look found still there while Lo looks for its delete isn't gone: how that stands is what
+ * its card says.
  */
-export function useDeletedOnPull(view: string): ReadonlySet<string> {
+export function useDeletedOnPull(view: string): ReadonlyMap<string, CommentGoing | undefined> {
   const acts = useTabState(acting, view);
   return useMemo(() => {
-    const gone = [...acts.values()].flatMap((act) =>
-      act.thread === null && act.comment !== null && underWay(act) ? [act.comment] : [],
-    );
-    return gone.length === 0 ? NONE_DELETED : new Set(gone);
+    const deleted = [...acts.values()].flatMap((act): [string, CommentGoing | undefined][] => {
+      if (act.thread !== null || act.comment === null || !underWay(act)) return [];
+      return [[act.comment, isBack(act) ? { since: act.since, checking: true } : undefined]];
+    });
+    return deleted.length === 0 ? NONE_DELETED : new Map(deleted);
   }, [acts]);
 }
 
