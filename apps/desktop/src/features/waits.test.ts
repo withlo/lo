@@ -1063,6 +1063,8 @@ function writing(number: number) {
       }),
     /** What the dialog says a review leaves out now, and what main has the comment as pressed to go in. */
     left: () => [missed.get(id), store.get(LOGIN, pull, onLine(9))?.pressed],
+    /** Whether main has it as one that waits for a file. */
+    waits: () => store.get(LOGIN, pull, onLine(9))?.waits !== null,
   };
 }
 
@@ -1122,7 +1124,8 @@ describe('what a review leaves out of the comments pressed to go in it', () => {
     async (_who, atOnce) => {
       for (let said = 0; said <= 4 * TRIP; said += 1) {
         const number = (atOnce ? 6_000 : 5_000) + said;
-        const { github, box, press, says, refusing, attach, attached, left } = writing(number);
+        const { github, box, press, says, refusing, attach, attached, left, waits } =
+          writing(number);
         github.comes.push('refused', 'refused');
         await inTime([0, () => press('now')]);
         expect(left()).toEqual([[], 'alone']);
@@ -1130,10 +1133,11 @@ describe('what a review leaves out of the comments pressed to go in it', () => {
         await inTime([2 * TRIP, () => press('review')], [said, says]);
         expect(box.state.uploading).toBe(true);
         expect(left()[0]).toEqual([]);
+        expect(waits()).toBe(true);
         refusing(atOnce);
         attached();
         await inTime();
-        expect([said, ...left()]).toEqual([said, [NOT_SENT], 'review']);
+        expect([said, ...left(), waits()]).toEqual([said, [NOT_SENT], 'review', false]);
       }
     },
   );

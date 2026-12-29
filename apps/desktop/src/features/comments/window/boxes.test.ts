@@ -2234,6 +2234,28 @@ describe('drafts', () => {
     });
   });
 
+  test('one that wasn’t sent is kept as pressed where it gives way to a draft main moved there', async () => {
+    const { drawn, writing, first } = await onOldFive('Why?');
+    openAt(VIEW, writing, { kind: 'diff' }, onOldLine(7), 'review');
+    drawn[1]!.composer.replace(0, 0, 'And here?');
+    const next = boxIn(drawn[1]!);
+    answers['comments.send'] = () => ({ kind: 'refused', refusal: { kind: 'quit' } });
+    await send(next, 'review');
+    await next.saved;
+    first.composer.move = () => true;
+    takeDrafts({
+      id: VIEW,
+      login: 'rozed-bot',
+      drafts: [row(onOldLine(7), 'Why?')],
+      moved: [{ from: onOldLine(5), to: onOldLine(7) }],
+    });
+    expect(lastSaved()).toMatchObject({
+      place: { ...onOldLine(7), nth: 1 },
+      text: 'And here?',
+      pressed: 'review',
+    });
+  });
+
   describe('with nothing typed in it, on a line of the older side', () => {
     test.each([
       ['a diff that started elsewhere', OLDER],
@@ -3328,6 +3350,9 @@ describe('a box on a code block', () => {
     test('a second on its line, opened as the first is sent, holds up neither', async () => {
       const { box, open, say } = await unplaced();
       void send(box, 'review');
+      // Main has it as pressed before anyone knows where it goes, in case it doesn't go.
+      const pressed = { text: 'Look here', home: blockHome(5), pressed: 'review' };
+      expect(lastSaved()).toMatchObject(pressed);
       await marked();
       const second = await open('And here');
       say(onThem);
@@ -3352,6 +3377,9 @@ describe('a box on a code block', () => {
       await vi.waitFor(() => expect(box.state.refusal).toEqual({ kind: 'elsewhere' }));
       expect(missed.get(VIEW)).toEqual([NOT_SENT]);
       expect(asked('comments.send')).toEqual([]);
+      // Its draft there says it was pressed, as the one on its lines did.
+      const there = { place: onTheFile(), text: 'Look here', pressed: 'review' };
+      expect(asked('comments.draft')).toContainEqual(expect.objectContaining(there));
       await vi.waitFor(() =>
         expect(second.state).toMatchObject({
           place: { ...onTheFile(), nth: 1 },
@@ -7410,6 +7438,18 @@ describe('a box written in ahead of the diff', () => {
     ]);
     expect(putInDiff(box, onLines(null, 5))).toBe(true);
     expect(drawn).toHaveLength(1);
+  });
+
+  test('that wasn’t sent is kept as pressed on the lines the diff has it on', () => {
+    withThreads(threadRow('T5', 5));
+    const drafts = [row(onLines(null, 4), 'And here.', { pressed: 'review' })];
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts });
+    const { box } = writtenAhead(onLines(null, 4), '');
+    expect(putInDiff(box, onLines(null, 5))).toBe(true);
+    expect(asked('comments.draft').slice(-2)).toMatchObject([
+      { place: onLines(null, 5), text: 'And here.', pressed: 'review' },
+      { place: onLines(null, 4), text: '' },
+    ]);
   });
 
   test('that’s a draft kept on lines that end there stays on them, its words in it', () => {
