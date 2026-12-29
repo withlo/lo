@@ -30,7 +30,7 @@ import {
   leave,
   named,
   runPrimary,
-  shipOver,
+  shipIsOver,
   showRevision,
   showsMissing,
   stepNow,
@@ -127,10 +127,8 @@ export function SubmitDialog() {
   const open = useStore(reviewStore, (state) => state.dialog);
   const view = open?.view ?? '';
   // Read for their changes: how submitting stands, what goes with it, the revisions' labels, your
-  // verdict on GitHub, and the pull request, whose connection comes and goes. An approve and merge the
-  // dialog opened on closes it as it ends.
-  const shipped = useShip(view)?.at;
-  useEffect(shipOver, [shipped]);
+  // verdict on GitHub, the pull request, whose connection comes and goes, and an approve and merge.
+  useShip(view);
   useTabState(submitting, view);
   useTabState(sents, view);
   useTabState(pendings, view);
@@ -138,6 +136,11 @@ export function SubmitDialog() {
   useYourVerdict(view);
   usePull(view);
   const now = useReviewNow(view);
+  // Once the approve and merge it opened on is over it isn't drawn again, so it fades as it was.
+  const over = shipIsOver();
+  useEffect(() => {
+    if (over) closeDialog();
+  }, [over]);
   usePauseEnd(useTabState(kepts, view)?.pausedUntil);
   const accounts = useAccounts();
   const editor = useRef<HTMLElement>(null);
@@ -184,7 +187,7 @@ export function SubmitDialog() {
 
   return (
     <Dialog
-      open={open !== undefined}
+      open={open !== undefined && !over}
       onOpenChange={(next, by) => {
         if (next) return;
         if (by === 'leave') leave();

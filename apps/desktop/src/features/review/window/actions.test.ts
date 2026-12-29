@@ -46,7 +46,7 @@ import {
   readKept,
   runPrimary,
   sayUnsaid,
-  shipOver,
+  shipIsOver,
   showRevision,
   showsMissing,
   stepNow,
@@ -1005,17 +1005,16 @@ describe('an approve and merge on its way', () => {
     heard({ ...standing(null), submitted: { event: 'APPROVE', on: PRESSED, id: 'PRR_1' } });
     expect(works()).toBeDefined();
     ships('merging', false);
-    shipOver();
-    expect(works()).toBeDefined();
+    expect([shipIsOver(), works()]).toEqual([false, expect.anything()]);
     // Another pressed since is another's.
     ships('merging', false, 'S2');
     expect(works()).toBeUndefined();
     ships('over', false, 'S2');
-    shipOver();
-    expect(dialog()).toBeDefined();
+    expect(shipIsOver()).toBe(false);
     ships('over', false);
-    shipOver();
-    expect(dialog()).toBeUndefined();
+    expect(shipIsOver()).toBe(true);
+    closeDialog();
+    expect(shipIsOver()).toBe(false);
     await answered();
   });
 

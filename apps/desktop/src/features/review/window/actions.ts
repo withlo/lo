@@ -434,11 +434,14 @@ export function shipOn({ view, ship }: Pick<Dialog, 'view' | 'ship'>): Ship | un
   return now.at === 'approving' || now.stoppable || now.key === ship ? now : undefined;
 }
 
-/** Closes the dialog once the approve and merge it showed is over: the header says how it ended. */
-export function shipOver(): void {
+/**
+ * Whether the approve and merge the dialog opened on is over. It closes then, on what it last said: the
+ * header says how that ended.
+ */
+export function shipIsOver(): boolean {
   const { dialog } = reviewStore.getState();
   const now = dialog && shipIn(dialog.view);
-  if (now?.at === 'over' && now.key === dialog?.ship) closeDialog();
+  return now?.at === 'over' && now.key === dialog?.ship;
 }
 
 /**
