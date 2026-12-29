@@ -23,7 +23,7 @@ import {
 } from '@lo/artifact';
 
 import { gitCode, STREAM_LIMIT } from './code.ts';
-import { GitError, Objects, type Git } from './git.ts';
+import { GitError, Objects, Stopped, type Git } from './git.ts';
 import { commitHeader, listTree, NotOverview, type CommitHeader } from './listing.ts';
 
 /** What judging a commit found: an overview Lo shows, or why it isn't one. */
@@ -118,9 +118,12 @@ export async function judgeShape(git: Git, id: string): Promise<Shaped> {
   }
 }
 
-/** Why a commit couldn't be judged, from what was thrown reading it. */
+/**
+ * Why a commit couldn't be judged, from what was thrown reading it. Throws where git was stopped.
+ */
 function unread(error: unknown): string {
   if (error instanceof NotOverview) return error.message;
-  if (error instanceof GitError) return `It couldn't be read: ${error.message}`;
+  if (error instanceof GitError && !(error instanceof Stopped))
+    return `It couldn't be read: ${error.message}`;
   throw error;
 }

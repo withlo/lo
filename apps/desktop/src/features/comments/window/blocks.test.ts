@@ -117,6 +117,21 @@ test('none on another file, on the file as a whole, or on another commit’s lin
   ]);
 });
 
+test('a thread’s lines are said as the block numbers them, not where a newer push has them', () => {
+  const moved = { writtenOn: OLDER, currentOn: HEAD };
+  const rows = [
+    row({ ...moved, id: 'one', line: 6, originalLine: 4 }),
+    row({ ...moved, id: 'many', line: 8, startLine: 7, originalLine: 6, originalStartLine: 5 }),
+    row({ ...moved, id: 'removed', side: 'LEFT', line: 5, originalLine: 4 }),
+  ];
+  const placed = threadsOnBlock(rows, block({ commit: OLDER }));
+  expect(placed.map(({ id, mark }) => [id, mark?.words.lines])).toEqual([
+    ['one', 'line 4'],
+    ['many', 'lines 5–6'],
+    ['removed', 'line 4, removed'],
+  ]);
+});
+
 test('a stack’s layer shows none on its base side, which is the layer below’s', () => {
   const layer = block({ from: LOWER });
   const rows = [row(), row({ id: 'L', side: 'LEFT', line: 4, originalLine: 4 })];

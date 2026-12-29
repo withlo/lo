@@ -124,20 +124,50 @@ it's to write the overview again for. `lo-overview --help` lists every command a
 
 ## The repository's workflow
 
-A repository's `.github/workflows/lo-overview.yml` runs two more commands, on GitHub, for its pull
-requests:
+A repository's `.github/workflows/lo-overview.yml` runs one more command, `catch-up`, on GitHub,
+each time something lands on the default branch. For the pull requests there's something to do for,
+it:
 
-- `keep` copies the overview of a pull request from a fork, and the stack overview it names, to
+- updates the repository's definitions, at `refs/lo/terms`. When a pull request has merged, the
+  terms people added in Lo to wait for it are added, and each change its overview marks `(changed)`
+  is suggested, for a person to accept or dismiss in Lo. When one closed without merging, the terms
+  that waited for it are dropped. Nothing an overview holds is added or changed by itself;
+- copies the overview of a pull request from a fork, and the stack overview it names, to
   `refs/lo/kept/pr/<n>` and `refs/lo/kept/stack/<id>` in the repository, so it outlives the fork.
-- `fold` updates the repository's definitions, at `refs/lo/terms`, as a pull request closes. When it
-  merges, the terms people added in Lo to wait for it are added, and each change its overview marks
-  `(changed)` is suggested, for a person to accept or dismiss in Lo. When it closes without merging,
-  the terms that waited for it are dropped. Nothing an overview holds is added or changed by itself.
 
-The workflow runs on `pull_request_target` with a token that can write the repository's contents and
-read its pull requests. It never checks out a pull request or runs its code: it fetches git data
-alone, into an empty repository of its own, and checks what it fetched as Lo checks an overview
-before it pushes anything.
+What a run misses, the next one catches up: waiting terms however old, and every other pull request
+updated since the last run began, or in the last 90 days the first time. A run begins with nothing
+more after 6 minutes. It writes what it leaves to `refs/lo/left` in the repository, and the next one
+goes on from there, so a first run with a lot to do takes several, or a few by hand. Four things to
+know:
+
+- What merges into another branch, is merged by a workflow with its own token, or lands with
+  `[skip ci]` in its commit's message waits for the next push to the default branch, or for you to
+  run the workflow by hand.
+- When a fork is deleted after its pull request closed without merging, and before the next push to
+  the default branch, what wasn't copied of its overview yet is lost.
+- The first run to begin more than an hour after a pull request merged is the last to look for its
+  overview. For one pushed after that, run the workflow by hand with the pull request's number.
+- All there is to do for one pull request's fork has a minute together. When a fork takes longer, or
+  can't be read, as when GitHub limits fetches for a while, the run's log says so, and the next runs
+  try it again, three times at least and for a day, then not until the pull request is updated. One
+  that's still open and took more than its minute waits for that at once.
+
+The workflow's token can write the repository's contents, and read its pull requests. A fork can
+neither change the workflow's file nor start it. The workflow never checks out a pull request or
+runs its code: it fetches git data alone, into empty repositories of its own, and checks what it
+fetched as Lo checks an overview before it pushes anything.
+
+### If your repository has the workflow from 0.1.19 or before
+
+Update it: run `npx @withlo/overview install --repo` in a clone again, and merge what it changes.
+The first runs catch up what the old one missed in the last 90 days, and every term that waits.
+
+The old workflow runs on `pull_request_target`, which since December 2026 GitHub doesn't run in
+public repositories
+[unless a policy allows it](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target).
+There, each of its runs fails as it starts, so no waiting term is added, and no fork's overview is
+copied. In a private repository it still runs.
 
 ## Needs
 

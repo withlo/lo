@@ -519,6 +519,10 @@ test('where a thread is written in is said before it shows there, or why it can�
   Object.assign(screen, { change: 'modified', since: FIRST });
   expect(wayTo(VIEW, 'removed')).toEqual({ why: 'This thread’s lines aren’t in this diff' });
   expect(wayTo(VIEW, 'one')).toEqual({ where: 'a.ts · line 4' });
+  // By the lines the diff it goes to has it on, which a push since moved.
+  list({ ...row('moved', 2), writtenOn: SECOND, startLine: 4, line: 6, originalStartLine: 1 });
+  screen.at = SECOND;
+  expect(wayTo(VIEW, 'moved')).toEqual({ where: 'a.ts · lines 1–2' });
 });
 
 test.each<[ComparisonView['waitingFor'], string | undefined, string]>([

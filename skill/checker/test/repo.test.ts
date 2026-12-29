@@ -159,7 +159,7 @@ describe('install --repo, in a clone with none of it', () => {
 
 Commit them in a pull request. On Codex, each person approves the hook once, in /hooks.
 
-The workflow runs on GitHub for every pull request, forks' too, with a token that can write to the repository. To leave it out, remove it, and pass --no-workflow each time you install.
+The workflow runs on GitHub each time something lands on the default branch, with a token that can write to the repository. To leave it out, remove it, and pass --no-workflow each time you install.
 `,
       stderr: '',
     });
