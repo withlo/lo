@@ -1,6 +1,6 @@
 // A pull request's overview from GitHub's REST API: its ref watched with an ETag, the commit it
-// holds and that commit's files, raw, recorded from rozed-dev/e2e#80's; and which pull requests in
-// rozed-dev/e2e have one.
+// holds and that commit's files, raw, recorded from rozed-dev/e2e#80's; which pull requests in
+// rozed-dev/e2e have one; and the overview workflow's file.
 
 import { createHash } from 'node:crypto';
 
@@ -28,6 +28,8 @@ import {
   stackOverviewRef,
   watchOverviewRef,
   watchRef,
+  WORKFLOW_LIMIT,
+  workflowFile,
 } from '../src/overviews.ts';
 import { RepoRef } from '../src/refs.ts';
 import { Token } from '../src/token.ts';
@@ -38,6 +40,19 @@ const E2E = new RepoRef('rozed-dev', 'e2e');
 
 const signedIn = (fetch: typeof globalThis.fetch) =>
   new GithubClient({ fetch, token: new Token('gho_FAKE') });
+
+/** What's read of the overview workflow's file where GitHub answers `json`, with `status`. */
+function workflowFrom(json: unknown, status = 200) {
+  return workflowFile(
+    signedIn(async (input, init) => {
+      expect(new Request(input, init).url).toBe(
+        'https://api.github.com/repos/rozed-dev/e2e/contents/.github/workflows/lo-overview.yml',
+      );
+      return Response.json(json, { status });
+    }),
+    E2E,
+  );
+}
 
 /** The ID git gives a blob of `bytes`. */
 function blobId(bytes: Uint8Array): string {
@@ -411,5 +426,30 @@ describe('a blob', () => {
       `/repos/rozed-dev/e2e/contents/large%20one.md?ref=${commit}`,
       `/repos/rozed-dev/e2e/contents/figures?ref=${commit}`,
     ]);
+  });
+});
+
+describe("the overview workflow's file", () => {
+  const text = "# Lo’s, in a line longer than GitHub's lines of base64 are\nname: lo-overview\n";
+  const lines = Buffer.from(text).toString('base64').replace(/.{60}/g, '$&\n');
+  const file = { type: 'file', encoding: 'base64', size: Buffer.byteLength(text), content: lines };
+
+  test('is its text, or none where the default branch has none', async () => {
+    expect(await workflowFrom(file)).toEqual({ kind: 'file', text });
+    expect(await workflowFrom({ message: 'Not Found', status: '404' }, 404)).toEqual({
+      kind: 'none',
+    });
+  });
+
+  test('is read only from a file, and no larger than Lo reads', async () => {
+    const other = { kind: 'other' };
+    expect(await workflowFrom([file])).toEqual(other);
+    expect(await workflowFrom({ ...file, type: 'symlink' })).toEqual(other);
+    expect(await workflowFrom({ ...file, size: WORKFLOW_LIMIT + 1 })).toEqual(other);
+    await expect(workflowFrom({ ...file, content: 'not base64!' })).rejects.toThrow('base64');
+  });
+
+  test("isn't none where GitHub doesn't say", async () => {
+    await expect(workflowFrom({ message: 'Server Error' }, 500)).rejects.toThrow(GithubError);
   });
 });

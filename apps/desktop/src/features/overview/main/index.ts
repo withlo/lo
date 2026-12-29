@@ -31,6 +31,7 @@ import { installSkill, skillState } from './skill.ts';
 import { Overviews } from './switch.ts';
 import { KeptStores, Stores, TabStore } from './terms.ts';
 import { OverviewTab } from './watch.ts';
+import { workflowOf } from './workflow.ts';
 
 const followed = new Map<string, OverviewTab>();
 /** The overview of the stack each tab follows, beside its own, while the window asks for one. */
@@ -416,6 +417,12 @@ export default defineFeature(contract, {
     storeFile: ({ id, file }) => definitionsOf(id).file(file),
     retryStore({ id }) {
       return definitionsOf(id).retry();
+    },
+    workflow({ id }, context) {
+      const { login, repository } = editorOf(context, id);
+      return workflowOf(repository, (request) =>
+        readAs(context, { kind: 'account', login }, request),
+      );
     },
     editTerm({ id, as, edit }, context) {
       const { login, repository } = editorOf(context, id, edit.waits?.pull);
