@@ -1784,7 +1784,8 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   panel, opened again, how far it has got. Whenever that status isn't on screen, as with another
   tab, a run of layers or nobody signed in, a toast says how it ended, with "Open #4821" for one
   that needs you. A merge whose answer was lost is "Merge not confirmed", and the panel's button is
-  "Check again", which only looks.
+  "Check again", which only looks. Once the account that sent it is removed, nothing can look: it
+  says "The account was removed.", with nothing to check, and goes as the panel closes.
 - **Quitting.** A merge you confirmed right before you quit gets the wait a comment does (section
   8), and so do a queue entry and auto-merge turned on or off. What Lo doesn't know by then, or no
   window was open to say, it says when it next starts, in a toast, or on the PR's tab if that's on
@@ -2310,9 +2311,9 @@ merge message being written.
   went, it says so ("Lo can’t tell whether #4821 merged."), and reads the PR or the queue again to
   find out. No other merge write goes to that PR until a read made since shows how it ended. "Ask
   GitHub again" is that read, and Lo never sends the write again by itself. Where GitHub no longer
-  shows the PR to the account that sent it, or that account was signed out, Lo asks no more and says
-  why, and the next merge as another account reads the PR first. A merge GitHub took ends whether or
-  not Lo is open, and after a restart the PR's own read shows how.
+  shows the PR to the account that sent it, or that account was signed out or removed, Lo asks no
+  more and says why, and the next merge as another account reads the PR first. A merge GitHub took
+  ends whether or not Lo is open, and after a restart the PR's own read shows how.
 - **Too much to read.** With over 1,000 checks on a head, or over 1,000 open PRs in the stack, Lo
   can't tell what it needs to merge safely. It says so and sends you to GitHub.
 - **A push after approval.** When Lo can't turn auto-merge off after one, its banner says so and

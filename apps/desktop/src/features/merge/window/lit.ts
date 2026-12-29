@@ -13,6 +13,7 @@ import { isDoing, type Sent } from './standing.ts';
 import type { Panel } from './store.ts';
 import {
   APPROVING,
+  canCheck,
   cantAutoMerge,
   cantMerge,
   cantOverride,
@@ -223,7 +224,7 @@ export function isTrying({ place }: MergeState, { trying }: Pick<Panel, 'trying'
  */
 export function litOf(now: PanelNow): Lit | undefined {
   const { state, number, who, head, panel, sent, checking } = now;
-  if (sent?.needs && sent.job.state.kind === 'unknown' && sent.job.state.shows !== 'open') {
+  if (sent?.needs && canCheck(sent.job.state) && sent.job.state.shows !== 'open') {
     return {
       does: 'check',
       label: CHECK_AGAIN,

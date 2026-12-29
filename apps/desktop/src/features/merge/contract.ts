@@ -747,9 +747,18 @@ export type Went = Extract<Confirmed, { kind: 'sent' | 'refused' }>;
  * Why Lo can't tell how a merge ended: its answer was lost (`noAnswer`); GitHub no longer answers
  * about it (`lost`); it was still running when Lo stopped asking (`stillPending`); Lo was stopping
  * (`stopped`); GitHub answered a state Lo doesn't know (`status`); or the approval that goes first may
- * not have been taken (`approval`), so nothing after it was sent.
+ * not have been taken (`approval`), so nothing after it was sent; or the account that sent it was
+ * `removed`, so nothing can find out any more.
  */
-export const unsure = z.enum(['noAnswer', 'lost', 'stillPending', 'stopped', 'status', 'approval']);
+export const unsure = z.enum([
+  'noAnswer',
+  'lost',
+  'stillPending',
+  'stopped',
+  'status',
+  'approval',
+  'removed',
+]);
 export type Unsure = z.output<typeof unsure>;
 
 /**
