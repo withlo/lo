@@ -6001,6 +6001,22 @@ async function reviewed() {
   return { drawn, box, id: sentId(box.send!) };
 }
 
+/** The box on line 7 with 'Open' in it is open as the tab goes, and the tab is back where it was. */
+async function comesBack(): Promise<void> {
+  fakeDiff();
+  takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [] });
+  await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 7 } }, 'review');
+  await marked();
+  keepBoxesOf(new Set());
+  diff.current = undefined;
+}
+
+/** The drafts main has as it's back: one closed as the tab went, and the open one. */
+const BACK = [
+  row(onLines(null, 5), 'Closed', { restored: true, savedAt: 9 }),
+  row(onLines(null, 7), 'Open', { restored: true, savedAt: 1 }),
+];
+
 describe('beside lines', () => {
   beforeEach(() => {
     threadsShow.mode = 'beside';
@@ -6027,20 +6043,6 @@ describe('beside lines', () => {
     await marked();
     expect(drafts.current).toHaveLength(1);
   });
-
-  /** The box on line 7 with 'Open' in it is open as the tab goes, and the tab is back where it was. */
-  async function comesBack(): Promise<void> {
-    fakeDiff();
-    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [] });
-    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 7 } }, 'review');
-    await marked();
-    keepBoxesOf(new Set());
-    diff.current = undefined;
-  }
-  const BACK = [
-    row(onLines(null, 5), 'Closed', { restored: true, savedAt: 9 }),
-    row(onLines(null, 7), 'Open', { restored: true, savedAt: 1 }),
-  ];
 
   test('the draft whose box was open is open again as its tab comes back and its lines do, unfocused, the others their marks', async () => {
     await comesBack();
