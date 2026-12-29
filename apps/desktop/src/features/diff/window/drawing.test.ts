@@ -992,14 +992,17 @@ describe('a diff that goes on while the loader is on the next', () => {
     expect(drawnFor(TAB.id)?.loader.snapshot().ready?.at).toBe(HEAD);
   });
 
-  it('has a large file asked for in it loaded once, by the next', async () => {
+  it('has a large file asked for in it loaded there, and by the next', async () => {
     const loader = await drawnHeld();
     const loads = vi.spyOn(loader, 'load');
     events?.load('d1');
+    await frames();
+    expect(told).toEqual(['lines d1 local shown']);
     expect(loads).not.toHaveBeenCalled();
     const asked = drawing?.asks();
     expect(asked).toEqual(['d1']);
     const last = drawing;
+    told.length = 0;
     drawing = drawReady(loader, undefined, { at: NEXT, asked });
     last?.stop();
     // As `za` on it does.

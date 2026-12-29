@@ -1,10 +1,15 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import type { RequestGate } from '../client.ts';
-import type { PullFiles, ReadFiles } from '../files.ts';
+import type { FilesPage, PullFiles, ReadFiles } from '../files.ts';
 import { PullRef } from '../refs.ts';
 import { RequestQueue } from './queue.ts';
-import { FilesUnwanted, PULL_FILES_KEPT_FOR, SharedPullFiles } from './shared-files.ts';
+import {
+  FilesUnwanted,
+  FIRST_PAGE_KEPT_FOR,
+  PULL_FILES_KEPT_FOR,
+  SharedPullFiles,
+} from './shared-files.ts';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -107,4 +112,52 @@ test('a pull requests files go at once when someone who waits on them asks too',
   void shared.read(PULL, 'abc', LIMITS, { wanted: () => true, priority: 'foreground' });
   await vi.advanceTimersByTimeAsync(0);
   expect(log).toEqual(['files 1']);
+});
+
+test('a first page nobody can use is let go of, and the files are read as ever', async () => {
+  const log: string[] = [];
+  const page = { files: [], next: undefined, last: undefined };
+  const reads = (first: () => Promise<FilesPage>) => {
+    const given: unknown[] = [];
+    const shared = new SharedPullFiles(
+      async (_pull, _limits, _gate, _head, beginning) => {
+        given.push(await beginning);
+        return { files: [], head: undefined, cutShort: undefined };
+      },
+      undefined,
+      async (_pull, _limits, gate) => {
+        (await gate(false))();
+        log.push('first page');
+        return first();
+      },
+    );
+    return { shared, given };
+  };
+  const wanted = { wanted: () => true };
+  // GitHub couldn't be reached, or it doesn't say which head it's at.
+  for (const first of [() => Promise.reject(new Error('offline')), () => Promise.resolve(page)]) {
+    const { shared, given } = reads(first);
+    shared.begin(PULL, LIMITS, wanted);
+    await shared.read(PULL, 'abc', LIMITS, wanted);
+    expect(given).toEqual([undefined]);
+  }
+  expect(log.splice(0)).toEqual(['first page', 'first page']);
+  // The tab closed before its turn: it never goes.
+  const { shared } = reads(() => Promise.resolve(page));
+  shared.begin(PULL, LIMITS, { wanted: () => false });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(log).toEqual([]);
+  // One of the head asked for is used, but only so long after it came: its base may have moved.
+  const file = { filename: 'a', status: 'added' as const, additions: 1, deletions: 0, changes: 1 };
+  const found = { ...page, files: [{ ...file, contents_url: 'https://a.test/a?ref=abc' }] };
+  for (const [after, given] of [
+    [FIRST_PAGE_KEPT_FOR - 1, found],
+    [FIRST_PAGE_KEPT_FOR, undefined],
+  ] as const) {
+    const late = reads(() => Promise.resolve(found));
+    late.shared.begin(PULL, LIMITS, wanted);
+    await vi.advanceTimersByTimeAsync(after);
+    await late.shared.read(PULL, 'abc', LIMITS, wanted);
+    expect(late.given).toEqual([given]);
+  }
 });

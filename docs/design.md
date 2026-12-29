@@ -281,6 +281,13 @@ and the whole-file view.
   cancelled. Review threads, which GitHub takes longest over, come 50 a page where Lo knows there
   are more, several pages at once. A read that has waited half a minute goes next, whatever else
   waits, once GraphQL's time allows it.
+- **A new PR's files.** The first time you open a PR on its diff, Lo asks for the first 100 of its
+  files beside the PR itself, and uses them where they're of the head GitHub then gives: the diff
+  comes a round trip sooner. Where they aren't, that request was for nothing, and Lo asks again:
+  after a push in between, and for a PR that only deletes files or changes none, whose files name no
+  head. It's for nothing too where the PR isn't there or you leave it meanwhile, and for a layer
+  whose diff starts at the layer below. So it isn't done without an account, for a PR Lo has saved,
+  or while GitHub has Lo wait.
 - **GitHub's limits.** The queue keeps to them: 100 requests at once, and 60 seconds of GraphQL's
   own time in a minute. Once GraphQL has taken 20 seconds of the last minute, its reads that nobody
   waits for hold off, at 40 so do those of the rest of the tab, and at 60 its reads go one at a
@@ -689,16 +696,19 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   code found after it's drawn is labelled once it's off screen, or as you move.
 - **While the next one loads.** Another push or comparison takes a moment to work out. Until it's
   ready, the diff on screen and the file tree go on as they were, marked as at work: you can move,
-  comment and approve, and everything goes by the revision you see. Then the next takes their place
-  all at once, in its colors, where you are by then. A comment box open goes on in it, with every
-  letter you type, and stays where it is on the screen while you write in it. What you selected is
-  selected in it, and what you opened and closed is as you left it: files, unchanged lines, threads
-  between lines, and a thread's popover, focus and all. A definition or a reference found in the
-  code on screen opens there, and the next goes on waiting; one found in another revision opens at
-  the same code. Code beside a reading view follows to the same code where the diff on screen has
-  it, stays where it is otherwise, and brings the next one in no sooner. A file shown whole goes on
-  too, until it's read at the push, and then changes in place: what you're reading stays where it is
-  on the screen, and the cursor and what you selected are on the same lines.
+  comment and approve, and everything goes by the revision you see. Its files still on their way
+  come in after the next one's first, and a large one as you ask for it: one Lo can no longer read,
+  as after a force-push, says why, with "Show r5" beside "Try again". Then the next takes their
+  place all at once, in its colors, where you are by then. A comment box open goes on in it, with
+  every letter you type, and stays where it is on the screen while you write in it. What you
+  selected is selected in it, and what you opened and closed is as you left it: files, unchanged
+  lines, threads between lines, and a thread's popover, focus and all. A definition or a reference
+  found in the code on screen opens there, and the next goes on waiting; one found in another
+  revision opens at the same code. Code beside a reading view follows to the same code where the
+  diff on screen has it, stays where it is otherwise, and brings the next one in no sooner. A file
+  shown whole goes on too, until it's read at the push, and then changes in place: what you're
+  reading stays where it is on the screen, and the cursor and what you selected are on the same
+  lines.
 - **What the next one waits for.** Nothing you're at is taken from under you. What you selected goes
   on in the next one where that has the same lines, as the file's changes say, never on others that
   only say the same, and otherwise the next one waits. A comment you're writing on lines it doesn't

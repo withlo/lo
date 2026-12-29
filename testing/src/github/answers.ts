@@ -359,7 +359,7 @@ export function restAnswer(
     if (!pull) return undefined;
     return files === undefined
       ? { json: pullView(pull) }
-      : listed(pull.files, path, query, fileView);
+      : listed(pull.files, path, query, (file) => fileView(pull, file));
   }
   const [, refs] = /^\/git\/matching-refs\/(.+)$/.exec(rest) ?? [];
   if (refs !== undefined) {
@@ -461,8 +461,12 @@ function listed<T>(
   };
 }
 
-function fileView(file: MadeFile): Made {
+/** A file as GitHub lists it, whose links name the commit it's read at: a deleted one's, the base. */
+function fileView({ owner, repo, base, head }: MadePull, file: MadeFile): Made {
+  const { oid } = file.status === 'removed' ? base : head;
+  const path = file.path.split('/').map(encodeURIComponent).join('/');
   return {
+    contents_url: `https://api.github.com/repos/${owner}/${repo}/contents/${path}?ref=${oid}`,
     sha: file.sha,
     filename: file.path,
     status: file.status,
