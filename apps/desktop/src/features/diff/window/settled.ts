@@ -1,8 +1,8 @@
-// Whether a view's diff may be drawn yet, as far as its review threads go. A thread that comes on a
-// line on screen waits for the line to leave the screen, so a view's first draw waits a moment for
-// its threads, so those on its first screen come with it. Only the first: a tab drawn anew as it
-// comes back on screen never waits. The middle says it waits only once the wait has gone on long
-// enough to see.
+// Whether a view's diff may be drawn yet, as far as its review threads go. Between lines, a thread
+// that comes on a line on screen waits for the line to leave the screen, so a view's first draw waits
+// a moment for its threads, so those on its first screen come with it. Only the first: a tab drawn
+// anew as it comes back on screen never waits, nor does one whose threads show beside their lines.
+// The middle says it waits only once the wait has gone on long enough to see.
 
 import { LOADING_DELAY_MS } from '@lo/ui';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
