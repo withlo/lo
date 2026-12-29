@@ -163,7 +163,7 @@ const FIRST: Most = { files: 12, bytes: 512 * 1024 };
 const IN_FLIGHT = 6;
 /** The most text one batch highlights. */
 const HIGHLIGHT_BYTES = 2 * 1024 * 1024;
-/** How long a file's diff may take in a batch, and once it's asked for on its own. */
+/** How long a file's diff may take in a batch, and in one with a file the reader loaded. */
 const BUDGET = 1000;
 const LOADED_BUDGET = 5000;
 /**
@@ -469,7 +469,7 @@ export class Loader {
     this.#asked.add(id);
     // A new list of the same files, which stops this run, loads it still.
     run.shown.add(id);
-    void this.#batch(run, [entry], LOADED_BUDGET, true)
+    void this.#batch(run, [entry], true)
       .then(async () => {
         if (run.stopped) return;
         if (!this.#has(run, entry)) {
@@ -676,8 +676,7 @@ export class Loader {
   async #some(run: Run, batch: readonly Entry[], highlight: boolean): Promise<void> {
     if (batch.length === 0) return;
     try {
-      const asked = batch.some(({ id }) => this.loaded(id));
-      await this.#batch(run, batch, asked ? LOADED_BUDGET : BUDGET, highlight);
+      await this.#batch(run, batch, highlight);
     } catch (error) {
       await this.#oneByOne(run, batch, error);
     }
@@ -706,7 +705,7 @@ export class Loader {
         continue;
       }
       try {
-        await this.#batch(run, [entry], this.loaded(entry.id) ? LOADED_BUDGET : BUDGET, true);
+        await this.#batch(run, [entry], true);
       } catch (alone) {
         if (!run.stopped) this.#fail(run, entry, failureOf(alone));
       }
@@ -746,13 +745,13 @@ export class Loader {
     );
   }
 
+  /** How long the diff of each of `jobs` may take. */
+  #budget(jobs: readonly { readonly entry: Entry }[]): number {
+    return jobs.some(({ entry }) => this.loaded(entry.id)) ? LOADED_BUDGET : BUDGET;
+  }
+
   /** Asks for a batch's texts, then diffs and highlights them, and keeps and gives what came. */
-  async #batch(
-    run: Run,
-    batch: readonly Entry[],
-    budget: number,
-    highlight: boolean,
-  ): Promise<void> {
+  async #batch(run: Run, batch: readonly Entry[], highlight: boolean): Promise<void> {
     const texts = await this.#texts(run, batch);
     if (run.stopped) return;
     const jobs: Job[] = [];
@@ -785,7 +784,7 @@ export class Loader {
     for (const part of byReach(jobs)) {
       if (run.stopped) return;
       const results = await this.#work.files(
-        { files: part.map(({ job }) => job), whitespace, highlight, budget },
+        { files: part.map(({ job }) => job), whitespace, highlight, budget: this.#budget(part) },
         run.controller.signal,
       );
       if (run.stopped) return;
@@ -948,7 +947,12 @@ export class Loader {
       });
       if (jobs.length === 0) continue;
       const results = await this.#work.files(
-        { files: jobs.map(({ job }) => job), whitespace, highlight: false, budget: BUDGET },
+        {
+          files: jobs.map(({ job }) => job),
+          whitespace,
+          highlight: false,
+          budget: this.#budget(jobs),
+        },
         run.controller.signal,
       );
       if (run.stopped || this.#whitespace !== whitespace) return;

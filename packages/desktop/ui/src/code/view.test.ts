@@ -1851,16 +1851,18 @@ describe('copying what’s selected', () => {
   });
 
   test.each([
-    ['from within a line of them', 'ine 9', 'line 19'],
-    ['to within one', 'line 8', 'e 17'],
-    ['within one', 'ine 12', '2\nline 13'],
+    ['from within a line of them', () => select('After', 'ine 9', 'line 19')],
+    ['to within one', () => select('After', 'line 8', 'e 17')],
+    ['within one', () => select('After', 'ine 12', '2\nline 13')],
+    ['some of them, whole', () => vimIn('After').keys('1', '1', 'G', 'V', '1', '4', 'G')],
   ])(
     'is the same selected again where its lines are collapsed, or aren’t any more, %s',
-    (_, from, to) => {
+    (_, takes) => {
       for (const folded of [true, false]) {
         const was = open();
         if (!folded) was.fold(onLine('a', 'new', 12), 'open');
-        select('After', from, to);
+        was.focus();
+        takes();
         const [copied, selected] = [copiedFrom('After'), was.selected()!];
         closeView(was);
         const next = open();

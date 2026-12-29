@@ -58,6 +58,7 @@ import { onPendingReview } from './comments/window/shared.ts';
 import { layComment, takeReview, takeThreads } from './comments/window/threads.ts';
 import type { ReviewEventRow, ShownComments, Submission } from './review/contract.ts';
 import { PressedStore } from './review/main/pressed.ts';
+import { TakenStore } from './review/main/taken.ts';
 import { Submitter, type SubmitPoller } from './review/main/submitter.ts';
 import {
   closeDialog,
@@ -485,7 +486,9 @@ function main(
     },
     drafts: summaries(() => store),
     pressed: new PressedStore(database),
+    taken: new TakenStore(database),
     readReviews: () => Promise.resolve({ reviews: [], ahead: 0 }),
+    readVerdicts: () => Promise.resolve([]),
     publish: (each) => {
       said.push(each);
       hears(each);
@@ -1031,7 +1034,7 @@ function writing(number: number) {
   answers('draft', ({ place, text, home, on, moves: told, ...saved }) =>
     writer.save(id, LOGIN, place, text, home, on, { ...saved, heard: told }),
   );
-  answers('discard', ({ place }) => writer.discard(id, LOGIN, place));
+  answers('discard', ({ place, moves: told }) => writer.discard(id, LOGIN, place, told));
   answers('send', ({ place, text, how, moves: told, goes, send }) =>
     refuses
       ? { kind: 'refused', refusal: { kind: 'run' } }

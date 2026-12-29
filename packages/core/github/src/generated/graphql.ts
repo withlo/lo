@@ -6754,6 +6754,16 @@ export type YourReviewsQueryVariables = Exact<{
 
 export type YourReviewsQuery = { rateLimit: { cost: number, limit: number, remaining: number, used: number, resetAt: string } | null, repository: { pullRequest: { reviews: { nodes: Array<{ id: string, state: PullRequestReviewState, body: string, submittedAt: string | null, commit: { oid: string } | null } | null> | null } | null } | null } | null };
 
+export type YourVerdictsQueryVariables = Exact<{
+  owner: string;
+  name: string;
+  number: number;
+  login: string;
+}>;
+
+
+export type YourVerdictsQuery = { rateLimit: { cost: number, limit: number, remaining: number, used: number, resetAt: string } | null, repository: { pullRequest: { reviews: { nodes: Array<{ id: string, state: PullRequestReviewState } | null> | null } | null } | null } | null };
+
 export class TypedDocumentString<TResult, TVariables>
   extends String
   implements DocumentTypeDecoration<TResult, TVariables>
@@ -10522,3 +10532,28 @@ export const YourReviewsDocument = new TypedDocumentString(`
   }
 }
     `) as unknown as TypedDocumentString<YourReviewsQuery, YourReviewsQueryVariables>;
+export const YourVerdictsDocument = new TypedDocumentString(`
+    query YourVerdicts($owner: String!, $name: String!, $number: Int!, $login: String!) {
+  rateLimit {
+    cost
+    limit
+    remaining
+    used
+    resetAt
+  }
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviews(
+        author: $login
+        last: 20
+        states: [APPROVED, CHANGES_REQUESTED, DISMISSED]
+      ) {
+        nodes {
+          id
+          state
+        }
+      }
+    }
+  }
+}
+    `) as unknown as TypedDocumentString<YourVerdictsQuery, YourVerdictsQueryVariables>;

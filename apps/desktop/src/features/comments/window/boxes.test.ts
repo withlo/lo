@@ -1388,7 +1388,7 @@ describe('a switch of the repo’s account', () => {
     dropStartedEdit(VIEW, edit, 'rozed-bot');
     expect(
       bridge.calls.filter(([channel]) => channel === 'comments.discard').map(([, input]) => input),
-    ).toEqual([{ id: VIEW, as: 'rozed-bot', place: edit }]);
+    ).toEqual([{ id: VIEW, as: 'rozed-bot', place: edit, moves: 0 }]);
     expect(draftsIn(VIEW)).toBe(1);
   });
 
@@ -2030,6 +2030,42 @@ describe('drafts', () => {
       moves: 1,
     });
     expect(box.state).toMatchObject({ place: there, refusal: undefined, text: 'Ship it?' });
+  });
+
+  test('one discarded or emptied as main moved it is gone, and says what the window had heard', async () => {
+    for (const goes of ['discard', 'empty'] as const) {
+      const { drawn, box } = await opened();
+      takeDrafts({
+        id: VIEW,
+        login: 'rozed-bot',
+        drafts: [row(onLines(null, 5), 'Ship it?')],
+        moves: 3,
+      });
+      if (goes === 'discard') act(box, 'discard');
+      else {
+        drawn[0]!.on.change('');
+        shut(drawn[0]!, true);
+      }
+      const at = { id: VIEW, place: onLines(null, 5), moves: 3 };
+      expect(asked(`comments.${goes === 'discard' ? 'discard' : 'draft'}`).at(-1)).toMatchObject(
+        at,
+      );
+      const there = { ...onLines(null, 5), commit: NEWER };
+      const moved = [{ from: onLines(null, 5), to: there }];
+      takeDrafts({
+        id: VIEW,
+        login: 'rozed-bot',
+        drafts: [row(there, 'Ship it?')],
+        moved,
+        moves: 4,
+      });
+      expect(draftsIn(VIEW)).toBe(0);
+      takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [], moves: 4 });
+      // One of another tab's there from then on is a draft like any other.
+      takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [row(there, 'Mine')], moves: 4 });
+      expect(draftsIn(VIEW)).toBe(1);
+      takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [], moves: 4 });
+    }
   });
 
   describe('whose lines main found elsewhere in the diff', () => {
@@ -6554,6 +6590,25 @@ describe('beside lines', () => {
       expect(lastSaved()).toEqual({ ...kept, text: 'Ship it now?' });
     });
 
+    test('one refused at once is left out, though the drafts main sent before it heard lack it', async () => {
+      const { box } = await opened();
+      answers['comments.draft'] = () => new Promise<void>(() => {});
+      answers['comments.send'] = () => ({ kind: 'refused', refusal: { kind: 'run' } });
+      await send(box, 'review');
+      showing(VIEW, [sentId(box.send!)])!();
+      takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [] });
+      expect(missed.get(VIEW)).toEqual([NOT_SENT]);
+    });
+
+    test('one discarded in another tab is left out no more, though its box is open here', async () => {
+      const { box } = await openedRefused();
+      showing(VIEW, [sentId(box.send!)])!();
+      expect(missed.get(VIEW)).toEqual([NOT_SENT]);
+      takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [] });
+      expect(missed.get(VIEW)).toEqual([]);
+      expect(hasBox(VIEW, onLines(null, 5))).toBe(true);
+    });
+
     test.each(['a comment', 'an edit'])(
       '%s nobody can tell of isn’t one that wasn’t sent, once “Undo” brings it back, and Lo looks for it again',
       async (what) => {
@@ -6745,6 +6800,17 @@ describe('beside lines', () => {
       const before = asked('comments.draft').length;
       void send(unchanged, 'now');
       expect(asked('comments.draft')).toHaveLength(before);
+    });
+
+    test('an edit that changes nothing leaves no draft once main refuses it at once', async () => {
+      const edit = { kind: 'edit', thread: 'T2', comment: 'C_mine' } as const;
+      const box = openInTimeline(VIEW, edit, 'Ship it?');
+      const refusal = { kind: 'run' } as const;
+      answers['comments.edit'] = () => ({ kind: 'refused', refusal });
+      await send(box, 'now');
+      expect(box.state.refusal).toEqual(refusal);
+      expect(asked('comments.draft')).toEqual([]);
+      expect(missed.get(VIEW)).toEqual([]);
     });
 
     test.each(['GitHub refused it', 'Lo found it never came'])(

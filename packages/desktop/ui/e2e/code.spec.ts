@@ -2899,6 +2899,25 @@ test('in a whole file, a key on the cursor’s line brings it back first when it
   expect(await bringBack(page, 'line')).toBe(false);
 });
 
+test('a thread’s popover scrolled off the screen comes back on it, with focus, as it’s gone back to', async () => {
+  const page = await open('split');
+  await page.evaluate(() => {
+    window.harness.threadsMode('beside');
+    window.harness.markedThreads([{ id: 't', file: 'a', line: 20 }]);
+  });
+  await frames(page);
+  await page.evaluate(() => window.harness.pin('t'));
+  await frames(page);
+  const popover = page.locator('.lo-threadpop [data-thread-id="t"]');
+  await expect(popover).toBeInViewport();
+  await wheelBy(page, 900);
+  await expect(popover).not.toBeInViewport();
+  await page.evaluate(() => window.harness.backToPinned());
+  await frames(page);
+  await expect(popover).toBeInViewport();
+  await expect(page.locator('.lo-threadpop:focus-within')).toBeVisible();
+});
+
 for (const mode of ['beside', 'between'] as const) {
   test(`${mode} lines, in a block of code on a page that scrolls, a line and its thread are each in sight by themselves, and come back by themselves`, async () => {
     app = await launch(await harness());
@@ -3006,13 +3025,29 @@ for (const how of ['narrowed', 'asked to'] as const) {
   }
 }
 
+test('a block of code is as tall far down a page as once it’s seen, so what’s after it stays where it is', async () => {
+  app = await launch(await harness());
+  const page = await app.firstWindow();
+  await page.waitForFunction(() => 'harness' in window);
+  await page.evaluate(() => window.harness.openFarExcerpt(219));
+  await frames(page);
+  const after = () => page.evaluate(() => window.harness.afterExcerpt());
+  const before = await after();
+  // As far as its first lines, and then on through it.
+  for (const by of [5_800, 2_000, 2_000, 2_000]) {
+    await wheelBy(page, by, 300);
+    await frames(page);
+    near([await after()], [before]);
+  }
+});
+
 test('in a long block of code on a page, a comment box scrolled far away keeps its focus, and what’s typed goes in it, back on screen', async () => {
   app = await launch(await harness());
   const page = await app.firstWindow();
   await page.waitForFunction(() => 'harness' in window);
   await page.evaluate(() => {
-    window.harness.openExcerpt('between', 300);
-    window.harness.excerptBox(25);
+    window.harness.openExcerpt('between', { to: 600, added: 500 });
+    window.harness.excerptBox(21);
   });
   await frames(page);
   await wheelBy(page, 3_000, 580);

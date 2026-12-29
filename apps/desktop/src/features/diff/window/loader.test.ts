@@ -62,7 +62,7 @@ function state(
 function work(order: readonly string[] = []) {
   const asked: {
     texts: number[][];
-    jobs: { files: FileJob[]; whitespace: boolean; highlight: boolean }[];
+    jobs: { files: FileJob[]; whitespace: boolean; highlight: boolean; budget: number }[];
   } = {
     texts: [],
     jobs: [],
@@ -1001,6 +1001,12 @@ describe('a tab’s diff in the window', () => {
     await settle(loader);
     expect(asked.texts.flat().toSorted()).toEqual([0, 1]);
     expect(loader.shown('d1')).toBeDefined();
+    // It has as long as when they loaded it, there and as whitespace is hidden.
+    const given = asked.jobs.at(-1)!.budget;
+    loader.setWhitespace(false);
+    await settle(loader);
+    expect(asked.jobs.slice(1).map(({ budget }) => budget)).toEqual([given, given, given]);
+    expect(given).toBeGreaterThan(asked.jobs[0]!.budget);
   });
 
   it('loads a large file asked for, though a new list of the same files comes first', async () => {

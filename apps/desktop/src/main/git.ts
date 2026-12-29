@@ -494,8 +494,8 @@ export function curlProxy(answer: string): string | undefined {
 /** Git, as features see it: what Lo found, and the cache once it's open. */
 export interface LocalGit {
   /**
-   * What Lo found when it last looked for git, or `undefined` before it has: it looks once the
-   * window is up.
+   * What Lo found when it last looked for git, or `undefined` before it has: it looks as its window
+   * loads.
    */
   readonly status: GitStatus | undefined;
   /** Hears what Lo finds each time it looks. */
@@ -555,39 +555,37 @@ export interface GitOptions {
   readonly proxy?: ProxySource | undefined;
   /** Gets a line for each failure, and each thing the cache notes. */
   readonly log: (line: string) => void;
-  /** What runs once the cache opens: its cleanup, unless a test says otherwise. */
+  /** What cleans the cache up once it's open: its own cleanup, unless a test says otherwise. */
   readonly cleanUp?: ((cache: Cache) => Promise<unknown>) | undefined;
+  /** Settles once the window is up, which cleaning the cache up waits for. */
+  readonly up?: Promise<void> | undefined;
 }
 
 /** How long quitting waits, at most, for git to stop and the cache to close. */
 export const STOP_LIMIT = 5000;
 
-/** How long main waits for the window to say it's up before it looks for git anyway. */
-export const LOOK_AFTER = 3000;
+/** How long main waits for the window to say it's up before it cleans up anyway. */
+export const UP_LIMIT = 3000;
 
 /**
- * Calls `look` once: as soon as `whenUp` hears the window is up, or after `limit` milliseconds if
- * it hasn't by then, so a window that never says so doesn't keep Lo from looking for git.
+ * Calls `then` once: as soon as `whenUp` hears the window is up, or after `limit` milliseconds if
+ * it hasn't by then, so a window that never says so doesn't keep Lo from cleaning up.
  */
-export function onceUp(
-  whenUp: (up: () => void) => void,
-  look: () => void,
-  limit = LOOK_AFTER,
-): void {
-  let looked = false;
+export function onceUp(whenUp: (up: () => void) => void, then: () => void, limit = UP_LIMIT): void {
+  let called = false;
   const once = () => {
     clearTimeout(timer);
-    if (looked) return;
-    looked = true;
-    look();
+    if (called) return;
+    called = true;
+    then();
   };
   const timer = setTimeout(once, limit);
   whenUp(once);
 }
 
 /**
- * Git for main. It looks for nothing until asked to {@link LocalGit.check}, which main does once
- * the window is up.
+ * Git for main. It looks for nothing until asked to {@link LocalGit.check}, which main does as the
+ * window loads.
  */
 export function createGit(options: GitOptions): MainGit {
   return new GitHost(options);
@@ -715,7 +713,10 @@ class GitHost implements MainGit {
   }
 
   async #cleanUp(cache: Cache): Promise<void> {
-    const { former, oldData, log } = this.#options;
+    const { former, oldData, log, up } = this.#options;
+    await up;
+    // Lo quit meanwhile, which closed the cache.
+    if (this.#stopped) return;
     // First, so the earlier cache is out of the way before this one's own cleanup.
     if (former !== undefined) {
       await clearFormerCache(cache, former, { log }).catch((error: unknown) => {
