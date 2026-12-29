@@ -3,6 +3,7 @@
 // they're Vim's.
 
 import { groups, isOwned, listOf, type Command, type Group } from './declare.ts';
+import { startsOperator, type Focus } from './match.ts';
 import { ariaShortcut, keyLabels, writeStrokes, type Stroke } from './notation.ts';
 import type { Registry } from './registry.ts';
 import { NO_TARGET, type Target } from './targets.ts';
@@ -167,6 +168,8 @@ export interface HelpOptions {
   readonly vimOnly?: ((command: Command) => boolean) | undefined;
   /** Commands with no key are listed too, as "Show all commands" asks. */
   readonly all?: boolean | undefined;
+  /** How the code view that had focus stands, for "Here": on a selection, only its keys are there. */
+  readonly view?: Pick<NonNullable<Focus['view']>, 'mode' | 'plain'> | undefined;
 }
 
 /** Whether `command` is on the registry's system. */
@@ -285,6 +288,18 @@ function appliesIn(command: Command, scope: string, within: readonly string[]): 
 }
 
 /**
+ * Whether a key of `command`'s works in a code view as `view` has it, where that's on a selection: not
+ * one for normal mode alone, nor with Vim keys on, one that waits after an operator, as `y y`.
+ */
+function worksIn(registry: Registry, command: Command, view: HelpOptions['view']): boolean {
+  if (view?.mode !== 'visual') return true;
+  const modes = listOf(command.when?.mode);
+  if (modes.length > 0 && !modes.includes('visual')) return false;
+  const keys = registry.keysOf(command.id);
+  return view.plain === true || keys.length === 0 || !keys.every(startsOperator);
+}
+
+/**
  * The keys that work in what had focus, keyboard shortcuts' first tab, "Here": every command whose
  * keys apply in `scope`, inside the scopes `within`, and can run on `target` now, as its key would,
  * by group. One that the registry never runs, one of Vim's or an editor's own, is there wherever it
@@ -297,8 +312,8 @@ export function helpHere(
   options: HelpOptions,
   within: readonly string[] = [],
 ): HelpGroup[] {
-  const applying = listedCommands(registry, options).filter((command) =>
-    appliesIn(command, scope, within),
+  const applying = listedCommands(registry, options).filter(
+    (command) => appliesIn(command, scope, within) && worksIn(registry, command, options.view),
   );
   const runs = (command: Command) =>
     isOwned(command) || registry.enabled(command.id, target, true) === true;

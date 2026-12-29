@@ -41,7 +41,8 @@ every code view and comment box follows at once.
 - **Don't take a key that's already used,** by Lo or by Vim habits people bring with them
   (`j k w b gg G v / n`). Check [`docs/keys.md`](../docs/keys.md) before adding one.
 - **Copying is `y` plus a letter** (`yy`, `yl`, `yp`, `ya`). There is no single-key `y`, so none
-  collides with them.
+  collides with them. With Vim keys on, what Vim yanks in code is copied too, and in visual mode `y`
+  is Vim's, at once.
 - **Families stay families.** `]`/`[` jump forward and back, `g` goes somewhere, `z` folds, `⌘` acts
   on the window or the review. `\` is the row: `⌘\` and `⌘⇧\` its panels, `\` the other view. `<`,
   `>` and `=` size what has focus.

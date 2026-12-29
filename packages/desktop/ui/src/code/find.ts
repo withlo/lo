@@ -16,7 +16,7 @@ import {
 } from '@codemirror/view';
 import type { FileDiff } from '@lo/diff';
 
-import { FIND_ROOM, Finder, fold, inPieces, type Missed, type Part, type Sought } from '../find.ts';
+import { barRoom, Finder, fold, inPieces, type Missed, type Part, type Sought } from '../find.ts';
 import type { FindKey } from './api.ts';
 import { lineStarts } from './highlight.ts';
 import { type InlineLines, inlineLines, inlineText } from './inline.ts';
@@ -53,9 +53,12 @@ export function highlightMatches(view: EditorView, sought: Sought | undefined, a
   view.dispatch({ effects: setFinding.of({ sought, at }) });
 }
 
-/** The room the find bar takes over the top of the code while `view` has something highlighted. */
-export function findRoom(view: EditorView): number {
-  return view.state.field(finding).sought === undefined ? 0 : FIND_ROOM;
+/**
+ * The room the find bar takes over the top of a pane `width` px wide while `view`, which is in it,
+ * has something highlighted.
+ */
+export function findRoom(view: EditorView, width: number): number {
+  return view.state.field(finding).sought === undefined ? 0 : barRoom(width);
 }
 
 /** Where each editor's own keys that search, `/`, `n` and `N` with Vim keys off, are heard. */

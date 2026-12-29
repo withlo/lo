@@ -3,20 +3,18 @@
 // as main says what changed, and is drawn while it's on screen; a file opens whole from the diff,
 // the tree and the file finder.
 
-import type { FileFold, Fold } from '@lo/ui/code';
+import { copyYanks, type FileFold, type Fold } from '@lo/ui/code';
 import type { HeaderTarget, LineTarget, NoteTarget, Place, Span, Target } from '@lo/ui/commands';
 import { handlers } from '@lo/ui/commands';
 import { createElement } from 'react';
 
-import { announce, fail, refuse } from '../../../window/commands/notices.tsx';
 import type { WindowFeature } from '../../../window/features.ts';
-import { client } from '../../../window/ipc.ts';
 import { registry } from '../../../window/commands/registry.ts';
 import { defineView } from '../../../window/slots.tsx';
 import { takeFileOffer } from '../../comments/window/shared.ts';
 import { blockWithFocus, followOverviews } from '../../overview/window/shared.ts';
 import { changeSetting, settingNow, settingRow } from '../../settings/window/shared.ts';
-import { contract as tabContract, viewIds } from '../../tab/contract.ts';
+import { viewIds } from '../../tab/contract.ts';
 import {
   activeTab,
   besideNow,
@@ -32,12 +30,12 @@ import keys from '../keys.ts';
 import { layout, whitespace } from '../settings.ts';
 import { Diff } from './Diff.tsx';
 import { nearbyShown } from './carried.ts';
-import { copiedWithout, NOT_LOADED } from './copied.ts';
+import { copy, copyLoaded, copyYank, LINES, PATH, type Said } from './copied.ts';
 import { spotOf } from './drawing.ts';
 import { drawnElsewhere, linesElsewhere } from './elsewhere.ts';
 import { followLayout, setLayout, shownLayout } from './layout.ts';
 import { changesLink, fileLink } from './links.ts';
-import { main } from './main.ts';
+import { main, tabs } from './main.ts';
 import { fromMoved, movedNow } from './moved.ts';
 import { keepPlaces, openWhole, showTreeFiles } from './places.ts';
 import { DiffStatus } from './Status.tsx';
@@ -61,8 +59,6 @@ import {
   wholeFrom,
   wholeWork,
 } from './whole.ts';
-
-const tabs = () => client(tabContract);
 
 /** The diff on screen, or why a key can't run. */
 function onScreen(): Drawn | string {
@@ -301,30 +297,7 @@ function layoutShown(): 'split' | 'inline' {
   return typeof drawn === 'string' ? shownLayout.shownNow() : drawn.view.probe.layout;
 }
 
-/** What a copy says once it's done, or what failed, in a note: no button in view says it. */
-interface Said {
-  readonly done: string;
-  readonly failed: string;
-}
-
-const LINES: Said = { done: 'Copied lines', failed: 'Couldn’t copy the lines' };
 const LINK: Said = { done: 'Copied link to line', failed: 'Couldn’t copy the link' };
-const PATH: Said = { done: 'Copied path', failed: 'Couldn’t copy the path' };
-
-/**
- * Puts `text` on the clipboard, for a key or a menu row, and says how that went in a note:
- * `said.done`, or `said.failed` with what main said behind Details.
- */
-async function copy(text: string, said: Said): Promise<void> {
-  try {
-    await tabs().copy({ text });
-  } catch (error) {
-    console.error(`${said.failed}:`, error);
-    fail(said.failed, error instanceof Error && error.message !== '' ? error.message : undefined);
-    return;
-  }
-  announce(said.done);
-}
 
 /** `yy` in the whole file on screen, or in the diff on screen. */
 const copyCode = inCode<LineTarget>(
@@ -339,13 +312,8 @@ const copyCode = inCode<LineTarget>(
   async ({ view }, target, count) => {
     const { lines, without } = view.loaded(spansOf(target, count));
     const files = target.unloaded ?? 0;
-    const some = without + files > 0;
-    if (lines.length === 0 && some) {
-      refuse(NOT_LOADED);
-      return;
-    }
-    const done = some ? copiedWithout({ lines: without, files }) : LINES.done;
-    await copy(lines.join('\n'), { ...LINES, done });
+    const none = lines.length === 0 && without + files > 0;
+    await copyLoaded(lines.join('\n'), { lines: without, files, none }, LINES);
   },
 );
 
@@ -567,6 +535,8 @@ export default {
     main().subscribe('state', takeState);
     followLayout();
     showTreeFiles();
+    // In any code view, the overview's too: `yy` is a key of Lo's, and the rest are Vim's.
+    copyYanks((yank) => void copyYank(yank));
     // `>`, `<` and `=` size the side the cursor is on, in a side-by-side diff with focus.
     sizeInView(sidesEdge);
     // Each view of a pull request's tab keeps its diff until the tab closes.

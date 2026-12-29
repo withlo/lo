@@ -1496,6 +1496,12 @@ describe('threads beside lines', () => {
     expect(host.querySelector('.lo-bubble[data-draft]')).toBeNull();
     expect(excerpt.openDraft({ thread: 't0' })).toBe(true);
     expect(opened).toHaveBeenCalledTimes(2);
+    // Between lines, by the mark itself, and by `⏎` on the line.
+    excerpt.setThreadsMode('between');
+    const mark = host.querySelector<HTMLElement>('.lo-threadlane .lo-bubble[data-draft]');
+    expect(mark?.dataset.command).toBe('comments.openDraft');
+    excerpt.reveal({ kind: 'line', at: { file: 'a0', side: 'new', line: 6 } });
+    expect(excerpt.keyState().target).toMatchObject({ thread: 't0', draft: true });
   });
 
   test('one taken down with focus in its code, its popover never made, hands focus to the scroll around it', async () => {

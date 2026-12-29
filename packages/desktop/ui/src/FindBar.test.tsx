@@ -7,7 +7,7 @@ import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from '
 
 import { cleanUp, click, render, rerender } from '../test/dom.ts';
 import { commandsOf, defineCommands, holdRegistry, Registry } from './commands/index.ts';
-import { FindBar, type FindBarProps, foundWords, missedWords } from './FindBar.tsx';
+import { FindBar, type FindBarProps, foundWords, missedInShort, missedWords } from './FindBar.tsx';
 import type { Found } from './find.ts';
 import { LOADING_DELAY_MS } from './Loading.tsx';
 
@@ -80,11 +80,36 @@ describe('the find bar', () => {
         { what: 'failed', count: 1_204 },
         { what: 'unchanged', count: 3 },
       ]),
-    ).toBe('1 file too large · 1,204 files not read · unchanged code not read');
+    ).toBe('1 file too large · 1,204 files, unchanged code not read');
     expect(missedWords([{ what: 'older', count: 1 }])).toBe('Older events not read');
     expect(missedWords([{ what: 'leftOut', count: 1 }])).toBe('More files still to come');
     expect(missedWords([{ what: 'figure', count: 1 }])).toBe('1 figure not searched');
     expect(missedWords([{ what: 'figure', count: 2 }])).toBe('2 figures not searched');
+    expect(missedWords([{ what: 'hidden', count: 1 }])).toBe('1 hidden comment');
+  });
+
+  it('says a reason that neighbours share once', () => {
+    const overview: Found['missed'] = [
+      { what: 'section', count: 1 },
+      { what: 'step', count: 8 },
+      { what: 'figure', count: 1 },
+    ];
+    expect(missedWords(overview)).toBe(
+      '1 section collapsed · 8 steps’ code, 1 figure not searched',
+    );
+    expect(missedWords([...overview, { what: 'comments', count: 2 }])).toBe(
+      '1 section collapsed · 8 steps’ code, 1 figure, comments on code not searched',
+    );
+  });
+
+  it('says it in short by its count, or that it can’t be counted, or that more is still to come', () => {
+    const large = { what: 'large', count: 1 } as const;
+    expect(missedInShort([large, { what: 'failed', count: 1_204 }])).toBe(
+      '1,205 parts not searched',
+    );
+    expect(missedInShort([{ what: 'figure', count: 1 }])).toBe('1 part not searched');
+    expect(missedInShort([large, { what: 'unchanged', count: 3 }])).toBe('Not all searched');
+    expect(missedInShort([...READING, large])).toBe('More still to come');
   });
 
   it('says nothing with nothing typed, and what’s collapsed only when there’s some', () => {

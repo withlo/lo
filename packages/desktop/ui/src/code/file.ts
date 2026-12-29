@@ -364,7 +364,7 @@ class WholeFile implements FileView {
     if (
       top !== undefined &&
       bottom !== undefined &&
-      top >= screen + findRoom(view) - 1 &&
+      top >= screen + findRoom(view, this.dom.clientWidth) - 1 &&
       bottom + under <= screen + height + 1
     ) {
       return;

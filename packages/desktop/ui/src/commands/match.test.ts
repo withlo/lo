@@ -569,6 +569,13 @@ describe('counts', () => {
     // `3yl` is Vim's: the held `y` goes back, and `l` after it.
     expect(type(['y', 'l'], three, { bindings }).said).toEqual(['hold', 'replay y']);
     expect(type(['g'], three, { bindings }).said).toEqual(['pass']);
+    // In visual mode `y` is Vim's, at once, and with Vim keys off, the start of Lo's `yy`.
+    expect(type(['y', 'y'], view('diff', 'visual'), { bindings }).said).toEqual(['pass', 'pass']);
+    const selected: Focus = { ...plain, view: { mode: 'visual', pending: false, plain: true } };
+    expect(type(['y', 'y'], selected, { bindings }).said).toEqual([
+      'hold',
+      'run counted.copyLines',
+    ]);
     // In visual mode a count is Vim's, to move the selection's end.
     expect(type(['e'], view('diff', 'visual', true, 3), { bindings }).said).toEqual(['pass']);
     // After an operator, the count isn't all Vim holds.

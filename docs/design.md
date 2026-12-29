@@ -732,10 +732,14 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   thread. Collapsed lines are code: a selection that reaches into them takes them all, and their row
   is marked. Where some of the lines aren't loaded, as those GitHub's diff leaves out or a large
   file's, the copy goes without them and the status bar says how many: "Copied without 20 lines that
-  aren't loaded". `yy` does the same. With nothing selected, `⌘C` copies the cursor's line, or on a
-  file's header its path.
+  aren't loaded". `yy` does the same, and with Vim keys on, so does whatever Vim yanks in code, by
+  `yw`, `y$`, `y/` and a search, or `y` in visual mode, which copies at once: it's in Vim's register
+  as well. In a comment box, Vim's registers are its own, and what's deleted is never copied. With
+  nothing selected, `⌘C` copies the cursor's line, or on a file's header its path.
 - **On a file's header.** The cursor there is a dot at the header's left end, and a ring around the
-  header too once a key has moved it there.
+  header too once a key has moved it there. It's on the header too in a file closed around it, so a
+  key there acts on the file, not on a line you can't see, and it's back on its line once the file
+  opens again.
 - **Jumps.** A jump lands where what it goes to can be read. A file's header goes to the top of the
   screen. A change, a thread, a match or a definition goes a quarter of the way down, unless all of
   it is on screen already, with a few lines under it: then nothing scrolls. Where there's no further
@@ -757,7 +761,8 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   `poetry.lock`, `Gemfile.lock` and others), start collapsed.
 - **Binary files.** Images show before and after, side by side. Other binary files just say "binary
   file changed."
-- **Very large files.** Files with more than 5,000 changed lines start collapsed and load on a key.
+- **Very large files.** Files with more than 5,000 changed lines start collapsed and load on a key,
+  or as you go to a thread in one or open a draft there.
 
 ### Moved code
 
@@ -1296,7 +1301,12 @@ trust.
   pending comments, grey once it's resolved or out of date, with a bracket up the lane to its first
   line. Several threads on a line share one bubble. A file's threads have theirs in its header's
   row. A click on a bubble pins its popover, or between lines collapses or expands its thread, as
-  `za` does. The lane is as wide empty as full, so no mark coming or going moves a line.
+  `za` does. A comment you haven't sent, its box closed, has a bubble of its own beside its line, or
+  is the dot on the one a thread has there, and a click on either, or `⏎` on the line, opens its box
+  again: beside lines in the thread's popover, with the thread. Its line shows among collapsed ones.
+  A file that shows none of its lines, as one closed, says in its header which are on them ("Draft ·
+  line 6", "2 drafts"), and a click there opens the file at the first, its box open. The lane is as
+  wide empty as full, so no mark coming or going moves a line.
 - **Threads.** You can reply, resolve and unresolve from the thread's buttons, and edit or delete
   your own comments from each one's `⋯`, which shows on the comment under the pointer or the
   keyboard. The thread's own `⋯`, at its head, shows the same way on the card under the pointer or
@@ -2003,9 +2013,9 @@ review do, takes no click in its first 350 ms, and never a double click, however
 opens by itself, as Submit review does for a review that didn't go, takes no `⌘⏎` then either. Plain
 `⏎` opens, goes to or picks something, and never sends.
 
-Copying is always `y` plus a letter; there's no single-key `y`. `⌃o` returns from anywhere a key
-took you: from the code back to the overview block, from a definition or the other end of moved code
-back to the diff.
+Copying is always `y` plus a letter; there's no single-key `y` but Vim's own, in visual mode. `⌃o`
+returns from anywhere a key took you: from the code back to the overview block, from a definition or
+the other end of moved code back to the diff.
 
 The command palette lists the commands for what you're in first, the ones you've run from it most at
 the top, then the five others you've run most, then the rest by group. Once you type, the best match
@@ -2066,10 +2076,12 @@ of it.
   or the whole of a run with matches all over it.
 - **What it can't look in** it says too: "2 files still to come", "1 file too large", "Older events
   not read", "1 section collapsed". A figure's caption is searched, and the words drawn in it
-  aren't: "1 figure not searched". While some of the view is on its way it's "No matches so far",
-  not "No matches", and the first match takes you there as its file comes, unless you've done
-  something else since. A diff's bar finds code, and not the comments on it or the files' names, so
-  there it's "No matches in code".
+  aren't, nor the code of a walkthrough's other steps: "2 steps’ code, 1 figure not searched". It's
+  never cut. Where there's no room for it whole it's "3 parts not searched", "Not all searched" if
+  they can't be counted, or "More still to come" while any is. While some of the view is on its way
+  it's "No matches so far", not "No matches", and the first match takes you there as its file comes,
+  unless you've done something else since. A diff's bar finds code, and not the comments on it or
+  the files' names, so there it's "No matches in code".
 - **However much there is,** it's searched from where you are on, a few milliseconds at a time, so
   typing waits for nothing, and every match is counted. `⏎`, `⇧⏎` or `⌘⏎` pressed before it's done
   goes where it would have, as soon as that's known. Until a view that comes back has been searched,
