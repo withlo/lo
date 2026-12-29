@@ -4938,6 +4938,11 @@ function layer(): HTMLElement {
   return parent!.querySelector<HTMLElement>('.lo-threadpop')!;
 }
 
+/** What the mark of a draft on a file says, in its header. */
+function fileDraft(): string | null | undefined {
+  return parent!.querySelector('.lo-diffhead__bubble[data-draft]')?.getAttribute('aria-label');
+}
+
 /** The bubble in the threads' lane of the new side. */
 function newBubble(): HTMLElement {
   const content = parent!.querySelector('.cm-content[aria-label="After"]')!;
@@ -5539,12 +5544,10 @@ describe('writing beside lines', () => {
     ];
     shown.setDrafts(drafts);
     expect(lane('After')).toEqual(['amber Unresolved thread · line 8 · draft']);
-    const own = () =>
-      parent!.querySelector('.lo-diffhead__bubble[data-draft]')?.getAttribute('aria-label');
-    expect(own()).toBe('Draft · file');
+    expect(fileDraft()).toBe('Draft · file');
     // Its box open under the header is its sign.
     shown.setDrafts([{ ...drafts[1]!, shown: true }]);
-    expect(own()).toBeUndefined();
+    expect(fileDraft()).toBeUndefined();
     expect(lane('After')).toEqual(['amber Unresolved thread · line 8']);
   });
 

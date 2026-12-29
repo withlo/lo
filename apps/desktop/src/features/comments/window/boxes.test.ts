@@ -230,9 +230,9 @@ vi.mock('../../tab/window/shared.ts', async (original) => {
   const shared = await original<typeof TabShared>();
   return {
     ...shared,
-    tabState<T, K = never>(initial: () => T, saved?: TabShared.Saved<T, K>) {
-      const state = shared.tabState(initial, saved);
-      if (saved?.part === 'box') openIn.state = state;
+    tabState<T, K = never>(initial: () => T, kept?: TabShared.Saved<T, K>) {
+      const state = shared.tabState(initial, kept);
+      if (kept?.part === 'box') openIn.state = state;
       return state;
     },
     pullOf: () => said.pull,
