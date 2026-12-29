@@ -484,12 +484,30 @@ function reader(event: string, of: Record<string, unknown> = {}): void {
   act(() => void on.dispatchEvent(Object.assign(new Event(event, { bubbles: true }), of)));
 }
 
+/** Whether `check` finds nothing wrong. */
+function isTrue(check: () => void): boolean {
+  try {
+    check();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Once `check` holds, `within` so many milliseconds. It gives up between two turns of React's, never
+ * in the middle of one, as that would fail the tests after it too.
+ */
+async function comesTrue(check: () => void, within = 1_000): Promise<void> {
+  const until = performance.now() + within;
+  await settled();
+  while (!isTrue(check) && performance.now() < until) await settled();
+  check();
+}
+
 /** Once the note over the diff at `host` says `text`, or nothing. */
 async function noteSays(host: HTMLElement, text: string | undefined): Promise<void> {
-  await vi.waitFor(async () => {
-    await settled();
-    expect(onScreen(host).note).toBe(text);
-  });
+  await comesTrue(() => expect(onScreen(host).note).toBe(text));
 }
 
 /** Draws `node`, which takes the keys over the diff, in a root of its own until the test ends. */
@@ -635,10 +653,7 @@ test('a comment on lines the push doesn’t have holds it back, which the note s
   type(' Go on.');
   expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
   expect(boxes(host)).toEqual([{ text: 'Why? Go on.', focused: true }]);
-  await vi.waitFor(async () => {
-    await settled();
-    expect(onScreen(host).note).toBe('r5 waits for your comment');
-  });
+  await noteSays(host, 'r5 waits for your comment');
   // Another tab and back, it waits still, as it was.
   draw('hidden');
   draw();
@@ -736,10 +751,9 @@ test.each([
   expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
   expect(boxes(host)).toEqual([{ text: 'Why?', focused: true }]);
   reader(end);
-  await vi.waitFor(async () => {
-    await settled();
-    expect(onScreen(host)).toMatchObject({ held: false, head: R5, note: undefined });
-  });
+  await comesTrue(() =>
+    expect(onScreen(host)).toMatchObject({ held: false, head: R5, note: undefined }),
+  );
 });
 
 test('a shortcut half typed holds the push back until its last key, which acts on the diff it was started in', async () => {
@@ -1163,14 +1177,10 @@ test('a key held down holds the push back for a second at most, and nothing is s
   loads()();
   await settled();
   expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
-  await vi.waitFor(
-    async () => {
-      await settled();
-      expect(onScreen(host).note).toBeUndefined();
-      expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
-    },
-    { timeout: 4_000 },
-  );
+  await comesTrue(() => {
+    expect(onScreen(host).note).toBeUndefined();
+    expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+  }, 4_000);
   expect(performance.now() - at).toBeGreaterThan(900);
   reader('keyup');
   // Each time anew.
@@ -1270,9 +1280,8 @@ test('the push waits for the lines of the file the reader has gone to', async ()
   goTo(20, 12);
   await settled();
   expect(onScreen(host)).toMatchObject({ held: true, head: R5 });
-  await vi.waitFor(async () => {
-    await act(() => refresh());
-    await settled();
+  await comesTrue(() => {
+    act(() => void refresh());
     expect(onScreen(host)).toMatchObject({ held: false, head: R6 });
   });
 });
@@ -1311,10 +1320,9 @@ test('a file on its way into a comment goes into it once the push has taken over
   type('Look: ');
   const file = new File([new Uint8Array(PNG)], 'shot.png', { type: 'image/png' });
   paste({ getData: () => '', types: ['Files'], files: [file], items: [] });
-  await vi.waitFor(async () => {
-    await settled();
-    expect(bridge.calls.filter(([channel]) => channel === 'comments.upload')).toHaveLength(1);
-  });
+  await comesTrue(() =>
+    expect(bridge.calls.filter(([channel]) => channel === 'comments.upload')).toHaveLength(1),
+  );
   const text = boxes(host)[0]?.text ?? '';
   expect(text).toMatch(/^Look: ./);
   const come = loads();
@@ -1341,10 +1349,7 @@ test('push after push while a comment is being written, only the last comes, onc
     type(' And?');
     expect(onScreen(host)).toMatchObject({ held: true, head: R4, line: 20 });
   }
-  await vi.waitFor(async () => {
-    await settled();
-    expect(onScreen(host).note).toBe('r7 waits for your comment');
-  });
+  await noteSays(host, 'r7 waits for your comment');
   expect(boxes(host)).toEqual([{ text: 'Why? And? And? And?', focused: true }]);
   pressIn(document.activeElement, { key: 'Escape' });
   await settled();
@@ -1481,10 +1486,9 @@ test('a comment sent goes on holding the push back until GitHub answers, and one
   loads()();
   await settled();
   pressIn(document.activeElement, { key: 'Enter', ctrlKey: true });
-  await vi.waitFor(async () => {
-    await settled();
-    expect(bridge.calls.some(([channel]) => channel === 'comments.send')).toBe(true);
-  });
+  await comesTrue(() =>
+    expect(bridge.calls.some(([channel]) => channel === 'comments.send')).toBe(true),
+  );
   expect(boxes(host)).toEqual([]);
   expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
   answer({ kind: 'refused', refusal: { kind: 'notLatest', head: R5 } });
