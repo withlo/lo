@@ -509,8 +509,8 @@ const rows = (role: string) => [
 
 /** The pointer presses `element` and lets go. */
 function clicks(element: HTMLElement): void {
-  for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup'])
-    element.dispatchEvent(new MouseEvent(type, { bubbles: true }));
+  for (const event of ['pointerdown', 'mousedown', 'pointerup', 'mouseup'])
+    element.dispatchEvent(new MouseEvent(event, { bubbles: true }));
   element.click();
 }
 
@@ -747,10 +747,10 @@ test('a shortcut half typed holds the push back until its last key, which acts o
 test('what’s open over the diff holds the push back until it closes, unless the reader asks for it there', async () => {
   const { host } = await opened();
   goTo(20);
-  const over = document.createElement('div');
-  over.setAttribute('data-lo-over', '');
-  document.body.append(over);
-  onTestFinished(() => over.remove());
+  const dialog = document.createElement('div');
+  dialog.setAttribute('data-lo-over', '');
+  document.body.append(dialog);
+  onTestFinished(() => dialog.remove());
   loads()();
   await noteSays(host, 'r5 is ready');
   expect(host.querySelector('[role="status"] ~ button')).toBeNull();
@@ -759,7 +759,7 @@ test('what’s open over the diff holds the push back until it closes, unless th
   // diff it was chosen in.
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   await act(async () => {
-    over.inert = true;
+    dialog.inert = true;
     await Promise.resolve();
   });
   expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
@@ -768,7 +768,7 @@ test('what’s open over the diff holds the push back until it closes, unless th
   await settled();
   expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
 
-  over.inert = false;
+  dialog.inert = false;
   act(() => mainAt(R6, FILES));
   await settled();
   expect(onScreen(host)).toMatchObject({ held: true, head: R5 });
@@ -778,7 +778,7 @@ test('what’s open over the diff holds the push back until it closes, unless th
 
   // Asked for there while it's on its way, it comes though they type on in what they asked in.
   const field = document.createElement('textarea');
-  over.append(field);
+  dialog.append(field);
   field.focus();
   act(() => mainAt(R7, null));
   act(() => void showRevision(TAB.id, R7));
