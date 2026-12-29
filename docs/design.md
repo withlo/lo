@@ -1825,9 +1825,10 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   them, and offers no merge, queue entry or auto-merge. While Lo can't tell whether GitHub has them,
   they count. Once they didn't go, were cancelled or were dismissed, the offer is back. A merge
   pressed before them that hasn't left doesn't go, a stack's with a layer you requested them on
-  included: "Not merged", with "You requested changes." One that has left goes on. Approving takes
-  their place, and a merge past the rules can still name them. Another account's count once GitHub
-  shows them.
+  included: "Not merged", with "You requested changes." One that has left goes on. A merge past the
+  rules can still name them. Approving in Lo takes their place at once, and approving elsewhere
+  within half a minute, since a read may still show an approval from before them. Another account's
+  count once GitHub shows them.
 - **Sending.** One merge write goes to a PR at a time, across tabs and accounts: a merge, a queue
   entry, auto-merge, a removal from the queue, and an approval with what follows it take turns. A
   merge goes on whatever tab is on screen. On its own tab the header says how it goes, and the

@@ -2800,6 +2800,24 @@ describe('a request for changes', () => {
     expect(since.map((read) => counted(made, read))).toEqual([undefined, undefined]);
   });
 
+  test('in, counts over an approval Lo hadn’t read, until a read late enough or one you give in Lo', async () => {
+    const answers = [{ review: 'PRR_3' }, { review: 'PRR_4' }];
+    let shown: string | undefined;
+    const { made, sent } = setup({ answers, yours: () => shown });
+    await made.submit('t1', HEAD, 'REQUEST_CHANGES', 'Hold on.');
+    // Given on github.com right before, or since.
+    shown = 'APPROVED';
+    const read = (after: number) => counted(made, facts(shown, { after }));
+    expect([read(0), read(CATCHES_UP - 1)]).toEqual([ASKED, ASKED]);
+    expect(read(CATCHES_UP + 1_000)).toBeUndefined();
+    // Nor does it stand in for the one you give now, which goes and counts at once.
+    await made.submit('t1', HEAD, 'APPROVE', '');
+    expect(sent).toHaveLength(2);
+    for (const says of [undefined, 'CHANGES_REQUESTED', 'APPROVED']) {
+      expect(approves(made, facts(says))).toBe(true);
+    }
+  });
+
   test('was made since a time once main had it then, until an approval takes its place', async () => {
     vi.useFakeTimers();
     const taken = new TakenStore(reviewsDatabase());
