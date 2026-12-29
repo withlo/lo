@@ -21,12 +21,7 @@ function runs(keysTyped: string, focus: Focus, system: System = 'mac'): string |
   const bindings = new Bindings(system, declaredBindings(commands, system));
   let last: Step | undefined;
   for (const stroke of systemStrokes(parseKeys(keysTyped), system)) {
-    last = match(
-      bindings,
-      last?.pending,
-      { stroke, repeat: false, composing: false, time: 0 },
-      focus,
-    );
+    last = match(bindings, last?.pending, { stroke, repeat: false, composing: false }, focus);
   }
   return last?.outcome.kind === 'run' ? last.outcome.command.id : undefined;
 }

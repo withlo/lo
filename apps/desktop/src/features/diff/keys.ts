@@ -362,6 +362,8 @@ export default defineCommands('diff', {
   },
   down: { label: 'Next line', group: 'Go', keys: ['j'], vim: 'own', when: code },
   up: { label: 'Previous line', group: 'Go', keys: ['k'], vim: 'own', when: code },
+  top: { label: 'Go to top', group: 'Go', keys: ['g g'], vim: 'own', when: code },
+  bottom: { label: 'Go to bottom', group: 'Go', keys: ['G'], vim: 'own', when: code },
   select: { label: 'Select lines', group: 'Go', keys: ['v'], vim: 'own', when: code },
   /** Vim's own search, or with Vim keys off, the find bar (`features/find`). */
   search: { label: 'Find…', group: 'Go', keys: ['/'], vim: 'own', when: code },

@@ -1972,6 +1972,11 @@ The key you asked with always acts: again, in a word or not, `c` opens the box o
 It's the same where the key only brought its line back on screen: once you type on, the status bar
 says "Press `c` again to comment".
 
+Two keys typed one after another are one shortcut, however long the pause between them. Where
+they're none, neither does anything, so `]x` never resolves a thread, nor `ge` marks a file viewed,
+and the status bar says where they work, as "`]f` works in the diff" from the timeline, or "`]x`
+isn't a shortcut". In code with Vim keys on, Vim gets both instead, and none of Lo's commands does.
+
 A count typed before a key repeats it, as in Vim, for `e`, `yy`, `]s` and `[s`, and `j` and `k` in
 the file tree: `3e` marks three files viewed, and `2yy` copies two lines as they show. A count
 before any other key in the code goes to Vim with it, and `Esc` drops one. The status bar shows the

@@ -25,7 +25,7 @@ function runs(key: string, scope: 'finder' | 'palette', system: System): string 
   const { outcome } = match(
     bindings,
     undefined,
-    { stroke: stroke!, repeat: false, composing: false, time: 0 },
+    { stroke: stroke!, repeat: false, composing: false },
     { scope, within: scope === 'finder' ? ['palette'] : [], text: true, editable: true },
   );
   return outcome.kind === 'run' ? outcome.command.id : undefined;

@@ -45,6 +45,11 @@ every code view and comment box follows at once.
 - **Families stay families.** `]`/`[` jump forward and back, `g` goes somewhere, `z` folds, `⌘` acts
   on the window or the review. `\` is the row: `⌘\` and `⌘⇧\` its panels, `\` the other view. `<`,
   `>` and `=` size what has focus.
+- **Two keys are one shortcut or nothing.** The first is held, in the status bar, for as long as it
+  takes, and the second never means what it does alone. Where the two are no shortcut, neither acts,
+  and the status bar says where they work, or that they're none. In a code view with Vim keys on
+  both go to Vim, and only to Vim. A test presses every first key and every second one in each scope
+  (`window/commands/sequences.test.ts`).
 - **Single letters act on what has focus.** In the file tree, `t`, `f`, `l` and `h` mean tree
   things; in the diff, the table's meanings hold.
 - **One act has one key, wherever it is.** `gx` opens what has focus on GitHub, and the pull request
