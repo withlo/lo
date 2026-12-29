@@ -192,6 +192,25 @@ test('with no match, the scroll, a tab and a box a match moved are back as they 
   expect(find.on()).toBeUndefined();
 });
 
+test('with a block drawn above the match since, it’s still back where it was', async () => {
+  page.innerHTML = '<p>Before</p><div></div><p>retry</p>';
+  const [before, after] = page.querySelectorAll('p');
+  const down = (top: number) => () => new DOMRect(0, top - page.scrollTop, 400, 20);
+  before!.getBoundingClientRect = down(50);
+  after!.getBoundingClientRect = down(2_000);
+  texts.set(after!, down(2_000));
+  page.scrollTop = 40;
+  for (const nothing of ['retrying', '']) {
+    expect(count('retry')).toEqual([1, 0]);
+    expect(page.scrollTop).toBeGreaterThan(40);
+    page.querySelector('div')!.insertAdjacentHTML('beforeend', '<p>Drawn since</p>');
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    find.finder.find(nothing);
+    expect(page.scrollTop).toBe(40);
+  }
+});
+
 test('it says what the page has that isn’t searched, by what says so itself', () => {
   page.innerHTML =
     '<section data-lo-unsearched="section">Retries</section><p data-lo-unsearched="older">312 more</p>' +
