@@ -547,12 +547,13 @@ export function panelHead(state: MergeState, goes: Goes = {}): PanelHead {
   }
   if (line.kind === 'auto' && state.autoMerge) {
     const { method, by } = state.autoMerge;
-    // The line starts at its first word, in sentence case: "Squash · turned on by rozed-bot".
+    // "Squash · turned on by rozed-bot", after "auto-merge is on" where the verdict doesn't say that.
     const said = [
-      method === null ? undefined : methodLabel(method),
-      by === null ? undefined : `${method === null ? 'Turned' : 'turned'} on by ${by}`,
+      state.verdict === 'blocked' ? line.detail : undefined,
+      method === null ? undefined : methodLabel(method).toLowerCase(),
+      by === null ? undefined : `turned on by ${by}`,
     ].filter((part) => part !== undefined);
-    const after = said.length > 0 ? said.join(' · ') : undefined;
+    const after = said.length > 0 ? capitalized(said.join(' · ')) : undefined;
     return { ...head, before: undefined, branch: undefined, after };
   }
   return { ...head, ...goesInto(goes), branch: state.base };
