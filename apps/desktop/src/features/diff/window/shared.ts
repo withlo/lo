@@ -301,13 +301,13 @@ export interface WritingDiff {
   /** Whether the threads' popover is pinned, with threads in it or a comment box alone. */
   popoverPinned(): boolean;
   /**
-   * Beside lines, the comments not sent its marks show: a new comment's while its box is open, and
+   * The comments not sent its marks show: a new comment's while its box is open, and
    * each draft whose box closed (the code view's `setDrafts`).
    */
   setDrafts(drafts: readonly DraftMark[]): void;
   /**
-   * Beside lines, opens the box of the draft whose mark is on a line, or on a thread's, as a click on
-   * the mark does. Says whether there was one (the code view's `openDraft`).
+   * Opens the box of the draft whose mark is on a line, on a file's header (line 0), or on a thread's, as a
+   * click on the mark does. Says whether there was one (the code view's `openDraft`).
    */
   openDraft(at: Place | { readonly thread: string }): boolean;
   /** Closes the threads' popover, focus in it going to its line. Says whether one was open. */

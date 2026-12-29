@@ -1744,8 +1744,11 @@ class View implements DiffView {
           const now = byPlace.get(key);
           if (now && sameIds(was, now) && sameMarks(was, now)) continue;
           this.#laneDirty.add(file);
-          // A file's own threads' bubble is in its header.
-          if (key === 'new:0') redraw.add(file);
+          // A file's own threads' bubble is in its header, and so are drafts in those of its lines
+          // while it shows none.
+          if (key === 'new:0' || (this.#noteOf(file) && this.#beside.hasDrafts(file))) {
+            redraw.add(file);
+          }
           if (!seen) continue;
           const before = new Set((was ?? []).map((thread) => thread.id));
           for (const { id } of now ?? []) if (!before.has(id)) this.#beside.arrive(id);
@@ -3452,6 +3455,15 @@ class View implements DiffView {
 
   setDrafts(drafts: readonly DraftMark[]): void {
     this.#beside.setDrafts(drafts);
+    // A draft's line shows among collapsed ones from then on, as one a comment box opened on does.
+    const redraw = new Set<number>();
+    for (const { file, side, line } of this.#beside.draftEnds()) {
+      const kept = this.#keep[file]!;
+      this.#boxLines[file]![side].add(line);
+      this.#keepAt(file);
+      if (!sameKept(kept, this.#keep[file]!)) redraw.add(file);
+    }
+    if (redraw.size > 0) this.#keepTop(() => this.#refreshAll([...redraw]));
   }
 
   openDraft(at: Place | { readonly thread: string }): boolean {
@@ -3509,6 +3521,11 @@ class View implements DiffView {
       viewOf: (pane) => this.#viewOf(pane),
       hasLines: (pane, file) => pane !== 'inline' || Boolean(this.#inline?.layout.lines[file]),
       drawsLine: (at) => at.line === 0 || this.#noteOf(at.file) === undefined,
+      hides: (file) => {
+        const note = this.#noteOf(file);
+        return note !== undefined && !COMING.has(note);
+      },
+      enter: (file) => this.#enter(file),
       docLine: (pane, at) => this.#docLine(pane, at),
       placeAt: (pane, line) => this.#placeAt(pane, line),
       otherRow: (pane, line) => {
@@ -4651,14 +4668,16 @@ class View implements DiffView {
     if (at.line === 0) {
       const header: HeaderTarget = { kind: 'header', file: this.#ids[at.file]!, side: at.side };
       if (thread !== undefined) header.thread = thread;
+      const { own, within } = this.#beside.headerDrafts(at.file);
+      if (own.length + within.length > 0) header.draft = true;
       return header;
     }
     const line: LineTarget = { kind: 'line', at: this.#outward(at, column) };
     if (thread !== undefined) line.thread = thread;
     // A draft's mark on it: what `⏎` there, and a click on the mark, open.
-    else if (this.#beside.draftOn(at)) line.draft = true;
+    if (this.#beside.opensDraft(at, thread)) line.draft = true;
     // An overview note over it, which `⏎` opens where neither takes it.
-    else if (this.#noteKeys(this.#outward(at)).length > 0) line.note = true;
+    else if (thread === undefined && this.#noteKeys(this.#outward(at)).length > 0) line.note = true;
     return line;
   }
 

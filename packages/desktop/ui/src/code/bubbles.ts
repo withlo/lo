@@ -2,8 +2,9 @@
 // gutter, as an icon that says what the thread is, in amber while it's unresolved or pending and in
 // grey once it's resolved or out of date, and as a control that opens or collapses it. The lane
 // beside the lines draws it (`lanes.ts`), and a file's header draws a file's own threads' bubble.
-// Beside lines, words of yours not sent put the dot on a thread's bubble, and a draft on lines with
-// no thread has a bubble of its own, dashed and muted, whose click opens its box again. A change you
+// Words of yours not sent put the dot on a thread's bubble, and a draft on lines with no thread has a
+// bubble of its own, dashed and muted, whose click opens its box again, as one on a thread's does
+// between lines, where its thread is no popover's. A change you
 // asked of a thread that didn't go, or may not have, puts the dot on it too, while its card says so.
 
 import { iconElement } from '../iconElement.ts';
@@ -30,6 +31,16 @@ export interface Bubble {
   readonly thread: string;
   /** It's a draft's own, on lines with no thread: a click opens its box again. */
   readonly draft?: boolean | undefined;
+  /** A draft whose box is closed is among its threads, or on their line, too. */
+  readonly drafted?: boolean | undefined;
+}
+
+/** A draft as a mark shows it. */
+export interface DraftSaid {
+  /** Its lines, after "Draft": `line 3`. */
+  readonly words: string;
+  /** How many there are, where the mark is for more than one: "2 drafts". */
+  readonly count?: number | undefined;
 }
 
 /** What a mark says of a draft: the draft's own, "Draft · line 3", and of a thread's, after it. */
@@ -71,22 +82,20 @@ function joined(...words: readonly string[]): string {
  * in its name, and in the file's header. With no threads, it's the `draft`'s own,
  * `message-square-dashed`, muted, named for its lines, `draft.words`.
  */
-export function bubbleOf(
-  threads: readonly ThreadView[],
-  draft?: { readonly words: string },
-): Bubble {
+export function bubbleOf(threads: readonly ThreadView[], draft?: DraftSaid): Bubble {
   const first = threads[0];
+  const drafts = (draft?.count ?? 1) > 1 ? `${draft!.count} drafts` : undefined;
   if (first === undefined) {
     return {
       icon: 'message-square-dashed',
       tone: 'muted',
-      name: joined(DRAFT, draft?.words ?? ''),
+      name: drafts ?? joined(DRAFT, draft?.words ?? ''),
       thread: '',
       draft: true,
     };
   }
   const marks = threads.map(markOf);
-  const drafted = draft === undefined ? '' : DRAFT.toLowerCase();
+  const drafted = draft === undefined ? '' : (drafts ?? DRAFT.toLowerCase());
   // What a change asked of one of them that failed says: the first's, of several.
   const failed = marks.find((mark) => mark.failed !== undefined)?.failed ?? '';
   if (threads.length > 1) {
@@ -103,6 +112,7 @@ export function bubbleOf(
         failed,
       ),
       thread: first.id,
+      drafted: draft && true,
     };
   }
   const mark = marks[0]!;
@@ -118,6 +128,7 @@ export function bubbleOf(
     tone: amber ? 'warn' : 'quiet',
     name: joined(kind(mark), mark.words.lines, drafted, failed),
     thread: first.id,
+    drafted: draft && true,
   };
 }
 
@@ -129,7 +140,8 @@ export function sameBubble(a: Bubble | undefined, b: Bubble | undefined): boolea
     a.tone === b.tone &&
     a.name === b.name &&
     a.thread === b.thread &&
-    a.draft === b.draft
+    a.draft === b.draft &&
+    a.drafted === b.drafted
   );
 }
 
@@ -160,7 +172,8 @@ export interface BubbleDrawing {
  * says which, with the key, or without one where the view runs the click itself. A screen reader
  * hears it as a button named for its threads, which says whether the thread is open. It's no stop
  * for `Tab`. A draft's own runs Open draft on its line, as `⏎` there does, which opens its box
- * again, and its tooltip says so.
+ * again, and its tooltip says so. So does a thread's with a draft's dot, but where its popover has
+ * the draft's box too.
  */
 export function bubbleElement(
   bubble: Bubble,
@@ -182,7 +195,7 @@ export function bubbleElement(
   control.setAttribute('role', 'button');
   control.setAttribute('aria-label', bubble.name);
   control.setAttribute('aria-expanded', String(open));
-  if (bubble.draft) {
+  if (bubble.draft || (bubble.drafted && !beside)) {
     control.dataset.command = viewControls.draft;
     control.dataset.draft = '';
   } else if (beside) {

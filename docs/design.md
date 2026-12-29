@@ -1283,7 +1283,12 @@ trust.
   pending comments, grey once it's resolved or out of date, with a bracket up the lane to its first
   line. Several threads on a line share one bubble. A file's threads have theirs in its header's
   row. A click on a bubble pins its popover, or between lines collapses or expands its thread, as
-  `za` does. The lane is as wide empty as full, so no mark coming or going moves a line.
+  `za` does. A comment you haven't sent, its box closed, has a bubble of its own beside its line, or
+  is the dot on the one a thread has there, and a click on either, or `⏎` on the line, opens its box
+  again: beside lines in the thread's popover, with the thread. Its line shows among collapsed ones.
+  A file that shows none of its lines, as one closed, says in its header which are on them ("Draft ·
+  line 6", "2 drafts"), and a click there opens the file at the first, its box open. The lane is as
+  wide empty as full, so no mark coming or going moves a line.
 - **Threads.** You can reply, resolve and unresolve from the thread's buttons, and edit or delete
   your own comments from each one's `⋯`, which shows on the comment under the pointer or the
   keyboard. The thread's own `⋯`, at its head, shows the same way on the card under the pointer or

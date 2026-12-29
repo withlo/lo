@@ -366,6 +366,10 @@ export interface BesideHost {
   hasLines(pane: Pane, file: number): boolean;
   /** Whether `at`'s file draws its line, rather than something in its lines' place. */
   drawsLine(at: At): boolean;
+  /** Whether file `file` shows none of its lines, and none are coming: closed, or too large. */
+  hides?(file: number): boolean;
+  /** Goes into file `file`, which `hides` its lines: it opens, or they load. */
+  enter?(file: number): void;
   /** The document line of `at` in `pane`. */
   docLine(pane: Pane, at: At): number;
   /** The file line at document line `line` of `pane`, or the header's place (line 0). */
@@ -697,22 +701,63 @@ export class Beside {
   }
 
   /**
-   * File `file`'s own threads, which its header's bubble draws, with a draft on the file, whose bubble
-   * it is where the file has no thread of its own: between lines, one whose box is closed.
+   * File `file`'s own threads, which its header's bubble draws, with the drafts it shows, whose bubble
+   * it is where the file has no thread of its own (`headerDrafts`).
    */
   headerThreads(file: number): HeaderThreads | undefined {
     const threads = this.#host.threadsIn(file)?.get('new:0') ?? [];
-    const at: PopPlace = { file, side: 'new', line: 0, key: waitKey(file, 'new:0') };
-    const beside = this.#host.mode() === 'beside';
-    const drafts = this.#draftsAt(at).filter((draft) => beside || draft.shown !== true);
-    const draft = markedDraft(threads, drafts);
-    const [first] = threads;
-    if (!first && !draft) return undefined;
-    if (!beside) {
-      return { threads, open: first ? this.#host.threadOpen(first.id) : false, beside, draft };
+    const { own, within } = this.headerDrafts(file);
+    const [thread] = threads;
+    const drafts = [...(thread ? own.filter(({ shown }) => shown !== true) : own), ...within];
+    const [first] = drafts;
+    if (!thread && !first) return undefined;
+    const draft = first && { words: this.#wordsOf(first), count: drafts.length };
+    if (this.#host.mode() !== 'beside') {
+      const open = thread ? this.#host.threadOpen(thread.id) : false;
+      return { threads, open, beside: false, draft };
     }
     const open = this.#shownAt?.file === file && this.#shownAt.line === 0;
-    return { threads: listed(threads), open, beside, draft };
+    // The popover has the file's own drafts, and none on its lines.
+    const popped = first === undefined || !within.includes(first);
+    return { threads: listed(threads), open, beside: popped, draft };
+  }
+
+  /**
+   * The drafts file `file`'s header has the mark of: its `own`, on the file or in its threads, between
+   * lines those whose box is closed; and `within`, where the file shows none of its lines, those on
+   * them or in their threads whose box is closed, first to last.
+   */
+  headerDrafts(file: number): {
+    readonly own: readonly DraftMark[];
+    readonly within: readonly DraftMark[];
+  } {
+    const at: PopPlace = { file, side: 'new', line: 0, key: waitKey(file, 'new:0') };
+    const beside = this.#host.mode() === 'beside';
+    const own = this.#draftsAt(at).filter((draft) => beside || draft.shown !== true);
+    if (this.#host.hides?.(file) !== true) return { own, within: [] };
+    const within = this.#drafts.flatMap((draft) => {
+      const end = draft.shown === true ? undefined : this.#draftAt(draft)?.end;
+      return end?.file === file && end.line > 0 ? [{ draft, line: end.line }] : [];
+    });
+    within.sort((a, b) => a.line - b.line);
+    return { own, within: within.map(({ draft }) => draft) };
+  }
+
+  /** The lines draft `draft` is on, in words: its own, or its thread's. */
+  #wordsOf(draft: DraftMark): string {
+    const id = threadOf(draft);
+    if (id === '') return draft.words;
+    const place = this.#popOf(id);
+    const thread = place && this.#threadsAt(place)?.find((each) => each.id === id);
+    return thread?.mark?.words.lines ?? '';
+  }
+
+  /** The lines drafts end on, in their files, but for those in threads. */
+  draftEnds(): At[] {
+    return this.#drafts.flatMap((draft) => {
+      const at = this.#draftAt(draft);
+      return at && at.thread === undefined && at.end.line > 0 ? [at.end] : [];
+    });
   }
 
   /**
@@ -940,9 +985,10 @@ export class Beside {
       const at = this.#marks(each) ? this.#draftAt(each) : undefined;
       if (!at) continue;
       files.add(at.end.file);
-      if (at.end.line === 0) heads.add(at.end.file);
+      if (at.end.line === 0 || this.#host.hides?.(at.end.file) === true) heads.add(at.end.file);
     }
-    // A file's own draft's bubble is in its header, which draws the same height with or without.
+    // A file's own draft's bubble is in its header, which draws the same height with or without, and
+    // so is one on its lines while none of them show.
     this.#host.marksChanged(files, heads);
     // What the popover is called names the draft in it.
     if (this.#pop?.open) this.#pop.refresh();
@@ -954,15 +1000,37 @@ export class Beside {
   }
 
   openDraft(at: Place | { readonly thread: string }): boolean {
-    let place: At | undefined;
-    if ('thread' in at) place = this.#popOf(at.thread);
-    else {
-      const file = this.#host.fileOf(at.file);
-      if (file !== undefined) place = { file, ...placeOf(at) };
+    const draft = this.#draftFor(at);
+    if (!draft) return false;
+    // One on a line of a file closed, or too large, opens there: the file opens first.
+    const { file, line } = this.#draftAt(draft)!.end;
+    if (line > 0 && this.#host.hides?.(file) === true) this.#host.enter?.(file);
+    draft.open();
+    return true;
+  }
+
+  /** The draft whose mark is at `at`: a line's, a file's header's (line 0), or its thread's. */
+  #draftFor(at: Place | { readonly thread: string }): DraftMark | undefined {
+    if ('thread' in at) {
+      const place = this.#popOf(at.thread);
+      return place && this.draftOn(place);
     }
-    const draft = place && this.draftOn(place);
-    draft?.open();
-    return draft !== undefined;
+    const file = this.#host.fileOf(at.file);
+    if (file === undefined) return undefined;
+    if (at.line > 0) return this.draftOn({ file, ...placeOf(at) });
+    const { own, within } = this.headerDrafts(file);
+    return own.find((each) => each.shown !== true) ?? within[0] ?? own[0];
+  }
+
+  /**
+   * Whether `⏎` on line `at`, or a click on its mark, opens a draft: beside lines one on a line with
+   * no `thread`, whose popover has the draft too; between lines one whose box is closed, whatever is
+   * on its line.
+   */
+  opensDraft(at: At, thread: string | undefined): boolean {
+    const draft = this.draftOn(at);
+    if (!draft || thread === undefined) return draft !== undefined;
+    return this.#host.mode() === 'between' && draft.shown !== true;
   }
 
   /**

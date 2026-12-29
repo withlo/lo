@@ -68,8 +68,8 @@ export interface LineTarget {
   /** The thread is a card of its own under the line, which collapses to one line, not a mark. */
   card?: true;
   /**
-   * A draft's mark is on the line, beside lines: its own, or the dot on the threads' mark there. A
-   * line gives it as a draft only where it gives no thread.
+   * A draft's mark is on the line, which `⏎` opens: its own, or between lines the dot on the threads'
+   * mark there. Beside lines, a thread there opens instead, the draft with it.
    */
   draft?: true;
   /**
@@ -88,7 +88,10 @@ export interface LineTarget {
   away?: Away;
 }
 
-/** A draft's mark beside lines, by the line it's on: what `⏎` there opens. */
+/**
+ * A draft's mark, by the line it's on, which `⏎` there opens, or by line 0, its file's header, where a
+ * click on it does.
+ */
 export interface DraftTarget {
   kind: 'draft';
   at: Place;
@@ -122,6 +125,8 @@ export interface HeaderTarget {
   side: Side;
   /** The thread on the file `]t` landed on, or the only one under the header. */
   thread?: string;
+  /** A draft's mark is in it: one on the file, or on lines of it that don't show. */
+  draft?: true;
   /** The comment box the key is in, by its caller's name for it. */
   box?: string;
   /** From a key, what of it is out of sight: the header isn't while it's pinned for its file. */
@@ -394,15 +399,15 @@ function derive(kind: TargetKind, target: Target): Target | undefined {
       return target.kind === 'line' && target.box !== undefined
         ? { kind: 'lines', box: target.box }
         : undefined;
-    // Never with a thread: the thread's commands take the line, and the draft is in the thread.
     case 'draft':
-      return target.kind === 'line' &&
-        target.draft === true &&
-        target.thread === undefined &&
-        'line' in target.at
+      if (target.kind === 'header') {
+        const { file, side } = target;
+        return target.draft === true ? { kind: 'draft', at: { file, side, line: 0 } } : undefined;
+      }
+      return target.kind === 'line' && target.draft === true && 'line' in target.at
         ? { kind: 'draft', at: target.at }
         : undefined;
-    // Nor with either: theirs take the line, and the note's lines are beside them.
+    // Never with either: theirs take the line, and the note's lines are beside them.
     case 'note':
       return target.kind === 'line' &&
         target.note === true &&
@@ -449,6 +454,7 @@ export function plainTarget(target: Target): Target {
     case 'header': {
       const header: HeaderTarget = { kind: 'header', file: target.file, side: target.side };
       if (target.thread !== undefined) header.thread = target.thread;
+      if (target.draft === true) header.draft = true;
       if (target.box !== undefined) header.box = target.box;
       return header;
     }
@@ -533,10 +539,11 @@ const ONE_OF: readonly TargetKind[] = ['thread', 'draft', 'note'];
 
 /**
  * Whether one target can give both `a` and `b`, so that keys for what each acts on meet. A line
- * gives a draft only where it gives no thread, and a note only where it gives neither. A card is a
- * thread's.
+ * gives a draft only where it gives no thread, or where that's a card, and a note only where it gives
+ * neither. A card is a thread's.
  */
 export function together(a: TargetKind | 'card', b: TargetKind | 'card'): boolean {
+  if ((a === 'card' && b === 'draft') || (a === 'draft' && b === 'card')) return true;
   const one = a === 'card' ? 'thread' : a;
   const other = b === 'card' ? 'thread' : b;
   return one === other || !(ONE_OF.includes(one) && ONE_OF.includes(other));
