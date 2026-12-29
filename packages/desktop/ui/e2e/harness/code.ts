@@ -64,9 +64,9 @@ let changed: string[] = [];
 /**
  * The file's lines: `line 1` to `line 300`, the first `wrapped` of them with words after that wrap,
  * onto more rows the narrower the view; and `added` lines that wrap the same, `added 1` and on,
- * only on the new side, before line 20.
+ * only on the new side, before line `before`.
  */
-function setLines(wrapped: number, added = 0): void {
+function setLines(wrapped: number, added = 0, before = 20): void {
   const more = ' and more words'.repeat(20);
   old = Array.from({ length: 300 }, (_, index) =>
     index < wrapped ? `line ${index + 1}${more}` : `line ${index + 1}`,
@@ -74,7 +74,7 @@ function setLines(wrapped: number, added = 0): void {
   // Lines 1, 5, 9 and on: three unchanged lines between changes, which none collapse.
   changed = old.map((text, index) => (index % 4 === 0 ? `${text}, changed` : text));
   changed.splice(
-    19,
+    before - 1,
     0,
     ...Array.from({ length: added }, (_, index) => `added ${index + 1}${more}`),
   );
@@ -1001,10 +1001,10 @@ const harness = {
     drawFile();
     harness.fileScrollTo(line);
   },
-  /** A push has `added` lines that wrap before line 20 of the whole file, in place of any before. */
-  pushFile(added: number): void {
+  /** A push has `added` lines that wrap before line `before` of the whole file, in place of any there. */
+  pushFile(added: number, before = 20): void {
     const was = changed;
-    setLines(0, added);
+    setLines(0, added, before);
     const { changes } = diffText(textOf(was), textOf(changed));
     file().setFile({ lines: changed, changes, marks: [] });
   },
