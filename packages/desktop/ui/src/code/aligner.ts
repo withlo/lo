@@ -411,7 +411,7 @@ export class Aligner {
             ? {
                 ...anchor,
                 offset: anchor.offset - by,
-                line: anchor.line && anchor.line - by,
+                line: anchor.line === undefined ? undefined : anchor.line - by,
                 scrollTop: top,
               }
             : this.#anchorFresh(anchor);
@@ -549,7 +549,7 @@ export class Aligner {
       for: this.#anchorSide(),
       side,
       pos,
-      ...(element && { element, line: line && line - screen }),
+      ...(element && { element, line: line === undefined ? undefined : line - screen }),
       offset: top - screen,
       scrollTop: this.#scroller.scrollTop,
     };
