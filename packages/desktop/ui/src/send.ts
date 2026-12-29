@@ -68,6 +68,8 @@ export interface Pressed {
   readonly click?: boolean | undefined;
   /** It follows another like it: a double click's second, in the same place, or a key after itself. */
   readonly double?: boolean | undefined;
+  /** On what came up by itself, where the press may have been meant for what was there before. */
+  readonly unasked?: boolean | undefined;
 }
 
 export interface Send {
@@ -75,7 +77,8 @@ export interface Send {
    * A fresh press of the key or the button, made at `at`, on the clock events are stamped by. One that
    * follows another like it counts only once what it presses, as it is now, has been there a moment
    * ({@link SEEN}). On a button that comes up under the pointer (`click`), any click counts only once
-   * the button has, and a double click never: both were meant for what brought it up.
+   * the button has, and a double click never: both were meant for what brought it up. On what came up
+   * by itself (`unasked`), any press counts only once that has.
    */
   readonly press: (at: number, how?: Pressed) => void;
   /** Whether a press waits for the check. */
@@ -156,9 +159,10 @@ export function useSend(state: SendState | undefined): Send {
   });
   useEffect(settle);
   const press = useCallback(
-    (at: number, { click = false, double = false }: Pressed = {}) => {
+    (at: number, { click = false, double = false, unasked = false }: Pressed = {}) => {
       const { state: is, since, before, came, act } = shown.current;
-      if (click ? double || at - came < SEEN : double && at - act < SEEN) return;
+      if ((click || unasked) && at - came < SEEN) return;
+      if (double && (click || at - act < SEEN)) return;
       const drawn = at < since ? before.find((each) => at >= each.since) : shown.current;
       const seen = (drawn ?? before.at(-1))?.state;
       if (!is || !seen) return;

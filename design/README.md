@@ -675,7 +675,8 @@ that floats.
   control that opens it (`over`): no scrim, the view behind it live, and its buttons beside its
   title, the main one over that control, so a second click in the same place presses it. A double
   click doesn't, however slow, nor any click within 350 ms of it coming up, nor `⌘⏎` doubled where
-  it opened the dialog: the second comes before what the first brought up could be read. Its
+  it opened the dialog: the second comes before what the first brought up could be read. One that
+  opens by itself (`unasked`) takes no `⌘⏎` in that time, whatever was pressed before. Its
   `description` is the line over both, so what the main button acts on is read before it, and keeps
   its height with nothing to say. What comes in later grows it downward and moves no button, and its
   `Problem` is first in its body, beside them. It comes with the Pop move. `onStep` is what `⇥` and
