@@ -13,6 +13,7 @@ import type * as TabShared from '../../tab/window/shared.ts';
 import type { ThreadCommentRow, ThreadRow, ThreadsView } from '../contract.ts';
 import { sentId } from './outbox.ts';
 import {
+  enterThread,
   filters,
   goToUnresolved,
   lastStop,
@@ -78,12 +79,12 @@ vi.mock('../../diff/window/shared.ts', async (original) => ({
   }),
   diffFailure: () => screen.failure,
   diffOnScreen: () => screen.drawn,
-  goToThread: (_view: string, id: string) => {
-    screen.asked.push(`${id} entered`);
+  showThread: (_view: string, id: string, when: string, _asked: unknown, stays?: boolean) => {
+    screen.asked.push(`${id} ${when}${stays ? ', focus stays' : ''}`);
     return true;
   },
-  showThread: (_view: string, id: string, when: string) => {
-    screen.asked.push(`${id} ${when}`);
+  goToThread: (_view: string, id: string) => {
+    screen.asked.push(`${id} entered`);
     return true;
   },
 }));
@@ -474,6 +475,16 @@ test('a thread asked for shows here, in the comparison that has it, or not at al
   // It failed, or was never asked for.
   screen.coming = undefined;
   expect(neverShows(VIEW, 'old1', false)).toMatchObject({ kind: 'compare', label: 'r1' });
+});
+
+test('a thread shown from another view has focus go to the code, unless it stays in a list beside it', () => {
+  const tab = { kind: 'pull', id: VIEW, owner: 'rozed-dev', repo: 'e2e', number: 94 } as const;
+  list(row('one', 4), row('old1', 5, FIRST));
+  screen.shows = ['one'];
+  enterThread(tab, 'one');
+  enterThread(tab, 'one', true);
+  enterThread(tab, 'old1', true);
+  expect(screen.asked).toEqual(['one entered', 'one now, focus stays', 'old1 drawn, focus stays']);
 });
 
 test('a thread asked for never shows once its diff is drawn without it, it’s deleted, or the diff fails', () => {

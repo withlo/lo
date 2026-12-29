@@ -147,6 +147,19 @@ function other(layout: DiffLayout): DiffLayout {
   return layout === 'split' ? 'inline' : 'split';
 }
 
+/** Changes the layout from `from` and back, `times` times in all, and says where `line` is after each. */
+async function relaid(page: Page, from: DiffLayout, line: number, times: number) {
+  const tops: (number | undefined)[] = [];
+  let layout = from;
+  for (let time = 0; time < times; time++) {
+    layout = other(layout);
+    await page.evaluate((shown) => window.harness.layoutOnKey(shown), layout);
+    await frames(page);
+    tops.push(await lineTop(page, line));
+  }
+  return tops;
+}
+
 /** Waits for a few frames, which lay out and measure what changed, and line it up. */
 function frames(page: Page): Promise<void> {
   return page.evaluate(() =>
@@ -511,7 +524,7 @@ for (const layout of ['split', 'inline'] as const) {
       expect(await page.evaluate(() => window.harness.peekScroll())).toBe(scrolled);
     });
 
-    test(`focus in a peek off the cursor's line stays there as the layout changes`, async () => {
+    test(`focus in a peek off the cursor's line stays there as the layout changes, the peek's line where it is`, async () => {
       const page = await open(layout);
       const lines = await onScreen(page);
       await page.evaluate(
@@ -524,12 +537,11 @@ for (const layout of ['split', 'inline'] as const) {
       await frames(page);
       expect(await page.evaluate(() => window.harness.focused())).toBe('peek');
 
-      await page.evaluate((shown) => window.harness.layout(shown), other(layout));
-      await frames(page);
-      expect(await page.evaluate(() => window.harness.focused())).toBe('peek');
-      await page.evaluate((shown) => window.harness.layout(shown), layout);
-      await frames(page);
-      expect(await page.evaluate(() => window.harness.focused())).toBe('peek');
+      const top = await lineTop(page, lines[12]!.line);
+      for (const from of [layout, other(layout)]) {
+        near(await relaid(page, from, lines[12]!.line, 1), [top]);
+        expect(await page.evaluate(() => window.harness.focused())).toBe('peek');
+      }
     });
 
     test('a word’s anchor is where it’s drawn, and the pointer resting on it says where it is, and leaving it says so', async () => {
@@ -769,11 +781,9 @@ for (const layout of ['split', 'inline'] as const) {
       expect(await page.evaluate(() => window.harness.cursorOnScreen())).toBe(true);
     });
 
-    test('a jump is over once the layout changes, so the view narrowing after leaves the screen where it is', async () => {
+    test('the view narrowing just after the layout changes leaves the screen where it is', async () => {
       const page = await open(layout);
-      await page.evaluate((shown) => window.harness.layout(shown), other(layout));
-      await frames(page);
-      const before = await lineTop(page, 20);
+      const [before] = await relaid(page, layout, 20, 1);
 
       await page.evaluate(() => window.harness.narrow(640));
       await frames(page);
@@ -1939,6 +1949,44 @@ test('over the end of 3,000 lines the new side alone has, the wheel moves what�
   near([await lineTop(page, 22)], [before! + 300]);
   await wheel(300);
   near([await lineTop(page, 22)], [before]);
+});
+
+test('a change of layout leaves the cursor’s line where it is, twenty times over, or, with the cursor off screen, the first line there, or the one a comment box being written in is under', async () => {
+  // Lines that wrap, whose heights the editor guesses until it draws them.
+  const page = await open('split', { wrapped: 300 });
+  await page.evaluate(() => window.harness.cursor(120));
+  await frames(page);
+  const top = await lineTop(page, 120);
+  near(
+    await relaid(page, 'split', 120, 20),
+    Array.from({ length: 20 }, () => top),
+  );
+
+  await page.mouse.move(400, 300);
+  await page.mouse.wheel(0, 2000);
+  await expect.poll(() => page.evaluate(() => window.harness.cursorOnScreen())).toBe(false);
+  await frames(page);
+  const [first, second] = await onScreen(page);
+  near(await relaid(page, 'split', first!.line, 2), [first!.top, first!.top]);
+
+  await page.evaluate((at) => window.harness.compose(at, 'Half a thought'), second!.line);
+  await frames(page);
+  const before = await lineTop(page, second!.line);
+  near(await relaid(page, 'split', second!.line, 2), [before, before]);
+});
+
+test('by the top of the diff, where the scroll can’t keep the cursor’s line where it is, a change of layout and back leaves it where it was', async () => {
+  const page = await open('inline');
+  await page.evaluate(() => window.harness.cursor(12));
+  await frames(page);
+  await page.mouse.move(400, 300);
+  await page.mouse.wheel(0, -2000);
+  await expect.poll(() => lineTop(page, 1)).toBeGreaterThan(0);
+  await frames(page);
+  const top = await lineTop(page, 12);
+  const [there, back] = await relaid(page, 'inline', 12, 2);
+  expect(there!).toBeLessThan(top! - 1);
+  near([back], [top]);
 });
 
 test('what’s drawn under the edge between the sides keeps the pointer and the press, even arriving under a pointer at rest, and code gives them to the edge', async () => {

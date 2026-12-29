@@ -816,12 +816,12 @@ export interface DiffView extends KeySource {
   loadFailed(file: string, failure?: ReadFailure): void;
   setHeader(file: string, header: FileHeader): void;
   /**
-   * Lays the diff out again, keeping the cursor's line on screen: or, with focus in the peek, the
-   * peek's line, where the cursor goes, as it does as the peek closes, and focus stays in the peek.
-   * The reader changed it, so focus comes to the code, unless `focus` is false, as when the code
-   * goes beside another view: then focus stays where it is. `tight` is the layout where two sides
-   * are tight, `layout` unless given, and with room for none the diff is inline. It's the room the
-   * box has now (`room`) that counts.
+   * Lays the diff out again. The line the reader is at stays where it is on screen, or the line at
+   * the top where that's off it, as when the room changes (`room`); so does focus, and what's open.
+   * The reader changed it, so focus from outside the view comes to the code, unless `focus` is
+   * false, as when the code goes beside another view. `tight` is the layout where two sides are
+   * tight, `layout` unless given, and with room for none the diff is inline. It's the room the box
+   * has now (`room`) that counts.
    */
   setLayout(
     layout: DiffLayout,
