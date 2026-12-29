@@ -57,14 +57,18 @@ function rest(): void {
   set({ moves: false });
 }
 
+/** Calls `listener` as `type` starts anywhere on the page, before what it happens to hears of it. */
+function on<Type extends keyof WindowEventMap>(
+  type: Type,
+  listener: (event: WindowEventMap[Type]) => void,
+): void {
+  window.addEventListener(type, listener, { capture: true, passive: true });
+}
+
 /** Listens from now on, as Lo first needs to know. */
 function hear(): void {
   if (hearing) return;
   hearing = true;
-  const on = <Type extends keyof WindowEventMap>(
-    type: Type,
-    listener: (event: WindowEventMap[Type]) => void,
-  ) => window.addEventListener(type, listener, { capture: true, passive: true });
   on('pointerdown', () => {
     window.addEventListener('pointermove', noticeLetGo, true);
     set({ press: true });

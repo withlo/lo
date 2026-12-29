@@ -43,9 +43,6 @@ function part(): HTMLElement {
   return document.createElement('div');
 }
 
-/** Once timers set until now have run. */
-const later = () => new Promise((resolve) => setTimeout(resolve));
-
 test('the frame is drawn as the box is made, not after', () => {
   const box = new Box(
     'v1',
