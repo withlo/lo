@@ -96,6 +96,7 @@ import {
   vimOn,
   vimPending,
 } from './keys.ts';
+import { keepsFocus } from './keepfocus.ts';
 import { landLine } from './landing.ts';
 import { laneUpdate, setLane, threadLane } from './lanes.ts';
 import { marking } from './marks.ts';
@@ -476,6 +477,7 @@ class Excerpt implements ExcerptView {
         doc: text.join('\n'),
         extensions: [
           codeEditor(init.nonce, () => this.#tell()),
+          keepsFocus(this.#showBox),
           // Its lines, and the threads and boxes between them, are rows a block cuts between.
           EditorView.contentAttributes.of({ 'aria-label': init.path, [ROWS_ATTRIBUTE]: '' }),
           sides.map((side) => this.#numbers(side)),
@@ -1395,6 +1397,17 @@ class Excerpt implements ExcerptView {
     // Its lines are no longer picked.
     this.#relight();
   }
+
+  /** Brings the box `field` is in back on screen, drawn, as the reader types in it out of sight. */
+  readonly #showBox = (field: HTMLElement): void => {
+    const found = [...this.#boxes].find(([, box]) => box.dom.contains(field));
+    if (!found) return;
+    const [line, box] = found;
+    const { from } = this.#view.state.doc.line(line);
+    this.#view.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'center' }) });
+    this.#view.lineBlockAtHeight(0);
+    box.reveal();
+  };
 
   /** Gives focus to document line `line`, the cursor on it. */
   #focusLine(line: number): void {

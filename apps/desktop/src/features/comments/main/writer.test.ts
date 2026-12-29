@@ -2289,18 +2289,31 @@ function onOldLine(number = 5): ThreadPlaceRow {
   return { ...onLine(), lines: { start: null, end: { side: 'LEFT', number } } };
 }
 
+/** What GitHub answers to the first comment of a review: the comment, and not its thread. */
+const MADE: Sent = { review: 'PRR_1', comment: 'C_src/backoff.ts' };
+/** What it answers to one added to a review that's there. */
+const ADDED: Sent = { ...MADE, thread: 'T_src/backoff.ts', commit: HEAD };
+
+/** The threads as GitHub has them once the comment `Why?` is on old line 5. */
+function onItsLine(): ReviewThreadList {
+  return { nodes: [{ ...node('src/backoff.ts', 'Why?'), diffSide: 'LEFT' }], missing: 0 };
+}
+
 /**
- * Whether the thread of a comment sent at `place` says it may be on another line, once Lo hears
- * `after` it went that the base branch is on `base`, where its line is `now`.
+ * A writer of `Why?` in view `t1`, which GitHub answers with `answer`, with `pending` as your
+ * pending review. It `hears` that the base branch is on another commit, where a removed line is
+ * `now`, and tells whether the comment's thread `says` it may be on another line.
  */
-async function saysMoved(
+function asBaseChanges(
   now: ThreadPlaceRow | 'gone' | undefined,
-  { base = STARTS[1], after = 5_000, place = onOldLine() } = {},
+  answer: Answer = MADE,
+  pending?: ReviewReply,
 ) {
   vi.useFakeTimers();
   const view = info({ base: STARTS[0] });
   const asked: unknown[] = [];
-  const { made, found } = writer(poller([{ thread: 'T_1', comment: 'C_1' }]), view, fresh(), {
+  const fake = poller([answer], { kind: 'read', review: pending });
+  const { made, found, last } = writer(fake, view, fresh(), {
     oldSide: () => undefined,
     asWritten: () => ({ at: null, base: STARTS[0] }),
     same: () => Promise.resolve(true),
@@ -2309,17 +2322,42 @@ async function saysMoved(
       return Promise.resolve(now);
     },
   });
-  expect(await made.send('t1', place, 'Why?', 'review')).toMatchObject({ kind: 'sent' });
-  found.length = 0;
+  return {
+    fake,
+    last,
+    asked,
+    send: (how: 'review' | 'now' = 'review', place = onOldLine()) =>
+      made.send('t1', place, 'Why?', how),
+    hears: async (base: string = STARTS[1]) => {
+      found.length = 0;
+      Object.assign(view, { base });
+      made.follow('t1');
+      await vi.advanceTimersByTimeAsync(0);
+      return found;
+    },
+    says: () => {
+      const [row] = made.named('rozed-bot', PULL, threadRowsOf(onItsLine()));
+      return row?.baseMoved === true;
+    },
+  };
+}
+
+/**
+ * Whether the thread of a comment sent at `place` says it may be on another line, once Lo hears
+ * `after` it went that the base branch is on `base`, where its line is `now`.
+ */
+async function saysMoved(
+  now: ThreadPlaceRow | 'gone' | undefined,
+  { base = STARTS[1], after = 5_000, place = onOldLine() } = {},
+) {
+  const { asked, send, hears, says } = asBaseChanges(now);
+  expect(await send('review', place)).toMatchObject({ kind: 'sent' });
   await vi.advanceTimersByTimeAsync(after);
-  Object.assign(view, { base });
-  made.follow('t1');
-  await vi.advanceTimersByTimeAsync(0);
-  const rows = threadRowsOf({ nodes: [{ ...node('a.ts', 'Why?'), id: 'T_1' }], missing: 0 });
-  const [row] = made.named('rozed-bot', PULL, rows);
   // The views of it are told again, so its card says so.
-  expect(found).toEqual(row?.baseMoved ? ['rozed-bot rozed-dev/e2e#94'] : []);
-  return { moved: row?.baseMoved === true, asked };
+  const told = await hears(base);
+  const moved = says();
+  expect(told).toEqual(moved ? ['rozed-bot rozed-dev/e2e#94'] : []);
+  return { moved, asked };
 }
 
 describe('a comment on a removed line, sent as the base branch changes', () => {
@@ -2338,6 +2376,47 @@ describe('a comment on a removed line, sent as the base branch changes', () => {
     expect((await saysMoved('gone', { base: STARTS[0] })).asked).toEqual([]);
     expect((await saysMoved('gone', { after: 61_000 })).asked).toEqual([]);
     expect((await saysMoved('gone', { place: onLine() })).asked).toEqual([]);
+  });
+
+  test.each([
+    ['that starts your pending review', 'review', undefined, MADE],
+    ['into your pending review', 'review', STARTED, ADDED],
+    ['posted at once', 'now', undefined, MADE],
+    ['meant to post at once, into your pending review', 'now', STARTED, ADDED],
+  ] as const)('says so for one %s', async (_, how, pending, answer) => {
+    const { send, hears, says } = asBaseChanges('gone', answer, pending);
+    expect(await send(how)).toMatchObject({ kind: 'sent', pending: how === 'review' || !!pending });
+    expect(says()).toBe(false);
+    await hears();
+    expect(says()).toBe(true);
+  });
+
+  test('says so where Lo heard of the change before GitHub’s answer', async () => {
+    const answered = Promise.withResolvers<Sent>();
+    const { send, hears, says } = asBaseChanges('gone', answered.promise);
+    const sending = send();
+    await vi.advanceTimersByTimeAsync(0);
+    await hears();
+    answered.resolve(MADE);
+    expect(await sending).toMatchObject({ kind: 'sent' });
+    expect(says()).toBe(true);
+  });
+
+  test('says so once it’s found, where its answer was lost', async () => {
+    const { fake, last, send, hears, says } = asBaseChanges('gone', lost());
+    expect(await send()).toEqual({ kind: 'lost' });
+    await hears();
+    fake.threads.now = onItsLine();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(last()).toEqual([]);
+    expect(says()).toBe(true);
+  });
+
+  test('says nothing where GitHub’s answer names no comment: nothing tells which one it made', async () => {
+    const { send, hears, says } = asBaseChanges('gone', { review: 'PRR_1' });
+    expect(await send()).toMatchObject({ kind: 'sent' });
+    await hears();
+    expect(says()).toBe(false);
   });
 });
 
