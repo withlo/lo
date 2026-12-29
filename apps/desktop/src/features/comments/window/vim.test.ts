@@ -173,7 +173,11 @@ describe.each(['mac', 'linux'] as const)('with Vim keys off, on %s', (system: Sy
     const does = Object.fromEntries(
       own
         .filter((command) => command.id in PLAIN)
-        .map(({ id, keys: [keys] }) => [id, [keys, pressed(system, String(keys))]]),
+        .map(({ id, keys: [keys] }) => {
+          if (typeof keys !== 'string')
+            throw new Error(`${id}'s keys aren't the same on each system.`);
+          return [id, [keys, pressed(system, keys)]];
+        }),
     );
     expect(does).toEqual(PLAIN);
   });
