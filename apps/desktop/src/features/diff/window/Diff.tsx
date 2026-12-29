@@ -20,7 +20,16 @@
 // (`drawing.ts`). The tree follows the file on screen, and asks the diff to show the files it picks.
 // Under it, once every file it shows is viewed, a line says so, with what's next (`AllViewed.tsx`).
 
-import { EmptyState, Glyphs, Problem, motionReduced, swapIn, useSlow, whenSettled } from '@lo/ui';
+import {
+  EmptyState,
+  Glyphs,
+  keepToastsClear,
+  Problem,
+  motionReduced,
+  swapIn,
+  useSlow,
+  whenSettled,
+} from '@lo/ui';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 
@@ -294,6 +303,8 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
       made.layer.classList.remove(UNSEEN);
       const cuts = motionReduced() || threader()?.enters?.(tab.id) === true;
       takePlace(made, under, going.current, cuts);
+      // A comment box in it has had focus since it was drawn, and shows only now.
+      keepToastsClear();
     });
     coming.current = { made, frame };
     // A new view only for new files, or a new order of them; one held, as the tab comes back, or as

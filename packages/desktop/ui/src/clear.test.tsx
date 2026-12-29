@@ -6,7 +6,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { clearOf } from './clear.ts';
+import { clearOf, keepToastsClear } from './clear.ts';
 import { ToastStack } from './Toast.tsx';
 
 beforeAll(() => {
@@ -122,8 +122,14 @@ it('toasts are over the box with focus from their first frame, go up as it grows
   is(700);
   draw('Showing r1');
   expect(region.style.marginBottom).toBe('');
+  // With focus before it's seen, it's the page's to say when it shows.
+  let seen = false;
+  Reflect.set(box, 'checkVisibility', () => seen);
   act(() => box.querySelector('textarea')!.focus());
+  expect(region.style.marginBottom).toBe('');
+  keepToastsClear();
   expect(region.style.marginBottom).toBe('178px');
+  seen = true;
   is(680);
   act(() => resized?.());
   expect(region.style.marginBottom).toBe('258px');

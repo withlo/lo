@@ -146,7 +146,6 @@ import {
   type FileNote,
   fileBlocks,
   fileMarks,
-  type HeaderThreads,
   inlineBlocks,
   type ViewFile,
   type ViewThread,
@@ -4206,9 +4205,21 @@ class View implements DiffView {
     this.#refresh(file);
   }
 
-  canFold(at: Target, how: 'open' | 'all' | 'close'): boolean {
+  canFold(at: Target, how: 'open' | 'all' | 'close' | 'file'): boolean {
     const found = this.#atOf(at);
-    return found !== undefined && this.#foldsAt(found.place, how).lines.length > 0;
+    if (found === undefined) return false;
+    if (how !== 'file') return this.#foldsAt(found.place, how).lines.length > 0;
+    const { file } = found.place;
+    const note = this.#noteOf(file);
+    // A file on its way opens whole once it's in.
+    if (note !== undefined) return note === 'pending' || note === 'loading';
+    const runs = shownRuns(
+      this.#diffs[file]!,
+      this.#keep[file],
+      this.#open[file],
+      this.#gaps[file],
+    );
+    return runs.length > 0;
   }
 
   #fold(place: At, how: 'file' | 'toggle'): void {
@@ -4659,7 +4670,7 @@ class View implements DiffView {
     }
     const line: LineTarget = { kind: 'line', at: this.#outward(at, column) };
     if (thread !== undefined) line.thread = thread;
-    // A draft's mark on it, beside lines: what `⏎` there, and a click on the mark, open.
+    // A draft's mark on it: what `⏎` there, and a click on the mark, open.
     else if (this.#beside.draftOn(at)) line.draft = true;
     // An overview note over it, which `⏎` opens where neither takes it.
     else if (this.#noteKeys(this.#outward(at)).length > 0) line.note = true;
@@ -5293,11 +5304,14 @@ class View implements DiffView {
       this.#land(undefined);
     }
     const short = this.#short;
-    if (short && (short.file !== at.file || at.line !== 0)) this.#short = undefined;
-    // Into another file than the one `]t` brought them to, or they were in.
+    const off = short !== undefined && (short.file !== at.file || at.line !== 0);
+    if (off) this.#short = undefined;
+    // Into another file than the one `]t` brought them to, or they were in, or off the header it
+    // stopped short at.
     const was = this.#walk?.file ?? this.#cursorIn;
     this.#cursorIn = at.file;
-    if (was !== undefined && was !== at.file) this.#stray('moved');
+    const waited = off && short.target === 'thread' && this.#walk === undefined;
+    if (waited || (was !== undefined && was !== at.file)) this.#stray('moved');
     if (this.#mode === 'beside') this.#beside.cursorMoved(pane, line.number, at);
     this.#keepKeyLit(pane, line.number);
     this.#markKeyed(at);
@@ -7132,19 +7146,8 @@ class View implements DiffView {
       headers: this.#headers,
       problem: this.#problemOf(file),
       tones: this.#beside.tones,
-      fileThreads: this.#headerThreads(file),
+      fileThreads: this.#beside.headerThreads(file),
     };
-  }
-
-  /**
-   * File `file`'s own threads, which its header's bubble draws, if it has any; beside lines, or a
-   * draft on the file, whose bubble it is where the file has no thread of its own.
-   */
-  #headerThreads(file: number): HeaderThreads | undefined {
-    const threads = this.#threads[file]!.get('new:0') ?? [];
-    if (this.#mode === 'beside') return this.#beside.headerThreads(file);
-    if (threads.length === 0) return undefined;
-    return { threads, open: this.#hosts.get(threads[0]!.id)?.open ?? false, beside: false };
   }
 
   /**
@@ -8091,6 +8094,10 @@ class View implements DiffView {
     here: boolean,
   ): number {
     this.#short = { file, target, forward, count: here ? count : 0 };
+    if (target === 'thread' && !here) {
+      this.#cursorIn = file;
+      this.#stray('short');
+    }
     if (here && vimMode(this.#viewOf(pane)) === 'normal') {
       this.#aimed = { file, go: () => this.#goOn() };
     }

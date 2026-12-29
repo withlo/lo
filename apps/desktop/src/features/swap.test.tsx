@@ -23,7 +23,7 @@ import {
 } from './comments/contract.ts';
 import type { PrepareInput } from './comments/jobs.ts';
 import { reply } from './comments/window/acts.ts';
-import { comment, keptAway } from './comments/window/boxes.ts';
+import { comment, keptAway, openKeptDraft } from './comments/window/boxes.ts';
 import comments from './comments/window/index.ts';
 import type * as CommentsMain from './comments/window/main.ts';
 import { shownAt } from './comments/window/threads.ts';
@@ -885,6 +885,41 @@ test('a revision asked for by name comes though it waits for a comment, and is s
   // Asked for again meanwhile, the first was given up.
   expect(first).toHaveBeenCalledWith(undefined);
   expect(keptAway.get(TAB.id)).toHaveLength(1);
+});
+
+test('a draft closed on a line the push doesn’t have is a kept draft from the frame the push shows in, and opens from the list where it was written', async () => {
+  const { host } = await opened();
+  await commentOn(0, 20);
+  type('Why?');
+  pressIn(host.querySelector('[data-lo-scope="box"] .cm-content'), { key: 'Escape' });
+  await settled();
+  expect(boxes(host)).toEqual([]);
+  const counted: [number, string | undefined][] = [];
+  onTestFinished(
+    keptAway.subscribe(() => counted.push([keptAway.get(TAB.id).length, onScreen(host).head])),
+  );
+  loads()();
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+  expect(counted).toEqual([[1, R5]]);
+  const [kept] = keptAway.get(TAB.id);
+  expect(kept?.where).toMatch(/^a\.ts · line 20/);
+  act(() => openKeptDraft(TAB.id, kept!.box));
+  await settled();
+  expect(bridge.calls.findLast(([channel]) => channel === 'revisions.compare')?.[1]).toEqual({
+    id: TAB.id,
+    from: null,
+    to: R4,
+  });
+  expect(keptAway.get(TAB.id)).toHaveLength(1);
+  act(() => mainAt(R4, FILES));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R4 });
+  expect(boxes(host)).toEqual([{ text: 'Why?', focused: true }]);
+  expect(counted).toEqual([
+    [1, R5],
+    [0, R4],
+  ]);
 });
 
 test('a place of the revision on screen shows there, and the push goes on waiting', async () => {
