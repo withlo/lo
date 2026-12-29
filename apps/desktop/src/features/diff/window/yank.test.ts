@@ -133,28 +133,28 @@ test('`yy` on lines of which none is loaded copies nothing, and says why', async
 });
 
 test.each([
-  { name: 'part of a line', yanked: 'const ', said: 'Copied text' },
-  { name: 'whole lines', yanked: 'a 4\na 5', lines: true, said: 'Copied lines' },
+  { name: 'part of a line', kind: 'text', yanked: 'const ', said: 'Copied text' },
+  { name: 'whole lines', yanked: 'a 4\na 5', said: 'Copied lines' },
+  { name: 'a file’s header', kind: 'path', yanked: 'src/a.ts', said: 'Copied path' },
+  { name: 'two headers', kind: 'paths', yanked: 'src/a.ts\nbig.json', said: 'Copied paths' },
   {
     name: 'lines that aren’t all loaded',
     yanked: 'a 5',
-    lines: true,
     missing: 1,
     said: 'Copied without 1 line that isn’t loaded',
   },
   {
     name: 'none that’s loaded',
     yanked: '',
-    lines: true,
     missing: 2,
     none: true,
     said: 'These lines aren’t loaded',
   },
-])(
+] as const)(
   'a yank of $name says "$said"',
-  async ({ yanked, lines = false, missing = 0, none = false, said }) => {
+  async ({ kind = 'lines', yanked, missing = 0, none = false, said }) => {
     const bridge = installBridge({ 'tab.copy': () => undefined });
-    await copyYank({ text: yanked, lines, without: { lines: missing, files: 0, none } });
+    await copyYank({ kind, text: yanked, without: { lines: missing, files: 0, none } });
     expect(bridge.calls).toEqual(none ? [] : [['tab.copy', { text: yanked }]]);
     expect(notices().map(({ title }) => title)).toEqual([said]);
   },

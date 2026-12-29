@@ -7,10 +7,13 @@ import type { Unloaded } from './api.ts';
 
 /** What Vim yanked in a code view, as `⌘C` would copy it: the code alone. */
 export interface Yank {
+  /**
+   * Whether it's whole lines, as from `yj`, or what's inside them, as from `yw`; or on nothing but
+   * files' headers, the path of one, or of several.
+   */
+  readonly kind: 'lines' | 'text' | 'path' | 'paths';
   /** Its text, without the last line's break where it's whole lines. */
   readonly text: string;
-  /** Whether it's whole lines, as from `yj`, or what's inside them, as from `yw`. */
-  readonly lines: boolean;
   /** What it leaves out, as it isn't loaded: `none` of it is, if that's all there was. */
   readonly without: Unloaded & { readonly none: boolean };
 }

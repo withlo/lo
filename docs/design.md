@@ -720,9 +720,9 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   is marked. Where some of the lines aren't loaded, as those GitHub's diff leaves out or a large
   file's, the copy goes without them and the status bar says how many: "Copied without 20 lines that
   aren't loaded". `yy` does the same, and with Vim keys on, so does whatever Vim yanks in code, by
-  `yw`, `y$` or `y` in visual mode, which copies at once: it's in Vim's register as well. In a
-  comment box, Vim's registers are its own, and what's deleted is never copied. With nothing
-  selected, `⌘C` copies the cursor's line, or on a file's header its path.
+  `yw`, `y$`, `y/` and a search, or `y` in visual mode, which copies at once: it's in Vim's register
+  as well. In a comment box, Vim's registers are its own, and what's deleted is never copied. With
+  nothing selected, `⌘C` copies the cursor's line, or on a file's header its path.
 - **On a file's header.** The cursor there is a dot at the header's left end, and a ring around the
   header too once a key has moved it there.
 - **Jumps.** A jump lands where what it goes to can be read. A file's header goes to the top of the

@@ -29,7 +29,15 @@ export interface Said {
 }
 
 export const LINES: Said = { done: 'Copied lines', failed: 'Couldn’t copy the lines' };
-const TEXT: Said = { done: 'Copied text', failed: 'Couldn’t copy the text' };
+export const PATH: Said = { done: 'Copied path', failed: 'Couldn’t copy the path' };
+
+/** What a yank of Vim's says, by what it took. */
+const YANKS: Record<Yank['kind'], Said> = {
+  lines: LINES,
+  text: { done: 'Copied text', failed: 'Couldn’t copy the text' },
+  path: PATH,
+  paths: { done: 'Copied paths', failed: 'Couldn’t copy the paths' },
+};
 
 /**
  * Puts `text` on the clipboard, for a key or a menu row, and says how that went in a note:
@@ -61,6 +69,6 @@ export async function copyLoaded(
 }
 
 /** Copies what Vim yanked in any code view, as `yy` copies lines. */
-export function copyYank({ text, lines, without }: Yank): Promise<void> {
-  return copyLoaded(text, without, lines ? LINES : TEXT);
+export function copyYank({ kind, text, without }: Yank): Promise<void> {
+  return copyLoaded(text, without, YANKS[kind]);
 }

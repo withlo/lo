@@ -101,15 +101,32 @@ function typed(editor: EditorView, from: string, keys: readonly string[]): Yank[
   return yanks.splice(0);
 }
 
-/** The diff of the files above, and the editor its newer side is in. */
-function diff(): EditorView {
+/** What Vim takes as `words` are entered at the prompt it opened in `editor`. */
+function entered(editor: EditorView, words: string): Yank[] {
+  const prompt = editor.dom.parentElement!.querySelector('input');
+  if (!prompt) throw new Error('Vim opened no prompt.');
+  prompt.value = words;
+  prompt.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true, cancelable: true }),
+  );
+  return yanks.splice(0);
+}
+
+/** A diff of `of`, before any file's own. */
+function show(of: DiffFile[]): DiffView {
   const on = { cursor: nothing, mode: nothing, file: nothing, jumped: nothing };
   const shown = createDiffView(
     parent,
-    { files, layout: 'split', vimKeys: [], nonce: 'n' },
+    { files: of, layout: 'split', vimKeys: [], nonce: 'n' },
     { ...on, load: nothing, menu: nothing },
   );
   view = shown;
+  return shown;
+}
+
+/** The diff of the files above, and the editor its newer side is in. */
+function diff(): EditorView {
+  const shown = show(files);
   shown.setDiff('a', diffText(`${old.join('\n')}\n`, `${a.join('\n')}\n`));
   shown.setDiff('b', diffText(undefined, `${b.join('\n')}\n`));
   return editorOf('After');
@@ -125,11 +142,56 @@ test.each([
   // In a register the reader names, and in the clipboard's own.
   { keys: ['"', 'a', 'y', 'w'], text: 'const ' },
   { keys: ['"', '+', 'y', 'w'], text: 'const ' },
-  { keys: ['2', 'y', 'y'], text: 'const one = two;\nconst three = four;', lines: true },
-  { keys: ['V', 'y'], text: 'const one = two;', lines: true },
-  { keys: ['Y'], text: 'const one = two;', lines: true },
-])('$keys yanks $text for the window to copy', ({ keys, text, lines = false }) => {
-  expect(typed(diff(), a[0]!, keys)).toEqual([{ text, lines, without: all }]);
+  { keys: ['2', 'y', 'y'], text: 'const one = two;\nconst three = four;', kind: 'lines' },
+  { keys: ['V', 'y'], text: 'const one = two;', kind: 'lines' },
+  { keys: ['Y'], text: 'const one = two;', kind: 'lines' },
+])('$keys yanks $text for the window to copy', ({ keys, text, kind = 'text' }) => {
+  expect(typed(diff(), a[0]!, keys)).toEqual([{ kind, text, without: all }]);
+});
+
+test('a yank up to what a search finds, either way, and none where it finds nothing', () => {
+  const editor = diff();
+  typed(editor, a[0]!, ['w', 'y', '/']);
+  expect(entered(editor, 'three')).toEqual([
+    { kind: 'text', text: 'one = two;\nconst ', without: all },
+  ]);
+  typed(editor, 'done();', ['y', '?']);
+  expect(entered(editor, 'four')).toEqual([{ kind: 'text', text: 'four;', without: all }]);
+  typed(editor, a[0]!, ['y', '/']);
+  expect(entered(editor, 'nowhere')).toEqual([]);
+  typed(editor, a[0]!, ['d', '/']);
+  expect(entered(editor, 'three')).toEqual([]);
+  // A search by itself, and what's yanked after it.
+  typed(editor, a[0]!, ['/']);
+  expect(entered(editor, 'three')).toEqual([]);
+  expect(typed(editor, a[1]!, ['y', 'w'])).toEqual([
+    { kind: 'text', text: 'const ', without: all },
+  ]);
+});
+
+test('a yank up to a search that waits for files still to come takes nothing', async () => {
+  const [first, { id, path, change, header }] = files as [DiffFile, DiffFile];
+  const shown = show([first, { id, path, change, header, coming: true }]);
+  const editor = editorOf('After');
+  typed(editor, a[0]!, ['y', '/']);
+  expect(entered(editor, 'b 2')).toEqual([]);
+  shown.setLines([{ id, lines: { old: [], new: b }, diff: diffText(undefined, 'b 1\nb 2\n') }]);
+  await Promise.resolve();
+  // The search goes on, as `/` alone does.
+  expect(shown.probe.cursor()?.at).toMatchObject({ at: { file: 'b', line: 2 } });
+  expect(yanks).toEqual([]);
+});
+
+test('files’ headers by themselves are their paths, as `⌘C` has them', () => {
+  // Neither with its lines, which goes without saying, as nothing of them was asked for.
+  show(files.map(({ id, path, change, header }) => ({ id, path, change, header, skip: 'large' })));
+  const editor = editorOf('After');
+  expect(typed(editor, 'src/b.ts', ['V', 'y'])).toEqual([
+    { kind: 'path', text: 'src/b.ts', without: all },
+  ]);
+  expect(typed(editor, 'src/a.ts', ['V', 'j', 'y'])).toEqual([
+    { kind: 'paths', text: 'src/a.ts\nsrc/b.ts', without: all },
+  ]);
 });
 
 test('a yank is of code that’s loaded, across files too, and says what it’s without', () => {
@@ -137,13 +199,13 @@ test('a yank is of code that’s loaded, across files too, and says what it’s 
   // Lines collapsed at an end of it are taken whole, as `⌘C` takes them.
   const without = { lines: 26, files: 0, none: false };
   expect(typed(editor, 'done();', ['3', 'y', 'y'])).toEqual([
-    { text: 'done();\nlast();', lines: true, without },
+    { kind: 'lines', text: 'done();\nlast();', without },
   ]);
   expect(typed(editor, 'last();', ['y', 'G'])).toEqual([
-    { text: 'last();\nb 1\nb 2', lines: true, without },
+    { kind: 'lines', text: 'last();\nb 1\nb 2', without },
   ]);
   expect(typed(editor, '', ['2', 'y', 'y'])).toEqual([
-    { text: '', lines: true, without: { ...without, none: true } },
+    { kind: 'lines', text: '', without: { ...without, none: true } },
   ]);
 });
 
@@ -172,14 +234,12 @@ test('a file shown whole and `:y` yank too, and a comment box doesn’t', () => 
     { cursor: nothing, mode: nothing, jumped: nothing, menu: nothing },
   );
   const editor = editorOf('src/b.ts');
-  expect(typed(editor, 'b 1', ['y', 'w'])).toEqual([{ text: 'b ', lines: false, without: all }]);
+  expect(typed(editor, 'b 1', ['y', 'w'])).toEqual([{ kind: 'text', text: 'b ', without: all }]);
   typed(editor, 'b 2', [':']);
-  const prompt = editor.dom.parentElement!.querySelector('input')!;
-  prompt.value = 'y';
-  prompt.dispatchEvent(
-    new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true, cancelable: true }),
-  );
-  expect(yanks.splice(0)).toEqual([{ text: 'b 2', lines: true, without: all }]);
+  expect(entered(editor, 'y')).toEqual([{ kind: 'lines', text: 'b 2', without: all }]);
+  // The lines it names, whatever was selected.
+  typed(editor, 'b 2', ['V', ':']);
+  expect(entered(editor, '1,1y')).toEqual([{ kind: 'lines', text: 'b 1', without: all }]);
 
   const on = { change: nothing, submit: nothing, close: nothing };
   const box = createComposer(parent, { draft: 'Kept', nonce: 'n', label: 'Reply' }, on);

@@ -30,7 +30,7 @@ import keys from '../keys.ts';
 import { layout, whitespace } from '../settings.ts';
 import { Diff } from './Diff.tsx';
 import { nearby } from './carried.ts';
-import { copy, copyLoaded, copyYank, LINES, type Said } from './copied.ts';
+import { copy, copyLoaded, copyYank, LINES, PATH, type Said } from './copied.ts';
 import { spotOf } from './drawing.ts';
 import { drawnElsewhere, linesElsewhere } from './elsewhere.ts';
 import { followLayout, setLayout, shownLayout } from './layout.ts';
@@ -288,7 +288,6 @@ function layoutShown(): 'split' | 'inline' {
 }
 
 const LINK: Said = { done: 'Copied link to line', failed: 'Couldn’t copy the link' };
-const PATH: Said = { done: 'Copied path', failed: 'Couldn’t copy the path' };
 
 /** `yy` in the whole file on screen, or in the diff on screen. */
 const copyCode = inCode<LineTarget>(
