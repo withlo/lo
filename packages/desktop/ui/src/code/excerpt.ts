@@ -148,6 +148,24 @@ export interface ExcerptLines {
 export const CHANGE_REST = 50;
 
 /**
+ * The most lines an excerpt draws whole: past what any overview names, 200, with the lines a change in
+ * them deleted. A longer one draws those by the screen.
+ */
+const DRAWN_WHOLE = 500;
+
+/**
+ * Has `view` draw all its lines and measure them wherever on the page it is, so it's as tall far from
+ * the screen as it is on it, and nothing under it moves as it's first seen. CodeMirror draws some of
+ * the lines of an editor off the screen, and guesses how tall each is, except as it's printed.
+ */
+function drawWhole(view: EditorView): void {
+  // It has no option for it: this is what it sets to print, and its types leave it out.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  const { viewState } = view as unknown as { viewState: { printing: boolean } };
+  viewState.printing = true;
+}
+
+/**
  * The lines an excerpt of `range` shows, in order: those of the rows from the range's first line
  * to its last, a change's deleted lines before its added ones, and where the range's last line ends
  * a change, the rest of the change's rows, `CHANGE_REST` at most. Without a diff, the range's lines
@@ -500,6 +518,7 @@ class Excerpt implements ExcerptView {
       }),
     });
     this.#view = view;
+    if (text.length <= DRAWN_WHOLE) drawWhole(view);
     hearFind(view, on.find);
     addCodeEditor(view, {
       // Lo's motions stop at changes, files and threads, which an excerpt doesn't go between.
@@ -1938,8 +1957,8 @@ class Excerpt implements ExcerptView {
   }
 
   height(): number {
-    // Off screen, CodeMirror sizes the gutters by its guess at each line's height; the lines
-    // themselves are laid out as they'll be.
+    // Until it has measured them, as off screen in one too long to draw whole, CodeMirror sizes the
+    // gutters by its guess at each line's height; the lines themselves are laid out as they'll be.
     const view = this.#view;
     const around = this.dom.getBoundingClientRect().height - view.scrollDOM.offsetHeight;
     return around + view.contentDOM.getBoundingClientRect().height;
