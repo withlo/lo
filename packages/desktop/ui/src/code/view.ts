@@ -325,7 +325,10 @@ function sameKept(
 }
 
 /** What a file's note says while its lines are still coming. */
-const COMING: ReadonlySet<FileNote> = new Set(['loading', 'pending']);
+const COMING: ReadonlySet<FileNote> = new Set(['loading', 'showing', 'pending']);
+
+/** What it says while its lines come only when the reader asks for them. */
+const LOADS: ReadonlySet<FileNote> = new Set(['too-large', 'failed']);
 
 /**
  * How many frames in a row a view's box must be where it was before the view, first seen while the
@@ -1462,10 +1465,8 @@ class View implements DiffView {
     this.#takeProblem(file);
     this.#refresh(file);
     // A jump that waited at its header stays there, where it says so.
-    if (this.#short?.file === file) {
-      this.#short = undefined;
-      this.#aimed = undefined;
-    }
+    if (this.#short?.file === file) this.#short = undefined;
+    if (this.#aimed?.file === file) this.#aimed = undefined;
     this.#searchOn([file]);
   }
 
@@ -3430,7 +3431,7 @@ class View implements DiffView {
     const found = this.#atOf({ kind: 'thread', thread: id });
     if (!found) return false;
     const { file, line } = found.place;
-    if (line > 0 && this.#noteOf(file) !== undefined) this.#enter(file);
+    if (line > 0) this.#enterFor(file);
     this.#walk = { ...found.place, thread: id };
     this.#moveCursor(found);
     this.#aim(found.place, () => this.showThread(id));
@@ -3540,7 +3541,7 @@ class View implements DiffView {
         const note = this.#noteOf(file);
         return note !== undefined && !COMING.has(note);
       },
-      enter: (file) => this.#enter(file),
+      enter: (file) => this.#enterFor(file),
       docLine: (pane, at) => this.#docLine(pane, at),
       placeAt: (pane, line) => this.#placeAt(pane, line),
       otherRow: (pane, line) => {
@@ -3640,7 +3641,8 @@ class View implements DiffView {
    * as far as it got, and `go` takes it there once they're in.
    */
   #aim({ file, line }: At, go: () => void): void {
-    this.#aimed = line > 0 && this.#coming.has(file) ? { file, go } : undefined;
+    const comes = this.#coming.has(file) || this.#loading.has(file);
+    this.#aimed = line > 0 && comes ? { file, go } : undefined;
   }
 
   revealAtTop(at: Target): boolean {
@@ -7665,6 +7667,17 @@ class View implements DiffView {
     this.setCollapsed(id, false);
   }
 
+  /**
+   * Goes into file `file` for a line of it the reader asked for: if it shows none, it opens, or, as
+   * one too large to show unasked or that couldn't be read, loads, as `za` on it does.
+   */
+  #enterFor(file: number): void {
+    const note = this.#noteOf(file);
+    if (note === undefined) return;
+    if (LOADS.has(note)) this.#toggleFile(file);
+    else this.#enter(file);
+  }
+
   /** Whether `]t` stops at a thread, as the caller says. */
   readonly #wantsStop = ({ id }: ThreadView): boolean => this.#on.stopsAt?.(id) ?? true;
 
@@ -8308,7 +8321,7 @@ class View implements DiffView {
   /** `za`: loads a file kept out, or closes a file into one block, or opens it again. */
   #toggleFile(file: number): void {
     const note = this.#noteOf(file);
-    if (note === 'too-large' || note === 'failed') {
+    if (note && LOADS.has(note)) {
       this.#failed.delete(file);
       this.#closed.delete(file);
       if (note === 'failed') this.#rereading.add(file);

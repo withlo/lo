@@ -1051,6 +1051,59 @@ describe('folds', () => {
     expect(shown.lines({ file: 'd', side: 'new', from: 5, to: 5 })).toEqual(['d 5']);
   });
 
+  test.each([
+    {
+      what: 'a draft’s line, by its mark',
+      ask: (shown: DiffView) => shown.openDraft(at('d', 'new', 0)),
+      opened: 2,
+      after: { kind: 'header', file: 'd' },
+    },
+    {
+      what: 'a thread’s, shown once it’s in',
+      ask: (shown: DiffView) => shown.showThread('one'),
+      opened: 0,
+      after: { ...onLine('d', 'new', 5), thread: 'one' },
+    },
+  ])('a line asked for in a file kept out loads it: $what', async ({ ask, opened, after }) => {
+    const lines = { old: numbered(4, 'd'), new: [...numbered(4, 'd'), 'd 5'] };
+    const on = events();
+    const shown = open(on, { threads: 'beside' });
+    shown.setThreads([thread('one', at('d', 'new', 5))], plain().render, {
+      popover: slotted().render,
+    });
+    const opens = vi.fn<() => void>();
+    shown.setDrafts([{ at: at('d', 'new', 4), words: 'line 4', open: opens }]);
+    shown.reveal(onHeader('d', 'new'));
+    expect(ask(shown)).toBe(true);
+    // Read again where it couldn't be, too.
+    shown.loadFailed('d');
+    expect(ask(shown)).toBe(true);
+    expect(on.load.mock.calls).toEqual([['d'], ['d']]);
+    expect(opens).toHaveBeenCalledTimes(opened);
+    // The draft's box waits for its line, rather than open on the header.
+    const kept = { text: 'Later', editor: undefined };
+    expect(() =>
+      shown.compose(at('d', 'new', 4), '', composerEvents(), undefined, { kept }),
+    ).toThrow('a file that is shown');
+    shown.setLines([{ id: 'd', lines }]);
+    shown.setDiff('d', diffOf(lines));
+    await Promise.resolve();
+    expect(shown.keyState().target).toMatchObject(after);
+  });
+
+  test('a jump to a thread in a file kept out that can’t be read stays at its header, though it’s read later', async () => {
+    const lines = { old: numbered(4, 'd'), new: [...numbered(4, 'd'), 'd 5'] };
+    const shown = open();
+    shown.setThreads([thread('one', at('d', 'new', 5))], plain().render);
+    shown.showThread('one');
+    shown.loadFailed('d');
+    shown.fold(onHeader('d', 'new'), 'toggle');
+    shown.setLines([{ id: 'd', lines }]);
+    shown.setDiff('d', diffOf(lines));
+    await Promise.resolve();
+    expect(shown.keyState().target).toMatchObject({ kind: 'header', file: 'd' });
+  });
+
   test('a file that couldn’t be read says why, and what was said behind Details', () => {
     const drawn: FileProblem[] = [];
     const on = events();

@@ -746,7 +746,8 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   `poetry.lock`, `Gemfile.lock` and others), start collapsed.
 - **Binary files.** Images show before and after, side by side. Other binary files just say "binary
   file changed."
-- **Very large files.** Files with more than 5,000 changed lines start collapsed and load on a key.
+- **Very large files.** Files with more than 5,000 changed lines start collapsed and load on a key,
+  or as you go to a thread in one or open a draft there.
 
 ### Moved code
 
