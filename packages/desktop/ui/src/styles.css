@@ -397,6 +397,12 @@
    leaves takes no clicks while it fades, and Reduce Motion (design/css/base.css) turns all of it
    off. */
 
+/* A transition's own first frame is as things were before it: blank, for what a press brings. So a
+   Pop, a Sheet and a scrim are a frame into their move as they're first painted. */
+:root {
+  --move-ahead: -16ms;
+}
+
 /* Tint: hover, press and selection change color, and nothing else. */
 /* A ground laid over a row's own, as a code view's lit lines take (`--lo-ground`), tints too. */
 @property --lo-ground {
@@ -428,6 +434,7 @@
 @utility move-pop {
   transition-property: opacity, translate;
   transition-duration: var(--lo-dur-fast);
+  transition-delay: var(--move-ahead);
   transition-timing-function: var(--lo-ease-out);
   &[data-side='bottom'] {
     --pop-y: calc(var(--lo-sp-4) * -1);
@@ -447,7 +454,7 @@
     opacity: 0;
     translate: var(--pop-x) var(--pop-y);
   }
-  &[data-starting-style],
+  &[data-side][data-starting-style],
   &[data-unseen] {
     opacity: 0;
     translate: var(--pop-x) var(--pop-y);
@@ -469,8 +476,9 @@
 @utility move-sheet {
   transition-property: opacity, translate;
   transition-duration: var(--lo-dur);
+  transition-delay: var(--move-ahead);
   transition-timing-function: var(--lo-ease-out);
-  &[data-starting-style] {
+  @starting-style {
     opacity: 0;
     translate: 0 var(--lo-sp-8);
   }
@@ -487,8 +495,11 @@
 @utility move-scrim {
   transition-property: opacity;
   transition-duration: var(--scrim-dur, var(--lo-dur));
+  transition-delay: var(--move-ahead);
   transition-timing-function: var(--lo-ease-out);
-  &[data-starting-style],
+  @starting-style {
+    opacity: 0;
+  }
   &[data-unseen] {
     opacity: 0;
   }

@@ -41,11 +41,12 @@ const YANKS: Record<Yank['kind'], Said> = {
 
 /**
  * Puts `text` on the clipboard, for a key or a menu row, and says how that went in a note:
- * `said.done`, or `said.failed` with what main said behind Details.
+ * `said.done`, or `said.failed` with what main said behind Details. A blank line by itself is its
+ * line break: an empty text would empty the clipboard.
  */
 export async function copy(text: string, said: Said): Promise<void> {
   try {
-    await tabs().copy({ text });
+    await tabs().copy({ text: text === '' ? '\n' : text });
   } catch (error) {
     console.error(`${said.failed}:`, error);
     fail(said.failed, error instanceof Error && error.message !== '' ? error.message : undefined);

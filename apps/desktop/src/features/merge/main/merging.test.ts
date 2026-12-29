@@ -1826,7 +1826,10 @@ describe('how it ends', () => {
     }
   });
 
-  it('forgets a lost answer it gives up on that the reader dismissed', async () => {
+  it.each([
+    ['it gives up on', false],
+    ['a read then settles', true],
+  ])('forgets a lost answer %s that the reader dismissed', async (_what, reads) => {
     vi.useFakeTimers();
     try {
       const run = setup({ submitted: lost, letGo: true });
@@ -1837,6 +1840,7 @@ describe('how it ends', () => {
       run.merging.dismiss(plan.key);
       const said = run.published.length;
       expect(run.turns.busy(PULL.repo, [138])).toEqual([138]);
+      if (reads) run.set.refuses(undefined);
       await vi.advanceTimersByTimeAsync(60_000);
       expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
       expect(run.merging.list(run.window.page())).toEqual([]);
@@ -2099,16 +2103,30 @@ describe('auto-merge', () => {
     expect(run.auto).toHaveLength(1);
   });
 
-  it('can’t tell after a lost answer, sends nothing again, and settles by reading the pull request', async () => {
-    const run = setup({ facts: factsOf(WAITING), reread: factsOf(AUTO_ON), autoOn: lost });
-    run.hold.reads();
+  it('says why it isn’t on where GitHub refused the account itself, and can be pressed again', async () => {
+    const refused = new GithubError({ kind: 'unauthorized', message: 'Bad credentials' });
+    const run = setup({ facts: factsOf(WAITING), autoOn: () => Promise.reject(refused) });
     run.confirm(await run.offer('autoMerge'));
-    expect((await run.ended('unknown')).state).toMatchObject({ why: 'noAnswer' });
-    expect(run.turns.busy(PULL.repo, [138])).toEqual([138]);
-    run.release();
-    await run.ended('autoMergeOn');
+    expect((await run.ended('refused')).state).toMatchObject({ refusal: { kind: 'unauthorized' } });
+    expect(run.published.map(({ state }) => state.kind)).not.toContain('unknown');
     expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
-    expect(run.auto).toHaveLength(1);
+  });
+
+  it('can’t tell after a lost answer, or one that doesn’t say, sends nothing again, and settles by reading the pull request', async () => {
+    for (const [why, autoOn] of [
+      ['noAnswer', lost],
+      ['status', () => Promise.resolve(autoState(undefined))],
+    ] as const) {
+      const run = setup({ facts: factsOf(WAITING), reread: factsOf(AUTO_ON), autoOn });
+      run.hold.reads();
+      run.confirm(await run.offer('autoMerge'));
+      expect((await run.ended('unknown')).state).toMatchObject({ why });
+      expect(run.turns.busy(PULL.repo, [138])).toEqual([138]);
+      run.release();
+      await run.ended('autoMergeOn');
+      expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
+      expect(run.auto).toHaveLength(1);
+    }
   });
 });
 
@@ -2877,6 +2895,10 @@ describe('approve and ship', () => {
       expect((await each.ended('autoMergeOn')).approval).toBeUndefined();
       expect(each.watched).toEqual([{ shipped, heard: [autoState('SQUASH')] }]);
     }
+    // Its answer lost, it may be on: the watch hears that, not that it was refused.
+    const unsure = setup({ facts, autoOn: lost });
+    unsure.confirm(await unsure.offer('autoMerge'));
+    await vi.waitFor(() => expect(unsure.watched).toEqual([{ shipped, heard: ['lost'] }]));
   });
 
   it('leaves auto-merge off where it can’t be watched, saying so and why, after an approval and by itself', async () => {
@@ -4002,6 +4024,8 @@ describe('a chain’s merge that waits', () => {
     await phase(run, 'waiting');
     await moment();
     expect(run.moves).toEqual([]);
+    // Minutes later as well: only what's left to send of the press itself can be too late.
+    run.set.slept(5 * 60_000);
     run.merged();
     await phase(run, 'done');
     expect(run.moves.map((move) => move.pr)).toEqual([139]);

@@ -152,6 +152,9 @@ test('a write has another ahead of it while one is under way or in line, not for
   expect(t.poller.writesAhead()).toBe(true);
   await t.finish(first);
   expect(t.poller.writesAhead()).toBe(true);
+  // Under way by now, with none in line.
+  await t.runUntil(1.4);
+  expect(t.poller.writesAhead()).toBe(true);
   await t.finish(second);
   expect(t.poller.writesAhead()).toBe(false);
 });

@@ -409,6 +409,10 @@ it('sends once, however often it’s pressed while main has it, and closes once 
   act(() => primary()?.click());
   await later();
   expect(asked('merge.confirm')).toHaveLength(1);
+  // What the panel says stays, though main says it goes before it answers the press.
+  const said = panel()?.textContent;
+  goes(jobOf({ kind: 'sending' }));
+  expect(panel()?.textContent).toBe(said);
   await act(async () => answer.resolve({ kind: 'sent' }));
   await until(() => panel() === null);
   expect(asked('merge.letGo')).toHaveLength(0);
@@ -1030,6 +1034,8 @@ it('leaves the panel open on `a`, saying auto-merge is on from the press, unless
   expect(button('Turn off auto-merge')).toBeUndefined();
   await later();
   expect([titled(), primary()]).toEqual(['Turning on…', null]);
+  // What it waits for is still listed.
+  expect(panel()?.textContent).toContain('e2e (chromium)');
   goes(jobOf({ kind: 'sending' }, { kind: 'autoMerge', stoppable: true }));
   expect(header(page)).toContain('Auto-merge is on');
   expect(panel()).not.toBeNull();
@@ -1087,6 +1093,10 @@ it('approves first once asked, listing each step, and the header says how both g
   expect(titled()).toBe('Approving…');
   expect(primary()).toBeNull();
   expect(panel()?.textContent).toContain('Merge #138 into main.');
+  // The same goes for auto-merge.
+  goes({ ...job, kind: 'autoMerge' });
+  expect(panel()?.textContent).toContain('Approve r3.');
+  expect(panel()?.textContent).not.toContain('Review required');
   goes({ ...job, approval: 'done' });
   expect(header(page)).toContain('Merging…');
   goes({ ...job, approval: 'done', state: { kind: 'merged' } });
