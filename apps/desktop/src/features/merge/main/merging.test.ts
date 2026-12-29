@@ -4011,6 +4011,8 @@ describe('a chain’s merge that waits', () => {
     await phase(run, 'waiting');
     await moment();
     expect(run.moves).toEqual([]);
+    // Minutes later as well: only what's left to send of the press itself can be too late.
+    run.set.slept(5 * 60_000);
     run.merged();
     await phase(run, 'done');
     expect(run.moves.map((move) => move.pr)).toEqual([139]);
