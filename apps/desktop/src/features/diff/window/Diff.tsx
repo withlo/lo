@@ -495,13 +495,19 @@ const LAYER = 'absolute inset-0 bg-bg';
  */
 const UNSEEN = 'opacity-0';
 
-/** The file of `entries` that's file `id` of `from` at a new path, which its old one names. */
+/** The file of `entries` that's file `id` of `from` at a new path, or at the one it was renamed from. */
 function newPathOf(
   from: Drawing | undefined,
   id: string | undefined,
   entries: readonly Entry[],
 ): string | undefined {
-  return id === undefined ? undefined : fileAt(from?.entryOf(id)?.versions.path.text, entries);
+  const versions = id === undefined ? undefined : from?.entryOf(id)?.versions;
+  if (!versions) return undefined;
+  const { change, path, previous } = versions;
+  return (
+    fileAt(path.text, entries) ??
+    (change === 'renamed' ? fileAt(previous?.text, entries) : undefined)
+  );
 }
 
 /**

@@ -1163,25 +1163,39 @@ test.each([
   },
 );
 
-test('where the push renames the file the cursor’s in, on screen under the end of another, it’s at its new path', async () => {
-  const kept = [versions('src/a.ts'), versions('src/c.ts')];
-  const { host } = await opened([...kept, versions('src/d.ts')]);
-  goTo(20, 2);
-  const { view } = drawnFor(TAB.id)!;
-  const end = { at: { kind: 'line', at: lineOn(40, 1) }, offset: 0 } as const;
-  vi.spyOn(view, 'viewport').mockReturnValue(end);
-  vi.spyOn(view.probe, 'spotTop').mockReturnValue(300);
-  const layer = host.querySelector('.lo-diffview')!.parentElement!;
-  layer.getBoundingClientRect = () => DOMRect.fromRect({ height: 800 });
-  const renamed = { ...versions('src/0.ts'), previous: { text: 'src/d.ts' } };
-  act(() => mainAt(R5, [renamed, ...kept]));
-  await settled();
-  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
-  const next = drawnFor(TAB.id)!;
-  const { target } = next.view.keyState();
-  expect(target).toMatchObject({ kind: 'header' });
-  expect(next.loader.ids.keyOf(target.kind === 'header' ? target.file : '')).toBe('src/0.ts');
+/** The file at `path`, renamed from `previous`. */
+const renameOf = (path: string, previous: string): FileVersions => ({
+  ...versions(path),
+  change: 'renamed',
+  previous: { text: previous },
 });
+
+test.each([
+  ['renames', versions('src/d.ts'), renameOf('src/0.ts', 'src/d.ts')],
+  ['renames once more', renameOf('src/d.ts', 'src/e.ts'), renameOf('src/0.ts', 'src/e.ts')],
+  ['has back at its old path', renameOf('src/d.ts', 'src/e.ts'), versions('src/e.ts')],
+])(
+  'where the push %s the file the cursor’s in, on screen under the end of another, it’s at the top there',
+  async (_, was, is) => {
+    const kept = [versions('src/a.ts'), versions('src/c.ts')];
+    const { host } = await opened([...kept, was]);
+    goTo(20, 2);
+    const { view } = drawnFor(TAB.id)!;
+    const end = { at: { kind: 'line', at: lineOn(40, 1) }, offset: 0 } as const;
+    vi.spyOn(view, 'viewport').mockReturnValue(end);
+    vi.spyOn(view.probe, 'spotTop').mockReturnValue(300);
+    const layer = host.querySelector('.lo-diffview')!.parentElement!;
+    layer.getBoundingClientRect = () => DOMRect.fromRect({ height: 800 });
+    act(() => mainAt(R5, [is, ...kept]));
+    await settled();
+    expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+    const next = drawnFor(TAB.id)!;
+    const { target } = next.view.keyState();
+    expect(target).toMatchObject({ kind: 'header' });
+    const file = target.kind === 'header' ? target.file : '';
+    expect(next.loader.ids.keyOf(file)).toBe(is.path.text);
+  },
+);
 
 test.each(['beside', 'between'])(
   'lines selected are in the push, and the cursor, with a comment open on others, threads %s the lines',
