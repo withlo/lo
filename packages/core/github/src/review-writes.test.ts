@@ -2,7 +2,7 @@ import type { Json } from '@lo/testing';
 import { describe, expect, test } from 'vitest';
 
 import { GithubClient } from './client.ts';
-import type { GithubErrorDetail } from './errors.ts';
+import { GithubError, type GithubErrorDetail } from './errors.ts';
 import type { AddPullRequestReviewMutationVariables } from './generated/graphql.ts';
 import type { GraphQLError } from './graphql.ts';
 import { PullRef } from './refs.ts';
@@ -263,10 +263,17 @@ const WRITES: [string, (github: GithubClient) => Promise<unknown>, string][] = [
   ],
 ];
 
+/** What came of `write`: its answer, or that it may have gone, and mustn't be sent again unlooked for. */
+function cameOf(write: Promise<unknown>): Promise<unknown> {
+  return write.catch((error: unknown) =>
+    error instanceof GithubError && error.mayHavePosted() ? 'may have gone' : error,
+  );
+}
+
 describe.each(WRITES)('%s', (_, send, mutation) => {
-  test('GitHub answers with nothing isn’t taken as done, and is sent once', async () => {
+  test('GitHub answers with nothing is neither done nor refused, and is sent once', async () => {
     const { github, asked } = answering({ data: { [mutation]: null } });
-    expect(await send(github)).toEqual(UNEXPLAINED);
+    expect(await cameOf(send(github))).toBe('may have gone');
     expect(asked).toHaveLength(1);
   });
 
@@ -285,23 +292,29 @@ const inState = (state: string) => ({
   data: { node: { __typename: 'PullRequestReview', state } },
 });
 
-describe.each<[string, ReviewWrite, string, ReviewWriteRefusal]>([
-  ['a thread', ADD, 'addPullRequestReviewThread', { refusal: 'notInDiff' }],
-  ['a reply', JOIN, 'addPullRequestReviewThreadReply', UNEXPLAINED],
-])('%s in your pending review that GitHub answers with nothing', (_, write, mutation, pending) => {
-  const nothing = { data: { [mutation]: null } };
+// GitHub refuses a thread's lines so, and nothing of a reply.
+describe.each<[string, ReviewWrite, string, Json, unknown]>([
+  ['a thread', ADD, 'addPullRequestReviewThread', { thread: null }, { refusal: 'notInDiff' }],
+  ['a reply', JOIN, 'addPullRequestReviewThreadReply', { comment: null }, 'may have gone'],
+])('%s in your pending review that GitHub didn’t make', (_, write, mutation, none, pending) => {
   const missing = [{ type: 'NOT_FOUND', path: ['node'], message: 'Could not resolve to a node' }];
 
-  test.each<[string, Json, ReviewWriteRefusal]>([
-    ['is refused for itself while that’s pending', inState('PENDING'), pending],
+  test.each<[string, Json, unknown]>([
+    ['is what that means while the review is pending', inState('PENDING'), pending],
     ['is refused as the review was submitted since', inState('COMMENTED'), { refusal: 'gone' }],
     ['is refused as the review was deleted since', { data: { node: null } }, { refusal: 'gone' }],
     ['or as GitHub says of that', { data: { node: null }, errors: missing }, { refusal: 'gone' }],
-    ['is refused for itself where that can’t be read', { message: 'Odd' }, pending],
-  ])('%s', async (_name, state, refused) => {
-    const { github, asked } = answering(nothing, state);
-    expect(await sendReviewWrite(github, PULL, write)).toEqual(refused);
+    ['is what that means where the review can’t be read', { message: 'Odd' }, pending],
+  ])('%s', async (_name, state, came) => {
+    const { github, asked } = answering({ data: { [mutation]: none } }, state);
+    expect(await cameOf(sendReviewWrite(github, PULL, write))).toEqual(came);
     expect(asked).toHaveLength(2);
+  });
+
+  test('may have gone where GitHub answers with nothing at all', async () => {
+    const { github, asked } = answering({ data: { [mutation]: null } });
+    expect(await cameOf(sendReviewWrite(github, PULL, write))).toBe('may have gone');
+    expect(asked).toHaveLength(1);
   });
 });
 
@@ -329,15 +342,22 @@ test('a review refused without a word has nothing in it, and one only started is
   expect(await sendReviewWrite(answering(answer).github, PULL, START)).toEqual(UNEXPLAINED);
 });
 
-test('a resolve GitHub says it didn’t make isn’t taken as done', async () => {
+test('a resolve GitHub says it didn’t make is refused, and may have gone where it doesn’t say', async () => {
   const open = { thread: { isResolved: false }, now: null };
   const { github } = answering({ data: { resolveReviewThread: open } });
   expect(await resolveThread(github, 'PRRT_1', true)).toEqual(UNEXPLAINED);
+  const unsaid = answering({ data: { resolveReviewThread: { thread: null, now: null } } });
+  expect(await cameOf(resolveThread(unsaid.github, 'PRRT_1', true))).toBe('may have gone');
   const made = { thread: { isResolved: true }, now: null };
   const done = answering({ data: { resolveReviewThread: made } });
   expect(await resolveThread(done.github, 'PRRT_1', true)).toEqual({
     now: { resolved: { thread: 'PRRT_1', resolved: true } },
   });
+});
+
+test('a comment on the pull request that GitHub doesn’t name may have gone', async () => {
+  const { github } = answering({ data: { addComment: { commentEdge: null, now: null } } });
+  expect(await cameOf(addConversationComment(github, 'PR_1', 'Hm'))).toBe('may have gone');
 });
 
 /** What deleting a comment left, where the review it was in is one posted reply but for `changes`. */
