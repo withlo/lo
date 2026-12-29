@@ -113,6 +113,7 @@ import {
   revealHidden,
   rowTarget,
   setDrawn,
+  showRow,
   showRowInDiff,
   stillHidden,
   type DrawnTimeline,
@@ -666,7 +667,8 @@ function useKeptRow(
 /**
  * Opens tab `tab`'s timeline, scrolled in `root`, where the reader last was in it, once its `rows` are
  * `there`, unless they're writing in the box at its end already (`ahead`); and keeps where they are
- * from then on: as they stop scrolling, and as it goes from the screen.
+ * from then on: as they stop scrolling, and as it goes from the screen. Returns what has it wait no
+ * more for the post they were in to be drawn, to go there, as something else is shown.
  */
 function useLastPlace(
   tab: string,
@@ -674,7 +676,8 @@ function useLastPlace(
   rows: readonly Row[],
   there: boolean,
   ahead: boolean,
-): void {
+): () => void {
+  const waits = useRef<{ stop(): void } | undefined>(undefined);
   useLayoutEffect(() => {
     const own = root.current;
     if (!there || !own) return undefined;
@@ -682,6 +685,7 @@ function useLastPlace(
     // On a thread's line that isn't read yet, at its review.
     const at = last && { ...last, key: rowFor(rows, last.key)?.key ?? last.key };
     const opening = at && !ahead ? openAt(own, at, rows) : undefined;
+    waits.current = opening;
     const keep = () => {
       // Until the post they were in is drawn, they're where they left it still.
       if (!opening?.coming()) places.set(tab, placeLeft(own, focusedRows.get(tab)));
@@ -694,6 +698,7 @@ function useLastPlace(
     };
     // Only as they come: `rows` are those, and `ahead` says how the box was then.
   }, [tab, root, there]);
+  return useCallback(() => waits.current?.stop(), []);
 }
 
 /**
@@ -792,7 +797,7 @@ function Rows({
   // above it: not for a skeleton alone, which its rows may be shorter than.
   useLayoutEffect(() => (root.current && ends ? keepEnd(root.current) : undefined), [ends]);
   // Before what's on screen is looked at, for what the reader has seen of what's new.
-  useLastPlace(tab.id, root, rows, !waiting, ahead);
+  const stayPut = useLastPlace(tab.id, root, rows, !waiting, ahead);
   const findSpot = useHolding(tab.id, shown, root, rows, end);
   const put = useRef<string | undefined>(undefined);
   useKeptRow(tab.id, rows, landed, root, put);
@@ -875,9 +880,13 @@ function Rows({
       reveal: (row) => revealHidden(latest.current, row.key),
       showInDiff: (row) => showRowInDiff(latest.current.tab, row, 'go'),
       readAgain: () => readThreadsAgain(latest.current),
+      show(row) {
+        stayPut();
+        showRow(latest.current, row.key);
+      },
       leave,
     }),
-    [leave],
+    [leave, stayPut],
   );
   // A right-click on a row: the row's menu, the keyboard moving to it, and nothing scrolling.
   const lastEvent = rows.findLastIndex((row) => !isUnder(row));
@@ -1095,7 +1104,7 @@ function yourComment(
   tab: PullTab,
   comment: PullComment,
   editing: boolean,
-  leave: () => void,
+  { leave, show }: { leave: () => void; show: () => void },
 ): {
   mine: true;
   editing: ReactNode;
@@ -1108,7 +1117,7 @@ function yourComment(
         <PullCommentEdit tab={tab} comment={comment.id} leave={leave} />
       </div>
     ) : undefined,
-    note: <PullCommentNote tab={tab} comment={comment} />,
+    note: <PullCommentNote tab={tab} comment={comment} show={show} />,
   };
 }
 
@@ -1122,6 +1131,8 @@ interface RowActs {
   readonly showInDiff: (row: Row) => void;
   /** "Try again", where comments couldn't be read. */
   readonly readAgain: () => void;
+  /** Shows `row`, the keyboard on it, as a toast about it asks. */
+  readonly show: (row: Row) => void;
   /** Gives focus back to the list, as an edit's box does as it goes. */
   readonly leave: () => void;
 }
@@ -1222,7 +1233,10 @@ const RowOf = memo(function RowOf({
       const comment = commentIn(row, false);
       const yours =
         isYours(row, login) && typeof comment !== 'string'
-          ? yourComment(pullTab, comment, editing, acts.leave)
+          ? yourComment(pullTab, comment, editing, {
+              leave: acts.leave,
+              show: () => acts.show(row),
+            })
           : undefined;
       return (
         <TimelineComment

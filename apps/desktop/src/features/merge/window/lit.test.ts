@@ -362,6 +362,13 @@ describe('the merge panel’s main button', () => {
     expect(lit(stateOf(), { sent: sent('open') })?.does).toBe('merge');
   });
 
+  it('has nothing to check of a merge whose account was removed, and offers the next', () => {
+    const state = { kind: 'unknown', why: 'removed', text: '', askAgain: false } as const;
+    const job = jobOf({ ...state, shows: null });
+    const sent = { job, held: false, going: false, needs: true, back: false };
+    expect(lit(stateOf(), { sent })?.does).toBe('merge');
+  });
+
   it('reads again what the merge takes where Lo couldn’t, once a press, and sends nothing', () => {
     const state = stateOf({ place: unread(2) });
     const again = { does: 'tryAgain', label: 'Try again', press: undefined };

@@ -1,4 +1,5 @@
 import {
+  describeReviewRefusal,
   GithubError,
   type PendingReviewRead,
   type PollEvent,
@@ -486,6 +487,19 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/** An approval, as it's planned. */
+const APPROVAL: ReviewWrite = {
+  kind: 'review',
+  head: HEAD,
+  variables: {
+    pullRequestId: 'PR_94',
+    commitOID: HEAD,
+    event: 'APPROVE',
+    body: undefined,
+    threads: undefined,
+  },
+};
+
 test('a review told right before it goes, in its turn, that it may not isn’t sent', async () => {
   const fake = poller([{ comment: 'C_1' }]);
   const { made } = writer(fake);
@@ -493,18 +507,7 @@ test('a review told right before it goes, in its turn, that it may not isn’t s
   const tooLate = () => {
     throw why;
   };
-  const review: ReviewWrite = {
-    kind: 'review',
-    head: HEAD,
-    variables: {
-      pullRequestId: 'PR_94',
-      commitOID: HEAD,
-      event: 'APPROVE',
-      body: undefined,
-      threads: undefined,
-    },
-  };
-  await expect(made.inTurn('t1', (turn) => turn.send(review, tooLate))).rejects.toBe(why);
+  await expect(made.inTurn('t1', (turn) => turn.send(APPROVAL, tooLate))).rejects.toBe(why);
   expect(fake.sent).toEqual([]);
 });
 
@@ -893,6 +896,35 @@ describe('sending', () => {
     const starting = writer(without).made.send('t1', onLine(), 'One.', 'review');
     expect(await starting).toMatchObject({ kind: 'sent', pending: true });
     expect(without.sent.map((write) => write.kind)).toEqual(['addThread', 'startReview']);
+  });
+
+  test('refused as if it were gone, it says so only where the account still sees the pull request', async () => {
+    const places: DraftPlaceRow[] = [REPLY, onLine(), { kind: 'conversation' }];
+    for (const place of places) {
+      const fake = replying([{ refusal: 'gone' }, { refusal: 'gone' }, { refusal: 'gone' }]);
+      const { made, last } = writer(fake);
+      const send = () => made.send('t1', place, 'Kept.', 'now');
+      const gone = `${describeReviewRefusal({ refusal: 'gone' })}.`;
+      expect(await send()).toEqual({ kind: 'refused', refusal: { kind: 'github', message: gone } });
+      fake.asked.refused = NOT_FOUND;
+      const message = 'rozed-bot can no longer see this pull request.';
+      expect(await send()).toEqual({ kind: 'refused', refusal: { kind: 'github', message } });
+      expect(last()).toMatchObject([{ text: 'Kept.', sending: null, sent: null }]);
+      // Where that can't be read either, its answer counts as lost.
+      fake.asked.refused = lost();
+      expect(await send()).toEqual({ kind: 'lost' });
+      expect(last()).toMatchObject([{ text: 'Kept.', sending: 'checking', sent: 'Kept.' }]);
+      made.stop();
+    }
+  });
+
+  test('a review refused as if it were gone says so only where the account still sees the pull request', async () => {
+    const fake = poller([{ refusal: 'gone' }, { refusal: 'gone' }]);
+    const { made } = writer(fake);
+    const submit = () => made.inTurn('t1', (turn) => turn.send(APPROVAL));
+    expect(await submit()).toEqual({ refusal: 'gone' });
+    fake.asked.refused = NOT_FOUND;
+    await expect(submit()).rejects.toThrow('rozed-bot can no longer see this pull request.');
   });
 
   test('refused with your review as it was, or a second time, it goes no more, and the draft stays', async () => {

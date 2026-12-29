@@ -176,9 +176,6 @@ export function fakeRepo(options: {
       }
       if (batch.length > 0) yield* out(batch);
     },
-    async downloadAttributes() {
-      return [];
-    },
     async attribute(_commit, _name, paths) {
       return paths.map((path) =>
         generated.has(Buffer.from(path).toString('utf8')) ? 'set' : 'unspecified',

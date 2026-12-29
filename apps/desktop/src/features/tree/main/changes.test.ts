@@ -2,7 +2,7 @@ import { type ChangedFile, parseOid } from '@lo/git';
 import type { PullFile } from '@lo/github';
 import { describe, expect, it } from 'vitest';
 
-import { githubChanged, listedAt, localChange } from './changes.ts';
+import { githubChanged, localChange } from './changes.ts';
 
 const OID = parseOid('1'.repeat(40));
 
@@ -75,17 +75,5 @@ describe('githubChanged', () => {
       change: 'deleted',
       generated: 'lockfile',
     });
-  });
-});
-
-const listedAtHead = (head: string) =>
-  listed({ contents_url: `https://api.github.com/repos/o/r/contents/a.ts?ref=${head}` });
-
-describe('listedAt', () => {
-  it('says whether GitHub listed the files at the head on screen', () => {
-    expect(
-      listedAt([listedAtHead('a'.repeat(40)), listed({ status: 'removed' })], 'a'.repeat(40)),
-    ).toBe(true);
-    expect(listedAt([listedAtHead('b'.repeat(40))], 'a'.repeat(40))).toBe(false);
   });
 });

@@ -396,6 +396,15 @@ export class GithubError extends Error {
     }
     return new GithubError({ kind: 'graphql', errors: unsure });
   }
+
+  /**
+   * The error for a mutation GitHub answered with nothing, and with no error either, naming what was
+   * asked: "resolved the thread". Nothing says whether it was done, so it's neither done nor refused:
+   * it may have been ({@link GithubError.mayHavePosted}).
+   */
+  static saidNothing(what: string): GithubError {
+    return new GithubError({ kind: 'decode', message: `GitHub didn't say whether it ${what}` });
+  }
 }
 
 /**
