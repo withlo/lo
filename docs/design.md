@@ -1313,11 +1313,11 @@ trust.
   popover opens at the comment you're on, and whose link `yl` there copies. On a comment that isn't
   yours, or a thread with none of yours, the menu dims Edit and Delete, with why, and the keys say
   the same. In the popover, the keys for a line or its file act on those it's open at: `c` comments
-  there again, `s` suggests, `e` marks the file viewed, and `]f` and `]e` go on from there. A file
-  shown whole draws no threads: `⏎` on a line with one goes to it in the diff, and the thread's
-  other keys say to show it first. Between lines, a reply box and a comment box on the same line can
-  both be open; beside lines the popover holds one box at a time, and the one open closes as another
-  opens, keeping its draft.
+  there again, `s` suggests, `e` marks the file viewed and goes to the next one, and `]f` and `]e`
+  go on from there. A file shown whole draws no threads: `⏎` on a line with one goes to it in the
+  diff, and the thread's other keys say to show it first. Between lines, a reply box and a comment
+  box on the same line can both be open; beside lines the popover holds one box at a time, and the
+  one open closes as another opens, keeping its draft.
 - **Edits and deletes.** An edit keeps the text it started from with its draft, through a restart.
   GitHub's edit doesn't check what it replaces, so before saving Lo reads the comment again, and
   saves only if GitHub's text is still the one the edit started from. If it was edited elsewhere
