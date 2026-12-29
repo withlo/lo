@@ -2099,6 +2099,15 @@ describe('auto-merge', () => {
     expect(run.auto).toHaveLength(1);
   });
 
+  it('says why it isn’t on where GitHub refused the account itself, and can be pressed again', async () => {
+    const refused = new GithubError({ kind: 'unauthorized', message: 'Bad credentials' });
+    const run = setup({ facts: factsOf(WAITING), autoOn: () => Promise.reject(refused) });
+    run.confirm(await run.offer('autoMerge'));
+    expect((await run.ended('refused')).state).toMatchObject({ refusal: { kind: 'unauthorized' } });
+    expect(run.published.map(({ state }) => state.kind)).not.toContain('unknown');
+    expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
+  });
+
   it('can’t tell after a lost answer, or one that doesn’t say, sends nothing again, and settles by reading the pull request', async () => {
     for (const [why, autoOn] of [
       ['noAnswer', lost],
