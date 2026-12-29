@@ -6,7 +6,6 @@
 // after its answer, and changes nothing then. The dialog opens with what the window has, and the
 // summary main keeps takes its place, or goes before what was typed by then.
 
-import type { Composer } from '@lo/ui/code';
 import { listen, Registry } from '@lo/ui/commands';
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 
@@ -1622,7 +1621,7 @@ test('the dialog open as the window crashed opens again as it was, what’s type
     replace: (_from: number, _to: number, text: string) => void (box.text = text),
     focus: vi.fn<() => void>(),
   };
-  writeIn('v0', box as unknown as Composer);
+  writeIn('v0', box);
   expect(box.text).toBe('Ship it');
   expect(box.focus).toHaveBeenCalled();
   // Closed, there's none for the page after.

@@ -29,7 +29,12 @@ import {
 } from '../../../window/commands/notices.tsx';
 import { inputsSoFar } from '../../../window/inputs.ts';
 import { savesIn } from '../../../window/saving.ts';
-import { noteWriting, type TypedMeanwhile, writingBefore } from '../../../window/writing.ts';
+import {
+  noteWriting,
+  type TypedMeanwhile,
+  writingBefore,
+  type Written,
+} from '../../../window/writing.ts';
 import { SHOW_COMMENT } from '../../comments/contract.ts';
 import {
   type Attachable,
@@ -386,7 +391,7 @@ export function openAgain(tab: PullTab): void {
  * The summary of the dialog on view `view` is drawn, as `composer`: it takes focus, with what was typed
  * while it was on its way back after a crash.
  */
-export function writeIn(view: string, composer: Composer): void {
+export function writeIn(view: string, composer: Written): void {
   if (coming?.at.view === view) coming.typed.goesIn(composer);
   coming = undefined;
   composer.focus();

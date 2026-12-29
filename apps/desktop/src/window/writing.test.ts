@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 
-import type { Composer } from '@lo/ui/code';
 import { listen, Registry } from '@lo/ui/commands';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -12,6 +11,7 @@ import {
   PAUSE,
   type TypedMeanwhile,
   writingBefore,
+  type Written,
 } from './writing.ts';
 
 const where = z.strictObject({ line: z.number() });
@@ -40,12 +40,13 @@ function comesBack(): TypedMeanwhile {
 }
 
 /** A field that holds `text`, whose editor is the page's input. */
-function field(text = ''): Pick<Composer, 'replace' | 'focus'> & { text: string } {
+function field(text: string): Written {
+  let now = text;
   return {
-    text,
-    replace(from, to, put) {
-      this.text = this.text.slice(0, from) + put + this.text.slice(to);
+    get text() {
+      return now;
     },
+    replace: (from, to, put) => void (now = now.slice(0, from) + put + now.slice(to)),
     focus: () => document.querySelector('input')!.focus(),
   };
 }
@@ -67,7 +68,7 @@ afterEach(() => {
 describe('the field the reader was writing in as the window’s page went', () => {
   it('has what’s typed until it’s open again, and then what’s typed in it', () => {
     const typed = comesBack();
-    expect([...'two is'].map((key) => press(key))).not.toContain(false);
+    for (const key of ['t', 'w', 'o', ' ', 'i', 's']) expect(press(key)).toBe(true);
     press('Shift');
     press('Backspace');
     press('Enter');
@@ -76,7 +77,7 @@ describe('the field the reader was writing in as the window’s page went', () =
     expect(press('Enter', { metaKey: true })).toBe(true);
     expect(press('k', { metaKey: true })).toBe(false);
     const box = field('Retry ');
-    typed.goesIn(box as Composer);
+    typed.goesIn(box);
     expect(box.text).toBe('Retry two i\n');
     expect(document.activeElement).toBe(document.querySelector('input'));
     expect(press('x')).toBe(false);
@@ -91,7 +92,7 @@ describe('the field the reader was writing in as the window’s page went', () =
     window.dispatchEvent(new MouseEvent('mousedown'));
     expect(press('e')).toBe(false);
     const box = field('Retry');
-    typed.goesIn(box as Composer);
+    typed.goesIn(box);
     expect(box.text).toBe('Retry');
 
     const again = comesBack();
@@ -120,13 +121,13 @@ describe('the field the reader was writing in as the window’s page went', () =
 
   it('is the dialog’s while one is open over the tab, and the tab’s own after', () => {
     noteWriting('summary', { line: 1 }, true);
-    comesBackAs('summary');
+    expect(comesBackAs()).toEqual(['summary']);
     // It stays noted while it's on its way back, for another crash.
     noteWriting('summary', undefined);
-    comesBackAs('summary');
+    expect(comesBackAs()).toEqual(['summary']);
     window.dispatchEvent(new MouseEvent('mousedown'));
     noteWriting('summary', undefined);
-    comesBackAs('comment');
+    expect(comesBackAs()).toEqual(['comment']);
   });
 
   it('is none as Lo starts, or once it has closed', () => {
@@ -138,9 +139,9 @@ describe('the field the reader was writing in as the window’s page went', () =
   });
 });
 
-/** The next page has the field of `kind` on its way back, and not the other, with one noted in the tab. */
-function comesBackAs(kind: 'comment' | 'summary'): void {
+/** Which kinds of field the next page has on their way back, with one noted in the tab. */
+function comesBackAs(): string[] {
   noteWriting('comment', { line: 4 });
   goOnWriting();
-  expect(['comment', 'summary'].filter((each) => writingBefore(each, where))).toEqual([kind]);
+  return ['comment', 'summary'].filter((each) => writingBefore(each, where));
 }

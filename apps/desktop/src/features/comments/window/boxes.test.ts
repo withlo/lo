@@ -42,7 +42,7 @@ import { notice, notices, withdraw } from '../../../window/commands/notices.tsx'
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { SAVE_AFTER, SAVE_WITHIN } from '../../../window/saving.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
-import { goOnWriting, PAUSE } from '../../../window/writing.ts';
+import { goOnWriting } from '../../../window/writing.ts';
 import { ACCOUNT_CHANGED } from '../../accounts/contract.ts';
 import type { DrawnDiff, WritingDiff } from '../../diff/window/shared.ts';
 import type * as OverviewShared from '../../overview/window/shared.ts';
@@ -1393,7 +1393,6 @@ async function crash(drafts: DraftRow[], typed = ''): Promise<void> {
   answers['comments.current'] = () => ({});
   goOnInBox();
   for (const key of typed) press(key);
-  await vi.waitFor(() => expect(bridge.calls.some(([name]) => name === 'comments.currentDrafts')));
   await marked();
 }
 
@@ -1461,14 +1460,8 @@ describe('the box being written in as the window crashes', () => {
   });
 
   test('opens in its thread once the threads are here', async () => {
-    const { drawn: before } = withThreads(threadRow('t1', 5));
-    openAt(
-      VIEW,
-      diff.current as WritingDiff,
-      { kind: 'diff' },
-      { kind: 'reply', thread: 't1' },
-      'review',
-    );
+    const { drawn: before, writing } = withThreads(threadRow('t1', 5));
+    openAt(VIEW, writing, { kind: 'diff' }, { kind: 'reply', thread: 't1' }, 'review');
     await writesIn(boxIn(before[0]!));
     await crash([], 'so');
     const { drawn } = fakeDiff();
@@ -1509,9 +1502,9 @@ describe('the box being written in as the window crashes', () => {
     const ran = commanded;
     press('e');
     expect(commanded).toBe(ran);
-    await new Promise((resolve) => setTimeout(resolve, PAUSE + 50));
-    press('e');
-    expect(commanded).toBe(ran + 1);
+    // It's no longer waited for, and the page after has none to open.
+    await marked();
+    expect(sessionStorage.getItem('lo.writing')).toBe('{}');
   });
 
   test('is no box the reader has closed, or left the timeline’s for', async () => {

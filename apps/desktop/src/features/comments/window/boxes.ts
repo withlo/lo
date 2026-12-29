@@ -137,7 +137,7 @@ import {
   type DraftRow,
   type DraftsView,
   type JoinedView,
-  numbered,
+  numbered as numberedAs,
   type Numbered,
   type Numbering,
   onOldSide,
@@ -4448,7 +4448,7 @@ const writtenBox = z.strictObject({
   /** The code block it was written on, if it was. */
   home: draftHome.nullable(),
   /** What numbers its lines on the diff's old side. */
-  on: numbered.optional(),
+  on: numberedAs.optional(),
   /** What its main button does. */
   primary: z.enum(['review', 'now']),
 });

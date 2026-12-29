@@ -25,12 +25,15 @@ export const PAUSE = 1_000;
 const noted = z.record(z.string(), z.strictObject({ at: z.unknown(), over: z.boolean() }));
 type Noted = z.output<typeof noted>;
 
+/** The field, as its feature draws it: the part of its editor that's written in here. */
+export type Written = Pick<Composer, 'text' | 'replace' | 'focus'>;
+
 /** What the reader types while the field they were writing in is on its way back. */
 export interface TypedMeanwhile {
   /** Whether it still goes in the field: they haven't pressed the mouse, or gone to another field. */
   readonly on: boolean;
   /** The field is there, as `composer`: it takes focus, with what's been typed meanwhile at its end. */
-  goesIn(composer: Composer): void;
+  goesIn(composer: Written): void;
   /** The field can't come back. */
   lost(): void;
 }

@@ -723,17 +723,17 @@ function writtenNow(): string | undefined {
 async function holdOn(app: ElectronApplication, key: string): Promise<() => Promise<void>> {
   await app.evaluate(async ({ BrowserWindow }, keyCode) => {
     await new Promise((go) => setImmediate(go));
+    Reflect.set(globalThis, 'loHeld', true);
     const timer = setInterval(() => {
+      if (Reflect.get(globalThis, 'loHeld') !== true) clearInterval(timer);
       const contents = BrowserWindow.getAllWindows()[0]?.webContents;
       if (!contents || contents.isCrashed()) return;
       for (const type of ['keyDown', 'char', 'keyUp'] as const) {
         contents.sendInputEvent({ type, keyCode });
       }
     }, 30);
-    Reflect.set(globalThis, 'loHeld', timer);
   }, key);
-  return () =>
-    app.evaluate(() => clearInterval(Reflect.get(globalThis, 'loHeld') as NodeJS.Timeout));
+  return () => app.evaluate(() => void Reflect.set(globalThis, 'loHeld', false));
 }
 
 test.describe('when the window crashes as a comment is typed', () => {
