@@ -574,14 +574,18 @@ export interface Selection {
   readonly vim?: 'characters' | 'lines' | 'block' | undefined;
 }
 
+/** An end of what Vim has selected, as {@link Selection} says it. */
+function endOf({ line, ch }: { line: number; ch: number }): Selection['head'] {
+  return { line: line + 1, column: ch };
+}
+
 /** What's selected in `view`, if anything is. */
 export function selectionOf(view: EditorView): Selection | undefined {
   const state = vimOf(view);
   if (state?.visualMode) {
-    const end = ({ line, ch }: { line: number; ch: number }) => ({ line: line + 1, column: ch });
     const { anchor, head } = state.sel;
-    const vim = state.visualLine ? 'lines' : state.visualBlock ? 'block' : 'characters';
-    return { anchor: end(anchor), head: end(head), vim };
+    const as = state.visualLine ? 'lines' : state.visualBlock ? 'block' : 'characters';
+    return { anchor: endOf(anchor), head: endOf(head), vim: as };
   }
   const { doc, selection } = view.state;
   const { anchor, head, empty } = selection.main;
@@ -594,10 +598,10 @@ export function selectionOf(view: EditorView): Selection | undefined {
 }
 
 /** Selects `selection` in `view`, as it was in another, and scrolls nothing. */
-export function selectAgain(view: EditorView, { anchor, head, vim }: Selection): void {
+export function selectAgain(view: EditorView, { anchor, head, vim: as }: Selection): void {
   const cm = getCM(view);
   const state = vimOf(view);
-  if (vim && cm && state) {
+  if (as && cm && state) {
     // Vim's own way back to what was selected last, once it has that.
     const marked = ({ line, column }: Selection['head']) => {
       const at = { line: line - 1, ch: column };
@@ -610,8 +614,8 @@ export function selectAgain(view: EditorView, { anchor, head, vim }: Selection):
       anchorMark: from.mark,
       headMark: to.mark,
       visualMode: true,
-      visualLine: vim === 'lines',
-      visualBlock: vim === 'block',
+      visualLine: as === 'lines',
+      visualBlock: as === 'block',
     };
     Vim.handleKey(cm, selectsAgain, 'mapping');
     return;

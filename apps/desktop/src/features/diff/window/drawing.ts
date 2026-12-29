@@ -472,11 +472,11 @@ export function draw(options: DrawOptions): Drawing {
   /** What the reader left open and closed: a file `e` closed is as its mark says. */
   const leftOpen = (): LeftOpen => {
     const { files: has, ...left } = view.left();
-    const files = [...has].map(([id, { closed, opened }]) => {
+    const open = [...has].map(([id, { closed, opened }]) => {
       const theirs = closed !== (drawn.get(id) === 'collapsed') || (own.has(id) && !closed);
       return [id, theirs ? { closed, opened } : { opened }] as const;
     });
-    return { ...left, files: new Map(files) };
+    return { ...left, files: new Map(open) };
   };
 
   /**

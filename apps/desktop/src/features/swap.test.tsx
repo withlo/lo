@@ -786,11 +786,12 @@ test('the diff is there again as a push loads after one that couldn’t be read'
 /** Selects lines `from` to `to` of the newer side of `src/a.ts`, in the diff on screen. */
 function selects(from: number, to: number): void {
   goTo(from);
-  const end = (line: number, column: number) => ({ ...lineOn(line), column });
+  const anchor = { ...lineOn(from), column: 2 };
+  const head = { ...lineOn(to), column: 4 };
   act(() => {
     const { view } = drawnFor(TAB.id)!;
     const across = [{ file: fileAt(0), side: 'new', from, to } as const];
-    expect(view.select({ pane: 'new', anchor: end(from, 2), head: end(to, 4), across })).toBe(true);
+    expect(view.select({ pane: 'new', anchor, head, across })).toBe(true);
   });
 }
 

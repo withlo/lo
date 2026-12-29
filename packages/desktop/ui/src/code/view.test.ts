@@ -1271,6 +1271,13 @@ function selectedIn(label: string): string {
   return doc.sliceString(selection.main.from, selection.main.to);
 }
 
+/** The keys that go `by` lines down in the editor labelled `label`, or up. */
+function lineKeys(label: string, by: number): string[] {
+  const { doc, selection } = editorOf(label).state;
+  const to = String(doc.lineAt(selection.main.head).number + by);
+  return [...(to.match(/\d/g) ?? []), 'G'];
+}
+
 /** Selects from `from` up to `to` in the editor labelled `label`, by what's written there. */
 function select(label: string, from: string, to: string): void {
   const editor = editorOf(label);
@@ -1663,12 +1670,6 @@ describe('copying what’s selected', () => {
     expect(copiedFrom('Changes') === [...long, ...long].join('\n')).toBe(true);
   });
 
-  /** The keys that go `by` lines down in the editor labelled `label`, or up. */
-  const lineKeys = (label: string, by: number): string[] => {
-    const { doc, selection } = editorOf(label).state;
-    return [...String(doc.lineAt(selection.main.head).number + by), 'G'];
-  };
-
   test.each([
     ['by characters', ['3', 'l', 'v'], 2, ['2', 'l']],
     ['by lines, upwards', ['V'], -2, []],
@@ -1692,9 +1693,9 @@ describe('copying what’s selected', () => {
     const was = picked(shown);
     expect(was.mode).toBe('visual');
     // Vim goes on from there.
-    const further = (view: DiffView) => {
+    const further = (from: DiffView) => {
       vimIn('After').keys('1', '2', 'G');
-      return picked(view);
+      return picked(from);
     };
     const on = further(shown);
     closeView(shown);
@@ -5034,26 +5035,22 @@ function newBubble(): HTMLElement {
   return content.closest('.cm-editor')!.querySelector<HTMLElement>('.lo-threadlane .lo-bubble')!;
 }
 
-describe('what the reader has open, in another view', () => {
-  /** What `shown` has open, as the caller hands it to another view. */
-  const inNext = (
-    shown: DiffView,
-    layout: DiffLayout = 'split',
-    threads: ThreadsMode = 'between',
-  ) => {
-    const { files: has, ...left } = shown.left();
-    closeView(shown);
-    const next = open(events(), {
-      layout,
-      threads,
-      files: files.map((file) => {
-        const was = has.get(file.id);
-        return was ? { ...file, collapsed: was.closed, opened: was.opened } : file;
-      }),
-    });
-    return { next, left };
-  };
+/** What `shown` has open, as the caller hands it to another view. */
+function inNext(shown: DiffView, layout: DiffLayout = 'split', threads: ThreadsMode = 'between') {
+  const { files: has, ...left } = shown.left();
+  closeView(shown);
+  const next = open(events(), {
+    layout,
+    threads,
+    files: files.map((file) => {
+      const was = has.get(file.id);
+      return was ? { ...file, collapsed: was.closed, opened: was.opened } : file;
+    }),
+  });
+  return { next, left };
+}
 
+describe('what the reader has open, in another view', () => {
   test('is its files, and what they opened of the unchanged lines, whichever layout it’s in', () => {
     const shown = open();
     shown.fold(onLine('a', 'new', 12), 'open');
