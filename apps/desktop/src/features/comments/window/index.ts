@@ -50,9 +50,11 @@ import {
   activeTab,
   dialogs,
   floating,
+  onActiveTab,
   onClosing,
   onFront,
   onSwitch,
+  onViewsShown,
   right,
   showTabOf,
   status,
@@ -101,6 +103,7 @@ import {
   filesWritten,
   focusAgainIn,
   frameWith,
+  goOnInBox,
   joinReview,
   keepBoxesOf,
   keepsDiff,
@@ -115,6 +118,7 @@ import {
   movingToFile,
   noDiff,
   noteFocusIn,
+  noteSoon,
   offering,
   openDraftsBetween,
   reopenAll,
@@ -553,6 +557,10 @@ export default {
       if (left !== undefined) noteFocusIn(left);
       if (came !== undefined) focusAgainIn(came);
     });
+    // The box being written in, for the page that takes this one's place after a crash.
+    onViewsShown(noteSoon);
+    onActiveTab(noteSoon);
+    goOnInBox();
     main().subscribe('drafts', takeDrafts);
     main().subscribe('joined', takeJoined);
     main().subscribe('uploads', takeProgress);

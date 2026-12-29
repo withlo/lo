@@ -84,7 +84,7 @@ afterEach(() => {
 
 /**
  * Draws the dialog on `event`, on a pull request `by` someone, with `comments` pending, as the key
- * `opener` opens it, or `back` by itself.
+ * `opener` opens it, or `back` or `again` by itself.
  */
 function render(
   event: ReviewEventRow,
@@ -92,6 +92,7 @@ function render(
   comments = 2,
   opener = OPEN,
   back = false,
+  again = false,
 ): void {
   author.now = by;
   const host = document.createElement('div');
@@ -120,6 +121,7 @@ function render(
         text: '',
         tried: false,
         back,
+        again,
       },
     });
     root.render(<SubmitDialog />);
@@ -337,6 +339,27 @@ test('back for a comment that wasn’t sent, it starts on what shows that, and `
   expect(sents.get('v0')).toMatchObject({ stage: 'failed' });
   clock.mockReturnValue(1_400);
   press('Tab');
+  press('Enter', { metaKey: true });
+  expect(sents.get('v0')).toMatchObject({ stage: 'going' });
+});
+
+test('back after a crash, it’s in its summary, and `⌘⏎` submits only once it’s been there a moment, pressed anew', async () => {
+  const clock = vi.spyOn(Event.prototype, 'timeStamp', 'get').mockReturnValue(1_000);
+  onTestFinished(() => clock.mockRestore());
+  render('APPROVE', 'mira-chen', 0, OPEN, false, true);
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(document.activeElement).toBe(summary());
+  for (const ms of [10, 340]) {
+    clock.mockReturnValue(1_000 + ms);
+    press('Enter', { metaKey: true });
+  }
+  clock.mockReturnValue(1_360);
+  // Held down from before, it's still that press.
+  press('Enter', { metaKey: true, repeat: true });
+  expect(sents.get('v0')).toBeUndefined();
   press('Enter', { metaKey: true });
   expect(sents.get('v0')).toMatchObject({ stage: 'going' });
 });
