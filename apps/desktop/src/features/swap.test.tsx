@@ -977,18 +977,6 @@ test.each(
   },
 );
 
-test('the first thing selected in the push that came is no other’s, though as many were before', async () => {
-  const { host } = await opened();
-  selects(18, 18);
-  loads()();
-  await settled();
-  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
-  selects(18, 18);
-  // By itself, as when its start moves.
-  act(() => mainAt(R6, FILES));
-  await noteSays(host, 'r6 waits for your selection');
-});
-
 test('a selection that ends as focus goes elsewhere by itself, or as its file closes, holds the push back no longer', async () => {
   const { host } = await opened();
   let comes = loads();

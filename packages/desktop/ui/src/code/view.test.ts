@@ -1481,6 +1481,14 @@ describe('one selection at a time', () => {
     expect(shown.inHand().threads).not.toBe(threads);
   });
 
+  test('the first in one diff is told from the first in the next', () => {
+    const first = selecting();
+    const { selected } = first.inHand();
+    first.destroy();
+    expect(selected).toBeDefined();
+    expect(selecting().inHand().selected).not.toBe(selected);
+  });
+
   test('a comment box beside the lines ends it too', () => {
     const shown = selecting(events(), { threads: 'beside' });
     shown.setThreads([], plain().render, { popover: slotted().render });

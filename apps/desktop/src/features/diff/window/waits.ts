@@ -10,7 +10,7 @@
 // they can have it at once by `⌘R`, by the note over the diff, or by asking for its revision or for
 // something only it has, but not from under their hands, or a dialog other than the one they ask in.
 
-import type { DiffView, InHand } from '@lo/ui/code';
+import type { InHand } from '@lo/ui/code';
 import { KEY_EVENT, type Target } from '@lo/ui/commands';
 import {
   useCallback,
@@ -138,27 +138,14 @@ function halfTyped(tab: string): boolean {
   return registry().isPending() || drawnFor(tab)?.view.keyState().pending === true;
 }
 
-/** What the reader had in hand in a diff, `view`, as they asked for another. */
-interface Had extends InHand {
-  readonly view: DiffView;
-}
-
-/** What the reader has in hand in tab `tab`'s diff on screen now, if there's one. */
-function inHand(tab: string): Had | undefined {
-  const view = drawnFor(tab)?.view;
-  return view && { view, ...view.inHand() };
-}
-
 /**
  * What of what the reader has in hand in tab `tab`'s diff on screen holds the next: code they selected,
  * or a thread open, but not one they `had` as they asked for it.
  */
-function holds(tab: string, had: Had | undefined): Wait | undefined {
-  const now = inHand(tab);
-  if (!now) return undefined;
-  const before = had?.view === now.view ? had : undefined;
-  if (now.selected !== before?.selected && now.selected !== undefined) return 'selection';
-  if (now.threads === before?.threads || now.threads === undefined) return undefined;
+function holds(tab: string, had: InHand | undefined): Wait | undefined {
+  const { selected, threads } = drawnFor(tab)?.view.inHand() ?? {};
+  if (selected !== undefined && selected !== had?.selected) return 'selection';
+  if (threads === undefined || threads === had?.threads) return undefined;
   // With a comment box open in the thread's popover, that goes across, and the thread with it.
   return threader()?.written?.(tab)?.length ? undefined : 'thread';
 }
@@ -179,7 +166,7 @@ function waitsFor(
     over,
     shown,
     had,
-  }: Record<'named' | 'past' | 'over' | 'shown', boolean> & { readonly had: Had | undefined },
+  }: Record<'named' | 'past' | 'over' | 'shown', boolean> & { readonly had: InHand | undefined },
 ): Wait | undefined {
   const at = loader.snapshot().state?.at;
   const now = typeof at === 'string' && showsNow(tab, at);
@@ -250,13 +237,13 @@ export function useWait(
   const [, look] = useReducer((count: number) => count + 1, 0);
   const isOpen = useOver(next !== undefined && shown, look);
   /** What they had in hand as they last asked for another diff. */
-  const had = useRef<Had>(undefined);
+  const had = useRef<InHand>(undefined);
   const hear = useCallback(
     (listener: () => void) => {
       const hearing = [
         onAsksForDiff((asked) => {
           if (asked !== tab) return;
-          had.current = inHand(tab);
+          had.current = drawnFor(tab)?.view.inHand();
           listener();
         }),
         onBoxes(tab, listener),

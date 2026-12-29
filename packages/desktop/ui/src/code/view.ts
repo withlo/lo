@@ -611,6 +611,9 @@ interface OpenNote {
   next?: { key: string; shown: NoteShown } | null;
 }
 
+/** Counts what's been selected in every diff, so each is told from the rest. */
+let selections = 0;
+
 class View implements DiffView {
   readonly dom: HTMLElement;
   readonly views: { old: EditorView; new: EditorView };
@@ -763,8 +766,8 @@ class View implements DiffView {
   #windowWait: ReturnType<typeof setTimeout> | undefined;
   /** Stops waiting for the edge being dragged to be let go, while more room waits for that. */
   #edgeWait: (() => void) | undefined;
-  /** Counts the times what's selected in an editor changed. */
-  #selections = 0;
+  /** Which of {@link selections} was the last in it. */
+  #selection = 0;
   /** The editor that last had focus, or the cursor was last revealed in. */
   #lastPane: Pane = 'new';
   /** The side that last had the cursor, which a header in the inline layout, on both, keeps. */
@@ -3479,7 +3482,7 @@ class View implements DiffView {
   inHand(): InHand {
     const selects = this.#panes().some((pane) => hasSelected(this.#viewOf(pane)));
     return {
-      selected: selects ? this.#selections : undefined,
+      selected: selects ? this.#selection : undefined,
       threads: this.#beside.pinning(),
     };
   }
@@ -6372,7 +6375,9 @@ class View implements DiffView {
         this.#tookEditorScroll();
       }),
       EditorView.updateListener.of(({ selectionSet, startState, state }) => {
-        if (selectionSet && !state.selection.eq(startState.selection)) this.#selections += 1;
+        if (!selectionSet || state.selection.eq(startState.selection)) return;
+        selections += 1;
+        this.#selection = selections;
       }),
       // A click in the code.
       EditorView.updateListener.of((update) => {

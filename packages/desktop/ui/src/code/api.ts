@@ -772,7 +772,7 @@ export interface Probe {
 
 /**
  * What the reader has in hand in a diff: code they selected, and a popover of threads they opened.
- * Each is the number of those there have been so far, so the same taken up again is another.
+ * Each is its number of all there have been in any diff, so the same taken up again is another.
  */
 export interface InHand {
   readonly selected?: number | undefined;
