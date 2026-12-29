@@ -223,7 +223,6 @@ function threads(
       ['r1', [line('t1')]],
     ]),
     replies: new Map(Object.entries(replies)),
-    ordered: true,
   };
 }
 

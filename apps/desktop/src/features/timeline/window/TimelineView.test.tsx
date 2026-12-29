@@ -1381,6 +1381,29 @@ test('a comment GitHub takes long after it was sent says when GitHub took it, an
   expect(words()).toContain('2 min ago');
 });
 
+test('a review’s threads are in the file tree’s order from the first they’re drawn, with the pull request’s files not known', async () => {
+  threads = held(
+    'ready',
+    ['b.ts', 'README.md', 'src/net/retry.ts', 'src/a.ts'].map((path) => ({
+      ...thread(path, 41),
+      path,
+    })),
+  );
+  const host = await drawTimeline();
+  const orders = new Set<string>();
+  const watch = new MutationObserver(() => {
+    const keys = [...host.querySelectorAll('li[data-key^="R1/"]')].map((row) =>
+      row.getAttribute('data-key'),
+    );
+    if (keys.length > 0) orders.add(keys.join(' '));
+  });
+  watch.observe(host, { childList: true, subtree: true });
+  onTestFinished(() => watch.disconnect());
+  act(() => takeTimeline(readWith([review(4)])));
+  await settle();
+  expect([...orders]).toEqual(['R1/src/net/retry.ts R1/src/a.ts R1/README.md R1/b.ts']);
+});
+
 test('a thread that goes leaves the keyboard to the next line, and the diff beside stays', async () => {
   threads = held('ready', [thread('T1', 41), thread('T2', 50), thread('T3', 60)]);
   said.beside = true;
