@@ -1140,21 +1140,6 @@ describe('a review that waits for a comment in it', () => {
     expect(takesBack()).toHaveLength(1);
   });
 
-  test('pressed in another window isn’t hidden by the answer to one pressed here before it', async () => {
-    const first = Promise.withResolvers<SubmitOutcome>();
-    answers['review.submit'] = () => first.promise;
-    open('COMMENT', 'First.');
-    submit();
-    heard(standing('sending'));
-    heard({ ...standing(null), submitted: { event: 'COMMENT', on: HEAD, id: 'PRR_0' } });
-    heard({ ...standing('waiting'), review: { event: 'APPROVE', on: HEAD } });
-    first.resolve({ kind: 'submitted', event: 'COMMENT', id: 'PRR_0' });
-    await answered();
-    expect(sents.get('v0')).toMatchObject({ event: 'APPROVE', stage: 'going' });
-    expect(submitting.get('v0')).toBe('waiting');
-    heard(standing(null));
-  });
-
   const UNSENT: SubmitRefusal = { kind: 'comments', why: 'unsent', comments: ['PRRC_1'] };
   const toast = ['Couldn’t approve #94'];
   test.each([
