@@ -1222,6 +1222,22 @@ describe('viewed files', () => {
     expect([...closed]).toEqual(['d1']);
   });
 
+  it('put a large file the reader loads in once, though a mark changes as it’s on its way', async () => {
+    const loader = new Loader(work);
+    loader.setWhitespace(true);
+    loader.take({ ...state('shown', 'local'), files: aAndB('large') });
+    await frames();
+    drawing = drawReady(loader);
+    onScreen = ['d0', 'd1'];
+    events?.load('d1');
+    drawing.setMarks(marksOf([['src/a.ts', 'viewed']]));
+    await waitFor(() => linesOf('d1').length > 0);
+    onScreen = ['d0'];
+    events?.file('d0');
+    await frames();
+    expect(linesOf('d1')).toHaveLength(1);
+  });
+
   it('go to the next view as they are: closed by its mark, open once cleared, and opened again', async () => {
     const loader = new Loader(work);
     loader.setWhitespace(true);

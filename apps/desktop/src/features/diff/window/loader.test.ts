@@ -936,6 +936,13 @@ describe('a tab’s diff in the window', () => {
       expect(linesIn(heard)).toEqual(['lines d12 local', 'lines d13 local', 'lines d14 local']);
     });
 
+    it('has the next load the large file asked for before its files are listed', async () => {
+      const { files, loader, copy } = await heldAt(state(null, null, NEXT));
+      copy.load('d14');
+      loader.take(state(files, 'local', NEXT));
+      expect(loader.awaits('d14')).toBe(true);
+    });
+
     it('stops once the next is drawn', async () => {
       const { loader, heard, reads, come } = await heldAt(
         state([versions('f0.ts')], 'local', NEXT),
