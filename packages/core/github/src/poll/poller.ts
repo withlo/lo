@@ -24,7 +24,13 @@ import {
   type GithubCause,
   type GithubErrorDetail,
 } from '../errors.ts';
-import { readPullFiles, type PullFiles, type ReadFiles } from '../files.ts';
+import {
+  firstFilesPage,
+  readPullFiles,
+  type FilesPage,
+  type PullFiles,
+  type ReadFiles,
+} from '../files.ts';
 import { unchecked } from '../json.ts';
 import { readMergeFacts, type MergeFacts } from '../merge.ts';
 import type {
@@ -1124,7 +1130,12 @@ export class Poller {
     this.#cache = options.cache;
     this.#config = pollConfig(options.config);
     this.#queue = new RequestQueue(this.#config.writeSpacing, this.#config.monotonic);
-    this.#pullFiles = new SharedPullFiles((...asked) => this.#readPullFiles(...asked), this.#queue);
+    this.#pullFiles = new SharedPullFiles(
+      (...asked) => this.#readPullFiles(...asked),
+      this.#queue,
+      (pull, limits, gate) =>
+        this.#answered((client) => firstFilesPage(client.gated(gate), pull, limits)),
+    );
     this.#readNeighbours = options.readNeighbours;
     this.#seen = options.seen;
     this.#guard = options.guard;
@@ -2521,15 +2532,34 @@ export class Poller {
     return this.#pullFiles.read(pull, head, limits, asker);
   }
 
+  /**
+   * Asks for the first page of `pull`'s files for `asker` beside the read that says which head it's
+   * at, as whoever opens a pull request on its diff waits for both. {@link Poller.pullFiles} begins
+   * with it ({@link SharedPullFiles.begin}). While GitHub has told Lo to wait, nothing is asked for
+   * ahead of when it's needed.
+   */
+  beginPullFiles(pull: PullRef, limits: ReadFiles, asker: FilesAsker): void {
+    if (this.#status.rateLimit.kind === 'paused') return;
+    this.#pullFiles.begin(pull, limits, asker);
+  }
+
   async #readPullFiles(
     pull: PullRef,
     limits: ReadFiles,
     gate: RequestGate,
     head: string,
+    first?: Promise<FilesPage | undefined>,
   ): Promise<PullFiles> {
-    const client = await this.#client();
     const count = await this.#countFiles(pull, head);
-    const result = await settle(readPullFiles(client.gated(gate), pull, limits, count));
+    return this.#answered((client) =>
+      readPullFiles(client.gated(gate), pull, limits, count, first),
+    );
+  }
+
+  /** Does `read` as this account, and takes in how it went. */
+  async #answered<T>(read: (client: GithubClient) => Promise<T>): Promise<T> {
+    const client = await this.#client();
+    const result = await settle(read(client));
     this.#answeredWith(client, result);
     if (result.ok) return result.value;
     throw result.error;

@@ -125,6 +125,7 @@ function diffTab(reads: Partial<DiffReads>) {
               ? readPullFiles(client, pull, limits)
               : Promise.reject(new FilesUnwanted(pull)),
           )),
+      beginPullFiles: reads.beginPullFiles ?? (() => Promise.resolve()),
     },
     publish: (state) => sent.push(state),
     drawn: (head) => drawn.push(head),
@@ -282,6 +283,42 @@ describe('a pull request’s diff', { timeout: 60_000 }, () => {
     });
   });
 
+  it('asks for the first page of a new pull request’s files before its head is known, once', () => {
+    const asked: (() => boolean)[] = [];
+    const { diff } = diffTab({
+      beginPullFiles: (login, pull, _limits, wanted) => {
+        expect([login, pull.number]).toEqual(['rozed-bot', APP_PULL.number]);
+        asked.push(wanted);
+        return Promise.resolve();
+      },
+      github: () => new Promise(() => {}),
+    });
+    const known = e2eInfo();
+    const fresh = { ...known, shown: undefined, latest: undefined, fresh: true };
+    // Lo has yet to look at what it saved, nobody's signed in, or it's a run of a stack's layers.
+    for (const info of [
+      { ...fresh, fresh: undefined },
+      { ...fresh, acting: { kind: 'anonymous' as const } },
+      { ...fresh, compareFrom: APP_PULL.firstBase },
+    ]) {
+      diff.update(info);
+      diff.begin();
+    }
+    expect(asked).toEqual([]);
+    diff.update(fresh);
+    diff.begin();
+    diff.begin();
+    expect(asked.map((wanted) => wanted())).toEqual([true]);
+    // Never as an account the tab has left.
+    diff.update({ ...fresh, acting: { kind: 'account', login: 'someone-else' } });
+    expect(asked.map((wanted) => wanted())).toEqual([false]);
+    diff.update(fresh);
+    // Once GitHub has said the head, whoever reads the files at it wants the page.
+    diff.update(known);
+    diff.begin();
+    expect(asked.map((wanted) => wanted())).toEqual([false]);
+  });
+
   it('never takes GitHub’s list of another head’s files', async () => {
     const client = replayClient();
     const { diff, sent } = diffTab({ github: (_acting, request) => request(client) });
@@ -309,6 +346,69 @@ describe('a pull request’s diff', { timeout: 60_000 }, () => {
     // A place in the files as they were listed before names none of these.
     const { place } = find(before, 'src/parser.ts');
     await expect(diff.texts(listOf(before), [place])).rejects.toMatchObject({ code: 'moved' });
+  });
+
+  it('gives the texts of the diff the window drew until it draws the next', async () => {
+    const repo = await e2eClone();
+    await repo.fetchCommits(APP_PULL.number, [parseOid(APP_PULL.firstHead)]);
+    const { diff, settled } = diffTab({ clone: () => Promise.resolve(repo) });
+    const next = { ...e2eInfo(READY), shown: APP_PULL.firstHead, latest: APP_PULL.firstHead };
+    const nextReady: LocalState = {
+      ...READY,
+      head: APP_PULL.firstHead,
+      base: APP_PULL.firstBase,
+      mergeBase: APP_PULL.firstBase,
+    };
+    diff.update(e2eInfo(READY));
+    const was = await settled((each) => each.from === 'local');
+    const large = find(was, 'data/numbers.txt').place;
+    diff.drawn(APP_PULL.head, null);
+
+    // The next is on its way, and then in, while what's drawn stays, as for a comment written there.
+    diff.update(next);
+    const texts = expect.objectContaining({ kind: 'texts' });
+    expect(await diff.texts(listOf(was), [large])).toEqual([texts]);
+    diff.update({ ...next, local: nextReady });
+    const now = await settled((each) => each.at === APP_PULL.firstHead && each.from === 'local');
+    expect(await diff.texts(listOf(was), [large])).toEqual([texts]);
+    const { place } = find(now, 'src/legacy.ts');
+    expect(await diff.texts(listOf(now), [place])).toEqual([texts]);
+
+    diff.drawn(APP_PULL.firstHead, null);
+    await expect(diff.texts(listOf(was), [large])).rejects.toMatchObject({ code: 'moved' });
+    expect(await diff.texts(listOf(now), [place])).toEqual([texts]);
+  });
+
+  it('says a file whose versions GitHub no longer gives couldn’t be downloaded', async () => {
+    const repo = await e2eClone();
+    const lacking = new Proxy(repo, {
+      get(target, property) {
+        if (property === 'readBlob') return () => Promise.resolve(undefined);
+        if (property === 'download') return () => Promise.reject(new Error('not our ref'));
+        const value: unknown = Reflect.get(target, property, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    const { diff, settled } = diffTab({ clone: () => Promise.resolve(lacking) });
+    diff.update(e2eInfo(READY));
+    const state = await settled((each) => each.from === 'local');
+    expect(await diff.texts(listOf(state), [find(state, 'src/parser.ts').place])).toEqual([
+      { kind: 'missing', why: 'not our ref', reason: 'It couldn’t be downloaded.' },
+    ]);
+  });
+
+  it('lets the diff the window drew go with the account that read it', async () => {
+    const repo = await e2eClone();
+    const { diff, settled } = diffTab({ clone: () => Promise.resolve(repo) });
+    const next = { ...e2eInfo(), shown: APP_PULL.firstHead, latest: APP_PULL.firstHead };
+    diff.update(e2eInfo(READY));
+    const was = await settled((each) => each.from === 'local');
+    diff.drawn(APP_PULL.head, null);
+    diff.update({ ...next, acting: { kind: 'account', login: 'Rozed-Bot' } });
+    expect(await diff.texts(listOf(was), [0])).toHaveLength(1);
+
+    diff.update({ ...next, acting: { kind: 'account', login: 'someone-else' } });
+    await expect(diff.texts(listOf(was), [0])).rejects.toMatchObject({ code: 'moved' });
   });
 
   it('reads a file whole in the base only once it knows where the files start', async () => {
