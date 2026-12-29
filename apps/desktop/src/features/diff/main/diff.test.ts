@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { parseOid, type Repo } from '@lo/git';
-import { FilesUnwanted, GithubClient, readPullFiles, Token } from '@lo/github';
+import { FilesUnwanted, GithubClient, type PullFile, readPullFiles, Token } from '@lo/github';
 import { fileFolders, replayFetch } from '@lo/testing';
 import { APP_PULL, gitProgram, RepoServer, writeAppRemote } from '@lo/testing/git';
 import { describe, expect, it, onTestFinished } from 'vitest';
@@ -326,6 +326,21 @@ describe('a pull request’s diff', { timeout: 60_000 }, () => {
     await new Promise((resolve) => setTimeout(resolve, 500));
 
     expect(sent.every((state) => state.files === null)).toBe(true);
+  });
+
+  it('takes a list of only deleted files, which names no head, where GitHub is still at this one', async () => {
+    const counts = { additions: 0, deletions: 1, changes: 1 };
+    const files: PullFile[] = [{ filename: 'gone.ts', status: 'removed', ...counts }];
+    for (const head of [APP_PULL.head, undefined, APP_PULL.firstHead]) {
+      const { diff, sent } = diffTab({
+        pullFiles: () => Promise.resolve({ files, head, cutShort: undefined }),
+      });
+      diff.update(e2eInfo());
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(sent.at(-1)?.files?.map((file) => file.path.text)).toEqual(
+        head === APP_PULL.firstHead ? undefined : ['gone.ts'],
+      );
+    }
   });
 
   it('starts again where the head meets another base than it did', async () => {

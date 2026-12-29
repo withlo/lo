@@ -1,5 +1,5 @@
 import { type ChangedEntry, parseOid, type Repo } from '@lo/git';
-import { GithubClient, GithubError, Token } from '@lo/github';
+import { GithubClient, GithubError, type PullFile, Token } from '@lo/github';
 import { replayFetch } from '@lo/testing';
 import { APP_PULL, RepoServer } from '@lo/testing/git';
 import { describe, expect, it, onTestFinished } from 'vitest';
@@ -672,6 +672,21 @@ describe('TreeTab', () => {
     expect(listed(state)).toEqual(['README.md', 'short.txt']);
     expect(changes(state)).toEqual(['added short.txt']);
     expect(state.omitted).toBe(1);
+  });
+
+  it('takes a list of only deleted files, which names no head, where GitHub is still at this one', async () => {
+    const counts = { additions: 0, deletions: 1, changes: 1 };
+    const files: PullFile[] = [{ filename: 'gone.ts', status: 'removed', ...counts }];
+    for (const head of [APP_PULL.head, undefined, APP_PULL.firstHead]) {
+      const { tree, sent } = treeTab({
+        pullFiles: () => Promise.resolve({ files, head, cutShort: undefined }),
+      });
+      tree.update(e2eInfo());
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(sent.at(-1)?.changes?.map(({ change, path }) => `${change} ${path.text}`)).toEqual(
+        head === APP_PULL.firstHead ? undefined : ['deleted gone.ts'],
+      );
+    }
   });
 
   it('shows every changed file, however long its path, known by its digest, and finds it', async () => {

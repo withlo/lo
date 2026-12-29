@@ -48,7 +48,6 @@ import type {
   Version,
   WholeText,
 } from '../contract.ts';
-import { listedAt } from './listed.ts';
 import {
   conflictedVersions,
   githubVersions,
@@ -820,7 +819,7 @@ export class DiffTab {
         (compared === 'failed' ? undefined : compared) ?? (await this.#pullFiles(at, acting, pull));
       // The local copy's say wins, and a list of a newer head than the one on screen isn't its.
       if (!listed || !this.#current(at) || at.from !== undefined) return;
-      if (!listedAt(listed.files, at.head)) {
+      if (listed.head !== undefined && listed.head !== at.head) {
         this.#options.log('GitHub listed the files of a newer head; waiting for the local copy');
         return;
       }
@@ -849,6 +848,7 @@ export class DiffTab {
     );
     return {
       files: listed.files,
+      head: listed.head,
       partial: listed.cutShort !== undefined || listed.files.length >= MAX_FILES,
     };
   }
@@ -871,7 +871,7 @@ export class DiffTab {
           ? readComparison(client, repository, compareFrom, at.head, undefined)
           : Promise.resolve(undefined),
       );
-      return compared && { files: compared.files, partial: compared.capped };
+      return compared && { files: compared.files, head: at.head, partial: compared.capped };
     } catch (error) {
       this.#options.log(`GitHub couldn't compare ${compareFrom} with the head: ${describe(error)}`);
       return 'failed';
@@ -901,6 +901,8 @@ function repositoryOf({ repository }: PullTabInfo): RepoRef {
 /** The files GitHub listed, and whether it left some out. */
 interface GithubFiles {
   readonly files: readonly PullFile[];
+  /** The head they're of, which can be past the one on screen, or nothing where that isn't known. */
+  readonly head: string | undefined;
   readonly partial: boolean;
 }
 
