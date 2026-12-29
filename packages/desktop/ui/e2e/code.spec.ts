@@ -1090,7 +1090,7 @@ test('a push that cuts off the end of the whole file, or all of it, with that on
   }
 });
 
-test('in the whole file, a search that finds nothing has the screen as it was before it', async () => {
+test('in the whole file, a search that finds nothing has the screen as it was before it, a push since or not', async () => {
   const page = await openWhole();
   await page.evaluate(() => {
     window.harness.fileCursor(2);
@@ -1098,6 +1098,15 @@ test('in the whole file, a search that finds nothing has the screen as it was be
   });
   await frames(page);
   await comesBack(page, 2);
+  // A push meanwhile puts more lines over it.
+  const before = await lineTop(page, 30);
+  await page.evaluate(() => {
+    window.harness.find('line 200');
+    window.harness.pushFile(40);
+    window.harness.find('');
+  });
+  await frames(page);
+  near([await lineTop(page, 30)], [before]);
 });
 
 test('in the whole file, a peek under a line partly above the top of the screen opens under it, the line staying where it is', async () => {
