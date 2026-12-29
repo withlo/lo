@@ -6412,7 +6412,7 @@ class View implements DiffView {
         return { path: file.path, lines, text };
       }),
     );
-    const number = (side: Side): Extension =>
+    const numbers = (side: Side): Extension =>
       numbersGutter(`cm-lineNumbers lo-inlinenumbers lo-inlinenumbers--${side}`, (line) => {
         const number = layout.lineAt(line)[side];
         return number > 0 ? String(number) : undefined;
@@ -6424,8 +6424,8 @@ class View implements DiffView {
         extensions: [
           this.#common('inline'),
           EditorView.contentAttributes.of({ 'aria-label': 'Changes' }),
-          number('old'),
-          number('new'),
+          numbers('old'),
+          numbers('new'),
           threadLane(),
           markerGutter({
             clicked: (first, last) => this.#clickedBall('inline', first, last),
