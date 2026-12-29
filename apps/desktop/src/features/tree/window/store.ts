@@ -108,7 +108,8 @@ const keptChoices = z.object({
 
 /**
  * What to keep of `chosen`, for `tab`: only the folders it has that aren't as they'd start, the
- * outermost first, for as many as main takes.
+ * outermost first, for as many as main takes. While what changed isn't known, as offline, neither is
+ * how they'd start: all of them.
  */
 function keep(chosen: Choices, tab: string): z.output<typeof keptChoices> | undefined {
   const start = startingOpen(tab);
@@ -120,7 +121,9 @@ function keep(chosen: Choices, tab: string): z.output<typeof keptChoices> | unde
   );
   const changed = [
     ...opened.map((key) => [key, true] as const),
-    ...[...chosen.closed].filter((key) => start.has(key)).map((key) => [key, false] as const),
+    ...[...chosen.closed]
+      .filter((key) => start.has(key) || !state?.changes)
+      .map((key) => [key, false] as const),
   ].toSorted(([a], [b]) => a.length - b.length);
   let room = PLACE_LIMIT - JSON.stringify({ folders: {}, changedOnly: false }).length;
   const fits = changed.filter(([key]) => {
@@ -160,12 +163,12 @@ export const onScreen = tabState<string | undefined, string>(() => undefined, {
   read: (key) => key,
 });
 
-/** Where each tab's tree is scrolled, but at its top. */
+/** Where each tab's tree is scrolled, once it's been drawn. */
 export const place = tabState<FileTreePlace | undefined, Pick<FileTreePlace, 'row' | 'past'>>(
   () => undefined,
   {
     part: 'treeRow',
-    schema: z.object({ row: z.string(), past: z.number() }),
+    schema: z.object({ row: z.string().optional(), past: z.number() }),
     write: (at) => at && { row: at.row, past: at.past },
     read: (at) => at,
   },
@@ -195,7 +198,7 @@ export function isUnread({ listing, changes }: TreeState): boolean {
 export const outdated = tabState<boolean>(() => false);
 
 /** The newest state of each tab whose folders are on their way, which shows once they're here. */
-const arriving = new Map<string, TreeState>();
+const arriving = tabState<TreeState | undefined>(() => undefined);
 
 /**
  * Takes what main sent, and shows it once all that's open in it is here, so the tree is first drawn
@@ -205,16 +208,15 @@ export function showState(state: TreeState): void {
   const { id, at } = state;
   const last = states.get(id);
   if (isUnread(state) && last !== undefined && !isUnread(last) && state.problem === null) {
-    arriving.delete(id);
+    arriving.set(id, undefined);
     outdated.set(id, true);
     return;
   }
-  const waits = arriving.get(id)?.at === at;
-  arriving.delete(id);
-  if (waits) {
+  if (arriving.get(id)?.at === at) {
     arriving.set(id, state);
     return;
   }
+  arriving.set(id, undefined);
   if (at !== null && state.listing.kind === 'folders') {
     const has = folders.get(id);
     const known = has.at === at ? has.entries : undefined;
@@ -224,9 +226,10 @@ export function showState(state: TreeState): void {
       outdated.set(id, last !== undefined);
       const reads = inBatches(unread).map((batch) => readFolders(id, at, batch));
       void Promise.all(reads).then((read) => {
+        // Its tab may have closed meanwhile, or another commit's come.
         const newest = arriving.get(id);
         if (newest?.at !== at) return;
-        arriving.delete(id);
+        arriving.set(id, undefined);
         take(newest, new Map(read.flatMap((entries) => [...entries])));
       });
       return;

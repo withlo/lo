@@ -196,7 +196,7 @@ describe('FileTree', () => {
     const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get');
     height.mockReturnValue(ROW_HEIGHT * 10);
     onTestFinished(() => height.mockRestore());
-    const at = vi.fn<(place: FileTreePlace | undefined) => void>();
+    const at = vi.fn<(place: FileTreePlace) => void>();
     const tree = (
       first: string[],
       place?: FileTreePlace,
@@ -223,11 +223,22 @@ describe('FileTree', () => {
     const gone = render(tree([], { row: 'gone', past: 5 }));
     expect(scrolledTo(gone)).toBe(ROW_HEIGHT * 21);
     expect(scrolledTo(render(tree([])))).toBe(ROW_HEIGHT * 21);
-    // At its top, what comes there shows.
-    const top = render(<FileTree rows={fortyFiles()} onPlace={at} />);
-    expect(at).toHaveBeenLastCalledWith(undefined);
-    rerender(top, <FileTree rows={fortyFiles('a')} onPlace={at} />);
+    // Left at its very top, it's there again, and what comes there shows.
+    const top = render(tree([], { past: 0 }));
     expect(scrolledTo(top)).toBe(0);
+    expect(at).toHaveBeenLastCalledWith({ row: undefined, past: 0, reveals: undefined });
+    rerender(top, tree(['a']));
+    expect(scrolledTo(top)).toBe(0);
+    expect(scrolledTo(render(tree([], { past: 0, reveals: 1 }, reveal)))).toBe(0);
+    expect(scrolledTo(render(tree([], { past: 0 }, { key: 'f30', count: 1 })))).toBe(
+      ROW_HEIGHT * 21,
+    );
+    // Drawn before its rows come, it's been left nowhere yet.
+    at.mockClear();
+    const none = render(<FileTree rows={[]} current="f30" onPlace={at} />);
+    expect(at).not.toHaveBeenCalled();
+    rerender(none, tree([]));
+    expect(scrolledTo(none)).toBe(ROW_HEIGHT * 21);
   });
 
   it('draws again only the rows that changed, each with what it says now', () => {

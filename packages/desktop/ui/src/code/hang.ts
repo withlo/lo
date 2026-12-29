@@ -80,7 +80,8 @@ const first = Decoration.mark({ class: 'lo-first' });
 function hangs(view: EditorView): DecorationSet {
   const builder = new RangeSetBuilder<Decoration>();
   const { doc, tabSize } = view.state;
-  // Ranges either side of a collapsed block can meet on one line, which is marked once.
+  // Ranges can meet on one line, either side of a collapsed block, or in a line so long that only
+  // parts of it are drawn: it's marked once.
   let pos = 0;
   for (const { from, to } of view.visibleRanges) {
     for (pos = Math.max(from, pos); pos <= to;) {

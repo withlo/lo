@@ -136,6 +136,7 @@ export function treeTab(
   reads: Partial<TreeReads>,
   wholeLimit?: number,
   retryWait?: (failures: number) => number,
+  renamesWait?: number,
 ) {
   const sent: TreeState[] = [];
   const lines: string[] = [];
@@ -159,6 +160,7 @@ export function treeTab(
     log: (line) => lines.push(line),
     wholeLimit,
     retryWait,
+    renamesWait,
   });
   onTestFinished(() => tree.close());
   /** Waits until what it last sent passes `ready`, and returns it. */

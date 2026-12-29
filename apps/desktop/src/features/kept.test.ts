@@ -5,15 +5,26 @@
 
 import { expect, onTestFinished, test } from 'vitest';
 
+import type { Result } from '../ipc/contract.ts';
 import type { ViewPlace } from './tab/contract.ts';
 import { keepPlaces, savePlaces, takePlaces } from './tab/window/places.ts';
 import type { PullTab } from './tab/window/shared.ts';
+import { tabsStore } from './tab/window/store.ts';
 import type { TimelineView } from './timeline/contract.ts';
 import { rowsIn, takeRevisions } from './timeline/window/store.ts';
 import type { TreeState } from './tree/contract.ts';
 import { model } from './tree/window/model.ts';
 import { followFile } from './tree/window/shared.ts';
-import { choices, onScreen, place, setOpen, shown, showState } from './tree/window/store.ts';
+import {
+  choices,
+  folders as treeFolders,
+  onScreen,
+  place,
+  setOpen,
+  shown,
+  showState,
+  states,
+} from './tree/window/store.ts';
 
 const AT = '2026-11-06T12:00:00Z';
 const COMMITS = ['a', 'b', 'c'].map((letter) => letter.repeat(40));
@@ -135,6 +146,35 @@ test('a tree keeps the folders that aren’t as they’d start, its filter and w
   savePlaces();
   expect(kept.folders).toBeUndefined();
   expect(kept.treeRow).toBeUndefined();
+});
+
+test('while what changed isn’t known, as offline, a tree keeps every folder closed by hand, and its top as a place', () => {
+  const kept = keptPlaces();
+  takePlaces([tab('v8')], {});
+  showState({ ...tree('v8', ['docs/a.md', 'src/a.ts'], []), changes: null, changesFrom: null });
+  setOpen('v8', 'src', false);
+  choices.update('v8', (now) => ({ ...now, changedOnly: true }));
+  place.set('v8', { row: undefined, past: 0, reveals: undefined });
+  savePlaces();
+  takePlaces([tab('v9')], { v9: kept });
+  expect(choices.get('v9')).toMatchObject({ changedOnly: true, closed: new Set(['src']) });
+  expect(place.get('v9')).toEqual({ past: 0 });
+});
+
+test('a tab closed while the folders of its tree are on their way keeps nothing of it', async () => {
+  const { promise: sent, resolve: send } = Promise.withResolvers<Result<unknown>>();
+  Reflect.set(window, 'lo', { invoke: () => sent, subscribe: () => () => undefined });
+  onTestFinished(() => void Reflect.deleteProperty(window, 'lo'));
+  tabsStore.setState({ tabs: [tab('v10')], active: 'v10' });
+  showState({ ...tree('v10', [], ['src/a.ts']), listing: { kind: 'folders', root: [] } });
+  tabsStore.setState({ tabs: [], active: undefined });
+  send({ ok: true, value: [{ path: { text: 'src' }, entries: [] }] });
+  // The answer is taken, or not, as soon as it's read.
+  await new Promise((read) => {
+    setTimeout(read);
+  });
+  expect(states.get('v10')).toBeUndefined();
+  expect(treeFolders.get('v10').at).toBeNull();
 });
 
 test('a tree with more folders turned by hand than main takes keeps the outermost', () => {

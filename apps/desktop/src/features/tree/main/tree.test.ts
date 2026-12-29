@@ -1,4 +1,4 @@
-import { parseOid, type Repo } from '@lo/git';
+import { type ChangedEntry, parseOid, type Repo } from '@lo/git';
 import { GithubClient, GithubError, Token } from '@lo/github';
 import { replayFetch } from '@lo/testing';
 import { APP_PULL, RepoServer } from '@lo/testing/git';
@@ -69,17 +69,35 @@ function githubFrom(cassette: string) {
   };
 }
 
-/** `repo`, whose changes are too large for it to list. */
-function refusesChanges(repo: Repo): Repo {
+/** `repo`, with `method` in place of its own `name`. */
+function withMethod<K extends keyof Repo>(repo: Repo, name: K, method: Repo[K]): Repo {
   return new Proxy(repo, {
     get(target, property) {
-      if (property === 'compareRevisions') {
-        return () => Promise.resolve({ refused: true, limit: 200 * 2 ** 20 });
-      }
+      if (property === name) return method;
       const value: unknown = Reflect.get(target, property, target);
       return typeof value === 'function' ? value.bind(target) : value;
     },
   });
+}
+
+/** `repo`, which can't say what changed. */
+function saysNoChanges(repo: Repo): Repo {
+  return withMethod(repo, 'changedEntries', () => Promise.reject(new Error('the clone is busy')));
+}
+
+/** A file git says was `A`dded or `D`eleted, at `path`. */
+function rawEntry(status: 'A' | 'D', path: string): ChangedEntry {
+  const oid = parseOid('1'.repeat(40));
+  const none = parseOid('0'.repeat(40));
+  const added = status === 'A';
+  return {
+    path: Buffer.from(path),
+    status,
+    oldMode: added ? undefined : 'regular',
+    newMode: added ? 'regular' : undefined,
+    oldOid: added ? none : oid,
+    newOid: added ? oid : none,
+  };
 }
 
 describe('TreeTab', () => {
@@ -282,11 +300,13 @@ describe('TreeTab', () => {
     const server = new RepoServer();
     onTestFinished(() => server.remove());
     const remote = server.repo('o', 'r');
-    remote.write('README.md', 'base\n').write('Cargo.lock', 'a\n').commit('base');
+    remote
+      .write('.gitattributes', 'gen/** linguist-generated\nCargo.lock -linguist-generated\n')
+      .write('Cargo.lock', 'a\n')
+      .commit('base');
     remote.publish('refs/heads/trunk');
     const base = remote.head();
     remote
-      .write('.gitattributes', 'gen/** linguist-generated\nCargo.lock -linguist-generated\n')
       .write('gen/api.ts', 'export {};\n')
       .write('src/a.ts', 'a\n')
       .write('Cargo.lock', 'b\n')
@@ -301,7 +321,13 @@ describe('TreeTab', () => {
       baseBranch: 'trunk',
       base,
     });
-    const { tree, settled } = treeTab({ clone: () => Promise.resolve(repo) });
+    // The copy lacks `.gitattributes`, and GitHub is slow to give it.
+    const { promise: answered, resolve: answer } = Promise.withResolvers<void>();
+    const slow = withMethod(repo, 'downloadAttributes', async (rev, paths) => {
+      await answered;
+      return repo.downloadAttributes(rev, paths);
+    });
+    const { tree, settled } = treeTab({ clone: () => Promise.resolve(slow) });
     tree.update({
       ...e2eInfo({
         kind: 'ready',
@@ -315,9 +341,18 @@ describe('TreeTab', () => {
       number: 1,
       shown: head,
     });
-    const state = await settled((sent) => sent.changes !== null);
+    // What changed shows meanwhile, with what the files' names say.
+    const first = await settled((sent) => sent.changes !== null);
+    expect(first.listing.kind).toBe('whole');
+    expect(changes(first)).toEqual([
+      'added gen/api.ts',
+      'added src/a.ts',
+      'added yarn.lock (lockfile)',
+      'modified Cargo.lock (lockfile)',
+    ]);
+    answer();
+    const state = await settled((sent) => changes(sent).join().includes('(attribute)'));
     expect(changes(state)).toEqual([
-      'added .gitattributes',
       'added gen/api.ts (attribute)',
       'added src/a.ts',
       'added yarn.lock (lockfile)',
@@ -479,15 +514,97 @@ describe('TreeTab', () => {
   });
 
   it('lists the files without what changed once neither the local copy nor GitHub can say it', async () => {
-    const refusing = refusesChanges(await e2eClone());
+    const failing = saysNoChanges(await e2eClone());
     const { tree, settled } = treeTab({
-      clone: () => Promise.resolve(refusing),
+      clone: () => Promise.resolve(failing),
       github: () => Promise.reject(new Error('GitHub is down')),
     });
     tree.update(e2eInfo(READY));
     const state = await settled((each) => each.listing.kind !== 'loading');
     expect(listed(state)).toEqual(E2E_FILES);
     expect(state).toMatchObject({ changes: null, problem: { what: 'changes' } });
+  });
+
+  it('has nothing to say of a failure once the local copy says what changed', async () => {
+    const repo = await e2eClone();
+    let failed = false;
+    const flaky = withMethod(repo, 'changedEntries', (from, to) => {
+      if (failed) return repo.changedEntries(from, to);
+      failed = true;
+      return Promise.reject(new Error('the clone is busy'));
+    });
+    const { tree, sent, settled } = treeTab(
+      {
+        clone: () => Promise.resolve(flaky),
+        github: () => Promise.reject(new Error('GitHub is down')),
+      },
+      undefined,
+      () => 5,
+    );
+    tree.update(e2eInfo(READY));
+    const state = await settled((each) => each.changesFrom === 'local');
+    expect(sent.some((each) => each.problem?.what === 'changes')).toBe(true);
+    expect(state.problem).toBeNull();
+  });
+
+  it('says what changed with nothing to download where no file may be renamed', async () => {
+    const repo = await e2eClone();
+    const added = withMethod(repo, 'changedEntries', () =>
+      Promise.resolve([rawEntry('A', 'new.ts')]),
+    );
+    const { tree, settled } = treeTab({
+      clone: () =>
+        Promise.resolve(
+          withMethod(added, 'compareRevisions', () =>
+            Promise.reject(new Error('this test downloads nothing')),
+          ),
+        ),
+    });
+    tree.update(e2eInfo(READY));
+    const state = await settled((sent) => sent.changes !== null);
+    expect(changes(state)).toEqual(['added new.ts']);
+    expect(state).toMatchObject({ changesFrom: 'local', problem: null });
+  });
+
+  it('shows a renamed file as one gone and one come while GitHub is slow to give what’s in them', async () => {
+    const repo = await e2eClone();
+    const { promise: answered, resolve: answer } = Promise.withResolvers<void>();
+    const slow = withMethod(repo, 'compareRevisions', async (old, now) => {
+      await answered;
+      return repo.compareRevisions(old, now);
+    });
+    const { tree, settled } = treeTab(
+      { clone: () => Promise.resolve(slow) },
+      undefined,
+      undefined,
+      5,
+    );
+    tree.update(e2eInfo(READY));
+    const first = await settled((sent) => sent.changes !== null);
+    expect(listed(first)).toEqual(E2E_FILES);
+    expect(changes(first)).toEqual(
+      expect.arrayContaining(['added src/parser.ts', 'deleted src/parse.ts']),
+    );
+    expect(first).toMatchObject({ changesFrom: null, problem: null });
+    answer();
+    const state = await settled((sent) => sent.changesFrom === 'local');
+    expect(changes(state)).toEqual(E2E_CHANGES);
+  });
+
+  it('shows it so, with no problem to say, while GitHub can’t be reached', async () => {
+    const lost = withMethod(await e2eClone(), 'compareRevisions', () =>
+      Promise.reject(new Error('no network')),
+    );
+    const { tree, settled } = treeTab({
+      clone: () => Promise.resolve(lost),
+      github: () => Promise.reject(new Error('GitHub is down')),
+    });
+    tree.update(e2eInfo(READY));
+    const state = await settled((each) => each.listing.kind !== 'loading');
+    expect(changes(state)).toEqual(
+      expect.arrayContaining(['added src/parser.ts', 'deleted src/parse.ts']),
+    );
+    expect(state).toMatchObject({ listing: { kind: 'whole' }, problem: null });
   });
 
   it('tries the local copy again after it fails', async () => {
@@ -745,7 +862,12 @@ describe('a stack’s layer’s tree', () => {
   });
 
   it('lists the layer’s own files from GitHub, from where it starts, when the local copy refuses the comparison', async () => {
-    const refusing = refusesChanges(await e2eClone());
+    const renaming = withMethod(await e2eClone(), 'changedEntries', () =>
+      Promise.resolve([rawEntry('A', 'e2/new.txt'), rawEntry('D', 'e2/old.txt')]),
+    );
+    const refusing = withMethod(renaming, 'compareRevisions', () =>
+      Promise.resolve({ refused: 'tooLarge', limit: 200 * 2 ** 20 }),
+    );
     const { github } = layerGithub();
     const { tree, settled } = treeTab({ clone: () => Promise.resolve(refusing), github });
     tree.update(

@@ -220,10 +220,13 @@ export function isRowOnScreen(tree: HTMLElement, index: number): boolean {
 /** Rows drawn beyond each end of what's in view, so scrolling never shows a gap. */
 const OVERSCAN = 12;
 
-/** Where a tree is scrolled, but at its top. */
+/** Where a tree is scrolled. */
 export interface FileTreePlace {
-  /** The row at the top of the view, by key. */
-  row: string;
+  /**
+   * The row at the top of the view, by key: none where the tree is at its very top, where what comes
+   * over the rows shows.
+   */
+  row?: string | undefined;
   /** How much of that row is over the top, in pixels. */
   past: number;
   /** How many reveals the tree had been asked for by then ({@link FileTreeProps.reveal}). */
@@ -250,8 +253,8 @@ export interface FileTreeProps extends Omit<HTMLAttributes<HTMLDivElement>, 'chi
    * to be revealed since. Otherwise it opens with that, or `current`, in view.
    */
   place?: FileTreePlace | undefined;
-  /** Says where the tree is as it's scrolled: nothing at its top. */
-  onPlace?: ((place: FileTreePlace | undefined) => void) | undefined;
+  /** Says where the tree is, as it's drawn with rows and as it's scrolled. */
+  onPlace?: ((place: FileTreePlace) => void) | undefined;
   /**
    * Whether two revisions are compared: the files that changed between them stand out, and the
    * pull request's other changes step back.
@@ -320,21 +323,23 @@ export function FileTree({
   /** Says where the tree is scrolled now. */
   const note = (element: HTMLElement) => {
     const top = Math.max(0, element.scrollTop);
-    const index = Math.min(Math.floor(top / ROW_HEIGHT), rows.length - 1);
-    const key = rows[index]?.key;
-    at.current =
-      top === 0 || key === undefined
-        ? undefined
-        : { row: key, past: top - index * ROW_HEIGHT, reveals: reveal?.count };
-    onPlace?.(at.current);
     setView({ top, height: element.clientHeight });
+    // With no rows yet, the reader has left it nowhere.
+    if (rows.length === 0) return;
+    const index = Math.min(Math.floor(top / ROW_HEIGHT), rows.length - 1);
+    at.current = {
+      row: top === 0 ? undefined : rows[index]?.key,
+      past: top === 0 ? 0 : top - index * ROW_HEIGHT,
+      reveals: reveal?.count,
+    };
+    onPlace?.(at.current);
   };
   useLayoutEffect(() => {
     const left =
       !opened.current &&
       at.current !== undefined &&
       at.current.reveals === reveal?.count &&
-      rowOf(rows, at.current.row) >= 0;
+      (at.current.row === undefined || rowOf(rows, at.current.row) >= 0);
     kept.current = left ? undefined : (reveal?.key ?? (opened.current ? undefined : current));
     opened.current = true;
     // Only as it's asked for one, and as it opens: `current` moves without it while it's used.
