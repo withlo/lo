@@ -15,7 +15,7 @@ import { announce, withdraw } from '../../../window/commands/notices.tsx';
 import { inputsInViews } from '../../../window/inputs.ts';
 import { client } from '../../../window/ipc.ts';
 import { contract as tabContract } from '../../tab/contract.ts';
-import { pullOf, tabState, usePull, useTabState } from '../../tab/window/shared.ts';
+import { asksForDiff, pullOf, tabState, usePull, useTabState } from '../../tab/window/shared.ts';
 import type { TreePath } from '../../tree/contract.ts';
 import type { Compared, ComparisonView } from '../contract.ts';
 import { compareFailed } from './failed.ts';
@@ -361,6 +361,7 @@ export function compareTo(
     if (view?.problem) return { why: problemWords(view, view.problem).title };
     return { why: 'The revisions aren’t read yet' };
   }
+  asksForDiff(tab);
   const coming = comparisonComing(tab);
   if (sameCompared(coming, compared)) return 'coming';
   const now = sameCompared(comparedIn(view), compared);
@@ -513,6 +514,7 @@ export async function showRevision(
   from?: string,
 ): Promise<string | undefined> {
   awaited.get(tab)?.();
+  asksForDiff(tab);
   const was = headDrawn(tab);
   const inputs = was === undefined ? undefined : inputsInViews();
   const shows = await loads(tab, head, from);

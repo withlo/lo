@@ -117,6 +117,7 @@ import {
 import { showNow, showRevision } from '../../revisions/window/shared.ts';
 import {
   activeTab,
+  asksForDiff,
   insteadShown,
   localCopyOf,
   namedIn,
@@ -5271,6 +5272,7 @@ export function act(box: Box, offer: Offer): void {
       return;
     case 'loadNewer': {
       const inputs = inputsSoFar();
+      asksForDiff(view);
       tabs()
         .reload({ id: view })
         .then((head) => {

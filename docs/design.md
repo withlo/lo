@@ -697,11 +697,12 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   it, stays where it is otherwise, and brings the next one in no sooner.
 - **What the next one waits for.** Nothing you're at is taken from under you. A comment you're
   writing on lines the next one doesn't have holds it until you close the comment, or GitHub has it:
-  one GitHub doesn't take is in its box again, on its lines. Code you've selected holds it until
-  nothing is, so `c` and `⌘C` take what you picked, and so does a thread you've opened in its
-  popover, until you close that. So do the lines of the file you're in, while they're on their way.
-  The note over the diff says which once it's more than a moment, "r5 waits for your comment", "r5
-  waits for your selection", "r5 waits for the open thread", or, if they're slow, "r5 waits for this
+  one GitHub doesn't take is in its box again, on its lines. Code you select while it loads holds it
+  until nothing is, so `c` and `⌘C` take what you picked, and so does a thread you open in its
+  popover, until you close that; what was selected or open before you asked for it doesn't, so it
+  comes as you ask. The lines of the file you're in hold it too, while they're on their way. The
+  note over the diff says which once it's more than a moment, "r5 waits for your comment", "r5 waits
+  for your selection", "r5 waits for the open thread", or, if they're slow, "r5 waits for this
   file’s lines", with "Show r5", which `⌘R` does too. "Show r5" anywhere else shows it as well, and
   so does going to a thread or a place that only the next one has: the comment is kept as a draft. A
   press, a drag, an input method's word half written, a shortcut half typed, and a dialog, a menu or

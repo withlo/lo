@@ -44,10 +44,12 @@ import {
 import { drawnFor, onDrawn } from './diff/window/tabs.ts';
 import { drawnName, wantPlace } from './diff/window/wanted.ts';
 import { DIFF_VIEW } from './diff/window/whole.ts';
+import { compareEnds, openPicker, setEnd } from './revisions/window/actions.ts';
 import revisions from './revisions/window/index.ts';
 import { headOnScreen, showRevision } from './revisions/window/shared.ts';
+import { run } from './tab/window/Notes.tsx';
 import { refresh } from './tab/window/refresh.ts';
-import { type PullTab, setViewsShown } from './tab/window/shared.ts';
+import { asksForDiff, type PullTab, setViewsShown } from './tab/window/shared.ts';
 import { showFiles, showPull, showTabs } from './tab/window/store.ts';
 import tree from './tree/window/index.ts';
 
@@ -70,6 +72,8 @@ const work = vi.hoisted(() => ({
   texts: undefined as ((files: readonly number[]) => Promise<void>) | undefined,
   /** Whether the push leaves `src/a.ts` as it was too. */
   leaves: false,
+  /** What main does as it's asked for another diff. */
+  asked: undefined as (() => string) | undefined,
 }));
 
 vi.mock('./diff/window/main.ts', async (original) => ({
@@ -127,9 +131,11 @@ const answers: Record<string, (input: unknown) => unknown> = {
   'comments.sizes': () => [],
   'comments.unsaid': () => [],
   'revisions.list': () => undefined,
-  'revisions.compare': () => undefined,
+  'revisions.compare': () => work.asked?.(),
   'revisions.markViewed': () => ({ kind: 'done' }),
   'tab.copy': () => undefined,
+  'tab.refresh': () => undefined,
+  'tab.reload': () => work.asked?.(),
   'tree.current': () => undefined,
   'comments.attachable': () => ({ kind: 'open', login: 'rozed-bot' }),
   'comments.commentable': () => ({
@@ -167,13 +173,14 @@ function filesAt(at: string, files: readonly FileVersions[]): FileVersions[] {
 
 /**
  * Main says the diff is at `at`, with its files, or, with none, that it's on its way, or can't be
- * read for `problem`. Its changes start at `start`.
+ * read for `problem`. Its changes start at `start`, and GitHub has push `newer`.
  */
 function mainAt(
   at: string,
   files: readonly FileVersions[] | null,
   problem: DiffState['problem'] = null,
   start = START,
+  newer: string | null = null,
 ): void {
   const state: DiffState = {
     id: TAB.id,
@@ -190,11 +197,11 @@ function mainAt(
     problem,
   };
   bridge.push('diff.state', state);
-  loadedAt(at);
+  loadedAt(at, newer);
 }
 
-/** Main says the pull request is at `at`, before the diff says it is too. */
-function loadedAt(at: string): void {
+/** Main says the pull request is at `at`, before the diff says it is too, with `newer` on GitHub. */
+function loadedAt(at: string, newer: string | null = null): void {
   showPull({
     id: TAB.id,
     loading: false,
@@ -203,7 +210,7 @@ function loadedAt(at: string): void {
     connection: { kind: 'live' },
     problem: null,
     shown: at,
-    newer: null,
+    newer,
   });
   const revision = { pushedAt: { kind: 'unknown' }, forced: false, pusher: null };
   bridge.push('revisions.comparison', {
@@ -340,6 +347,7 @@ beforeEach(() => {
   TAB = { kind: 'pull', id: `t${number}`, owner: 'rozed-dev', repo: 'e2e', number };
   work.texts = undefined;
   work.leaves = false;
+  work.asked = undefined;
   bridge.calls.length = 0;
 });
 
@@ -444,10 +452,13 @@ function boxes(host: HTMLElement) {
     }));
 }
 
-/** The reader loads r5, whose files come at once and their lines once what's returned is called. */
+/**
+ * The reader asks for r5, whose files come at once and their lines once what's returned is called.
+ */
 function loads(): () => void {
   const { promise, resolve } = Promise.withResolvers<void>();
   work.texts = () => promise;
+  act(() => asksForDiff(TAB.id));
   act(() => mainAt(R5, null));
   act(() => mainAt(R5, FILES));
   return resolve;
@@ -864,8 +875,9 @@ test.each([
   'code selected %s holds the push back, which the note says, until nothing is',
   async (_, takes) => {
     const { host } = await opened();
+    const comes = loads();
     takes();
-    loads()();
+    comes();
     await noteSays(host, 'r5 waits for your selection');
     expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
     // `c` comments on all of its lines, and the push waits for that.
@@ -895,11 +907,117 @@ test.each([
   },
 );
 
+/** The ways the reader asks for r5. */
+const asks: Record<string, () => Promise<unknown>> = {
+  'the banner’s “Show r5”': () => run(TAB.id, { kind: 'reload' }),
+  '`⌘R`': () => refresh(),
+  'the revision picker': () => {
+    openPicker();
+    setEnd(R5);
+    return compareEnds();
+  },
+};
+
+/** What the reader may have in hand, how they take it up, and what's said as it holds a push. */
+const hands = {
+  'a part of a line selected': [() => selects(18, 18), 'r5 waits for your selection'],
+  'lines selected': [() => selects(18, 20), 'r5 waits for your selection'],
+  'a thread open': [
+    () => act(() => void drawnFor(TAB.id)!.view.pinThread('T1', true)),
+    'r5 waits for the open thread',
+  ],
+} as const;
+
+test.each(
+  Object.entries(asks).flatMap(([how, ask]) =>
+    Object.entries(hands).map(([what, [takes, note]]) => ({ how, ask, what, takes, note })),
+  ),
+)(
+  'a push asked for by $how comes with $what before that, and waits for it since then',
+  async ({ ask, takes, note }) => {
+    settingsAre({ 'comments.threads': 'beside' });
+    onTestFinished(() => settingsAre({}));
+    const { host } = await opened(FILES, [thread('T1', 20, R4)]);
+    /** Asks for r5, whose lines come once what's returned is called. */
+    const asked = async () => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      work.texts = () => promise;
+      work.asked = () => {
+        mainAt(R5, null);
+        mainAt(R5, FILES);
+        return R5;
+      };
+      act(() => mainAt(R4, FILES, null, START, R5));
+      await act(ask);
+      await settled();
+      expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
+      return resolve;
+    };
+    takes();
+    const comes = await asked();
+    comes();
+    await settled();
+    expect(onScreen(host)).toMatchObject({ held: false, head: R5, note: undefined });
+    act(() => mainAt(R4, FILES));
+    await settled();
+    // Let go of and taken up again, it's another, though it's the same.
+    takes();
+    const comesAgain = await asked();
+    pressIn(document.activeElement, { key: 'Escape' });
+    await settled();
+    takes();
+    comesAgain();
+    await noteSays(host, note);
+    expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
+    pressIn(document.activeElement, { key: 'Escape' });
+    await settled();
+    expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+  },
+);
+
+test('the very same selected again by one drag since the push was asked for holds it', async () => {
+  const { host } = await opened();
+  selects(18, 20);
+  const comes = loads();
+  // The press puts the caret there, and the drag selects from it.
+  const caret = vi.spyOn(drawnFor(TAB.id)!.view, 'selected').mockReturnValue(undefined);
+  reader('pointerdown', { buttons: 1 });
+  await settled();
+  caret.mockRestore();
+  reader('pointerup');
+  comes();
+  await noteSays(host, 'r5 waits for your selection');
+  expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
+});
+
+test('a selection that ends as focus goes elsewhere by itself, or as its file closes, holds the push back no longer', async () => {
+  const { host } = await opened();
+  let comes = loads();
+  selects(18, 20);
+  comes();
+  await noteSays(host, 'r5 waits for your selection');
+  // As a screen reader moves it, with no key or press of the page's.
+  const [older] = host.querySelectorAll<HTMLElement>('.cm-content');
+  await lively(() => older!.focus());
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+  act(() => mainAt(R4, FILES));
+  await settled();
+  comes = loads();
+  selects(18, 18);
+  comes();
+  await noteSays(host, 'r5 waits for your selection');
+  pressIn(document.activeElement, { key: 'z' });
+  pressIn(document.activeElement, { key: 'a' });
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+});
+
 test('`v`, or a part of a line, holds the push back too, until `Esc`', async () => {
   onTestFinished(() => settingsAre({}));
   const { host } = await opened();
+  const comes = loads();
   selects(18, 18);
-  loads()();
+  comes();
   await noteSays(host, 'r5 waits for your selection');
   pressIn(document.activeElement, { key: 'Escape' });
   await settled();
@@ -918,8 +1036,9 @@ test('a thread opened in its popover holds the push back until it closes, unless
   settingsAre({ 'comments.threads': 'beside' });
   onTestFinished(() => settingsAre({}));
   const { host } = await opened(FILES, [thread('T1', 20, R4)]);
+  const comes = loads();
   act(() => void drawnFor(TAB.id)!.view.pinThread('T1', true));
-  loads()();
+  comes();
   act(() => threadsAre([{ ...thread('T1', 23, R5, R4), originalLine: 20 }]));
   await noteSays(host, 'r5 waits for the open thread');
   expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
@@ -965,6 +1084,7 @@ test('a shortcut’s first key dropped by a click that presses nothing, as Voice
 
 test('a diff off the screen takes nothing from under a selection, a press or a dialog, so its push comes', async () => {
   const { host, draw } = await opened();
+  const comes = loads();
   selects(18, 20);
   const dialog = document.createElement('div');
   dialog.setAttribute('data-lo-over', '');
@@ -973,7 +1093,7 @@ test('a diff off the screen takes nothing from under a selection, a press or a d
   draw('hidden');
   reader('pointerdown', { buttons: 1 });
   onTestFinished(() => reader('pointerup'));
-  loads()();
+  comes();
   await settled();
   draw();
   expect(onScreen(host)).toMatchObject({ held: false, head: R5 });

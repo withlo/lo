@@ -5,10 +5,12 @@
 // hands (`hands.ts`), in the middle of a press, a drag, an input method's word or a shortcut of
 // several keys, whose last could be another's alone; a dialog, a menu or a popover that's open, which
 // is about the diff they see, and a command chosen in one, which runs a moment after it closes; and
-// for a second at most, what a key held down or the wheel moves. They can have it at once by `⌘R`, by
-// the note over the diff, or by asking for its revision or for something only it has, but not from
-// under their hands, or a dialog other than the one they ask in.
+// for a second at most, what a key held down or the wheel moves. What they ask for doesn't wait for
+// code they'd selected, or a thread they'd opened, before they asked: that's done with. As it waits,
+// they can have it at once by `⌘R`, by the note over the diff, or by asking for its revision or for
+// something only it has, but not from under their hands, or a dialog other than the one they ask in.
 
+import type { DiffView } from '@lo/ui/code';
 import { KEY_EVENT, type Target } from '@lo/ui/commands';
 import {
   useCallback,
@@ -23,6 +25,7 @@ import {
 import { isOver, onOver, registry } from '../../../window/commands/registry.ts';
 import { handsFull, handsMove, onHands } from '../../../window/hands.ts';
 import { onShowNow, showsNow } from '../../revisions/window/shared.ts';
+import { onAsksForDiff } from '../../tab/window/shared.ts';
 import { diffOf } from './drawing.ts';
 import { places } from './kept.ts';
 import type { Entry, Loader, Ready } from './loader.ts';
@@ -97,17 +100,20 @@ export function comesTo(tab: string, entries: readonly Entry[], drawn: boolean):
   return files.filter((file) => file !== undefined);
 }
 
+/** What the reader does that may end what's selected, or open or close a thread: each as it starts. */
+const DOES = [KEY_EVENT, 'pointerdown', 'focusin'] as const;
+
 /**
- * Calls `listener` once each key the reader presses, or shortcut, has done what it does, or a
- * shortcut's first keys are dropped, and as the window is left, which drops Vim's. Returns a function
- * that stops it.
+ * Calls `listener` once each key the reader presses, or shortcut, or press of the pointer has done
+ * what it does as it starts, or a shortcut's first keys are dropped; as focus moves, by whatever
+ * moves it; and as the window is left, which drops Vim's. Returns a function that stops it.
  */
-function onKeyDone(listener: () => void): () => void {
+function onDone(listener: () => void): () => void {
   const done = () => setTimeout(listener);
-  window.addEventListener(KEY_EVENT, done, true);
+  for (const type of DOES) window.addEventListener(type, done, true);
   window.addEventListener('blur', done);
   return () => {
-    window.removeEventListener(KEY_EVENT, done, true);
+    for (const type of DOES) window.removeEventListener(type, done, true);
     window.removeEventListener('blur', done);
   };
 }
@@ -133,27 +139,63 @@ function halfTyped(tab: string): boolean {
   return registry().isPending() || drawnFor(tab)?.view.keyState().pending === true;
 }
 
-/** What the reader has in hand in tab `tab`'s diff on screen: code they selected, or a thread open. */
-function hasInHand(tab: string): Wait | undefined {
+/** What the reader has in hand in a tab's diff on screen: code they selected, and a thread open. */
+interface InHand {
+  readonly view: DiffView;
+  readonly selected: string | undefined;
+  /** The threads of the popover they opened. */
+  readonly threads: readonly string[];
+}
+
+/** What the reader has in hand in tab `tab`'s diff on screen, if there's one. */
+function inHand(tab: string): InHand | undefined {
   const view = drawnFor(tab)?.view;
-  if (!view) return undefined;
-  const { mode, selects } = view.keyState();
-  if (selects === true || mode === 'visual') return 'selection';
+  return view && { view, selected: view.selected(), threads: view.pinned() };
+}
+
+/** What the reader has in hand `now` of what they `had`: not what they've let go of meanwhile. */
+function stillIn(had: InHand | undefined, now: InHand | undefined): InHand | undefined {
+  if (!had || had.view !== now?.view) return undefined;
+  const { view, selected, threads } = now;
+  return {
+    view,
+    selected: selected === had.selected ? selected : undefined,
+    // One that comes in the popover by itself is no other popover.
+    threads: threads.some((thread) => had.threads.includes(thread)) ? threads : [],
+  };
+}
+
+/**
+ * What of what the reader has in hand in tab `tab` the next diff waits for: nothing they `had` as they
+ * asked for it.
+ */
+function waitsForHand(tab: string, had: InHand | undefined): Wait | undefined {
+  const now = inHand(tab);
+  if (!now) return undefined;
+  const { selected, threads = [] } = stillIn(had, now) ?? {};
+  if (now.selected !== selected) return 'selection';
   // With a comment box open in the thread's popover, that goes across, and the thread with it.
   const writes = (threader()?.written?.(tab) ?? []).length > 0;
-  return view.pinned().length > 0 && !writes ? 'thread' : undefined;
+  return now.threads.length > threads.length && !writes ? 'thread' : undefined;
 }
 
 /**
  * What tab `tab`'s `next` diff, ready in `loader`, waits for now. The reader asked for it as it waited
- * where it's `named`; it has waited for what's moving for long enough where it's `past` that; and
- * something is open `over` the view. A diff that isn't `shown` takes nothing from under the reader.
+ * where it's `named`; it has waited for what's moving for long enough where it's `past` that;
+ * something is open `over` the view; and they `had` that in hand as they last asked for another. A
+ * diff that isn't `shown` takes nothing from under the reader.
  */
 function waitsFor(
   tab: string,
   loader: Loader,
   { files }: Next,
-  { named, past, over, shown }: Record<'named' | 'past' | 'over' | 'shown', boolean>,
+  {
+    named,
+    past,
+    over,
+    shown,
+    had,
+  }: Record<'named' | 'past' | 'over' | 'shown', boolean> & { readonly had: InHand | undefined },
 ): Wait | undefined {
   const at = loader.snapshot().state?.at;
   const now = typeof at === 'string' && showsNow(tab, at);
@@ -162,7 +204,7 @@ function waitsFor(
   const drawn = files ? diffOf(files.ready, files.entries, loader) : NOTHING;
   const seeks = files !== undefined && askedOfNext(tab, loader);
   if (!asked && !seeks && threader()?.keeps?.(tab, drawn)) return 'comment';
-  const has = files && shown && !asked && !seeks ? hasInHand(tab) : undefined;
+  const has = files && shown && !asked && !seeks ? waitsForHand(tab, had) : undefined;
   if (has) return has;
   const comes = named || !files ? [] : comesTo(tab, files.entries, false);
   if (comes.some((file) => loader.awaits(file))) return 'lines';
@@ -223,14 +265,25 @@ export function useWait(
   const [past, setPast] = useState<string>();
   const [, look] = useReducer((count: number) => count + 1, 0);
   const isOpen = useOver(next !== undefined && shown, look);
+  /** What they had in hand as they last asked for another diff, for as long as they have it. */
+  const had = useRef<InHand>(undefined);
   const hear = useCallback(
     (listener: () => void) => {
+      const looks = () => {
+        if (had.current) had.current = stillIn(had.current, inHand(tab));
+        listener();
+      };
       const hearing = [
-        onBoxes(tab, listener),
-        onWanted(listener),
-        onShowNow(listener),
-        onHands(listener),
-        onKeyDone(listener),
+        onAsksForDiff((asked) => {
+          if (asked !== tab) return;
+          had.current = inHand(tab);
+          listener();
+        }),
+        onBoxes(tab, looks),
+        onWanted(looks),
+        onShowNow(looks),
+        onHands(looks),
+        onDone(looks),
       ];
       return () => {
         for (const unhear of hearing) unhear();
@@ -245,6 +298,7 @@ export function useWait(
       past: past === next.key,
       over: isOpen(),
       shown,
+      had: had.current,
     });
   });
   const key = next?.key;
