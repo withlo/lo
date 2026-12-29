@@ -52,6 +52,7 @@ import type {
   VimKey,
 } from './api.ts';
 import { drawnBottom, drawnTop, lineOnScreen, partlyOnScreen } from './aligner.ts';
+import { BoxPlace, hidesCursor } from './boxplace.ts';
 import { codeEditor } from './editor.ts';
 import { docFinder, findRoom, hearFind } from './find.ts';
 import { type FileTokens, highlighting, lineStarts, tokensChanged } from './highlight.ts';
@@ -141,6 +142,10 @@ class WholeFile implements FileView {
   /** What the events last said, so each says only what changed. */
   readonly #said: { cursor?: string; mode: Mode } = { mode: 'normal' };
   readonly #stops: (() => void)[] = [];
+  /** Where the box has the lines on the page. */
+  readonly #place: BoxPlace;
+  /** Whether the box had any room when it last moved or changed size. */
+  #laidOut = false;
   /**
    * The scroll the view asked the editor for, to where a line starts, and how far under the box's
    * top that line goes: only the box takes it.
@@ -233,6 +238,11 @@ class WholeFile implements FileView {
       }),
       setScopeSource(this.dom, this),
     );
+    this.#place = new BoxPlace(this.dom);
+    this.dom.addEventListener('scroll', this.#place.scrolled, { passive: true });
+    const box = new ResizeObserver(this.#keepPlace);
+    box.observe(this.dom);
+    this.#stops.push(() => box.disconnect());
     this.dom.addEventListener('contextmenu', (event) => this.#contextMenu(event));
     for (const type of INPUT) {
       this.dom.addEventListener(type, this.#afterInput, { passive: true, capture: true });
@@ -566,8 +576,27 @@ class WholeFile implements FileView {
     const box = this.dom.getBoundingClientRect();
     const top = view.documentTop + view.lineBlockAt(range.head).top;
     this.dom.scrollTop += top - box.top - own.down;
+    this.#place.take();
     return true;
   }
+
+  /**
+   * The box moved or changed size, as when a banner over it comes or goes: its lines go back where
+   * they were on the page, by scrolling, as the diff's do. As there, they go up with a box that moves
+   * further than the scroll can go back, and down with one that would hide the cursor's row.
+   */
+  readonly #keepPlace = (): void => {
+    const laidOut = this.#laidOut;
+    this.#laidOut = this.dom.clientHeight > 0;
+    // Only now laid out, as it's opened or its tab comes back, it's where it's put.
+    const moved = laidOut && this.#laidOut ? this.#place.moved() : 0;
+    if (moved === 0 || hidesCursor(this.#view, this.dom, moved)) {
+      this.#place.take();
+      return;
+    }
+    this.dom.scrollTop += moved;
+    this.#place.madeUp();
+  };
 
   peek(at: Place, peek: PeekView | undefined, frame?: PeekFrame): boolean {
     if (at.file !== this.#id || at.side !== this.#side) return false;

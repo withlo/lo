@@ -1065,6 +1065,29 @@ test('in the whole file, a peek taller than the room under its line puts the lin
   await still(page, shown);
 });
 
+test('a whole file’s lines stay where they are on the page as a bar over it comes and goes, unless that would hide the cursor’s', async () => {
+  const page = await openWhole(300);
+  /** Where line `line` is on the page once the view starts `down` pixels lower, its foot where it was. */
+  const under = async (down: number, line: number) => {
+    await page.evaluate((bar) => {
+      const box = document.querySelector('.lo-fileview')!.parentElement!;
+      box.style.marginTop = `${bar}px`;
+      box.style.height = `${300 - bar}px`;
+    }, down);
+    await frames(page);
+    return down + (await lineTop(page, line))!;
+  };
+  await page.evaluate(() => window.harness.fileCursor(26));
+  await frames(page);
+  const at = await under(0, 26);
+  near([await under(12, 26), await under(34, 26), await under(0, 26)], [at, at, at]);
+  // The cursor's line at the top goes down with the bar, and the lines stay there as it goes.
+  await page.evaluate(() => window.harness.fileCursor(20));
+  await frames(page);
+  const first = await under(0, 20);
+  near([await under(34, 20), await under(0, 20)], [first + 34, first + 34]);
+});
+
 test('closing a comment box with `Esc` leaves its line where it is, above the screen', async () => {
   const page = await open('split');
   const line = (await onScreen(page))[10]!.line;
