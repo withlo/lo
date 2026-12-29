@@ -105,8 +105,9 @@ test('a pointer that moves off the controls or leaves the view once a scroll sta
 });
 
 for (const [what, quiet] of [
-  ['a key', () => root.dispatchEvent(new Event(KEY_EVENT, { bubbles: true }))],
-  ['a press', () => ball.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))],
+  // Focus is outside the code, as in the threads panel.
+  ['a key', () => document.body.dispatchEvent(new Event(KEY_EVENT, { bubbles: true }))],
+  ['a press', () => move(ball, 'mousedown')],
 ] as const) {
   test(`${what} takes a tip away, and it stays away until the pointer leaves`, () => {
     document.elementFromPoint = () => ball;
@@ -121,9 +122,44 @@ for (const [what, quiet] of [
       vi.advanceTimersByTime(TIP_DELAY);
       expect(shown()).toBeUndefined();
       ball.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: root }));
+      move(ball, 'mouseover', { clientX: 9, clientY: 4 });
+      vi.advanceTimersByTime(TIP_DELAY);
+      expect(shown()).toBe('Mark viewede');
+      // Out of the view and back to the very same place, too.
+      quiet();
+      ball.dispatchEvent(
+        new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }),
+      );
       move(ball, 'mouseover');
       vi.advanceTimersByTime(TIP_DELAY);
       expect(shown()).toBe('Mark viewede');
+    } finally {
+      Reflect.deleteProperty(document, 'elementFromPoint');
+    }
+  });
+
+  test(`what ${what} brings under a pointer that’s still shows no tip until it moves or its wheel turns`, () => {
+    const next = document.createElement('span');
+    next.dataset.tip = 'Show thread';
+    root.append(next);
+    document.elementFromPoint = () => next;
+    try {
+      move(ball, 'mouseover');
+      quiet();
+      // The rows moved, by a scroll or not: the browser says the pointer is on another control.
+      root.dispatchEvent(new Event('scroll'));
+      move(next, 'mouseover');
+      vi.advanceTimersByTime(TIP_DELAY);
+      expect(shown()).toBeUndefined();
+      move(next, 'mousemove', { clientX: 4, clientY: 9 });
+      vi.advanceTimersByTime(TIP_DELAY);
+      expect(shown()).toBe('Show threade');
+      move(root.querySelector('p')!, 'mousemove', { clientX: 4, clientY: 20 });
+      quiet();
+      root.dispatchEvent(new Event('wheel'));
+      root.dispatchEvent(new Event('scroll'));
+      vi.advanceTimersByTime(TIP_DELAY);
+      expect(shown()).toBe('Show threade');
     } finally {
       Reflect.deleteProperty(document, 'elementFromPoint');
     }
