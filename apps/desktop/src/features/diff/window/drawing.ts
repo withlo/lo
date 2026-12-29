@@ -57,7 +57,7 @@ import { type Nearby, nearbyShown } from './carried.ts';
 import { hintsShown, restedIn } from './code.ts';
 import { copiedWithout, NOT_LOADED } from './copied.ts';
 import { explainer, marksOf, onExplained, sameMarks } from './explained.ts';
-import { diffFileOf, drawnFrom, headerOf, skipOf, startWith } from './files.ts';
+import { diffFileOf, drawnFrom, headerOf, sameSides, skipOf, startWith } from './files.ts';
 import type { Entry, Loader, Moved, Ready, Shown, Sink } from './loader.ts';
 import { main } from './main.ts';
 import { followLabel } from './moved.ts';
@@ -152,6 +152,8 @@ export interface Drawing {
   readonly order: readonly string[];
   /** What file `id` is drawn from, while it shows its lines. */
   shownAs(id: string): Shown | undefined;
+  /** Its lines, to find them in another diff by ({@link Drawn.linesOf}). */
+  linesOf(id: string): Shown | undefined;
   /** File `id` as it has it now. */
   entryOf(id: string): Entry | undefined;
   /** What the reader has open in it, for the view that takes its place. */
@@ -167,11 +169,6 @@ export interface Drawing {
    * files, until it's stopped.
    */
   hold(copy: Loader): void;
-  /**
-   * The large files the reader asked to load, for the next view to: those whose lines aren't in, and
-   * of a view held, those that came since, unless the reader closed them.
-   */
-  asks(): readonly string[];
   /**
    * Says whether the diff is the middle view on screen: while it's hidden, its keys and its place
    * in the window's history are another view's, and once it's shown again it takes them back,
@@ -345,8 +342,6 @@ export interface DrawOptions {
    * nothing of what's on screen, which is what's next.
    */
   held?: boolean | undefined;
-  /** Large files to load, as the reader asked for them in the view this takes the place of. */
-  asked?: readonly string[] | undefined;
 }
 
 /** How many views the page has drawn, for the smoke test. */
@@ -391,7 +386,14 @@ export function draw(options: DrawOptions): Drawing {
    * mark that changes again, as when GitHub didn't take it, doesn't open or close them.
    */
   const own = new Set<string>();
-  const files = entries.map((entry) => diffFileOf(entry, loader.shown(entry.id), markOf(entry)));
+  /** `entry` as it starts out: a large file the reader loaded, as any that shows its lines. */
+  const asLoaded = (entry: Entry): Entry =>
+    entry.versions.start === 'large' && loader.loaded(entry.id)
+      ? { ...entry, versions: { ...entry.versions, start: 'shown' } }
+      : entry;
+  const files = entries.map((entry) =>
+    diffFileOf(asLoaded(entry), loader.shown(entry.id), markOf(entry)),
+  );
   const order = files.map(({ id }) => id);
   const drawn = new Map<string, Drawn>(
     files.map(({ id, skip, collapsed }) => [
@@ -459,8 +461,6 @@ export function draw(options: DrawOptions): Drawing {
   };
   /** Files the reader asked to load, which come in as soon as they arrive. */
   const asked = new Set<string>();
-  /** Those they asked for while the view was held, which the next one shows too. */
-  const askedHeld = new Set<string>();
   /** Files whose lines came and wait their turn to go in, as the loader has them by then. */
   const coming = new Set<string>();
   const pacer = new Pacer();
@@ -620,6 +620,12 @@ export function draw(options: DrawOptions): Drawing {
     showMoves(true);
   };
 
+  const linesOf = (id: string): Shown | undefined => {
+    const [on, now] = [shownAs.get(id), loader.shown(id)];
+    const isWhole = on && now?.gaps.length === 0 && sameSides(on.versions, now.versions);
+    return isWhole ? now : on;
+  };
+
   /** Whether a pass of `settleOne` is waiting its turn. */
   let settling = false;
 
@@ -684,10 +690,15 @@ export function draw(options: DrawOptions): Drawing {
         // has, so nothing on screen moves.
         if (looked.has(id) && !view.keepsShape(id, shown.lines, shown.diff)) {
           held.add(id);
+          // Its folds copy and open as they will, though they stay as they are for now.
+          if (shown.gaps.length === 0) view.setWaiting(id, shown.lines, shown.diff);
           continue;
         }
       }
-      if (out) drawn.set(id, 'shown');
+      if (out) {
+        drawn.set(id, 'shown');
+        pending.delete(id);
+      }
       taken.push(id);
       lines += size;
     }
@@ -783,7 +794,6 @@ export function draw(options: DrawOptions): Drawing {
         pending.delete(id);
         if (waiting?.change === 'bring' && apply(id, 'bring', waiting.start)) return;
         asked.add(id);
-        if (heldNow) askedHeld.add(id);
         loader.load(id);
       },
       copied: (without, none) => {
@@ -1053,6 +1063,7 @@ export function draw(options: DrawOptions): Drawing {
         order,
         threaded,
         shownAs: (id) => shownAs.get(id),
+        linesOf,
         awaits: (id) => awaited.has(id) || asked.has(id),
         acted,
         enter,
@@ -1195,7 +1206,8 @@ export function draw(options: DrawOptions): Drawing {
         // A header at a time, as a new list can change every file's.
         pacer.run(() => steady(() => sayHeader(entry.id)));
       }
-      const skip = skipOf(entry.versions.start);
+      const { versions } = asLoaded(entry);
+      const skip = skipOf(versions.start);
       if (skip && awaited.delete(entry.id)) {
         // As the local copy has it, none of its lines are to show after all.
         steady(() => view.setSkip(entry.id, skip));
@@ -1203,7 +1215,7 @@ export function draw(options: DrawOptions): Drawing {
         linesCame(tab.id);
       }
       if (own.has(entry.id)) continue;
-      const start = startWith(entry.versions, mark);
+      const start = startWith(versions, mark);
       const now = drawn.get(entry.id);
       const change = now === undefined ? undefined : changeFor(now, start);
       if (change) pending.set(entry.id, { change, start });
@@ -1217,15 +1229,12 @@ export function draw(options: DrawOptions): Drawing {
   if (options.left) view.goOn(options.left);
   const last = threader()?.lastStop?.(tab.id);
   if (last !== undefined) view.walkFrom(last);
-  // Asked for in the view before, a file still kept out here loads, as `za` on it does.
-  for (const id of options.asked ?? []) {
-    if (drawn.get(id) === 'out') view.fold({ kind: 'header', file: id, side: 'new' }, 'toggle');
-  }
   made = true;
   return {
     view,
     order,
     shownAs: (id) => shownAs.get(id),
+    linesOf,
     entryOf,
     left: leftOpen,
     update(next) {
@@ -1247,9 +1256,6 @@ export function draw(options: DrawOptions): Drawing {
       loader = copy;
       deaf = hear();
     },
-    asks: () => [
-      ...new Set([...asked, ...askedHeld].filter((id) => drawn.get(id) !== 'collapsed')),
-    ],
     stop() {
       setShown(false);
       pacer.stop();

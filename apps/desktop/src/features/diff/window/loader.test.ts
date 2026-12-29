@@ -62,7 +62,7 @@ function state(
 function work(order: readonly string[] = []) {
   const asked: {
     texts: number[][];
-    jobs: { files: FileJob[]; whitespace: boolean; highlight: boolean }[];
+    jobs: { files: FileJob[]; whitespace: boolean; highlight: boolean; budget: number }[];
   } = {
     texts: [],
     jobs: [],
@@ -936,6 +936,13 @@ describe('a tab’s diff in the window', () => {
       expect(linesIn(heard)).toEqual(['lines d12 local', 'lines d13 local', 'lines d14 local']);
     });
 
+    it('has the next load the large file asked for before its files are listed', async () => {
+      const { files, loader, copy } = await heldAt(state(null, null, NEXT));
+      copy.load('d14');
+      loader.take(state(files, 'local', NEXT));
+      expect(loader.awaits('d14')).toBe(true);
+    });
+
     it('stops once the next is drawn', async () => {
       const { loader, heard, reads, come } = await heldAt(
         state([versions('f0.ts')], 'local', NEXT),
@@ -1087,6 +1094,31 @@ describe('a tab’s diff in the window', () => {
     expect(heard).toContain('failed d1');
     // Main's own words for why, as it said them.
     expect(loader.failure('d1')).toEqual({ reason: undefined, details: 'gone' });
+  });
+
+  it('loads the large files the reader loaded in the next push too, and no others', async () => {
+    const files = [versions('a.ts'), versions('big.txt', 'large'), versions('huge.txt', 'large')];
+    const { done, list, asked } = work();
+    list(files);
+    const loader = new Loader(done);
+    loader.setWhitespace(true);
+    loader.take(state(files));
+    await settle(loader);
+    loader.load('d1');
+    await settle(loader);
+    asked.texts.length = 0;
+    loader.take(state(files, 'local', NEXT));
+    expect(loader.awaits('d1')).toBe(true);
+    expect(loader.awaits('d2')).toBe(false);
+    await settle(loader);
+    expect(asked.texts.flat().toSorted((a, b) => a - b)).toEqual([0, 1]);
+    expect(loader.shown('d1')).toBeDefined();
+    // It has as long as when they loaded it, there and as whitespace is hidden.
+    const given = asked.jobs.at(-1)!.budget;
+    loader.setWhitespace(false);
+    await settle(loader);
+    expect(asked.jobs.slice(1).map(({ budget }) => budget)).toEqual([given, given, given]);
+    expect(given).toBeGreaterThan(asked.jobs[0]!.budget);
   });
 
   it('loads a large file asked for, though a new list of the same files comes first', async () => {

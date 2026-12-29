@@ -863,6 +863,17 @@ export interface DiffView extends KeySource {
     diff: FileDiff,
   ): boolean;
   /**
+   * Gives the view a shown file's whole lines and their diff, which wait for `setLines` to bring
+   * them, so nothing on screen moves. Until then the file stays as it is, but what it has only as
+   * placeholders is copied from them, and its folds say they open. `canFold` goes by them, for a
+   * caller that brings them before `fold`.
+   */
+  setWaiting(
+    file: string,
+    lines: { old: readonly string[]; new: readonly string[] },
+    diff: FileDiff,
+  ): void;
+  /**
    * Says a file on its way, or asked for with `load`, couldn't be loaded, and why, as `failure` has
    * it: its `Problem` says so under its header, and `za` asks again.
    */
@@ -990,7 +1001,8 @@ export interface DiffView extends KeySource {
   endWords(): void;
   /**
    * Closes the popover, as `Esc` does: focus in it goes to its line. A comment box open in it
-   * closes first, keeping its draft. Says whether one was open.
+   * closes first, keeping its draft. With words of it selected, those end, and it stays. Says
+   * whether one was open.
    */
   closePopover(): boolean;
   /**
@@ -1729,7 +1741,7 @@ export interface ExcerptView extends KeySource {
   pinned(): readonly string[];
   /** Whether its popover is pinned. */
   popoverPinned(): boolean;
-  /** Closes its popover, as `Esc` does: focus in it goes to its line. Says whether one was open. */
+  /** Closes its popover, as `Esc` does, and as {@link DiffView.closePopover} does the diff's. */
   closePopover(): boolean;
   /** Whether focus is in it: its code, a comment box under its lines, or its popover. */
   hasFocus(): boolean;

@@ -16,6 +16,8 @@ import { wantedIn, wantThread } from './wanted.ts';
 /** What the stand-in view was told, in order, and the files it says are on screen. */
 const told: string[] = [];
 let onScreen: string[] = [];
+/** The whole lines the stand-in view was told wait for files that stay as they are. */
+const waits: string[] = [];
 /** Where the stand-in view's cursor went and what it scrolled to, and its headers, in order. */
 const moved: string[] = [];
 const headers: string[] = [];
@@ -93,6 +95,8 @@ vi.mock('@lo/ui/code', () => ({
       keysFile: () => onScreen[0] ?? 'd0',
       // As a swap that adds a row would, unless the test says otherwise.
       keepsShape: () => keeps,
+      setWaiting: (id, lines, diff) =>
+        void waits.push(`${id} ${lines.new.join(' ')} ${names.get(diff) ?? ''}`),
       keyState: () => ({ mode: 'normal', pending: false, target: { kind: 'none' } }),
       setLines: (files) => {
         for (const { id, lines, diff, tokens } of files) {
@@ -344,6 +348,7 @@ function byFrame(): { stop: () => Promise<string[][]> } {
 
 beforeEach(() => {
   told.length = 0;
+  waits.length = 0;
   moved.length = 0;
   focused.length = 0;
   headers.length = 0;
@@ -716,6 +721,44 @@ describe('a file under the reader that starts out otherwise in the local copy', 
     expect(told[0]).toBe('lines d0 local hidden');
   });
 
+  it('gives the view the lines its folds open to, and what’s found by them, but not a patch that leaves some out as well', async () => {
+    const patched: LoaderWork = {
+      ...work,
+      files: async (input, signal) => {
+        const gaps = [{ side: 'new' as const, from: 1, to: 1 }];
+        const files = await work.files(input, signal);
+        const local = input.files.some((file) => file.kind === 'texts' && file.new === 'local\n');
+        return local ? files : files.map((file) => ({ ...file, gaps }));
+      },
+    };
+    const loader = await drawnGithub(patched, ['src/a.ts']);
+    told.length = 0;
+    // GitHub's list again, from where the reader left off, with another patch of the file.
+    const files = [{ ...versions('shown'), additions: 2 }];
+    loader.take({ ...state('shown', 'github'), files, since: 'since:1' });
+    await waitFor(() => loader.shown('d0')?.versions.additions === 2);
+    expect(loader.shown('d0')).toMatchObject({ versions: { additions: 2 }, gaps: [{ to: 1 }] });
+    await frames();
+    expect(waits).toEqual([]);
+    const made = drawing!;
+    expect(made.linesOf('d0')).toBe(made.shownAs('d0'));
+
+    loader.take(state('shown', 'local'));
+    await waitFor(() => waits.length > 0);
+    expect(waits).toEqual(['d0 local shown']);
+    expect(made.shownAs('d0')?.from).toBe('github');
+    expect(made.linesOf('d0')?.from).toBe('local');
+    // They're all it's given: the file stays as it was.
+    expect(told).toEqual([]);
+
+    // Shown from where the reader left off, its older lines are others.
+    const since = { label: 'r1', why: 'viewed' as const };
+    const again = [{ ...versions('shown'), since }];
+    loader.take({ ...state('shown', 'local'), files: again, since: 'since:1' });
+    await waitFor(() => loader.shown('d0')?.versions.since === since);
+    expect(made.linesOf('d0')).toBe(made.shownAs('d0'));
+  });
+
   it('is numbered as GitHub’s patch has it until the local copy’s lines are drawn', async () => {
     const texts = Promise.withResolvers<undefined>();
     const later: LoaderWork = {
@@ -998,15 +1041,18 @@ describe('a diff that goes on while the loader is on the next', () => {
     events?.load('d1');
     await frames();
     expect(told).toEqual(['lines d1 local shown']);
-    expect(loads).not.toHaveBeenCalled();
-    const asked = drawing?.asks();
-    expect(asked).toEqual(['d1']);
-    const last = drawing;
-    told.length = 0;
-    drawing = drawReady(loader, undefined, { at: NEXT, asked });
-    last?.stop();
-    // As `za` on it does.
-    expect(told).toEqual(['fold toggle']);
+    expect(loads).toHaveBeenCalledExactlyOnceWith('d1');
+    const last = drawing!;
+    // Open in it as it was, or closed.
+    for (const isClosed of [false, true]) {
+      if (isClosed) closed.add('d1');
+      const left = last.left();
+      drawing = drawReady(loader, undefined, { at: NEXT, left });
+      expect(drawing.shownAs('d1')).toBeDefined();
+      expect(closed.has('d1')).toBe(isClosed);
+      drawing.stop();
+    }
+    last.stop();
   });
 
   it('shows a thread asked for once, and so does the next', async () => {
@@ -1191,6 +1237,48 @@ describe('viewed files', () => {
     expect(headers).toEqual(['d0 viewed', 'd0 unviewed']);
     expect(told).not.toContain('collapsed d0 false');
     expect(moved.filter((each) => each.startsWith('reveal'))).toEqual([]);
+  });
+
+  it('leave a large file the reader loaded open, once it’s off screen too, and in the next view', async () => {
+    const loader = new Loader(work);
+    loader.setWhitespace(true);
+    loader.take({ ...state('shown', 'local'), files: aAndB('large') });
+    await frames();
+    drawing = drawReady(loader);
+    events?.load('d1');
+    await waitFor(() => loader.shown('d1') !== undefined);
+    await frames();
+    expect(told).toContain('lines d1 local shown');
+    onScreen = ['d0'];
+    for (const mark of ['viewed', 'unviewed'] as const) {
+      drawing.setMarks(marksOf([['src/a.ts', mark]]));
+      await frames(15);
+      expect(told).not.toContain('collapsed d1 true');
+      drawing.stop();
+      drawing = drawReady(loader);
+    }
+    // Marked viewed, it's closed there as any is.
+    drawnFor(TAB.id)?.viewedHere('d1', true, undefined);
+    const left = drawing.left();
+    drawing.stop();
+    drawing = drawReady(loader, undefined, { marks: marksOf([['src/b.ts', 'viewed']]), left });
+    expect([...closed]).toEqual(['d1']);
+  });
+
+  it('put a large file the reader loads in once, though a mark changes as it’s on its way', async () => {
+    const loader = new Loader(work);
+    loader.setWhitespace(true);
+    loader.take({ ...state('shown', 'local'), files: aAndB('large') });
+    await frames();
+    drawing = drawReady(loader);
+    onScreen = ['d0', 'd1'];
+    events?.load('d1');
+    drawing.setMarks(marksOf([['src/a.ts', 'viewed']]));
+    await waitFor(() => linesOf('d1').length > 0);
+    onScreen = ['d0'];
+    events?.file('d0');
+    await frames();
+    expect(linesOf('d1')).toHaveLength(1);
   });
 
   it('go to the next view as they are: closed by its mark, open once cleared, and opened again', async () => {

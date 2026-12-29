@@ -8,13 +8,7 @@
 // the pull request's header says it while it's on screen, and a toast while it isn't. The window never
 // sends a merge itself. How a merge pressed before Lo last quit ended is said the same way as Lo starts.
 
-import {
-  announce,
-  NOTICE_TIME,
-  notify,
-  refuse,
-  withdraw,
-} from '../../../window/commands/notices.tsx';
+import { announce, NOTICE_TIME, notify, refuse } from '../../../window/commands/notices.tsx';
 import { client } from '../../../window/ipc.ts';
 import { pendingIn, reviewNow, reviewUploading } from '../../comments/window/shared.ts';
 import { changesIn, howComments, SUBMIT_THERE, UPLOADING } from '../../review/contract.ts';
@@ -703,10 +697,7 @@ function say(job: JobView, line: string): void {
     details: state.kind === 'refused' ? detailsOf(state.refusal) : undefined,
     action: submitThere(job) ?? {
       label: `Open #${job.number}`,
-      onClick: () => {
-        withdraw(title, why);
-        openPull(job, job.number);
-      },
+      onClick: () => openPull(job, job.number),
     },
   });
 }

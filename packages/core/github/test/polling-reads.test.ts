@@ -1403,6 +1403,58 @@ test('a prs first page of files is asked for before its head is known, and used 
   }
 });
 
+/**
+ * The links of a deleted file name its base, so a list of nothing else says no head. After a push,
+ * it's of another than the one asked for.
+ */
+test('a prs files that name no head are of the head its at once theyre read', async () => {
+  const r = recorded();
+  const pull = at(r, 0);
+  const summary = readPullSummary(pull.response.body);
+  const { sha } = summary.head;
+  const moved = withBody(pull, (body) => {
+    object(object(body)['head'])['sha'] = 'the next head';
+  });
+  const file = { filename: 'gone.txt', additions: 0, deletions: 1, changes: 1 };
+  const contents = 'https://api.github.com/repos/octo/repo/contents/gone.txt?ref=';
+  const removed = { ...file, status: 'removed', contents_url: `${contents}base` };
+  const changed = { ...file, status: 'modified', contents_url: `${contents}${sha}` };
+  const few: [string, string][] = [
+    ['x-ratelimit-resource', 'core'],
+    ['x-ratelimit-limit', '5000'],
+    ['x-ratelimit-remaining', '100'],
+    ['x-ratelimit-reset', String(wall(3600) / 1000)],
+  ];
+  const limits = { maxPages: MAX_PAGES, keepRequests: 100 };
+  const asker: FilesAsker = { wanted: () => true, priority: () => 'foreground' };
+  for (const [name, files, now, asked, head] of [
+    ['the same', [removed], answer(pull, 304, [], ''), true, sha],
+    ['none', [], answer(pull, 304, [], ''), true, sha],
+    ['pushed', [removed], moved, true, 'the next head'],
+    ['named', [removed, changed], moved, false, sha],
+    ['no requests to spare', [removed], moved, false, undefined],
+  ] as const) {
+    const left = name === 'no requests to spare' ? few : [];
+    const t = await Polling.start(`pull_files_${name}`, r, {
+      delay: 1000,
+      there: (what) =>
+        what.includes('/files') ? answer(pull, 200, left, JSON.stringify(files)) : now,
+    });
+    void t.poller.setOpen(pr(1), Promise.resolve(summary));
+    const read = t.poller.pullFiles(pr(1), sha, limits, asker);
+    await t.runUntil(2);
+    const asks = t.requests().filter(([, what]) => what.startsWith('GET /pulls/1'));
+    expect({ name, head: (await read).head, asks }).toEqual({
+      name,
+      head,
+      asks: [
+        [0, 'GET /pulls/1/files?per_page=100'],
+        ...(asked ? [[1, 'GET /pulls/1 (since)']] : []),
+      ],
+    });
+  }
+});
+
 /** Nobody needs it yet, so it goes only as the account's queue and GitHub's limits let it. */
 test('a prs first page of files asked for early waits its turn, and isnt asked for with none to spare', async () => {
   const r = recorded();

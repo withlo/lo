@@ -221,6 +221,12 @@ export function move(by: 1 | -1): void {
   moved(timeline);
 }
 
+/** Shows row `key` of `timeline`, the keyboard on it as if a key had gone there. */
+export function showRow(timeline: DrawnTimeline, key: string): void {
+  focusRow(timeline, key);
+  moved(timeline);
+}
+
 /** A key moved the keyboard in `timeline`: its row takes the ring, and the list focus. */
 function moved(timeline: DrawnTimeline): void {
   ringedRows.set(timeline.tab.id, true);

@@ -31,7 +31,5 @@ export function lineAfter(
  * none among them that weren't.
  */
 export function linesStay(changes: readonly LineChange[], from: number, to: number): boolean {
-  return changes.every(({ old }) =>
-    old.start === old.end ? old.start <= from || old.start > to : old.end <= from || old.start > to,
-  );
+  return changes.every(({ old }) => old.end <= from || old.start > to);
 }

@@ -165,7 +165,7 @@ const FIRST: Most = { files: 12, bytes: 512 * 1024 };
 const IN_FLIGHT = 6;
 /** The most text one batch highlights. */
 const HIGHLIGHT_BYTES = 2 * 1024 * 1024;
-/** How long a file's diff may take in a batch, and once it's asked for on its own. */
+/** How long a file's diff may take in a batch, and in one with a file the reader loaded. */
 const BUDGET = 1000;
 const LOADED_BUDGET = 5000;
 /**
@@ -278,6 +278,13 @@ export class Loader {
   /** Whether the view has said whether to show whitespace, which loading waits for. */
   #whitespaceKnown = false;
   #sink: Sink | undefined;
+  /**
+   * The files kept out that the reader loaded, by id, in it or in what was: they load in every diff
+   * after it too.
+   */
+  #asked = new Set<string>();
+  /** On a loader of what was, that of what's next. */
+  #after: Loader | undefined;
   /** Which files the reader comes to, as the view is next drawn: see {@link comesTo}. */
   #comesTo: ComesTo = () => [];
   readonly #listeners = new Set<() => void>();
@@ -318,6 +325,8 @@ export class Loader {
     copy.#whitespace = this.#whitespace;
     for (const [id, shown] of this.#shown) copy.#shown.set(id, shown);
     for (const [id, failure] of this.#failed) copy.#failed.set(id, failure);
+    copy.#asked = this.#asked;
+    copy.#after = this;
     copy.#moves = this.#moves;
     copy.#changed();
     return copy;
@@ -495,18 +504,35 @@ export class Loader {
     });
   }
 
-  /** Loads a file kept out, as `za` asks: its texts, then its diff, given to the view. */
+  /** Whether it has file `id`, too large to load unless it's asked for. */
+  #keepsOut(id: string): boolean {
+    const entry = this.#run?.entries.find((each) => each.id === id);
+    return entry?.versions.start === 'large';
+  }
+
+  /** Whether the reader loaded file `id`, which was kept out as a large one is. */
+  loaded(id: string): boolean {
+    return this.#asked.has(id);
+  }
+
+  /**
+   * Loads a file kept out, as `za` asks: its texts, then its diff, given to the view. Asked for in
+   * what was, what's next loads its own too.
+   */
   load(id: string): void {
     const run = this.#run;
     const entry = run?.entries.find((each) => each.id === id);
+    const after = this.#after;
+    if (after && after.#keepsOut(id)) after.load(id);
     if (!run || !entry) {
       this.#sink?.failed(id, { details: 'The diff on screen has no such file.' });
       return;
     }
     this.#failed.delete(id);
+    this.#asked.add(id);
     // A new list of the same files, which stops this run, loads it still.
     run.shown.add(id);
-    void this.#batch(run, [entry], LOADED_BUDGET, true)
+    void this.#batch(run, [entry], true)
       .then(async () => {
         if (run.stopped) return;
         if (!this.#has(run, entry)) {
@@ -595,6 +621,9 @@ export class Loader {
         const was = this.#shown.get(id);
         if (was && !sameSides(was.versions, versions)) this.#shown.delete(id);
       }
+    }
+    for (const { id, versions } of entries) {
+      if (versions.start === 'large' && this.loaded(id)) shown.add(id);
     }
     const run = runOf(listed, entries, listing, shown);
     this.#run = run;
@@ -722,7 +751,7 @@ export class Loader {
   async #some(run: Run, batch: readonly Entry[], highlight: boolean): Promise<void> {
     if (batch.length === 0) return;
     try {
-      await this.#batch(run, batch, BUDGET, highlight);
+      await this.#batch(run, batch, highlight);
     } catch (error) {
       await this.#oneByOne(run, batch, error);
     }
@@ -751,7 +780,7 @@ export class Loader {
         continue;
       }
       try {
-        await this.#batch(run, [entry], BUDGET, true);
+        await this.#batch(run, [entry], true);
       } catch (alone) {
         if (!run.stopped) this.#fail(run, entry, failureOf(alone));
       }
@@ -791,13 +820,13 @@ export class Loader {
     );
   }
 
+  /** How long the diff of each of `jobs` may take. */
+  #budget(jobs: readonly { readonly entry: Entry }[]): number {
+    return jobs.some(({ entry }) => this.loaded(entry.id)) ? LOADED_BUDGET : BUDGET;
+  }
+
   /** Asks for a batch's texts, then diffs and highlights them, and keeps and gives what came. */
-  async #batch(
-    run: Run,
-    batch: readonly Entry[],
-    budget: number,
-    highlight: boolean,
-  ): Promise<void> {
+  async #batch(run: Run, batch: readonly Entry[], highlight: boolean): Promise<void> {
     const texts = await this.#texts(run, batch);
     if (run.stopped) return;
     const jobs: Job[] = [];
@@ -830,7 +859,7 @@ export class Loader {
     for (const part of byReach(jobs)) {
       if (run.stopped) return;
       const results = await this.#work.files(
-        { files: part.map(({ job }) => job), whitespace, highlight, budget },
+        { files: part.map(({ job }) => job), whitespace, highlight, budget: this.#budget(part) },
         run.controller.signal,
       );
       if (run.stopped) return;
@@ -993,7 +1022,12 @@ export class Loader {
       });
       if (jobs.length === 0) continue;
       const results = await this.#work.files(
-        { files: jobs.map(({ job }) => job), whitespace, highlight: false, budget: BUDGET },
+        {
+          files: jobs.map(({ job }) => job),
+          whitespace,
+          highlight: false,
+          budget: this.#budget(jobs),
+        },
         run.controller.signal,
       );
       if (run.stopped || this.#whitespace !== whitespace) return;

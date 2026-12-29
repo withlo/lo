@@ -49,7 +49,6 @@ import {
 } from '../contract.ts';
 import {
   githubChanged,
-  listedAt,
   localChange,
   type LocalFile,
   localPath,
@@ -604,8 +603,7 @@ export class TreeTab {
     if (short.length === 0) return NO_ATTRIBUTES;
     const paths = short.map(localPath);
     try {
-      if (download) await repo.downloadAttributes(head, paths);
-      const said = await repo.attribute(head, 'linguist-generated', paths);
+      const said = await repo.attribute(head, 'linguist-generated', paths, { download });
       const each = said.map((attribute) => attribute && linguistBoolean(attribute));
       return {
         of: new Map(short.map((file, index) => [file, each[index]])),
@@ -702,7 +700,8 @@ export class TreeTab {
     if (at.changesFrom === undefined) {
       if (files.status === 'fulfilled' && files.value) {
         const listed = files.value;
-        if (listedAt(listed.files, at.head)) {
+        // GitHub lists the files of its newest head, which can be past the one on screen.
+        if (listed.head === undefined || listed.head === at.head) {
           at.changes = listed.files.map(githubChanged);
           at.changesFrom = 'github';
           at.partial = listed.partial;
@@ -737,7 +736,9 @@ export class TreeTab {
     at: At,
     acting: Acting,
     pull: PullRef,
-  ): Promise<{ files: readonly PullFile[]; partial: boolean } | undefined> {
+  ): Promise<
+    { files: readonly PullFile[]; head: string | undefined; partial: boolean } | undefined
+  > {
     const { reads } = this.#options;
     const { compareFrom } = at;
     if (compareFrom !== undefined && !at.uncompared) {
@@ -747,7 +748,7 @@ export class TreeTab {
             ? readComparison(client, pull.repo, compareFrom, at.head, undefined)
             : Promise.resolve(undefined),
         );
-        return compared && { files: compared.files, partial: compared.capped };
+        return compared && { files: compared.files, head: at.head, partial: compared.capped };
       } catch (error) {
         this.#options.log(
           `GitHub couldn't compare ${compareFrom} with the head: ${describe(error)}`,
@@ -764,6 +765,7 @@ export class TreeTab {
     const listed = await reads.pullFiles(acting, pull, at.head, limits, () => this.#current(at));
     return {
       files: listed.files,
+      head: listed.head,
       partial: listed.cutShort !== undefined || listed.files.length >= MAX_FILES,
     };
   }

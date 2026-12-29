@@ -415,6 +415,19 @@ describe('the threads main sends as they change', () => {
     expect(came).toEqual([id, id, id]);
   });
 
+  it('are asked for whole where one was missed, though the next names only threads the window has', async () => {
+    const id = fresh();
+    hearThreads(sending(id, 1, null, [thread('T1', 'First'), thread('T2', 'Second')]));
+    // The one missed had T1 as it was edited.
+    const latest = view(id, [thread('T1', 'First, edited')]);
+    answers.push(Promise.resolve({ threads: latest, turn: 3 }));
+    hearThreads(sending(id, 3, 2, ['T1']));
+    expect(shown(id)).toEqual(['T1', 'T2']);
+    await due();
+    expect(asked).toBe(1);
+    expect(held.get(id).threads).toBe(latest);
+  });
+
   it('are followed by the same where one was missed while the window was asking already', async () => {
     const id = fresh();
     const answer = Promise.withResolvers<{ threads: ThreadsView; turn: number }>();

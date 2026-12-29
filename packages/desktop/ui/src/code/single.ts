@@ -108,7 +108,10 @@ export interface SelectedWords {
 /** The words selected in `element` that are in no editor's text, as a thread's are. */
 export function wordsIn(element: Element): SelectedWords | undefined {
   const selection = document.getSelection();
-  if (!words || !selection || selection.isCollapsed || inField()) return undefined;
+  if (!words || !selection || inField()) return undefined;
+  // An editor that has just updated has taken it, and the page is yet to say so.
+  putBack(selection);
+  if (selection.isCollapsed) return undefined;
   const range = selection.getRangeAt(0);
   const { commonAncestorContainer: node } = range;
   const own = node instanceof Element ? node : node.parentElement;

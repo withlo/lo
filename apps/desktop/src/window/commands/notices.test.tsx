@@ -236,6 +236,23 @@ describe('notices', () => {
     expect(toasts().map((each) => each.title)).toEqual(['Copied path']);
   });
 
+  it('go as their button is pressed, before what it does, which may say the same again', () => {
+    const line = 'Couldn’t restart rust-analyzer';
+    const onClick = vi.fn<() => void>(() => {
+      expect(titles()).toEqual(['Copied path']);
+      if (onClick.mock.calls.length === 1) fail(line);
+    });
+    act(() => {
+      notify(line, '', { action: { label: 'Try again', onClick } });
+      announce('Copied path');
+    });
+    const button = document.querySelector<HTMLElement>('.toast button');
+    expect(button?.textContent).toBe('Try again');
+    act(() => button?.click());
+    expect(onClick).toHaveBeenCalledOnce();
+    expect(titles()).toEqual(['Copied path', line]);
+  });
+
   // Where the design's toasts float, and how they're drawn, is `@lo/ui`'s `Toast.test.tsx`.
   it('are said in the design’s live region, each on its own', () => {
     act(() => notify('Back', 'Nowhere.'));

@@ -364,6 +364,11 @@ and the whole-file view.
   (`refs/pull/<n>/head`, including PRs from forks) and base branches as it needs them, and nothing
   when the clone has the head and base GitHub names. It keeps every revision it has fetched under
   its own refs, so force-pushed commits survive.
+- **What it works out once.** Which files changed between two commits, which of them were renamed
+  and which `.gitattributes` calls generated never change, so Lo keeps what git said of them in the
+  clone, and a pull request you've read shows its diff sooner after a restart. An answer that isn't
+  as Lo wrote it, or that another git gave, is asked for again. Past 16 MiB in a clone, those unread
+  for the longest go.
 - **Overviews don't come through it.** Lo reads each PR's artifact ref (`refs/lo/pr/<n>`) through
   GitHub's REST API, with or without git: it watches the ref with ETags, then reads the tree of the
   commit it holds, by the commit's ID, the artifact's files by their IDs, and the commit, for who
@@ -744,8 +749,9 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   click, or the one the cursor is nearer, or all of it. The code at that end stays where it is on
   screen. From a change, the keys act on the unchanged code around it. One key shows the whole file.
   Collapsed code opens only when you ask: a line at the top of the screen that a new push or the
-  local copy's diff would collapse stays drawn, that line alone. Selecting from or to collapsed code
-  takes all its lines.
+  local copy's diff would collapse stays drawn, that line alone. In a file on screen that still
+  shows GitHub's diff, it opens and copies as soon as the local copy's diff has come. Selecting from
+  or to collapsed code takes all its lines.
 - **Selecting and copying.** One selection shows at a time, in the code or the comment box used
   last, so it's clear what `⌘C` takes: it ends as you go to the diff's other side, another code
   block or a comment box, or press on other text, as a thread's. Find, the command palette and menus
@@ -784,7 +790,7 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
 - **Binary files.** Images show before and after, side by side. Other binary files just say "binary
   file changed."
 - **Very large files.** Files with more than 5,000 changed lines start collapsed and load on a key,
-  or as you go to a thread in one or open a draft there.
+  or as you go to a thread in one or open a draft there. One you loaded loads in the next push too.
 
 ### Moved code
 
@@ -1817,7 +1823,8 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   panel, opened again, how far it has got. Whenever that status isn't on screen, as with another
   tab, a run of layers or nobody signed in, a toast says how it ended, with "Open #4821" for one
   that needs you. A merge whose answer was lost is "Merge not confirmed", and the panel's button is
-  "Check again", which only looks.
+  "Check again", which only looks. Once the account that sent it is removed, nothing can look: it
+  says "The account was removed.", with nothing to check, and goes as the panel closes.
 - **Quitting.** A merge you confirmed right before you quit gets the wait a comment does (section
   8), and so do a queue entry and auto-merge turned on or off. What Lo doesn't know by then, or no
   window was open to say, it says when it next starts, in a toast, or on the PR's tab if that's on
@@ -2343,9 +2350,9 @@ merge message being written.
   went, it says so ("Lo can’t tell whether #4821 merged."), and reads the PR or the queue again to
   find out. No other merge write goes to that PR until a read made since shows how it ended. "Ask
   GitHub again" is that read, and Lo never sends the write again by itself. Where GitHub no longer
-  shows the PR to the account that sent it, or that account was signed out, Lo asks no more and says
-  why, and the next merge as another account reads the PR first. A merge GitHub took ends whether or
-  not Lo is open, and after a restart the PR's own read shows how.
+  shows the PR to the account that sent it, or that account was signed out or removed, Lo asks no
+  more and says why, and the next merge as another account reads the PR first. A merge GitHub took
+  ends whether or not Lo is open, and after a restart the PR's own read shows how.
 - **Too much to read.** With over 1,000 checks on a head, or over 1,000 open PRs in the stack, Lo
   can't tell what it needs to merge safely. It says so and sends you to GitHub.
 - **A push after approval.** When Lo can't turn auto-merge off after one, its banner says so and

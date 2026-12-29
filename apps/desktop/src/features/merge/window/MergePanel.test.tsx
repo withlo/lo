@@ -919,6 +919,23 @@ it('checks a merge whose answer was lost, and never sends it again', async () =>
   expect(header(page)).toContain('Merge not confirmed');
 });
 
+it('says a merge nobody can tell of had its account removed, with nothing to check, until it’s seen', async () => {
+  const page = draw(<MergeHeader tab={TAB} />);
+  says(stateOf());
+  const text = 'The account was removed.';
+  goes(jobOf({ kind: 'unknown', why: 'removed', text, askAgain: false, shows: null }));
+  expect(header(page)).toContain('Merge not confirmed');
+  act(() => page.querySelector('button')?.click());
+  await until(() => panel() !== null);
+  expect(panel()?.textContent).toContain(text);
+  expect(panel()?.textContent).not.toContain('Check again');
+  // Closed, the reader has seen it, and nothing says it again.
+  act(() => button('Cancel')?.click());
+  await until(() => panel() === null);
+  expect(asked('merge.dismiss')).toHaveLength(1);
+  expect(header(page)).not.toContain('Merge not confirmed');
+});
+
 /** A chain's merge once it landed, moving the layer on it onto main, or stopped before it did. */
 function chain(phase: 'moving' | 'stopped'): Progress {
   return {

@@ -287,10 +287,13 @@ export class ChainRun {
     else this.#stop(`#${this.#options.number}’s base branch is now ${first.move.to}.`);
   }
 
-  /** Lo is quitting: nothing more is sent, and the steps show where it stopped. */
+  /**
+   * Lo is quitting, or the account that merges it was removed: nothing more is sent, and the steps
+   * show where it stopped.
+   */
   stop(): void {
     if (this.#over) return;
-    this.#stopping.abort(new Error('Lo is quitting.'));
+    this.#stopping.abort(new Error('It was stopped.'));
     this.#skipRest();
     this.#stop(null);
   }

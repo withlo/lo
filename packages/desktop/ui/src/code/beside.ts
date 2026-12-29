@@ -57,6 +57,7 @@ import {
   rangeUnder,
   sameRange,
 } from './ranges.ts';
+import { endWords, wordsIn } from './single.ts';
 import { commentIn, rangeNamed } from './threads.ts';
 import { editSlot, HeaderWidget, SpacerWidget } from './widgets.ts';
 
@@ -932,8 +933,10 @@ export class Beside {
   }
 
   closePopover(): boolean {
-    if (!this.#pop?.open) return false;
-    this.#pop.close();
+    const pop = this.#pop;
+    if (!pop?.open) return false;
+    if (wordsIn(pop.dom)) endWords(pop.dom);
+    else pop.close();
     return true;
   }
 

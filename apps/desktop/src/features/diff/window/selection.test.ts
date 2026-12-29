@@ -37,7 +37,7 @@ test('what’s selected over more lines, or more files inline, than are looked a
   const entries = [{ id: 'f' }, { id: 'g' }];
   const next = (selected: Selected) =>
     selectedNext(
-      { view: { selected: () => selected }, order: ['f', 'g'], shownAs: () => shown },
+      { view: { selected: () => selected }, order: ['f', 'g'], linesOf: () => shown },
       entries,
       { shown: () => shown, awaits: () => false },
     );
@@ -61,7 +61,7 @@ test('looks at the lines again only once something else is selected, or they’r
   const from: SelectsIn = {
     view: { selected: () => selected },
     order: ['f'],
-    shownAs: () => was.shown,
+    linesOf: () => was.shown,
   };
   const entries = [{ id: 'f' }];
   const loader = { shown: () => now?.shown, awaits: () => coming };
