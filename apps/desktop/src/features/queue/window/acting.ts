@@ -14,7 +14,7 @@
 import { runControl, type NoTarget, type RowTarget } from '@lo/ui/commands';
 import { createStore } from 'zustand/vanilla';
 
-import { announce, notify, onceRoom, withdraw } from '../../../window/commands/notices.tsx';
+import { announce, notify, onceRoom } from '../../../window/commands/notices.tsx';
 import { explain } from '../../../window/explain.ts';
 import { signInAgain } from '../../accounts/window/shared.ts';
 import { askAutoMerge, closePanel, queuedPull } from '../../merge/window/shared.ts';
@@ -1118,7 +1118,6 @@ function toast(change: Omit<Unsaid, 'kind'>, title: string): void {
   const { owner, repo, number, unknown, details } = change;
   const why = reasonOf(change) ?? '';
   const onClick = () => {
-    withdraw(title, why);
     tabs()
       .open({ kind: 'pull', owner, repo, number })
       .catch((error: unknown) => console.error(`Lo couldn’t open #${number}:`, error));

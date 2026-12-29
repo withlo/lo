@@ -771,7 +771,7 @@ that floats.
   where the view only goes back to how it was: "Cancelled your approval".
 - **`ToastStack`** shows results at the bottom right, above the status bar: three at most, four
   seconds each, paused under the pointer or focus, and while the reader is in another window. One
-  with an action or Details stays eight seconds, and stays while its Details is open. A toast is one
+  with an action or Details stays eight, and while that's open; its action ends it. A toast is one
   line, clamped to three, and one action at most. One that waits for the reader may add a `body`:
   plain words wrap, anywhere a long path needs to, and clamp to three lines; a body of its own
   markup, such as a command to copy, shows whole. A failure is said where it happened: a `Problem`
