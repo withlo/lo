@@ -99,6 +99,7 @@ describe('a target out of sight', () => {
     const bring = (what: 'line' | 'thread') => () => {
       brought.push(what);
       view.away = undefined;
+      return true;
     };
     view.away = {
       // The file on screen, a.ts's line 90 at the top, once the line isn't.
@@ -120,6 +121,21 @@ describe('a target out of sight', () => {
     expect(ran.map(([id]) => id)).toEqual(['diff.comment']);
     expect(brought).toEqual(['line']);
     expect(asked.slice(2)).toEqual(['diff.comment']);
+  });
+
+  test('is acted on at once where nothing moves to bring it back, as with it covered where it is', () => {
+    const { press, ran, asked, view, at } = scrolledAway();
+    const tried: string[] = [];
+    const still = (what: string) => () => {
+      tried.push(what);
+      return false;
+    };
+    view.away = { line: still('line'), thread: still('thread') };
+    press(['c', 'enter', 'c'], at);
+    expect(tried).toEqual(['line', 'thread', 'line']);
+    const each = ['diff.comment', 'sight.open', 'diff.comment'];
+    expect(ran.map(([id]) => id)).toEqual(each);
+    expect(asked).toEqual(each);
   });
 
   test('is brought back by a key only a thread has, too', () => {
@@ -147,7 +163,7 @@ describe('a target out of sight', () => {
 
   test('on a line with no thread, a key on a thread brings the line back, to say so there', () => {
     const { registry, brought } = scrolledAway();
-    const away = { line: () => void brought.push('line') };
+    const away = { line: () => brought.push('line') > 0 };
     expect(registry.run('sight.resolve', { ...place(4), away }, undefined, true)).toBe('');
     expect(brought).toEqual(['line']);
   });
@@ -179,7 +195,7 @@ describe('a target out of sight', () => {
 
   test('is brought back by a key in a thread’s popover, scrolled away with focus in it', () => {
     const { registry, ran, brought } = scrolledAway();
-    const away = { thread: () => void brought.push('popover') };
+    const away = { thread: () => brought.push('popover') > 0 };
     const target = { kind: 'thread', thread: 't1' } as const;
     expect(registry.run('sight.resolve', { ...target, away }, undefined, true)).toBe('');
     expect(brought).toEqual(['popover']);

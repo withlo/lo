@@ -577,8 +577,12 @@ describe('from the keyboard', () => {
       const diff = page.querySelector<HTMLElement>('#code')!;
       const at = { file: 'a.ts', side: 'new', line: 4 } as const;
       const line = { kind: 'line', at, thread: 't' } as const;
-      const thread = vi.fn<() => void>();
-      let away: Away = { line: () => void (away = { thread }), thread };
+      const thread = vi.fn<() => boolean>();
+      const back = () => {
+        away = { thread };
+        return true;
+      };
+      let away: Away = { line: back, thread };
       setScopeSource(diff, { target: () => ({ ...line, away }) });
       diff.focus();
       // Chromium opens the page's own menu for the key only where the page leaves it alone.
@@ -610,7 +614,7 @@ describe('from the keyboard', () => {
     const pane = page.querySelector<HTMLElement>('#pane')!;
     Object.defineProperty(pane, 'scrollHeight', { value: 5000 });
     pane.getBoundingClientRect = () => new DOMRect(0, 100, 600, 700);
-    const row = vi.fn<() => void>();
+    const row = vi.fn<() => boolean>();
     setScopeSource(pane, { target: () => ({ ...file, away: { line: row } }) });
     const link = page.querySelector<HTMLElement>('[role="link"]')!;
     link.getBoundingClientRect = () => new DOMRect(40, -300, 60, 18);
@@ -627,6 +631,22 @@ describe('from the keyboard', () => {
     });
     expect(currentMenu()?.target.kind).toBe('link');
     expect(row).not.toHaveBeenCalled();
+  });
+
+  it('opens at once on a row out of sight that nothing moves to bring back', () => {
+    const page = mount(
+      <>
+        <div id="tree" data-lo-scope="tree" tabIndex={-1} />
+        <Menus />
+      </>,
+    );
+    const tree = page.querySelector<HTMLElement>('#tree')!;
+    setScopeSource(tree, { target: () => ({ ...file, away: { line: () => false } }) });
+    tree.focus();
+    act(() => {
+      openMenuAtFocus();
+    });
+    expect(currentMenu()?.target.kind).toBe('file');
   });
 
   it('returns focus to the element it was opened from', async () => {
