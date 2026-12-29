@@ -60,7 +60,7 @@ test.each([
   ['a line of it rewritten', { a: { ...A, new: ['a', 'B', 'C', 'd', 'e'] } }, []],
   ['a line added among them', { a: { ...A, new: ['a', 'B', 'and', 'c', 'd', 'e'] } }, []],
   ['its file gone', { c: C }, []],
-  ['a line not loaded', { a: A }, [{ side: 'new', from: 3, to: 3 } as const]],
+  ['lines of its file not loaded', { a: A }, [{ side: 'new', from: 5, to: 5 } as const]],
 ])('isn’t there with %s', (_, files, gaps) => {
   const selected: Selected = {
     pane: 'new',

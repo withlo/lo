@@ -285,7 +285,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
       marks: drawing.marks,
       held: holds,
       asked: now?.held ? now.asks() : undefined,
-      selected: follows && typeof selected === 'object' ? selected : undefined,
+      selected: typeof selected === 'object' ? selected : undefined,
       left: follows ? left : undefined,
     });
     if (now) stop(now);

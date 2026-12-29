@@ -65,7 +65,7 @@ export function selectedIn(
     const from = linesNow(span);
     if (from === undefined) return undefined;
     const run = { ...span, from, to: from + span.to - span.from };
-    if (!isLoaded(span, was) || !isLoaded(run, now)) return undefined;
+    if (!isLoaded(span, was) || !isLoaded(span, now)) return undefined;
     across.push(run);
   }
   const there = (end: SelectedEnd): SelectedEnd => {
@@ -113,12 +113,12 @@ function covers({ file, side, from, to }: Span, end: SelectedEnd): boolean {
   return file === end.file && side === end.side && from <= end.line && end.line <= to;
 }
 
-/** Whether all of `span`'s lines are in in the files `shown` has: none among those GitHub's diff leaves out. */
-function isLoaded({ file, side, from, to }: Span, shown: SelectedIn): boolean {
-  const gaps = shown.file(file)?.gaps;
-  return (
-    gaps !== undefined && !gaps.some((gap) => gap.side === side && gap.from <= to && from <= gap.to)
-  );
+/**
+ * Whether all lines of the file and side `span` is on are in, as `shown` has them. GitHub's diff
+ * leaves some out, and where the others are in another version can't be told for sure then.
+ */
+function isLoaded({ file, side }: Span, shown: SelectedIn): boolean {
+  return shown.file(file)?.gaps.every((gap) => gap.side !== side) === true;
 }
 
 /** Whether what's `selected` goes down `now`, from its anchor to its head. */
