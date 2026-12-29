@@ -702,6 +702,13 @@ describe('sending', () => {
     expect(last()).toEqual([]);
   });
 
+  test('one GitHub put on a newer push says which', async () => {
+    const landedOn = { head: OLDER, unsure: false };
+    const { made } = writer(poller([{ review: 'PRR_1', comment: 'C_1', landedOn }]));
+    const outcome = await made.send('t1', onLine(), 'One.', 'review');
+    expect(outcome).toMatchObject({ kind: 'sent', landedOn: { head: OLDER } });
+  });
+
   test('a comment on the file starts an empty review first, then adds the thread to it', async () => {
     const fake = poller([{ review: 'PRR_1' }, { review: 'PRR_1', thread: 'T_1', comment: 'C_1' }]);
     const { made, last } = writer(fake);
@@ -990,6 +997,27 @@ describe('sending', () => {
     expect(fake.sent.map((write) => write.kind)).toEqual(['startReview', 'addThread']);
     expect(fake.posted).toEqual(['PR_94: Three.']);
     expect(drafts.of('rozed-bot', PULL)).toEqual([]);
+  });
+
+  test('comments discarded while they wait their turn don’t go', async () => {
+    let answer!: (sent: Sent) => void;
+    const first = new Promise<Sent>((resolve) => {
+      answer = resolve;
+    });
+    const fake = poller([first]);
+    const { made, last } = writer(fake);
+    const onPull: DraftPlaceRow = { kind: 'conversation' };
+    const one = made.send('t1', onLine(), 'One.', 'review');
+    const others = [
+      made.send('t1', ON_FILE, 'Two.', 'review'),
+      made.send('t1', onPull, 'Three.', 'now'),
+    ];
+    await vi.waitFor(() => expect(fake.sent).toHaveLength(1));
+    for (const place of [ON_FILE, onPull]) made.discard('t1', 'rozed-bot', place);
+    answer({ review: 'PRR_1', comment: 'C_1' });
+    expect(await one).toMatchObject({ kind: 'sent' });
+    expect(await Promise.all(others)).toMatchObject([{ kind: 'refused' }, { kind: 'refused' }]);
+    expect([fake.sent.length, fake.posted, last()]).toEqual([1, [], []]);
   });
 
   test('a draft saved once its tab has closed is kept, and there as its pull request opens again', () => {
@@ -1774,6 +1802,33 @@ describe('sending', () => {
     expect(drafts.of('rozed-bot', PULL)).toEqual([]);
   });
 
+  test('GitHub names the repository anew: one waiting its turn still goes, and one whose answer was lost is still found', async () => {
+    vi.useFakeTimers();
+    const answer = Promise.withResolvers<Sent>();
+    const fake = poller([lost(), answer.promise, 'IC_1']);
+    const views = new Map([['t1', info()]]);
+    const { made, last, drafts } = writer(fake, views);
+    const onPull: DraftPlaceRow = { kind: 'conversation' };
+    const nine = {
+      ...onLine(),
+      lines: { start: null, end: { side: 'RIGHT' as const, number: 9 } },
+    };
+    expect(await made.send('t1', onLine(), 'Lost?', 'review')).toEqual({ kind: 'lost' });
+    const sends = [
+      made.send('t1', nine, 'On its way.', 'review'),
+      made.send('t1', onPull, 'Waiting.', 'now'),
+    ];
+    await vi.waitFor(() => expect(fake.sent).toHaveLength(2));
+    views.set('t1', info({ repository: { owner: 'new-org', name: 'e2e' } }));
+    made.follow('t1');
+    answer.resolve({ review: 'PRR_1', comment: 'C_1' });
+    expect(await Promise.all(sends)).toMatchObject([{ kind: 'sent' }, { kind: 'sent' }]);
+    expect(fake.posted).toEqual(['PR_94: Waiting.']);
+    fake.threads.now = { nodes: [node('src/backoff.ts', 'Lost?')], missing: 0 };
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect([last(), drafts.of('rozed-bot', PULL)]).toEqual([[], []]);
+  });
+
   test('by the repository’s new name, a draft goes after the one on its line, and so does what’s typed on', () => {
     const database = fresh();
     const renamed = new PullRef('new-org', 'e2e', PULL.number);
@@ -1791,16 +1846,19 @@ describe('sending', () => {
     expect(drafts.get('rozed-bot', renamed, after)?.text).toBe('Why is that?');
   });
 
-  test('a comment Lo can’t tell the lines of isn’t sent, with a newer push out', async () => {
+  test('a comment Lo can’t tell the lines of, or fails to look for, isn’t sent, with a newer push out', async () => {
     const old = { ...onLine(), commit: OLDER };
     const fake = poller([]);
-    const { made } = writer(fake, info({ shown: OLDER }), fresh(), () =>
-      Promise.resolve(undefined),
-    );
-    expect(await made.send('t1', old, 'Kept.', 'now')).toEqual({
-      kind: 'refused',
-      refusal: { kind: 'notLatest', head: HEAD },
-    });
+    for (const looks of [
+      () => Promise.resolve(undefined),
+      () => Promise.reject(new Error('git is gone')),
+    ]) {
+      const { made } = writer(fake, info({ shown: OLDER }), fresh(), looks);
+      expect(await made.send('t1', old, 'Kept.', 'now')).toEqual({
+        kind: 'refused',
+        refusal: { kind: 'notLatest', head: HEAD },
+      });
+    }
     expect(fake.sent).toEqual([]);
   });
 
@@ -3210,6 +3268,31 @@ describe('a lost answer', () => {
     expect([...found.posted, ...missing.posted]).toHaveLength(2);
   });
 
+  test('on the pull request, is found by GitHub’s clock, and never in one alike posted just before', async () => {
+    vi.useFakeTimers();
+    const onPull: DraftPlaceRow = { kind: 'conversation' };
+    const fake = poller(['IC_1', lost()]);
+    fake.timeline.kept = true;
+    // This computer's clock is five minutes ahead of GitHub's.
+    fake.threads.ahead = -5 * 60_000;
+    const { made, last } = writer(fake);
+    await made.send('t1', onPull, 'Same.', 'now');
+    expect(await made.send('t1', onPull, 'Same.', 'now')).toEqual({ kind: 'lost' });
+    const there = new Date(Date.now() - 5 * 60_000).toISOString();
+    const [first, second] = [there, there].map((at) => pullComment('rozed-bot', 'Same.', at));
+    second!.item.comment.id = 'IC_2';
+    const reads = async (...items: ReturnType<typeof pullComment>[]) => {
+      await vi.advanceTimersByTimeAsync(10_000);
+      fake.timeline.items = items;
+      fake.timelineRead();
+      await vi.advanceTimersByTimeAsync(0);
+    };
+    await reads(first!);
+    expect(last()).toMatchObject([{ sending: 'checking' }]);
+    await reads(first!, second!);
+    expect(last()).toEqual([]);
+  });
+
   test.each([
     ['found, the draft goes', 'Lost?', []],
     [
@@ -3281,6 +3364,18 @@ test('a comment is found by its file, lines, author and text, made since it was 
     },
   };
   expect(holdsComment(rows, 'rozed-bot', range, 'Text', sentAt)).toBe(false);
+  // Nor is one with the same text on the file, on the other side, or on lines that end there.
+  const other = (thread: Partial<ReviewThread>, lines: ThreadPlaceRow['lines']) => {
+    const nodes = [{ ...node('src/backoff.ts', 'Text', false, made), ...thread }];
+    const others = threadRowsOf({ nodes, missing: 0 });
+    return holdsComment(others, 'rozed-bot', { ...onLine(), lines }, 'Text', sentAt);
+  };
+  const from3 = { startLine: 3, originalStartLine: 3, startDiffSide: 'RIGHT' } as const;
+  expect(other({}, null)).toBe(false);
+  expect(other({ diffSide: 'LEFT' }, onLine().lines)).toBe(false);
+  expect(other(from3, onLine().lines)).toBe(false);
+  expect(other(from3, range.lines)).toBe(true);
+  expect(other({ ...from3, startDiffSide: 'LEFT' }, range.lines)).toBe(false);
   // The same text, written well before it was sent, is another comment.
   expect(holdsComment(rows, 'rozed-bot', onLine(), 'Text', sentAt + 10 * 60_000)).toBe(false);
 });
