@@ -657,20 +657,22 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
 
 - **Layout.** Side by side by default, where each side has room for about 45 characters of code: in
   a diff 900 px wide. A narrower one draws inline, where two sides would wrap every few words, and
-  keeps the layout chosen for when it's wide enough again. `gi` switches between the two, with the
-  cursor's line put in the middle of the screen. In a diff under 900 px it asks for side by side
-  there too, which Lo keeps for every diff that narrow, across restarts, until you ask for inline,
-  with `gi` in one or as the setting. A panel that opens beside the diff can take it under 900 px,
-  and closing it brings the two sides back. As the layout changes with the width, the cursor's line
-  stays where it is, or the line at the top of the screen where the cursor is off it, and a thread
-  or a comment box that's open stays open, with focus where it was. While you drag a panel's edge or
-  the window's, the diff turns inline once, and back only as the drag ends. `⇥` switches sides. The
-  seam between the sides drags to share the width between them, and `>`, `<` and `=` widen, narrow
-  and even the side the cursor is on. The share is the window's, kept for every diff and across
-  restarts. Each side keeps at least 240 px or a quarter of the diff, and a diff 480 px wide splits
-  evenly. A narrower one is always inline, and Side by side and Inline both refuse, saying to widen
-  the window first: the menu dims them and the palette leaves them out. As the sides change width,
-  the first row under the file's header stays where it is, and the rows stay level.
+  keeps the layout chosen for when it's wide enough again. `gi` switches between the two, and in a
+  diff under 900 px it asks for side by side there too, which Lo keeps for every diff that narrow,
+  across restarts, until you ask for inline, with `gi` in one or as the setting. A panel that opens
+  beside the diff can take it under 900 px, and closing it brings the two sides back. As the layout
+  changes, by `gi` or with the width, the cursor's line stays where it is, or the line at the top of
+  the screen where the cursor is off it, or the line a comment box you're writing in is under. By
+  either end of the diff it's as near to there as the scroll goes, and back there as the layout
+  changes back. A thread or a comment box that's open stays open, with focus where it was. While you
+  drag a panel's edge or the window's, the diff turns inline once, and back only as the drag ends.
+  `⇥` switches sides. The seam between the sides drags to share the width between them, and `>`, `<`
+  and `=` widen, narrow and even the side the cursor is on. The share is the window's, kept for
+  every diff and across restarts. Each side keeps at least 240 px or a quarter of the diff, and a
+  diff 480 px wide splits evenly. A narrower one is always inline, and Side by side and Inline both
+  refuse, saying to widen the window first: the menu dims them and the palette leaves them out. As
+  the sides change width, the first row under the file's header stays where it is, and the rows stay
+  level.
 - **Drawn from its first files.** The diff shows once the files of its first screen are in: those
   you come back to or asked for, or else the first. The rest show their headers, with "Reading
   file…" under them, and fill in from where you are outward, while the comment box you're writing
