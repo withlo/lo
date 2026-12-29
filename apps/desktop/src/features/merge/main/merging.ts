@@ -126,6 +126,7 @@ import type {
   LetGo,
   MergePlan,
   Method,
+  Moved,
   Named,
   Off,
   Offering,
@@ -185,6 +186,7 @@ export interface MergingPoller
       | 'mergeFactsOnce'
       | 'onEvent'
       | 'status'
+      | 'writesAhead'
       | 'writesHeldUntil'
       | 'pullRequest'
       | 'enableAutoMerge'
@@ -460,6 +462,8 @@ interface Sent {
   uuid?: string;
   /** Whether the write itself went, or was about to: from then on it may be on GitHub. */
   gone?: boolean;
+  /** Whether another write of the account's was ahead of it as it got in line, so that it waits. */
+  delayed?: boolean;
   /**
    * How what it takes with it stands, as it's kept for a Lo started again; and as Lo kept it, for
    * one refused before Lo last quit.
@@ -1532,10 +1536,16 @@ export class Merging {
   }
 
   /**
-   * What stays of the press named `key` once the reader took it back: the base branch its chain's bottom
-   * layer moved onto first, once GitHub has answered that, if it had left.
+   * What stays of the press named `key`, now that the reader took it back: the base branch its chain's
+   * bottom layer moved onto first, if that had left.
    */
-  async movedFirst(key: string): Promise<TakenBack['moved']> {
+  movesFirst(key: string): TakenBack['moved'] {
+    const sent = this.#byKey(key);
+    return sent?.takenBack.signal.aborted ? (sent.chain?.run.first ?? null) : null;
+  }
+
+  /** What {@link movesFirst} says once GitHub has answered. */
+  async movedFirst(key: string): Promise<Moved | null> {
     const sent = this.#byKey(key);
     if (!sent?.takenBack.signal.aborted) return null;
     return (await sent.chain?.run.movedFirst()) ?? null;
@@ -2128,6 +2138,7 @@ export class Merging {
       // Nothing but the approval itself goes before it's taken.
       approval: plan.approval && 'done',
       at,
+      delayed: poller.writesAhead(),
     };
     this.#sent.set(pull.key, sent);
     return sent;
@@ -2737,7 +2748,8 @@ export class Merging {
   /** How `sent` stands, as the window hears it, or nothing while there's nothing to say of it. */
   #viewOf(sent: Sent): JobView | undefined {
     const view = this.#standing(sent);
-    return view && this.#isStoppable(sent, view.state) ? { ...view, stoppable: true } : view;
+    if (!view || !this.#isStoppable(sent, view.state)) return view;
+    return { ...view, stoppable: true, ...(sent.delayed && { delayed: true }) };
   }
 
   #standing(sent: Sent): JobView | undefined {

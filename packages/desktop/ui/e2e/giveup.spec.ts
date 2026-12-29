@@ -22,6 +22,22 @@ async function open(): Promise<Page> {
 }
 
 /**
+ * Has the page draw in the app's own typeface, for a test of what's measured to the pixel: Lo's
+ * stylesheet names its files by a path this page, built elsewhere, doesn't have them at.
+ */
+async function inTheAppsFont(page: Page): Promise<void> {
+  const file = '@fontsource-variable/host-grotesk/files/host-grotesk-latin-wght-normal.woff2';
+  await page.evaluate(
+    async (url) => {
+      const face = new FontFace('Host Grotesk', `url("${url}")`, { weight: '300 800' });
+      document.fonts.add(await face.load());
+      await window.waits.frames('drawn in the app’s font', 2);
+    },
+    new URL(`../node_modules/${file}`, import.meta.url).href,
+  );
+}
+
+/**
  * Makes the frame `width` wide, as a window or a panel beside it would, drawing nothing of it again,
  * and says what each row that gives up, `rows`, has given up once it's laid out: by default the
  * header's second row and the merge status's own.
@@ -265,6 +281,42 @@ test('the merge status’s tooltip, pointed at again before it has gone, says wh
   await expect(page.locator('.tooltip')).toContainText(
     'Ready to merge · Merge commit into comments/base',
   );
+});
+
+test('narrowed, a pull request’s tab gives up its stack’s count and its repository for a few words of its title, and its number only for the title’s first letters', async () => {
+  const page = await open();
+  await inTheAppsFont(page);
+  const seen = await page.evaluate(async () => {
+    const strip = document.getElementById('tabs')!;
+    const labels = [...strip.querySelectorAll<HTMLElement>('.give-up')];
+    const found: { tab: string; width: number; steps: string; title: number }[] = [];
+    for (let width = 280; width >= 120; width -= 8) {
+      strip.style.setProperty('--lo-tab-w', `${width}px`);
+      await window.waits.resized(`the tabs laid out ${width} px wide`, labels[0]!);
+      for (const label of labels) {
+        found.push({
+          tab: label.closest('[data-tab]')!.getAttribute('data-tab')!,
+          width,
+          steps: label.getAttribute('data-gave-up') ?? '',
+          title: label.lastElementChild!.getBoundingClientRect().width,
+        });
+      }
+    }
+    return found;
+  });
+  const of = (tab: string) => seen.filter((each) => each.tab === tab);
+  const stepsOf = (tab: string) => [...new Set(of(tab).map((each) => each.steps))];
+  // On screen or not, with its state's ball or a spinner in its place, the narrowest keeps a number
+  // of six digits, with a pixel or two to spare. One of more digits than any has loses it last.
+  expect(stepsOf('selected'), JSON.stringify(seen)).toEqual(['', 'stack', 'stack repo']);
+  expect(stepsOf('refreshing')).toEqual(['', 'stack', 'stack repo']);
+  expect(stepsOf('long')).toEqual(['', 'stack', 'stack repo', 'stack repo number']);
+  for (const { steps, title } of seen) {
+    expect(title).toBeGreaterThanOrEqual(steps.includes('repo') ? 20 : 64);
+  }
+  // On screen, its close button covers what's left of the title there, and its number says it all.
+  await page.locator('#tabs [data-tab="selected"] .lo-num').first().hover();
+  await expect(page.locator('.tooltip')).toHaveText('rate-limits #140186 Back off between retries');
 });
 
 test('narrowed from 640 to 160 px, a diff’s note gives up its control, then its facts after the first one at a time, each only once it doesn’t fit, as what’s given up but still heard takes no room', async () => {

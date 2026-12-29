@@ -47,6 +47,7 @@ import {
   runPrimary,
   sayUnsaid,
   shipIsOver,
+  showsShip,
   showRevision,
   showsMissing,
   stepNow,
@@ -1025,6 +1026,16 @@ describe('an approve and merge on its way', () => {
     expect(stepNow()).toMatchObject({ label: 'Comment', busy: false, takes: true });
     leave();
     expect(merges.stopped).toEqual([]);
+    // One it could hear of only once it was open it stays on, until that's over.
+    openDialog(TAB, 'COMMENT');
+    ships('merging');
+    expect(works()).toBeDefined();
+    showsShip('v0', 'S1');
+    ships('merging', false);
+    expect([works() === undefined, dialog()?.event]).toEqual([false, 'COMMENT']);
+    ships('over', false);
+    expect(shipIsOver()).toBe(true);
+    closeDialog();
     // One that ended unapproved is said by the review.
     ships('unapproved', false);
     openDialog(TAB, 'APPROVE');

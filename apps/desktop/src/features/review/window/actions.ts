@@ -426,7 +426,7 @@ export function writeIn(view: string, composer: Written): void {
 
 /**
  * The approve and merge the dialog on `view` shows, in place of what it would submit: one whose approval
- * is on its way, or of which something can still be stopped, as main says; and one it opened on, `ship`,
+ * is on its way, or of which something can still be stopped, as main says; and one it has shown, `ship`,
  * for as long as it goes, so that nothing changes under a reader about to cancel it but the button.
  */
 export function shipOn({ view, ship }: Pick<Dialog, 'view' | 'ship'>): Ship | undefined {
@@ -436,7 +436,15 @@ export function shipOn({ view, ship }: Pick<Dialog, 'view' | 'ship'>): Ship | un
 }
 
 /**
- * Whether the approve and merge the dialog opened on is over. It closes then, on what it last said: the
+ * The dialog on view `view` shows the approve and merge `ship`, which it can hear of only once it's
+ * open: it's about that from here on.
+ */
+export function showsShip(view: string, ship: string): void {
+  if (reviewStore.getState().dialog?.ship !== ship) changeDialog(view, { ship });
+}
+
+/**
+ * Whether the approve and merge the dialog showed is over. It closes then, on what it last said: the
  * header says how that ended.
  */
 export function shipIsOver(): boolean {
@@ -1279,7 +1287,7 @@ function landed(
   endUploads(box);
   box.heard('');
   const { dialog } = reviewStore.getState();
-  // Opened on an approve and merge, it stays for the rest of that, and closes once it's over.
+  // On an approve and merge, it stays for the rest of that, and closes once it's over.
   const follows = dialog?.ship !== undefined && shipOn(dialog) !== undefined;
   if (dialog?.view === view && !follows) reviewStore.setState({ dialog: undefined });
   const known = { event: event ?? sent?.event, on: on ?? sent?.on };

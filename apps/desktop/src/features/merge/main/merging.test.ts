@@ -142,6 +142,8 @@ interface Setup {
   kept?: Database;
   /** Whether a write waits for its turn, and goes only if it's not given up on by then. */
   queued?: boolean;
+  /** Whether another write of the account's is ahead of the next: none is. */
+  ahead?: boolean;
   /** What GitHub answers to turning auto-merge on, and off. */
   autoOn?: () => Promise<AutoMergeState | MergeRefusal>;
   autoOff?: () => Promise<AutoMergeState | MergeRefusal>;
@@ -411,6 +413,7 @@ function setup(options: Setup = {}) {
       return () => listeners.delete(listener);
     },
     status: () => status,
+    writesAhead: () => options.ahead === true,
     writesHeldUntil: () => held,
     listAgain: () => {
       listedAgain += 1;
@@ -3246,6 +3249,41 @@ function stops({ published }: Run): string[] {
   return said.filter((each, at) => each !== said[at - 1]);
 }
 
+describe('a press says that it’s delayed', () => {
+  it('from the start behind another write of the account’s, until it leaves, and never by itself', async () => {
+    for (const ahead of [false, true]) {
+      for (const { run } of await pressEach({ ahead, submitted: silent, autoOn: silent })) {
+        await vi.waitFor(() => expect([...run.sent, ...run.auto]).toHaveLength(1));
+        const said = run.published.map(({ delayed, stoppable }) => [delayed, stoppable]);
+        const waits = [ahead ? true : undefined, true];
+        expect(said.slice(0, -1)).toEqual(said.slice(0, -1).map(() => waits));
+        expect([said.length > 1, said.at(-1)]).toEqual([true, [undefined, undefined]]);
+      }
+    }
+  });
+
+  it('as its approval is taken where a write is ahead of what follows, never as GitHub doesn’t count it', async () => {
+    for (const later of [false, true]) {
+      const options: Setup = { facts: reviewing({ queueRequired: true }), submitted: silent };
+      options.approve = () => {
+        options.ahead = later;
+        return Promise.resolve({ kind: 'approved' });
+      };
+      const run = setup(options);
+      run.confirm(await run.offer('ship'));
+      await vi.waitFor(() => expect(run.sent).toHaveLength(1));
+      expect(run.counted).toEqual([false]);
+      const said = run.published.map(({ approval, delayed }) => [approval, delayed]);
+      const waits = later ? true : undefined;
+      expect(said).toEqual([
+        ['now', undefined],
+        ['done', waits],
+        ['done', undefined],
+      ]);
+    }
+  });
+});
+
 describe('a press says that it can be stopped', () => {
   it('until the last of it leaves, whatever it sends, and never once it’s cancelled', async () => {
     for (const { run, key } of await pressEach({ queued: true })) {
@@ -4238,9 +4276,11 @@ describe('a chain’s bottom layer on a merged pull request’s branch', () => {
         await vi.waitFor(() => expect(run.moves).toHaveLength(1));
         expect(run.merging.letGo(offer.key)).toBe('all');
         expect(run.published.at(-1)?.state).toEqual(TAKEN_BACK);
+        expect(run.merging.movesFirst(offer.key)).toBe('moving');
         const said = run.merging.movedFirst(offer.key);
         answered.resolve();
         expect(await said).toEqual(moved && { pr: 138, to: 'main', ...moved });
+        expect(run.merging.movesFirst(offer.key)).toEqual(await said);
         await stopsThere(run);
       },
     );
@@ -4253,8 +4293,10 @@ describe('a chain’s bottom layer on a merged pull request’s branch', () => {
       await vi.waitFor(() =>
         expect(run.published.at(-1)?.together).toMatchObject({ phase: 'merging' }),
       );
+      expect(run.merging.movesFirst(offer.key)).toBeNull();
       expect(run.merging.letGo(offer.key)).toBe('all');
       const moved = { pr: 138, to: 'main', sure: true };
+      expect(run.merging.movesFirst(offer.key)).toEqual(moved);
       expect(await run.merging.movedFirst(offer.key)).toEqual(moved);
       await stopsThere(run);
     });
