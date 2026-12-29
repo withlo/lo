@@ -880,10 +880,11 @@ Every action has a key; see `keyboard.md` for the rules and focus, and section 1
 - One window, a tab per PR (a whole stack in one tab). Rows top to bottom: tab strip
   (`lo-tabbar-h`), PR header, banners, body, status bar (`lo-statusbar-h`).
 - A PR's tab is its mark, the state's ball or the spinner, then its repository, number, stack's
-  count and title. As it narrows, the title is cut short first, then the repository's name, each to
-  a few letters; then the count goes, the number, and last the repository. So the narrowest tab
-  still says what the PR is about, and its tooltip the rest. Without a title yet, it keeps its
-  number.
+  count and title. As it narrows, the title is cut short first, then the repository's name. The
+  count goes and then the repository once the title would have less than 64 px, but the number only
+  once it would have less than 20, so the narrowest tab keeps a number of up to six digits: the
+  number tells two tabs of one repository apart, and the first letters of their titles don't. The
+  tab's tooltip says the rest. Without a title yet, it keeps its number.
 - The tabs' order is the reader's: only a drag or a move changes it. Those that don't fit fold into
   "N more", whose rows have the tab's mark and words. The strip shows the tab on screen always: one
   from further along is drawn in its last place, and keeps its own in the order.
