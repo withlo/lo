@@ -1059,7 +1059,14 @@ const escapes = () => pressIn(document.activeElement, { key: 'Escape' });
 test.each([
   ['beside', 'nothing is', escapes],
   ['between', 'nothing is', escapes],
-  ['beside', 'its popover closes', () => act(() => void drawnFor(TAB.id)!.view.closePopover())],
+  [
+    'beside',
+    'a press elsewhere closes its popover',
+    () =>
+      act(
+        () => void document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })),
+      ),
+  ],
 ])(
   'words selected in a thread %s the lines hold a push back, though it has the thread, until %s',
   async (how, _, ends) => {
@@ -1077,6 +1084,7 @@ test.each([
     await noteSays(host, 'r5 waits for your selection');
     expect(document.getSelection()!.toString()).toBe('Why?');
     ends();
+    saysSelection();
     await settled();
     expect(document.getSelection()!.toString()).toBe('');
     expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
