@@ -178,7 +178,7 @@ const GONE = 'gone';
  * 100 ms after it's asked, with what it was then.
  */
 function listing(...pages: string[]) {
-  const github = { pages, asked: [] as string[], etags: true, refuses: false };
+  const github = { pages, asked: [] as string[], etags: true, refuses: [] as number[] };
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const { url, headers } = new Request(input, init);
     const page = Number(new URL(url).searchParams.get('page') ?? 1);
@@ -187,7 +187,7 @@ function listing(...pages: string[]) {
     const still = headers.get('if-none-match') === etag;
     github.asked.push(still ? `${page} still` : String(page));
     await new Promise((resolve) => setTimeout(resolve, 100));
-    if (github.refuses) {
+    if (github.refuses.includes(page)) {
       const message = 'You have exceeded a secondary rate limit.';
       return Response.json({ message }, { status: 403, headers: { 'retry-after': '60' } });
     }
@@ -304,11 +304,20 @@ test('files GitHub refused before the head was known aren’t asked for again, a
   const { github, again, shared, read } = listing('one', 'one');
   await read('one');
   github.pages = ['two', 'two'];
-  github.refuses = true;
+  github.refuses = [1, 2];
   expect(await again()).toEqual(['1', '2']);
   const refused = shared.read(PULL, 'two', LIMITS, { wanted: () => true });
   await expect(refused).rejects.toMatchObject({ detail: { kind: 'rateLimited' } });
   expect(github.asked).toEqual([]);
+});
+
+test('a page GitHub refused before the head was known is of no matter where a push took it away', async () => {
+  const { github, again, read } = listing('one', 'one');
+  await read('one');
+  github.pages = ['two'];
+  github.refuses = [2];
+  expect(await again()).toEqual(['1', '2']);
+  expect(await read('two')).toEqual({ names: ['two 1'], asked: [] });
 });
 
 test('files are asked for again only once they’re in, and not where they’re many', async () => {

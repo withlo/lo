@@ -426,13 +426,26 @@ describe('a pull request’s diff', { timeout: 60_000 }, () => {
     expect([asked, sent.at(-1)?.files?.length]).toEqual([3, 1]);
   });
 
-  it('says it couldn’t read files a push landed in the middle of without an account, whose tab hears of none', async () => {
-    const { diff, sent } = diffTab({
-      pullFiles: () =>
-        Promise.reject(new GithubError({ kind: 'inconsistent', message: 'it moved' })),
-    });
-    diff.update({ ...e2eInfo(), acting: { kind: 'anonymous' } });
-    await expect.poll(() => sent.at(-1)?.problem).toEqual({ kind: 'github' });
+  it('asks no more after a push without an account, whose tab hears of none', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => void vi.useRealTimers());
+    const between = new GithubError({ kind: 'inconsistent', message: 'it moved' });
+    const newer = { files: [], head: '1'.repeat(40), named: true, cutShort: undefined, etags: [] };
+    for (const [answer, problem] of [
+      [() => Promise.reject(between), { kind: 'github' }],
+      [() => Promise.resolve(newer), null],
+    ] as const) {
+      let asked = 0;
+      const { diff, sent } = diffTab({
+        pullFiles: () => {
+          asked += 1;
+          return answer();
+        },
+      });
+      diff.update({ ...e2eInfo(), acting: { kind: 'anonymous' } });
+      await vi.advanceTimersByTimeAsync(2 * HEAD_WAIT);
+      expect([asked, sent.at(-1)?.problem]).toEqual([1, problem]);
+    }
   });
 
   it('starts again where the head meets another base than it did', async () => {

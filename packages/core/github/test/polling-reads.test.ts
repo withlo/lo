@@ -30,7 +30,7 @@ import {
 } from './support/polling.ts';
 import type { GithubClient } from '../src/client.ts';
 import { GithubError } from '../src/errors.ts';
-import { MAX_PAGES } from '../src/files.ts';
+import { filesHead, MAX_PAGES, readDiffEntries } from '../src/files.ts';
 import type { ReadPriority } from '../src/poll/queue.ts';
 import { PUSH_HISTORY_WATCHED } from '../src/push-history.ts';
 import { readPullSummary, type PullSummary } from '../src/pulls.ts';
@@ -1290,19 +1290,20 @@ test('nothing goes beside the check of a pr github won’t answer for once that 
  */
 test('a pull requests files are read once for everyone who asks', async () => {
   const files = cassette('rest_pull_files').interactions.map(({ interaction }) => interaction);
+  const head = String(filesHead(readDiffEntries(files[0]?.response.body)));
   const t = await Polling.start('pull_files_shared', [...recorded(), ...files], { delay: 1000 });
   const limits = { maxPages: MAX_PAGES, keepRequests: 0 };
   const asker = { wanted: () => true };
   const listed = Promise.all([
-    t.poller.pullFiles(pr(2), 'head', limits, asker),
-    t.poller.pullFiles(pr(2), 'head', limits, asker),
+    t.poller.pullFiles(pr(2), head, limits, asker),
+    t.poller.pullFiles(pr(2), head, limits, asker),
   ]);
   await t.run();
   await t.runUntil(3);
   const [diff, tree] = await listed;
   expect(diff.files.length).toBeGreaterThan(0);
   expect(tree).toBe(diff);
-  const later = t.poller.pullFiles(pr(2), 'head', limits, asker);
+  const later = t.poller.pullFiles(pr(2), head, limits, asker);
   await t.run();
   expect(await later).toBe(diff);
   expect(t.requests().filter(([, what]) => what.includes('/files'))).toHaveLength(1);
@@ -1420,10 +1421,10 @@ test('a prs files are of the head its at once theyre read where a page names non
   const contents = 'https://api.github.com/repos/octo/repo/contents/gone.txt?ref=';
   const removed = { ...file, status: 'removed', contents_url: `${contents}base` };
   const changed = { ...file, status: 'modified', contents_url: `${contents}${sha}` };
-  const few: [string, string][] = [
+  const left = (remaining: number): [string, string][] => [
     ['x-ratelimit-resource', 'core'],
     ['x-ratelimit-limit', '5000'],
-    ['x-ratelimit-remaining', '100'],
+    ['x-ratelimit-remaining', String(remaining)],
     ['x-ratelimit-reset', String(wall(3600) / 1000)],
   ];
   const limits = { maxPages: MAX_PAGES, keepRequests: 100 };
@@ -1439,13 +1440,14 @@ test('a prs files are of the head its at once theyre read where a page names non
     ['pushed, and shorter now', [[changed], []], moved, true, 'the next head'],
     ['the second as it was', [[changed], [removed]], answer(pull, 304, [], ''), true, sha],
     ['no requests to spare', [[removed]], moved, false, undefined],
+    ['none to spare after the second', [[changed], [removed]], moved, false, sha],
   ] as const) {
-    const left = name === 'no requests to spare' ? few : [];
+    const spare = name.includes('to spare') ? pages.length - 1 : 1000;
     const page = (what: string) => {
-      const link: [string, string][] = pages.length > 1 ? [['link', next]] : [];
-      return what.includes('&page=2')
-        ? answer(pull, 200, left, JSON.stringify(pages[1]))
-        : answer(pull, 200, [...left, ...link], JSON.stringify(pages[0]));
+      const at = what.includes('&page=2') ? 1 : 0;
+      const headers = left(100 + spare - at);
+      if (at + 1 < pages.length) headers.push(['link', next]);
+      return answer(pull, 200, headers, JSON.stringify(pages[at]));
     };
     const t = await Polling.start(`pull_files_${name}`, r, {
       delay: 1000,

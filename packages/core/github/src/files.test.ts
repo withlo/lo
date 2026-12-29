@@ -287,8 +287,40 @@ test('pages asked for before that came to nothing are asked for while requests a
   const { files, cutShort } = await reading;
   expect(files.map(({ filename }) => filename)).toEqual(['1.ts', '2.ts']);
   expect(cutShort).toBe('rateLimit');
-  const none = await readPullFiles(client, PULL, { ...ALL_PAGES, keepRequests: 61 }, 250, nothing);
-  expect(none).toMatchObject({ files: [], head: undefined, cutShort: 'rateLimit', etags: [] });
+  // With none left, none is, also where a push took pages away.
+  for (const count of [250, 50]) {
+    const none = await readPullFiles(
+      client,
+      PULL,
+      { ...ALL_PAGES, keepRequests: 61 },
+      count,
+      nothing,
+    );
+    expect(none).toEqual({
+      files: [],
+      head: undefined,
+      named: false,
+      cutShort: 'rateLimit',
+      etags: [],
+    });
+  }
+  // The list ends at the first page there's none of, whatever came after.
+  const others = [1, 2, 3].map(async (at) => {
+    const early = listing(3);
+    const page = earlyFilesPage(
+      new GithubClient({ fetch: early.fetch }),
+      PULL,
+      ALL_PAGES,
+      at,
+      undefined,
+    );
+    await vi.waitFor(() => expect(early.asked).toEqual([at]));
+    early.answer(at);
+    return at === 2 ? undefined : page;
+  });
+  const cut = await readPullFiles(client, PULL, { ...ALL_PAGES, keepRequests: 61 }, 250, others);
+  expect(cut.files.map(({ filename }) => filename)).toEqual(['1.ts']);
+  expect(cut.cutShort).toBe('rateLimit');
   expect(github.asked).toEqual([1, 1, 2]);
 });
 
