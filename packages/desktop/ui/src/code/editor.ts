@@ -39,6 +39,9 @@ export function codeEditor(nonce: string, moved: () => void): Extension {
     hang(),
     landings(),
     matchMarks,
+    // `⌘C` with nothing selected on a blank line copies its line break: an empty text would empty
+    // the clipboard.
+    EditorView.clipboardOutputFilter.of((text) => (text === '' ? '\n' : text)),
     EditorView.cspNonce.of(nonce),
     leaveOnScreen,
     EditorView.updateListener.of((update) => {

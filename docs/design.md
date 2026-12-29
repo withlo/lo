@@ -723,7 +723,8 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   aren't loaded". `yy` does the same, and with Vim keys on, so does whatever Vim yanks in code, by
   `yw`, `y$`, `y/` and a search, or `y` in visual mode, which copies at once: it's in Vim's register
   as well. In a comment box, Vim's registers are its own, and what's deleted is never copied. With
-  nothing selected, `⌘C` copies the cursor's line, or on a file's header its path.
+  nothing selected, `⌘C` copies the cursor's line, or on a file's header its path. A blank line by
+  itself is copied as its line break.
 - **On a file's header.** The cursor there is a dot at the header's left end, and a ring around the
   header too once a key has moved it there. It's on the header too in a file closed around it, so a
   key there acts on the file, not on a line you can't see, and it's back on its line once the file
