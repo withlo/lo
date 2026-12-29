@@ -221,7 +221,8 @@ class Pressed extends Submitter {
   }
 
   override approve(id: string, head: string, how: Partial<Approving> = {}) {
-    const press = { at: Date.now(), shown: this.#all, going: () => undefined };
+    const { signal } = new AbortController();
+    const press = { at: Date.now(), shown: this.#all, going: () => undefined, signal };
     return super.approve(id, head, { ...press, ...how });
   }
 }
@@ -1998,6 +1999,43 @@ describe('approving, as approve and ship does', () => {
         variables: { pullRequestReviewId: 'PRR_1', event: 'APPROVE', body: undefined },
       },
     ]);
+  });
+
+  test('taken back by who asked, it never goes, whatever it waits for by then, and is over at once', async () => {
+    vi.useFakeTimers();
+    const why = 'The approval was cancelled.';
+    // Waiting for its turn, in its turn, and before what's needed for that has been read.
+    for (const [given, after] of [
+      [{ turn: 'never' }, 0],
+      [{ waits: 1_000 }, 500],
+      [{}, undefined],
+    ] as [Setup, number | undefined][]) {
+      const { made, sent, state, pressed } = setup({ ...given, answers: [{ review: 'PRR_3' }] });
+      const taken = new AbortController();
+      const approving = made.approve('t1', HEAD, { signal: taken.signal });
+      if (after !== undefined) await vi.advanceTimersByTimeAsync(after);
+      expect(state()).toBe(after === undefined ? null : 'sending');
+      taken.abort();
+      await vi.advanceTimersByTimeAsync(0);
+      await expect(approving).resolves.toEqual({ kind: 'refused', why });
+      expect([state(), pressed.list()]).toEqual([null, []]);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(sent).toEqual([]);
+    }
+  });
+
+  test('taken back by who asked once it left, it goes on, as GitHub answers it', async () => {
+    vi.useFakeTimers();
+    const { made, sent, state } = setup({ takes: 1_000, answers: [{ review: 'PRR_3' }] });
+    const taken = new AbortController();
+    const approving = made.approve('t1', HEAD, { signal: taken.signal });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(sent).toHaveLength(1);
+    taken.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state()).toBe('sending');
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(approving).resolves.toEqual({ kind: 'approved' });
   });
 
   test('one told right before it goes that it may not approves nothing, and says why', async () => {

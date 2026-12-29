@@ -64,6 +64,7 @@ import { main } from './main.ts';
 import { headerSays, noteEnd, seen, sentOf } from './sent.ts';
 import { approving } from './standing.ts';
 import { jobOf, merging, panels, placementIn, pullKey, statuses } from './store.ts';
+import { cancel } from './takeback.ts';
 import {
   APPROVING,
   cantAutoMerge,
@@ -200,8 +201,9 @@ function letGo(key: string): void {
 }
 
 /**
- * Takes back what was pressed in `tab`'s merge panel, if it's held until Lo has read what it takes, as
- * `Esc` and Cancel do. Sent, it's too late, and the header says it's merging.
+ * Takes back what was pressed in `tab`'s merge panel, as `Esc` and Cancel do, while it's held until Lo
+ * has read what it takes, or, for one that approves first, while main has it to answer ({@link cancel}).
+ * Any other that's sent is too late to take back, and the header says it's merging.
  */
 export function takeBack(tab: PullTab): void {
   const sent = sentOf(tab);
@@ -266,9 +268,14 @@ async function send(tab: PullTab, press: Press, closes: boolean): Promise<void> 
   try {
     const answer = await ask(id, press);
     switch (answer.kind) {
-      case 'sent':
+      case 'sent': {
+        const { key, shown } = press;
+        if (leaving.delete(id) && key !== undefined && shown.approval) {
+          cancel({ key, kind: shown.kind, number, already: shown.approval.alone });
+        }
         if (closes) closePanel(id);
         return;
+      }
       case 'held': {
         const { key } = answer;
         if (leaving.delete(id)) letGo(key);

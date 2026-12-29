@@ -20,12 +20,14 @@ import type {
 } from '../contract.ts';
 import { NO_OFFERS, jobOf } from './test/states.ts';
 import {
+  cancelledRest,
   cantAutoMerge,
   cantMerge,
   cantOverride,
   cantShip,
   chainSteps,
   confirmLabel,
+  couldntCancel,
   doneLine,
   headerLine,
   layerLine,
@@ -1163,5 +1165,28 @@ test('your approval that went first is said with how what followed it ended', ()
   const lost = { why: 'approval', text: '', askAgain: true, shows: null } as const;
   expect(outcomeTitle(job({ kind: 'unknown', ...lost }, { approval: 'unknown' }))).toBe(
     'Approval not confirmed',
+  );
+});
+
+/** What's said of an approve and merge with `change`, cancelled once its approval had left, and once all of it had. */
+function cancels(change: Partial<JobView>): string[] {
+  const press = jobOf({ kind: 'sending' }, change);
+  return [cancelledRest(press), couldntCancel(press)];
+}
+
+test('a press that’s cancelled is named by what follows the approval, or as that where nothing does', () => {
+  expect(cancels({})).toEqual(['Cancelled the merge of #138', 'Couldn’t cancel the merge of #138']);
+  expect(cancels({ kind: 'enqueue' })).toEqual([
+    'Cancelled adding #138 to the merge queue',
+    'Couldn’t cancel adding #138 to the merge queue',
+  ]);
+  for (const kind of ['autoMerge', 'whenReady'] as const) {
+    expect(cancels({ kind })).toEqual([
+      'Cancelled auto-merge for #138',
+      'Couldn’t cancel auto-merge for #138',
+    ]);
+  }
+  expect(cancels({ kind: 'enqueue', already: true })[1]).toBe(
+    'Couldn’t cancel the approval of #138',
   );
 });

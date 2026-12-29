@@ -8,13 +8,14 @@ import { flushSync } from 'react-dom';
 import { useStore } from 'zustand';
 
 import { remark } from '../../../window/commands/notices.tsx';
-import { activeTab, pullOf, withoutBidi, type PullTab } from '../../tab/window/shared.ts';
+import { activeTab, namedIn, pullOf, withoutBidi, type PullTab } from '../../tab/window/shared.ts';
 import type { MergeView, YourVerdict } from '../contract.ts';
 import { closePanel as closeView, openPanel, panelTrouble } from './actions.ts';
 import { queueOf } from './queued.ts';
 import { sentOf } from './sent.ts';
 import { shownState } from './standing.ts';
-import { merging, pullKey, statuses } from './store.ts';
+import { jobOf, merging, pullKey, statuses } from './store.ts';
+import { cancel } from './takeback.ts';
 import { cantAutoMerge, failedWhy } from './words.ts';
 
 /** How long Lo waits for a view to say whether it can merge before giving up: 30 s. */
@@ -191,4 +192,16 @@ export function saysApproval(repo: string, number: number, head: string | undefi
   if (!job || seen.has(job.key)) return false;
   if (job.approval !== 'now' && job.approval !== 'unknown') return false;
   return head === undefined || job.head === head;
+}
+
+/**
+ * Takes back the approval on its way from view `view` that a merge follows, as the reader cancels it in
+ * the submit dialog, with whatever follows it. Says whether there's one: what becomes of it is said here.
+ */
+export function takeBackApproval(view: string): boolean {
+  const pull = namedIn(view);
+  const job = pull && jobOf(pull);
+  if (job?.approval !== 'now') return false;
+  cancel(job);
+  return true;
 }

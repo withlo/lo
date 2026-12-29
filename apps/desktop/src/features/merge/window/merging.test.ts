@@ -5,7 +5,8 @@
 // the merge itself, is "Checking…" until main says the merge is pending again. Refused, or only a
 // read, it's the control's own again as the answer comes. How a merge ended is said once: by its
 // pull request's header while that has it on screen, and in a toast otherwise, one confirmed before Lo
-// last quit once Lo has started. And the newer push to offer after a refusal.
+// last quit once Lo has started. And the newer push to offer after a refusal, and what's said of an
+// approve and merge the reader takes back.
 
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
@@ -13,7 +14,7 @@ import { notices, withdraw } from '../../../window/commands/notices.tsx';
 import { installBridge } from '../../../window/test/bridge.ts';
 import type { Tab } from '../../tab/contract.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
-import type { Confirmed, JobView, Refusal } from '../contract.ts';
+import type { Confirmed, JobView, LetGo, Refusal } from '../contract.ts';
 import {
   askAgain,
   catchUpJobs,
@@ -25,6 +26,7 @@ import {
   turningOff,
 } from './merging.ts';
 import { headerDrawn } from './sent.ts';
+import { takeBackApproval } from './shared.ts';
 import { merging, pullKey } from './store.ts';
 
 /** The tab on screen: none until main says. */
@@ -44,6 +46,7 @@ vi.mock('../../tab/window/shared.ts', async (original) => ({
     acting: { kind: 'account', login: 'rozed-bot' },
     connection: { kind: 'live' },
   }),
+  namedIn: (id: string) => (id === TAB.id ? TAB : undefined),
 }));
 
 const HEAD = 'a'.repeat(40);
@@ -73,6 +76,7 @@ const OFF = '00000000-0000-4000-8000-000000000002';
 let off: Confirmed = { kind: 'sent' };
 let asks = true;
 let moves: Confirmed = { kind: 'sent' };
+let letsGo: LetGo = 'all';
 
 /** The merges main has as the window loads. */
 let sent: JobView[] = [];
@@ -84,6 +88,7 @@ const bridge = installBridge({
   'merge.askAgain': () => asks,
   'merge.dismiss': () => undefined,
   'merge.moveLayers': () => moves,
+  'merge.letGo': () => letsGo,
 });
 
 /** Lets main's answers to what was asked come. */
@@ -415,4 +420,41 @@ test('offers the newer push a refusal names, or one Lo read since a refusal that
     from: HEAD,
     to: 'c'.repeat(40),
   });
+});
+
+/** What main was asked to take back. */
+const takenBack = () => bridge.calls.filter(([channel]) => channel === 'merge.letGo');
+
+/** Main is sending a write of `kind` to #225, its approval, if it starts with one, standing as `approval`. */
+function ships(kind: JobView['kind'], approval: JobView['approval']): void {
+  const ship = { ...job(ON, kind, { kind: 'sending' }), ...(approval && { approval }) };
+  merging.setState({ jobs: new Map([[pullKey('rozed-dev', 'e2e', 225), ship]]) });
+}
+
+test('an approval the submit dialog cancels is taken back with the merge after it, while it’s on its way, and says how much of both never goes', async () => {
+  for (const approval of [undefined, 'waits', 'done', 'failed', 'unknown'] as const) {
+    ships('merge', approval);
+    expect(takeBackApproval(TAB.id)).toBe(false);
+  }
+  ships('merge', 'now');
+  expect(takeBackApproval('t9')).toBe(false);
+  expect(takenBack()).toEqual([]);
+
+  const had = 'Your approval had already gone.';
+  for (const [went, kind, said] of [
+    ['all', 'merge', [['Cancelled your approval', '']]],
+    ['rest', 'merge', [['Cancelled the merge of #225', had]]],
+    ['rest', 'enqueue', [['Cancelled adding #225 to the merge queue', had]]],
+    ['left', 'merge', [['Couldn’t cancel the merge of #225', 'It had already gone.']]],
+    // How it ended says itself.
+    ['over', 'merge', []],
+  ] as const) {
+    letsGo = went;
+    ships(kind, 'now');
+    expect(takeBackApproval(TAB.id)).toBe(true);
+    await answered();
+    expect(notices().map(({ title, body }) => [title, body])).toEqual(said);
+    for (const { title, body } of notices()) withdraw(title, body);
+  }
+  expect(takenBack()).toEqual(Array.from({ length: 5 }, () => ['merge.letGo', { key: ON }]));
 });

@@ -720,6 +720,31 @@ test('a merge still waiting for its turn when the jobs stop is never sent', asyn
   });
 });
 
+test('a merge given up on while it waits for its turn is never sent, and ends at once', async () => {
+  const recorded = new Recorded();
+  const harness = await Harness.create('merge_jobs_given_up', [recorded.sent, recorded.merged]);
+  const pull = recorded.pull();
+  const before = harness.poller.writeChanging(
+    [pull],
+    () => new Promise<void>((resolve) => setTimeout(resolve, 5000)),
+    { changes: [] },
+  );
+  const given = new AbortController();
+  const { signal } = given;
+  harness.jobs.merge(harness.poller, pull, recorded.request(), { signal });
+  await settle();
+  expect(harness.state(pull)).toEqual({ kind: 'sending' });
+  given.abort(new GithubError({ kind: 'notSent', message: 'It was taken back.' }));
+  await settle();
+  expect(harness.state(pull)).toMatchObject({
+    kind: 'done',
+    outcome: { kind: 'refused', why: { kind: 'notSent' } },
+  });
+  await harness.runUntil(10);
+  await before;
+  expect(harness.requests().filter(([, each]) => each.startsWith('PUT'))).toEqual([]);
+});
+
 test('a merge waiting through the second after a retarget when the jobs stop is never sent', async () => {
   const recorded = new Recorded();
   const pull = recorded.pull();

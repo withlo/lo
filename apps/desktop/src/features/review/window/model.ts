@@ -13,6 +13,7 @@ import type { VerdictRead } from '../../merge/window/shared.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
 import {
   APPROVED,
+  CANCELLED_APPROVAL,
   CANT_READ,
   CATCHES_UP,
   holdsUnseen,
@@ -431,7 +432,7 @@ export function couldntSubmit(event: ReviewEventRow | undefined, pull: string): 
 
 /** What's said of a review the reader took back before it left. */
 export function cancelled(event: ReviewEventRow | undefined): string {
-  return `Cancelled your ${event === 'APPROVE' ? 'approval' : 'review'}`;
+  return event === 'APPROVE' ? CANCELLED_APPROVAL : 'Cancelled your review';
 }
 
 /** What a review of `pull` that had left by the time it was cancelled is titled. */

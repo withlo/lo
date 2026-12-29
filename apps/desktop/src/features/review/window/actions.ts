@@ -44,7 +44,7 @@ import {
   typingIn,
   uploadsIn,
 } from '../../comments/window/shared.ts';
-import { saysApproval, yourVerdict } from '../../merge/window/shared.ts';
+import { saysApproval, takeBackApproval, yourVerdict } from '../../merge/window/shared.ts';
 import { headDrawn, showRevision as shows } from '../../revisions/window/shared.ts';
 import {
   activeTab,
@@ -61,6 +61,7 @@ import {
   type PullTab,
 } from '../../tab/window/shared.ts';
 import {
+  HAD_GONE,
   IN_A_LAYER,
   refusedAtOnce,
   SIGN_IN,
@@ -505,6 +506,8 @@ export function leave(): void {
   closeDialog();
   if (!dialog || !isGoing(sents.get(dialog.view), submitting.get(dialog.view))) return;
   const { view, number } = dialog;
+  // An approval a merge follows is taken back with that, and what becomes of both is said there.
+  if (takeBackApproval(view)) return;
   const event = sents.get(view)?.event;
   const unhanded = handing.get(view);
   if (unhanded) {
@@ -519,7 +522,7 @@ export function leave(): void {
       const sent = sents.get(view);
       // One that didn't go for something else says so itself.
       if (inTime || sent === undefined || sent.stage === 'failed') return;
-      notify(couldntCancel(sent.event, `#${number}`), 'It had already gone.', { tone: 'warning' });
+      notify(couldntCancel(sent.event, `#${number}`), HAD_GONE, { tone: 'warning' });
     })
     .catch((error: unknown) => console.error("Lo couldn't take a review back:", error));
 }

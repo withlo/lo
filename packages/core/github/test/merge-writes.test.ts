@@ -944,6 +944,37 @@ test('a merge right after an approval reads again until github counts it, then g
   expect(await reads(100)).toBe(5);
 });
 
+test('a merge given up on while github doesn’t count the approval yet waits no longer, and never goes', async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  const { snapshot, rules, sha } = gated();
+  const { client, fetch } = replaying([noStack(25), pullRead(25, GATED), snapshot, rules]);
+  const given = new AbortController();
+  const why = new Error('It was taken back.');
+  let gone = false;
+  const merging = mergeAsync(
+    client,
+    new PullRef('rozed-dev', 'e2e', 25),
+    direct(sha, 'SQUASH', GATED),
+    {
+      counted: { login: 'rozed-bot', known: undefined, counts: () => false },
+      signal: given.signal,
+      going: () => (gone = true),
+    },
+  );
+  let failed: unknown;
+  merging.catch((error: unknown) => (failed = error));
+  // Read once, it waits a second before it reads again.
+  await vi.advanceTimersByTimeAsync(500);
+  given.abort(why);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(failed).toBe(why);
+  const asked = requests(fetch).length;
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(requests(fetch)).toHaveLength(asked);
+  expect(gone).toBe(false);
+});
+
 test('a merge past the rules reads them with the rest, and goes only while it bypasses what was confirmed', async () => {
   const pull = new PullRef('rozed-dev', 'e2e', 25);
   const { snapshot, rules, sha } = gated();

@@ -186,7 +186,8 @@ export function standingLine(
   }
   if (sent?.back) {
     const verdict = needsVerdict(sent.job);
-    return { kind: 'waiting', verdict, detail: undefined, opens: true };
+    const detail = sent.job.approval === 'done' ? 'Approved.' : undefined;
+    return { kind: 'waiting', verdict, detail, opens: true };
   }
   if (sent?.going) {
     const { job } = sent;

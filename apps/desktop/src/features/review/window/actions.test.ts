@@ -115,9 +115,19 @@ vi.mock('../../comments/window/shared.ts', async (original) => ({
 }));
 
 /** The approvals a merge follows that the merge status says: what of, by repository, number and head. */
-const merges = vi.hoisted(() => ({ says: [] as unknown[] }));
+const merges = vi.hoisted(() => ({
+  says: [] as unknown[],
+  /** The views whose approval on its way a merge follows, and those it was taken back on with that. */
+  follows: [] as string[],
+  takenBack: [] as string[],
+}));
 vi.mock('../../merge/window/shared.ts', async (original) => ({
   ...(await original<typeof MergeShared>()),
+  takeBackApproval(id: string) {
+    if (!merges.follows.includes(id)) return false;
+    merges.takenBack.push(id);
+    return true;
+  },
   saysApproval: (repo: string, number: number, head: string | undefined) =>
     merges.says.includes(`${repo}#${number} at ${head ?? 'any'}`),
 }));
@@ -198,6 +208,8 @@ beforeEach(() => {
   tabs.open = [TAB];
   tabs.active = TAB;
   merges.says = [];
+  merges.follows = [];
+  merges.takenBack = [];
   view.now = {};
   answers['review.submit'] = (input) => ({
     kind: 'submitted',
@@ -1102,6 +1114,21 @@ describe('a review that waits for a comment in it', () => {
     await answered();
     expect(sents.get('v0')).toMatchObject({ event: 'APPROVE', stage: 'done' });
     expect(summaryBox('v0').state.text).toBe('');
+  });
+
+  test('that a merge follows is taken back with that, which says what becomes of both', async () => {
+    waits();
+    merges.follows = ['v0'];
+    openDialog(TAB, 'APPROVE');
+    closeDialog();
+    expect(merges.takenBack).toEqual([]);
+    openDialog(TAB, 'APPROVE');
+    leave();
+    expect(merges.takenBack).toEqual(['v0']);
+    expect([takesBack(), toasts()]).toEqual([[], []]);
+    heard(standing(null));
+    answer.resolve({ kind: 'takenBack' });
+    await answered();
   });
 
   test('that didn’t go as it’s taken back says why, and nothing of having gone', async () => {

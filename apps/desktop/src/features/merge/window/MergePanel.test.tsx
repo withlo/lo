@@ -148,7 +148,7 @@ const bridge = installBridge({
   'merge.panel': () => ({ title: 'Rate limit by cost (#138)', message: '', head: HEAD }),
   'merge.confirm': () => confirming(),
   'merge.hold': () => holding(),
-  'merge.letGo': () => undefined,
+  'merge.letGo': () => 'all',
   'merge.tryAgain': () => trying(),
   'merge.typed': () => kept,
   'merge.keepTyped': () => undefined,
@@ -1067,6 +1067,29 @@ it('holds a press to approve first made while Lo still reads where it sits, once
   expect(header(page)).toBe('Not approved · #137 would merge too');
   expect(titled()).toBe('Not approved');
   expect(problems()).toEqual(['#137 would merge too']);
+});
+
+it('takes back an approve and merge left with `Esc` before main has answered, and no merge by itself', async () => {
+  for (const [state, opens, letsGo] of [
+    [owedOf(), () => ship(), [{ key: KEYS.ship }]],
+    [stateOf(), () => undefined, []],
+  ] as const) {
+    bridge.calls.length = 0;
+    merging.setState({ jobs: new Map() });
+    const answer = Promise.withResolvers<Confirmed>();
+    confirming = () => answer.promise;
+    await opened(state);
+    act(() => opens());
+    await later();
+    send();
+    escape();
+    await until(() => panel() === null);
+    expect(asked('merge.letGo')).toEqual([]);
+    await act(async () => answer.resolve({ kind: 'sent' }));
+    await later();
+    expect(asked('merge.confirm')).toHaveLength(1);
+    expect(asked('merge.letGo')).toEqual(letsGo);
+  }
 });
 
 it('stays on approving first where what it named has changed, and closes back to merging', async () => {

@@ -1751,6 +1751,45 @@ export function notSentTitle({
   }
 }
 
+/**
+ * What a press the reader cancelled was to do, as a title names it: what follows your approval, or
+ * that alone where the merge queue or auto-merge has the pull request already.
+ */
+function cancelledOf({
+  kind,
+  number,
+  already,
+}: Pick<JobView, 'kind' | 'number' | 'already'>): string {
+  if (already) return `the approval of #${number}`;
+  switch (kind) {
+    case 'merge':
+    case 'override':
+      return `the merge of #${number}`;
+    case 'enqueue':
+      return `adding #${number} to the merge queue`;
+    case 'autoMerge':
+    case 'whenReady':
+    case 'autoMergeOff':
+      return `auto-merge for #${number}`;
+    default:
+      kind satisfies never;
+      return `the merge of #${number}`;
+  }
+}
+
+/** What's said of `press`, cancelled once its approval had left: what follows it never goes. */
+export function cancelledRest(press: Pick<JobView, 'kind' | 'number' | 'already'>): string {
+  return `Cancelled ${cancelledOf(press)}`;
+}
+
+/** Why {@link cancelledRest} wasn't all of it. */
+export const HAD_APPROVED = 'Your approval had already gone.';
+
+/** What's said of `press`, cancelled once all of it had left. */
+export function couldntCancel(press: Pick<JobView, 'kind' | 'number' | 'already'>): string {
+  return `Couldn’t cancel ${cancelledOf(press)}`;
+}
+
 /** Whether `job` is a press the reader took back before it went. */
 export function takenBack({ state }: Pick<JobView, 'state'>): boolean {
   return state.kind === 'notSent' && state.why === '';

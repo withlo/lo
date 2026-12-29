@@ -911,6 +911,13 @@ export type WatchedOver = z.output<typeof watchedOver>;
 
 const byKey = z.strictObject({ key: planKey });
 
+/**
+ * How much of a press the reader took back never goes: `all` of it; the `rest`, what follows an
+ * approval that had left by then; or nothing, as what it sends last had `left` too, or as it was
+ * `over`, in a way that needs no taking back.
+ */
+export type LetGo = 'all' | 'rest' | 'left' | 'over';
+
 export const contract = defineContract('merge', {
   requests: {
     /** View `id`'s merge status now, which `status` then keeps up to date. */
@@ -977,8 +984,8 @@ export const contract = defineContract('merge', {
       }),
       reply: reply<Extract<Confirmed, { kind: 'held' | 'refused' }>>(),
     },
-    /** Takes back the held press named `key`, which then never goes: nothing once it's sent. */
-    letGo: { input: byKey, reply: reply<void>() },
+    /** Takes back the press named `key`: none of it that hasn't left goes. Replies how much that was. */
+    letGo: { input: byKey, reply: reply<LetGo>() },
     /**
      * The squash commit's title and message typed for view `id`'s pull request and not merged with yet,
      * as they were last kept, or nothing.

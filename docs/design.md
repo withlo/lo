@@ -1763,6 +1763,11 @@ plain one.
 - **How long the rest has.** The approval and the rest share the press's 30 seconds. Past that the
   header says "Not merged", with "Approved. It took too long.", and the merge waits for a press of
   its own.
+- **Taking it back.** While the header says "Approving…", Cancel in the review dialog takes back
+  whatever hasn't left. Where the approval has, nothing follows it, however GitHub answers: no
+  merge, no queue entry and no auto-merge. One toast says both, "Cancelled the merge of #4821", with
+  "Your approval had already gone." Once the merge has gone too, it's "Couldn't cancel the merge of
+  #4821".
 - **Never twice.** From the moment GitHub has taken your approval, Lo counts it, though what it
   reads may not show it for a while: the panel offers what's left, a merge or auto-merge. Nothing
   approves that revision again until GitHub says your approval was dismissed, not even a Lo quit
