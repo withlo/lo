@@ -505,9 +505,23 @@ function heldComment(
 }
 
 /**
+ * Throws where `login` can no longer see `pull`, saying so: GitHub then answers for all that's in it
+ * as if it were deleted.
+ */
+async function stillSees(client: GithubClient, pull: PullRef, login: string): Promise<void> {
+  try {
+    await pullAt(client, pull);
+  } catch (error) {
+    if (!(error instanceof GithubError) || error.detail.kind !== 'notFound') throw error;
+    const message = `${login} can no longer see this pull request.`;
+    throw new GithubError({ kind: 'notFound', message });
+  }
+}
+
+/**
  * The comment `comment` of `login`'s as GitHub has it now, in the thread `thread` or on the pull
- * request itself: nothing once it's gone. An account that can no longer see the pull request is told
- * the same of a comment that's still there, so that throws, saying so.
+ * request itself: nothing once it's gone. Throws where `login` can no longer see the pull request
+ * ({@link stillSees}).
  */
 async function readYours(
   client: GithubClient,
@@ -519,15 +533,8 @@ async function readYours(
   // The timeline is the pull request's own: read, it's there to see.
   if (thread === null) return readPullComment(client, pull, comment, login);
   const now = await readComment(client, thread, comment);
-  if (now) return now;
-  try {
-    await pullAt(client, pull);
-    return undefined;
-  } catch (error) {
-    if (!(error instanceof GithubError) || error.detail.kind !== 'notFound') throw error;
-    const message = `${login} can no longer see this pull request.`;
-    throw new GithubError({ kind: 'notFound', message });
-  }
+  if (!now) await stillSees(client, pull, login);
+  return now;
 }
 
 /** The comment `comment`, in the thread `thread` or on the pull request itself, as a write names it. */
@@ -1191,17 +1198,25 @@ export class Writer {
   /**
    * Resolves the thread `thread` on view `id`, or with `resolved` false unresolves it, once the
    * last write to its pull request has its answer: nothing is sent for a thread Lo last read as it
-   * is already, and one GitHub doesn't let you change is refused. `page` is where it was pressed.
+   * is already, and one GitHub doesn't let you change is refused. One GitHub can't find is gone only
+   * where the account still sees its pull request. `page` is where it was pressed.
    */
   resolve(id: string, thread: string, resolved: boolean, page?: Page): Promise<ActOutcome> {
     const change: Change = resolved ? 'resolve' : 'unresolve';
     return this.#act(id, { thread, comment: null, change }, page, async (target, poller) => {
-      const row = threadsOf(poller, target.pull)?.get(thread);
+      const { login, pull } = target;
+      const row = threadsOf(poller, pull)?.get(thread);
       if (row?.resolved === resolved) return { kind: 'done' };
       if (row && !(resolved ? row.viewerCanResolve : row.viewerCanUnresolve)) {
         return { kind: 'refused', refusal: { kind: 'cantResolve', resolved } };
       }
-      return () => poller.resolveThread(target.pull, thread, resolved);
+      return async () => {
+        const answer = await poller.resolveThread(pull, thread, resolved);
+        if (answer?.refusal === 'gone') {
+          await poller.readOnce((client) => stillSees(client, pull, login));
+        }
+        return answer;
+      };
     });
   }
 

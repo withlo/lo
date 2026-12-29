@@ -414,6 +414,21 @@ describe('resolving', () => {
     });
   });
 
+  test('a thread GitHub can’t find is gone, or out of the account’s sight with its pull request', async () => {
+    const fake = poller([{ refusal: 'gone' }, { refusal: 'gone' }]);
+    const { made } = writer(fake);
+    expect(await made.resolve('t1', THREAD, true)).toEqual({
+      kind: 'refused',
+      refusal: { kind: 'gone' },
+    });
+    fake.pull.seen = false;
+    expect(await made.resolve('t1', THREAD, true)).toEqual({
+      kind: 'refused',
+      refusal: { kind: 'github', message: 'rozed-bot can no longer see this pull request.' },
+    });
+    expect(fake.sent).toHaveLength(2);
+  });
+
   test('nobody, and a run of layers, are refused before anything is sent', async () => {
     const fake = poller([]);
     expect(
