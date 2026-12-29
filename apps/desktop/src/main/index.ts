@@ -156,7 +156,8 @@ function start(): void {
   let window: BrowserWindow | undefined;
   let database: Database | undefined;
   let stopFeatures: (() => Promise<void>) | undefined;
-  // Only main runs git. It looks for git once the window is up, and stops every git as Lo quits.
+  const { promise: up, resolve: isUp } = Promise.withResolvers<void>();
+  // Only main runs git. It looks for git as the window loads, and stops every git as Lo quits.
   const git = createGit({
     settings: gitOptions,
     root: cacheRoot,
@@ -167,6 +168,7 @@ function start(): void {
     // The route Lo's own requests take: `net.request`'s, in the default session.
     proxy: async (address) => curlProxy(await session.defaultSession.resolveProxy(address)),
     log: (line) => console.error(`git: ${line}`),
+    up,
   });
   let quitting: Promise<void> | undefined;
   let stopped = false;
@@ -243,19 +245,15 @@ function start(): void {
       stopFeatures = serveFeatures(features, services, opened, git, cacheRoot, dev);
       background = startBackground(backgroundOptions);
       windowSession = secured;
-      // Once the window is up, Lo looks for git, then opens its cache and cleans it up: none of
-      // it holds the window up. A window that never says it's up holds the look back no more
-      // than a few seconds.
+      // As the window loads, Lo looks for git and opens its cache, so the diff on screen when it
+      // quit is worked out by the time the window can draw it. Cleaning the cache up would hold the
+      // window up, so it waits until that's up, or a few seconds for one that never says so.
       const shown = show();
-      onceUp(
-        (up) => shown?.once('ready-to-show', up),
-        () => {
-          git.check().catch((error: unknown) => {
-            // Lo quit while it looked.
-            if (!(error instanceof GitStopped)) console.error("Lo couldn't look for git:", error);
-          });
-        },
-      );
+      onceUp((heard) => shown?.once('ready-to-show', heard), isUp);
+      git.check().catch((error: unknown) => {
+        // Lo quit while it looked.
+        if (!(error instanceof GitStopped)) console.error("Lo couldn't look for git:", error);
+      });
     })
     .catch(couldNotStart);
 }

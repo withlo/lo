@@ -139,8 +139,8 @@ export default defineFeature(contract, {
     draft({ id, as, place, text, home, on, moves: heard, ...saved }) {
       started(writer).save(id, as, place, text, home, on, { ...saved, heard });
     },
-    discard({ id, as, place }) {
-      started(writer).discard(id, as, place);
+    discard({ id, as, place, moves: heard }) {
+      started(writer).discard(id, as, place, heard);
     },
     openAgain(asked, { use }) {
       if ('id' in asked) {
