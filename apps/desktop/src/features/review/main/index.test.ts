@@ -58,11 +58,11 @@ it('says whether you requested changes since a time, once it has started', async
   );
   const provided = feature.provide?.(context).find(({ service }) => service === submissions);
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as `provides` pairs them.
-  const { requested: says } = provided?.value as Submissions;
+  const service = provided?.value as Submissions;
   const asked = ['rozed-bot', new PullRef('rozed-dev', 'e2e', 138), 1_000] as const;
-  expect(says(...asked)).toBe(false);
+  expect(service.requested(...asked)).toBe(false);
   feature.start?.(context);
-  expect(says(...asked)).toBe(true);
+  expect(service.requested(...asked)).toBe(true);
   expect(requested.mock.calls).toEqual([asked]);
   await feature.stop?.(context);
 });
