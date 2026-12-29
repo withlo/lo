@@ -1388,7 +1388,7 @@ describe('a switch of the repo’s account', () => {
     dropStartedEdit(VIEW, edit, 'rozed-bot');
     expect(
       bridge.calls.filter(([channel]) => channel === 'comments.discard').map(([, input]) => input),
-    ).toEqual([{ id: VIEW, as: 'rozed-bot', place: edit }]);
+    ).toEqual([{ id: VIEW, as: 'rozed-bot', place: edit, moves: 0 }]);
     expect(draftsIn(VIEW)).toBe(1);
   });
 
@@ -1879,7 +1879,7 @@ describe('drafts', () => {
     expect(box.state.restored).toBe(1);
     act(box, 'discard');
     expect(drawn[0]!.composer.closed).toBe('dismiss');
-    expect(asked('comments.discard')).toEqual([{ id: VIEW, place: onLines(null, 5) }]);
+    expect(asked('comments.discard')).toEqual([{ id: VIEW, place: onLines(null, 5), moves: 0 }]);
     // Drafts main sent before it heard still hold it; they don't bring it back.
     takeDrafts({
       id: VIEW,
@@ -2030,6 +2030,42 @@ describe('drafts', () => {
       moves: 1,
     });
     expect(box.state).toMatchObject({ place: there, refusal: undefined, text: 'Ship it?' });
+  });
+
+  test('one discarded or emptied as main moved it is gone, and says what the window had heard', async () => {
+    for (const goes of ['discard', 'empty'] as const) {
+      const { drawn, box } = await opened();
+      takeDrafts({
+        id: VIEW,
+        login: 'rozed-bot',
+        drafts: [row(onLines(null, 5), 'Ship it?')],
+        moves: 3,
+      });
+      if (goes === 'discard') act(box, 'discard');
+      else {
+        drawn[0]!.on.change('');
+        shut(drawn[0]!, true);
+      }
+      const at = { id: VIEW, place: onLines(null, 5), moves: 3 };
+      expect(asked(`comments.${goes === 'discard' ? 'discard' : 'draft'}`).at(-1)).toMatchObject(
+        at,
+      );
+      const there = { ...onLines(null, 5), commit: NEWER };
+      const moved = [{ from: onLines(null, 5), to: there }];
+      takeDrafts({
+        id: VIEW,
+        login: 'rozed-bot',
+        drafts: [row(there, 'Ship it?')],
+        moved,
+        moves: 4,
+      });
+      expect(draftsIn(VIEW)).toBe(0);
+      takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [], moves: 4 });
+      // One of another tab's there from then on is a draft like any other.
+      takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [row(there, 'Mine')], moves: 4 });
+      expect(draftsIn(VIEW)).toBe(1);
+      takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [], moves: 4 });
+    }
   });
 
   describe('whose lines main found elsewhere in the diff', () => {
@@ -2277,7 +2313,7 @@ describe('drafts', () => {
     expect(sendAgain.enabled?.(target)).toBe('');
     void discard.run(target);
     expect(drawn[0]!.composer.closed).toBe('dismiss');
-    expect(asked('comments.discard')).toEqual([{ id: VIEW, place: onLines(null, 5) }]);
+    expect(asked('comments.discard')).toEqual([{ id: VIEW, place: onLines(null, 5), moves: 0 }]);
     // The box is gone, and so is what there was to discard.
     expect(discard.listed?.(target)).toBe(false);
   });
@@ -6491,6 +6527,17 @@ describe('beside lines', () => {
       expect(lastSaved()).toEqual({ ...kept, text: 'Ship it now?' });
     });
 
+    test('one discarded in another tab is left out no more, though its box is open here', async () => {
+      const { box } = await openedRefused();
+      standsOnFive({ sending: 'sending', sent: 'Ship it?' });
+      standsAs('notPosted');
+      showing(VIEW, [sentId(box.send!)])!();
+      expect(missed.get(VIEW)).toEqual([NOT_SENT]);
+      takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [] });
+      expect(missed.get(VIEW)).toEqual([]);
+      expect(hasBox(VIEW, onLines(null, 5))).toBe(true);
+    });
+
     describe('one that wasn’t sent is left out still', () => {
       test('discarded, once “Undo” brings it back', async () => {
         const { drawn, box } = await openedRefused();
@@ -7877,7 +7924,7 @@ describe('acting on a thread', () => {
     const asking = acts.edit(tab(), ON_TWO);
     said.screen = 'other';
     await asking;
-    expect(asked('comments.discard')).toEqual([{ id: VIEW, place }]);
+    expect(asked('comments.discard')).toEqual([{ id: VIEW, place, moves: 0 }]);
     await marked();
     expect(drafted.get(VIEW).has('T2')).toBe(false);
     // What main sent before it heard brings nothing back.

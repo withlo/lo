@@ -460,8 +460,8 @@ const moves = z.number().int().nonnegative().optional();
  * just moved, `from` a place `to` another: to a newer push, where their lines are now that the diff
  * starts elsewhere, or after the draft another name of the repository has at `from`. Its box goes
  * with it, open or not, with all it holds.
- * `moves` counts the drafts that had gone to another place by then, since Lo started, for a send to
- * say what the window had heard of.
+ * `moves` counts the drafts that had gone to another place by then, since Lo started, for a send or a
+ * discard to say what the window had heard of.
  */
 export const draftsView = z.strictObject({
   id: tabId,
@@ -851,7 +851,8 @@ export const contract = defineContract('comments', {
      * may start elsewhere by now, and its draft goes to its lines there. `waits` says the comment was
      * pressed to go, and waits for a file in it to upload (`unsaid`): the review it goes in waits for
      * it too. `pressed` says what it was just pressed to go in, or, taken back, nothing (`null`);
-     * otherwise the draft keeps what main has of that. `base` is the text the box started from, a suggestion's block or the comment an edit is of: a draft that's still
+     * otherwise the draft keeps what main has of that. `moves`, with blank text, is as `discard` has
+     * it. `base` is the text the box started from, a suggestion's block or the comment an edit is of: a draft that's still
      * that as Lo starts goes, since nobody wrote it, unless it was pressed. A view whose tab has closed
      * keeps it too: what was typed last can come as the tab goes, unless another view has written it
      * since. Fails as `missing` for no such view, and as `refused` for that, or for an account it
@@ -867,16 +868,18 @@ export const contract = defineContract('comments', {
         on: numbered.optional(),
         waits: goesIn.optional(),
         pressed: goesIn.nullable().optional(),
+        moves,
         base: z.string().max(BODY_LIMIT).optional(),
       }),
       reply: reply<void>(),
     },
     /**
      * Removes the draft at `place` on view `id`'s pull request, as "Discard" does: the one of the
-     * account that wrote it, `as`.
+     * account that wrote it, `as`. `moves` is what the view's drafts last said, as the window heard
+     * them: one that has gone to another place since goes from there.
      */
     discard: {
-      input: z.strictObject({ id: tabId, as: account, place: draftPlace }),
+      input: z.strictObject({ id: tabId, as: account, place: draftPlace, moves }),
       reply: reply<void>(),
     },
     /**

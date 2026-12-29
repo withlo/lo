@@ -136,11 +136,11 @@ export default defineFeature(contract, {
     async reread({ id }) {
       await reads?.reread(id);
     },
-    draft({ id, as, place, text, home, on, waits, pressed, base }) {
-      started(writer).save(id, as, place, text, home, on, { waits, pressed, base });
+    draft({ id, as, place, text, home, on, waits, pressed, moves: heard, base }) {
+      started(writer).save(id, as, place, text, home, on, { waits, pressed, base, heard });
     },
-    discard({ id, as, place }) {
-      started(writer).discard(id, as, place);
+    discard({ id, as, place, moves: heard }) {
+      started(writer).discard(id, as, place, heard);
     },
     openAgain(asked, { use }) {
       if ('id' in asked) {

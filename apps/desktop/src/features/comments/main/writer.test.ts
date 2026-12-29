@@ -1285,6 +1285,27 @@ describe('sending', () => {
       expect(last()).toEqual([]);
     });
 
+    test('its draft gone to its new line as it’s discarded or emptied, it goes from there', async () => {
+      const { drawn, made, last, published } = based(poller([]));
+      type Drops = (heard: number | undefined) => void;
+      const discarded: Drops = (heard) => made.discard('t1', 'rozed-bot', removed, heard);
+      const emptied: Drops = (heard) =>
+        made.save('t1', 'rozed-bot', removed, ' ', null, undefined, { heard });
+      for (const drops of [discarded, emptied]) {
+        made.save('t1', 'rozed-bot', removed, 'Why?', null, on);
+        const heard = published.at(-1)!.moves ?? 0;
+        drawn.from = STARTS[1];
+        await made.headShown('t1');
+        // Once the window has heard, line 5 is another line, and another comment's.
+        drops(published.at(-1)!.moves);
+        expect(last()).toMatchObject([{ place: at(7), text: 'Why?' }]);
+        drops(heard);
+        expect(last()).toEqual([]);
+        drawn.from = STARTS[0];
+        await made.headShown('t1');
+      }
+    });
+
     test('gone to its new line as it’s sent, a review that shows it still goes with it', async () => {
       const answer = Promise.withResolvers<Sent>();
       const fake = poller([answer.promise]);

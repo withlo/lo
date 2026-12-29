@@ -792,8 +792,10 @@ export class Writer {
    * or none. `on` is what the window says numbers its lines, on the diff's old side: where the view
    * starts elsewhere by now, it goes to its lines there. `waits` says what the comment goes in, for
    * one pressed to go that waits for a file in it to upload, and `pressed`, for one just pressed, or
-   * nothing (`null`), taken back: otherwise that stays as it is. `base` is the text its box started from, if anything. Refused where
-   * another view has written it since this one closed: what's there is newer.
+   * nothing (`null`), taken back: otherwise that stays as it is. `base` is the text its box started
+   * from, if anything. `heard` is how many of the drafts' moves the window had heard of, for a blank
+   * one to go from where it is by now. Refused where another view has written it since this one closed:
+   * what's there is newer.
    */
   save(
     id: string,
@@ -802,13 +804,16 @@ export class Writer {
     text: string,
     home?: DraftHomeRow | null,
     on?: Numbered,
-    saved: SavedWith = {},
+    { heard, ...saved }: SavedWith & { readonly heard?: number | undefined } = {},
   ): void {
     const { login, pull } = this.wrote(id, as);
     const { drafts } = this.#options;
     const old = this.#asWritten(id, place, on);
     // Its lines may have got other numbers since, which the window has yet to hear: it goes on there.
-    const at = text.trim() === '' ? place : drafts.whereNow(login, pull, place, old);
+    const at =
+      text.trim() === ''
+        ? this.#sinceHeard({ login, pull }, place, heard)
+        : drafts.whereNow(login, pull, place, old);
     this.#writes(id, as, at);
     const key = this.#key({ login, pull }, at);
     // What's typed after it didn't post says nothing more of it. Whether one Lo can't tell of
@@ -924,15 +929,22 @@ export class Writer {
 
   /**
    * Removes the draft at `place` on view `id` of the account that wrote it, `as`, as "Discard" does:
-   * whatever Lo was looking for of it on GitHub, it stops.
+   * whatever Lo was looking for of it on GitHub, it stops. `heard` is how many of the drafts' moves
+   * the window had heard of as it was discarded: it's gone from where they put it since.
    */
-  discard(id: string, as: string, place: DraftPlaceRow): void {
-    const target = this.#writes(id, as, place);
-    const key = this.#key(target, place);
+  discard(id: string, as: string, place: DraftPlaceRow, heard?: number): void {
+    const at = this.#sinceHeard(this.wrote(id, as), place, heard);
+    const target = this.#writes(id, as, at);
+    const key = this.#key(target, at);
     const had = this.#sending.delete(key);
     this.#forgetSend(target, key);
-    if (this.#options.drafts.take(target.login, target.pull, place) || had) this.#changed(target);
+    if (this.#options.drafts.take(target.login, target.pull, at) || had) this.#changed(target);
     this.#tellReviews(key, 'notGone');
+  }
+
+  /** Where `target`'s draft at `place` is by now, by a window that had `heard` of so many moves. */
+  #sinceHeard({ login, pull }: Target, place: DraftPlaceRow, heard?: number): DraftPlaceRow {
+    return heard === undefined ? place : this.#options.drafts.followed(login, pull, place, heard);
   }
 
   /**
