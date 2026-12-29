@@ -735,6 +735,8 @@ describe('K and the pointer resting', () => {
     rested('t1', 'diff', { file: 'f1', side: 'new', line: 1, column: 3 });
     rested('t1', 'diff', { file: 'f1', side: 'new', line: 1, column: 14 });
     expect(seen.asked.map((each) => each.signal?.aborted)).toEqual([true, false]);
+    rested('t1', 'diff', undefined);
+    expect(seen.asked.map((each) => each.signal?.aborted)).toEqual([true, true]);
     seen.answers.set('hover', () => hover);
     rested('t1', 'diff', { file: 'f1', side: 'new', line: 2, column: 0 });
     await settle();
