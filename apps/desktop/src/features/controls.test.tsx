@@ -39,9 +39,9 @@ const REVIEWS = 3;
 /** How many threads each started. */
 const THREADS = 8;
 
-/** The `at`th thread review `review` started, whose comment has no words to wait for. */
-function thread(review: string, at: number): ThreadRow {
-  const id = `${review}-${at}`;
+/** The `at`th thread review `by` started, whose comment has no words to wait for. */
+function thread(by: string, at: number): ThreadRow {
+  const id = `${by}-${at}`;
   return {
     id,
     path: 'src/net/retry.ts',
@@ -68,7 +68,7 @@ function thread(review: string, at: number): ThreadRow {
         hidden: null,
         viewerCanUpdate: false,
         viewerCanDelete: false,
-        review,
+        review: by,
       },
     ],
     viewerCanReply: true,
