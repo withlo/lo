@@ -77,7 +77,8 @@ function takeMeanwhile(): TypedMeanwhile {
     window.removeEventListener('focusin', arrived, true);
   };
   const arrived = ({ target }: Event) => {
-    if (target instanceof Element && isEditable(target)) stop();
+    // The field itself may take focus as it's drawn, just before it's said to be there.
+    if (target instanceof Element && isEditable(target)) queueMicrotask(stop);
   };
   const lost = () => {
     if (!on) return;

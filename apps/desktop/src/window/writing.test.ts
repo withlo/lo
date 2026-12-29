@@ -86,7 +86,7 @@ describe('the field the reader was writing in as the window’s page went', () =
     expect(press('x')).toBe(false);
   });
 
-  it('is let go as the mouse is pressed, or another field takes focus', () => {
+  it('is let go as the mouse is pressed, or another field takes focus', async () => {
     const typed = comesBack();
     expect(press('e')).toBe(true);
     window.dispatchEvent(new MouseEvent('mousedown'));
@@ -97,6 +97,9 @@ describe('the field the reader was writing in as the window’s page went', () =
 
     const again = comesBack();
     document.querySelector('input')!.focus();
+    // The field may be the one that took it, said to be there right after.
+    expect(again.on).toBe(true);
+    await Promise.resolve();
     document.getElementById('diff')!.focus();
     expect(again.on).toBe(false);
     expect(press('e')).toBe(false);

@@ -4516,14 +4516,21 @@ export function goOnInBox(): void {
   if (!before) return;
   const { at, typed } = before;
   const { view, place } = at;
+  // As soon as it's known whose they are, for it to open with the first of its diff.
+  let asked = false;
+  const ask = () => {
+    if (asked || loginOf(view) === undefined) return;
+    asked = true;
+    catchUpDrafts(view);
+    if (inThread(place) !== undefined) catchUp(view);
+  };
   const stop = onPullView(view, () => {
+    ask();
     openComing(view);
     if (coming?.box) reopen(view);
   });
   coming = { at, typed, box: undefined, stop };
-  // At once, for it to open with the first of its diff.
-  catchUpDrafts(view);
-  if (inThread(place) !== undefined) catchUp(view);
+  ask();
 }
 
 /**
@@ -4561,9 +4568,10 @@ function openComing(view: string): void {
   const opens = opensAt(box).kind;
   if (opens === 'timeline') asInTimeline(box);
   else if (opens === 'diff') {
+    // It takes focus as it's there, at the end of its text ({@link cameBack}).
     box.kept = {
       box: { text: box.state.text, editor: undefined },
-      focused: true,
+      focused: false,
       inputs: inputsSoFar(),
     };
   } else {

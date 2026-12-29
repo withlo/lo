@@ -1441,6 +1441,15 @@ describe('the box being written in as the window crashes', () => {
     expect(boxIn(drawn[0]!).state.primary).toBe('now');
   });
 
+  test('has main asked for the drafts only once it’s known whose view it is, so one on its way is drawn as that one’s', async () => {
+    const { drawn } = fakeDiff();
+    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'review');
+    await writesIn(boxIn(drawn[0]!));
+    said.pull = undefined;
+    await crash([]);
+    expect(asked('comments.currentDrafts')).toEqual([]);
+  });
+
   test('opens on its code block as that’s drawn', async () => {
     threadsShow.mode = 'beside';
     const { drawn: before, writing } = fakeBlock();

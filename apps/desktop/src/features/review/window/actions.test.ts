@@ -1593,7 +1593,7 @@ test('a refusal main gives at once, having said nothing, holds nothing', async (
   expect(submitting.get('v0')).toBe('sending');
 });
 
-test('the dialog open as the window crashed opens again as it was, what’s typed meanwhile in its summary', () => {
+test('the dialog open as the window crashed opens again as it was, what’s typed meanwhile after its summary', async () => {
   const stops = [
     listen(window, new Registry({ system: 'mac', commands: [] })),
     followDialog(),
@@ -1602,6 +1602,7 @@ test('the dialog open as the window crashed opens again as it was, what’s type
   onTestFinished(() => {
     for (const stop of stops) stop();
   });
+  answers['review.dialog'] = () => keeps('Ship');
   openDialog(TAB, 'APPROVE', { on: OLDER });
   // The next page: nothing of the last one's, but what it noted.
   goOnWriting();
@@ -1614,10 +1615,14 @@ test('the dialog open as the window crashed opens again as it was, what’s type
   }
   openAgain({ ...TAB, id: 'v1' });
   expect(dialog()).toBeUndefined();
+  // It waits for the summary main keeps.
+  readKept('v0');
   openAgain(TAB);
-  expect(dialog()).toMatchObject({ view: 'v0', event: 'APPROVE', on: OLDER });
+  expect(dialog()).toBeUndefined();
+  await answered();
+  expect(dialog()).toMatchObject({ view: 'v0', event: 'APPROVE', on: OLDER, text: 'Ship' });
   const box = {
-    text: 'Ship',
+    text: dialog()!.text,
     replace: (_from: number, _to: number, text: string) => void (box.text = text),
     focus: vi.fn<() => void>(),
   };

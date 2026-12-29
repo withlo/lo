@@ -381,9 +381,17 @@ export function followDialog(): () => void {
   });
 }
 
-/** Tab `tab`'s header is drawn: the dialog the last page had open on it opens again, as it was. */
-export function openAgain(tab: PullTab): void {
-  if (coming?.at.view !== tab.id || canSubmit(tab.id) !== true) return;
+/** The tab {@link openAgain} opens the dialog on once main has said its summary. */
+let waiting: PullTab | undefined;
+
+/**
+ * Tab `tab`'s header is drawn: the dialog the last page had open on it opens again, as it was, once main
+ * has `said` its summary, for what's typed meanwhile to go after that.
+ */
+export function openAgain(tab: PullTab, said = summaryBox(tab.id).known): void {
+  if (coming?.at.view !== tab.id) return;
+  waiting = said ? undefined : tab;
+  if (!said || canSubmit(tab.id) !== true) return;
   openDialog(tab, coming.at.event, { on: coming.at.on });
 }
 
@@ -434,6 +442,7 @@ export function readKept(view: string, opens = false): void {
       }
       // A file on its way into it since its last tab closed changes it: it's read as it opens.
       if (opens || !uploadsIn(kept.summary?.text ?? '')) takeKept(view, kept);
+      if (waiting?.id === view) openAgain(waiting, true);
     })
     .catch((error: unknown) => {
       // Why this view can't submit at all: the reason alone, as its control would say it.
