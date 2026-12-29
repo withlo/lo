@@ -199,7 +199,9 @@ export type Kind = Tab['kind'];
  * - `code`, how high the code on an overview's first screen was, so its room is there before it is;
  * - `timeline`, the row at the top of the timeline, and `timelineRow`, the one the keyboard is on;
  * - `revisions`, those its pushes were last split by, so its first rows are as tall as they stay;
- * - `file`, the one the file tree marks;
+ * - `file`, the one the file tree marks, `folders`, those opened and closed in it by hand, with its
+ *   filter, and `treeRow`, the row at the top of it;
+ * - `threads`, the threads panel's filter;
  * - `comparison`, the revisions compared.
  */
 export const placePart = z.enum([
@@ -216,6 +218,7 @@ export const placePart = z.enum([
   'file',
   'folders',
   'treeRow',
+  'threads',
   'comparison',
 ]);
 export type PlacePart = z.output<typeof placePart>;

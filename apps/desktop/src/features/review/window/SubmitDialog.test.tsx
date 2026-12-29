@@ -222,6 +222,9 @@ test('one Lo can’t read every comment of can be submitted on GitHub from besid
     }),
   );
   expect(buttons()).toEqual(['Submit it on GitHub', 'Close', 'Approve']);
+  act(() => summary()?.focus());
+  press('Tab', { shiftKey: true });
+  expect(document.activeElement?.textContent).toBe('Submit it on GitHub');
   bridge.calls.length = 0;
   act(() => dialog()?.querySelector<HTMLButtonElement>('[role="alert"] ~ div button')?.click());
   expect(bridge.calls).toEqual([

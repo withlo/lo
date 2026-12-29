@@ -4,14 +4,16 @@
 // - A command for what the key acts on (`when.on`) beats one for the focused scope, which beats
 //   one for anywhere; at each level a keymap binding beats a default one, and a later binding an
 //   earlier one.
-// - A key that starts one of Lo's sequences is held, and the next completes it. If it doesn't, the
-//   held keys go back to the code view they were typed in, or went on in, and the key is matched
-//   afresh, so `y w` still yanks a word. A chord Lo runs drops the held keys instead, so Vim isn't
-//   left in the middle of a command it never sees finished. One sequence is pending for the
-//   window, never one per editor. In a code view held keys wait for the next key however long it
-//   takes, as Vim's own `y` and `g` do; anywhere else, for a second. Keys held in a scope go on
-//   only there; those held with focus nowhere in particular (in `window`, on no control) go on
-//   wherever Lo has moved focus since.
+// - A key that starts one of Lo's sequences is held, though it starts none that works there, and the
+//   next completes it, however long it takes, as Vim's own `y` and `g` wait. If it doesn't, no
+//   command runs: the last key of a sequence that's another view's, or nobody's, never means what it
+//   does alone, so `] x` resolves no thread.
+//   In a code view with Vim, the held keys go back to it and the key goes on after them, so `y w`
+//   still yanks a word; anywhere else both are dropped, but for a view's own `g g` with Vim keys off,
+//   which goes back to it the same way. A chord Lo runs drops the held keys, so Vim isn't left in the
+//   middle of a command it never sees finished. One sequence is pending for the window, never one per
+//   editor. Keys held in a scope go on only there; those held with focus nowhere in particular (in
+//   `window`, on no control) go on wherever Lo has moved focus since.
 // - In a code view in insert mode or in the middle of a command (a count, an operator), only
 //   chords are Lo's: the rest go to Vim. Vim's own keys (`vim: 'own'`) are never taken, nor the
 //   comment box editor's (`editor`), and Lo's motions (`vim: 'motion'`) are Vim's to run in a code
@@ -55,8 +57,6 @@ export interface Pending {
   readonly count?: number | undefined;
   /** The scope they were typed in. */
   readonly scope: string;
-  /** When the last of them was pressed, in ms. */
-  readonly at: number;
 }
 
 /** A keydown, as matching sees it. */
@@ -66,8 +66,6 @@ export interface Press {
   readonly repeat: boolean;
   /** Part of an IME composition. */
   readonly composing: boolean;
-  /** When it was pressed, in ms. */
-  readonly time: number;
 }
 
 /** Where the key was pressed. */
@@ -112,10 +110,12 @@ export type Outcome =
   /** The event is stopped and nothing runs: a held key repeating, or `Esc` ending a sequence. */
   | { readonly kind: 'stop' }
   /**
-   * The pending sequence ended without completing: `strokes` go back to the code view they were
-   * typed in, then the key is matched again, with nothing pending.
+   * The key doesn't go on with the pending sequence in a code view that may have a use for both:
+   * `strokes`, those held, go back to it, and the event goes on after them.
    */
   | { readonly kind: 'replay'; readonly strokes: readonly Stroke[] }
+  /** `strokes`, those held and the key, are no sequence here: the event is stopped, and nothing runs. */
+  | { readonly kind: 'none'; readonly strokes: readonly Stroke[] }
   /** In a menu, `j` and `k` are `↓` and `↑`: the event is stopped and the arrow sent instead. */
   | { readonly kind: 'arrow'; readonly key: 'ArrowDown' | 'ArrowUp' };
 
@@ -123,9 +123,6 @@ export interface Step {
   readonly pending: Pending | undefined;
   readonly outcome: Outcome;
 }
-
-/** How long a held key waits for the rest of its sequence outside a code view. */
-export const SEQUENCE_TIMEOUT = 1000;
 
 /** The largest count Lo keeps: more than any list it counts through has. */
 export const COUNT_LIMIT = 99_999;
@@ -226,15 +223,13 @@ export function declaredBindings(commands: readonly Command[], system: System): 
 /** The bindings in effect on one system, in the order they take precedence. */
 export class Bindings {
   readonly system: System;
-  readonly timeout: number;
   /** Each binding, by its first stroke, in order of precedence. */
   private readonly byFirst = new Map<string, Binding[]>();
   /** The bindings of commands that take a count. */
   private readonly counting: Binding[] = [];
 
-  constructor(system: System, bindings: readonly Binding[], timeout = SEQUENCE_TIMEOUT) {
+  constructor(system: System, bindings: readonly Binding[]) {
     this.system = system;
-    this.timeout = timeout;
     for (const binding of bindings) {
       if (binding.command.count !== undefined) this.counting.push(binding);
       const first = binding.strokes[0];
@@ -248,7 +243,8 @@ export class Bindings {
   /**
    * What `strokes` run where `focus` is: the command bound to exactly them, if any, else whether
    * a longer sequence starts with them, looking at the bindings for what the key acts on, then the
-   * focused scope's, before those for anywhere.
+   * focused scope's, before those for anywhere. A first key that runs nothing there starts one
+   * wherever its sequences work, so what follows it is never pressed alone.
    */
   find(strokes: readonly Stroke[], focus: Focus): { command?: Command; longer: boolean } {
     const first = strokes[0];
@@ -267,7 +263,36 @@ export class Bindings {
       }
       if (longer) return { longer: true };
     }
-    return { longer: false };
+    return { longer: strokes.length === 1 && this.begins(candidates, focus) };
+  }
+
+  /**
+   * Whether any of `candidates`, whose first key was pressed where `focus` is, is a sequence, and the
+   * key is Lo's to hold there: not where keys type, nor in a menu, which has its own use for them, nor
+   * in a code view with Vim, which waits on its own.
+   */
+  private begins(candidates: readonly Binding[], { scope, text, view }: Focus): boolean {
+    if (text || scope === 'menu' || (view && (!view.plain || view.mode === 'insert'))) return false;
+    return candidates.some(({ strokes: [first, second] }) => second && isTyping(first!));
+  }
+
+  /**
+   * Whether `strokes` are keys the code view `focus` is in runs itself in Vim's place, as `g g` is
+   * with Vim keys off: its first is held for Lo's sequences, so both go back to it.
+   */
+  isViews(strokes: readonly Stroke[], focus: Focus): boolean {
+    const first = strokes[0];
+    const candidates = first === undefined ? undefined : this.byFirst.get(first.id);
+    return (
+      focus.view?.plain === true &&
+      candidates?.some(
+        (binding) =>
+          binding.command.vim === 'own' &&
+          binding.strokes.length === strokes.length &&
+          startsWith(binding.strokes, strokes) &&
+          holds(binding, focus, this.system),
+      ) === true
+    );
   }
 
   /**
@@ -387,12 +412,6 @@ export function match(
   // Keys held in another scope can't be completed here: focus leaving it drops them before this.
   // Those held with focus nowhere in particular can, once Lo has moved focus to where they go on.
   if (pending && pending.scope !== focus.scope && pending.scope !== 'window') pending = undefined;
-  // In a code view held keys wait however long it takes, as Vim's own `y` and `g` do. Those held
-  // elsewhere wait a second wherever they go on.
-  const inView = focus.view !== undefined && pending?.scope === focus.scope;
-  if (pending && !inView && press.time - pending.at >= bindings.timeout) {
-    return { pending: undefined, outcome: { kind: 'replay', strokes: pending.strokes } };
-  }
   // Digits before a key are its count, where Lo keeps one; one bound to a command is that command.
   const counting = pending !== undefined && pending.strokes.length === 0;
   const digit = pending === undefined || counting ? digitOf(stroke, counting) : undefined;
@@ -401,7 +420,7 @@ export function match(
       // A held digit repeating counts once.
       if (press.repeat) return { pending, outcome: STOP };
       const count = Math.min(COUNT_LIMIT, (pending?.count ?? 0) * 10 + digit);
-      return { pending: { strokes: [], count, scope: focus.scope, at: press.time }, outcome: HOLD };
+      return { pending: { strokes: [], count, scope: focus.scope }, outcome: HOLD };
     }
   }
   if (pending) {
@@ -416,17 +435,23 @@ export function match(
     }
     if (found.longer) {
       return {
-        pending: { strokes, count: pending.count, scope: focus.scope, at: press.time },
+        pending: { strokes, count: pending.count, scope: focus.scope },
         outcome: HOLD,
       };
     }
+    // A count before a key with no use for one is dropped.
+    if (counting) return match(bindings, undefined, press, focus);
     if (stroke.id === 'esc') return { pending: undefined, outcome: STOP };
-    if (isChord(stroke)) {
-      // A chord Lo takes drops the held keys: replayed, they'd leave Vim mid-command.
-      const fresh = match(bindings, undefined, press, focus);
-      if (fresh.outcome.kind !== 'pass') return fresh;
+    // A chord Lo takes drops the held keys: gone back, they'd leave Vim mid-command.
+    const chord = isChord(stroke) ? match(bindings, undefined, press, focus) : undefined;
+    if (chord && chord.outcome.kind !== 'pass') return chord;
+    const { view } = focus;
+    // Focus has moved since to where keys type, and this one is text.
+    if (focus.text || view?.mode === 'insert') return { pending: undefined, outcome: PASS };
+    if ((view && !view.plain) || bindings.isViews(strokes, focus)) {
+      return { pending: undefined, outcome: { kind: 'replay', strokes: pending.strokes } };
     }
-    return { pending: undefined, outcome: { kind: 'replay', strokes: pending.strokes } };
+    return { pending: undefined, outcome: chord?.outcome ?? { kind: 'none', strokes } };
   }
   const arrow =
     focus.scope === 'menu' && !focus.text && Object.hasOwn(menuArrows, stroke.id)
@@ -440,7 +465,7 @@ export function match(
   if (found.longer) {
     // A held key never starts a sequence by repeating.
     if (press.repeat) return { pending: undefined, outcome: STOP };
-    return { pending: { strokes: [stroke], scope: focus.scope, at: press.time }, outcome: HOLD };
+    return { pending: { strokes: [stroke], scope: focus.scope }, outcome: HOLD };
   }
   return { pending: undefined, outcome: PASS };
 }
@@ -502,6 +527,6 @@ export function matchAny(
 }
 
 /** Whether Lo has a use for the key: it isn't passed on, nor does it end the pending keys. */
-function taken(step: Step): boolean {
-  return step.outcome.kind !== 'pass' && step.outcome.kind !== 'replay';
+function taken({ outcome: { kind } }: Step): boolean {
+  return kind !== 'pass' && kind !== 'replay' && kind !== 'none';
 }

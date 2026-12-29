@@ -1,6 +1,7 @@
 // Whether the reader can see something on the page, since a key never acts on what they can't. Being
 // on its pane's screen isn't enough: a popover, or a panel over a narrow window, can hide it.
 
+import type { BringBack } from './commands/index.ts';
 import { reveal, scrollPane } from './reveal.ts';
 
 /** A stretch of the page, down it, as the part a pane shows code in is. */
@@ -67,7 +68,7 @@ export function inSight(element: Element, screen: Down, line: number): boolean {
  * What brings `row`, a list's, back in sight, marking it where it lands, once it's scrolled out of
  * it: nothing while it can be seen, or its pane has nothing to scroll.
  */
-export function bringBack(row: Element): (() => void) | undefined {
+export function bringBack(row: Element): BringBack | undefined {
   const pane = scrollPane(row);
   if (!pane || inSight(row, pane.getBoundingClientRect(), LINE)) return undefined;
   return () => reveal(row, { land: true });

@@ -336,6 +336,13 @@ describe('with code beside', () => {
     seen.inView = true;
     showThread('t1', 'T1', 'now');
     expect(asked).toEqual(['open T1', 'show T1', 'land thread', 'focus']);
+    // From a list there, as the timeline, focus stays in it: now, and once the diff is drawn anew.
+    asked.length = 0;
+    showThread('t1', 'T1', 'both', undefined, true);
+    expect(asked).toEqual(['open T1', 'show T1', 'land thread']);
+    expect(wantedIn('t1')).toEqual({ kind: 'thread', thread: 'T1', focus: false });
+    // It's a jump all the same.
+    expect(seen.recorded).toHaveLength(3);
   });
 
   it('asks a diff not on screen for a thread, with focus in the code for a link, not a follow', () => {

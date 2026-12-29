@@ -160,37 +160,26 @@ describe('the listener', () => {
   });
 
   test('tells of a sequence’s keys as it’s dropped, and of one a key broke as that key’s own ends', () => {
-    vi.useFakeTimers();
-    try {
-      const heard: string[] = [];
-      for (const id of ['diff', 'tree']) {
-        element(id).addEventListener(KEY_EVENT, (event) => {
-          heard.push(event.target instanceof Element ? event.target.id : '');
-        });
-      }
-      // Outside a code view, the wait for the rest runs out after a second.
-      press('row', 'z');
-      vi.advanceTimersByTime(999);
-      expect(heard).toEqual([]);
-      vi.advanceTimersByTime(1);
-      expect(heard).toEqual(['row']);
-      // In one, the wait lasts until a pointer down drops it, or focus leaving.
-      press('editor', 'z');
-      element('editor').dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
-      expect(heard).toEqual(['row', 'editor']);
-      press('editor', 'g');
-      element('text').focus();
-      expect(heard).toEqual(['row', 'editor', 'editor']);
-      // `z`, broken by a `z` that starts the sequence again: both are told of as `zR` runs.
-      press('row', 'z');
-      press('row', 'z');
-      expect(heard).toHaveLength(3);
-      press('row', 'R', { shiftKey: true });
-      expect(heard).toEqual(['row', 'editor', 'editor', 'row']);
-      expect(ids()).toEqual(['tree.openAll']);
-    } finally {
-      vi.useRealTimers();
+    const heard: string[] = [];
+    for (const id of ['diff', 'tree']) {
+      element(id).addEventListener(KEY_EVENT, (event) => {
+        heard.push(event.target instanceof Element ? event.target.id : '');
+      });
     }
+    // A pointer down drops it, and so does focus leaving.
+    press('row', 'z');
+    expect(heard).toEqual([]);
+    element('row').dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    expect(heard).toEqual(['row']);
+    press('editor', 'g');
+    element('text').focus();
+    expect(heard).toEqual(['row', 'editor']);
+    // Broken by a key that doesn't go on with it, both are told of at once.
+    press('row', 'z');
+    expect(heard).toHaveLength(2);
+    press('row', 'q');
+    expect(heard).toEqual(['row', 'editor', 'row']);
+    expect(ids()).toEqual([]);
   });
 
   test('tells nothing of a key that leaves a sequence pending until the sequence ends', () => {
@@ -592,25 +581,6 @@ describe('a sequence started with focus nowhere in particular', () => {
     // Vim gets `g`, then `g`, as if both were typed there: it goes to the top.
     expect(log).toEqual(['passKeys g', 'editor g']);
     expect(ids()).toEqual([]);
-  });
-
-  test('isn’t handed to Vim once its wait has run out', () => {
-    let time = 0;
-    stop();
-    registry = new Registry({
-      system: 'mac',
-      commands: testCommands(ran, [queue]),
-      now: () => time,
-    });
-    stop = listen(window, registry);
-    widget('editor');
-    pressNowhere('g');
-    element('editor').focus();
-    // The next key comes a second later, before the wait's timer has gone off.
-    time += 1000;
-    expect(press('editor', 'g').defaultPrevented).toBe(true);
-    expect(log).toEqual([]);
-    expect(registry.heldKeys()).toBe('g');
   });
 });
 

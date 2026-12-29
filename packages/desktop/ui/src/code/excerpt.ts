@@ -116,7 +116,7 @@ import {
   setLit,
   UNLIT,
 } from './ranges.ts';
-import { cursorBox, lineInSight, lineOn } from './sight.ts';
+import { cursorBox, lineInSight, lineOn, movesLine } from './sight.ts';
 import { commentIn, named, newNames, rangeNamed, type ThreadHost, Threads } from './threads.ts';
 import { type Tip, tips } from './tip.ts';
 import { FileNoteWidget, ThreadSizes, ThreadWidget } from './widgets.ts';
@@ -2020,18 +2020,19 @@ class Excerpt implements ExcerptView {
     return card && inSight(card, this.#visible(), this.#view.defaultLineHeight);
   }
 
-  /** Brings thread `id`, the one at the cursor, back in sight: its card, or the line of its mark. */
-  #showThreadAgain(id: string): void {
-    if (this.#beside.bringThread(id)) return;
+  /**
+   * Brings thread `id`, the one at the cursor, back in sight: its card, or the line of its mark. Says
+   * whether that moved it, or showed more of the block.
+   */
+  #showThreadAgain(id: string): boolean {
+    const popover = this.#beside.bringThread(id);
+    if (popover !== undefined) return popover;
     const card = this.#mode === 'between' ? this.#hosts.get(id)?.dom : undefined;
     // With its line far off the screen, neither is on the page.
-    if (!card?.isConnected) {
-      this.#showCursor();
-      return;
-    }
+    if (!card?.isConnected) return this.#showCursor();
     const { doc, selection } = this.#view.state;
     this.#show(doc.lineAt(selection.main.head).number, card);
-    reveal(card);
+    return reveal(card) || this.#threadInSight(id) === true;
   }
 
   /** Whether the cursor's line can be seen: on screen, and not behind something over it. */
@@ -2049,15 +2050,19 @@ class Excerpt implements ExcerptView {
 
   /**
    * Brings the cursor's line back in sight, in the middle of the screen, with Land on it. A popover
-   * over it, this block's or another's, closes, keeping what's written in it.
+   * over it, this block's or another's, closes, keeping what's written in it. Says whether any of
+   * that moved the line, or took what was over it away.
    */
-  #showCursor(): void {
+  #showCursor(): boolean {
     const view = this.#view;
     const { number, from } = view.state.doc.lineAt(view.state.selection.main.head);
-    if (this.#cursorCovered()) closeShared(this.#scrollBox());
+    const closed = this.#cursorCovered() && closeShared(this.#scrollBox());
     this.#show(number);
-    view.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'center' }) });
+    const moved = movesLine(view, from, () =>
+      view.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'center' }) }),
+    );
     landLine(view, number);
+    return closed || moved || this.#lineInSight();
   }
 
   /** Whether the block is laid out, not hidden with the view it's in. */

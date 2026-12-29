@@ -5,6 +5,7 @@ import {
   findScope,
   isKeySource,
   keyLabels,
+  noSequence,
   Registry,
   SCOPE_ATTRIBUTE,
   textKind,
@@ -139,6 +140,7 @@ export function createRegistry(commands: readonly Command[], system: System): Re
     onRefused: (reason) => {
       if (reason !== '') refuse(reason);
     },
+    onNoSequence: (strokes, scope, within) => refuse(noSequence(created, strokes, scope, within)),
     onAsked: ({ opensField }) => asksField(opensField !== undefined),
     onBroughtBack: ({ id, opensField }) => {
       const [keys] = created.keysOf(id);

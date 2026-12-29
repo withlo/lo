@@ -29,10 +29,10 @@ type Win = Window & typeof globalThis;
  * and that starts none, sends it at once, before the command it runs. While one is pending, no key
  * does, whether it goes on with the sequence, repeats as it's held, is a modifier alone or is
  * composed by the system's input method, until the sequence ends: run, broken by another key, or
- * dropped, as by a press or a click, a focus change, a command from the app menu or the wait running
- * out. Then it's sent once, before the command the sequence completes runs. So nothing that waits
- * for the reader's next input comes between the keys of a sequence, for its command to act on. A
- * command chosen in the app menu, which makes no event in the page either, is sent the same way.
+ * dropped, as by a press or a click, a focus change or a command from the app menu. Then it's sent
+ * once, before the command the sequence completes runs. So nothing that waits for the reader's next
+ * input comes between the keys of a sequence, for its command to act on. A command chosen in the app
+ * menu, which makes no event in the page either, is sent the same way.
  */
 export const KEY_EVENT = 'lo-key';
 

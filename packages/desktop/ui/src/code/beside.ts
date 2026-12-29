@@ -513,9 +513,9 @@ export class Beside {
   }
 
   /**
-   * The view changes layout as its box changes width: a pinned popover stays, with what's written in
-   * it and focus as they are, for `place` to put by its lines where they're drawn next. A preview
-   * goes: its mark isn't under the pointer any more.
+   * The view changes layout: a pinned popover stays, with what's written in it and focus as they
+   * are, for `place` to put by its lines where they're drawn next. A preview goes: its mark isn't
+   * under the pointer any more.
    */
   relaying(): void {
     if (this.#pop?.pinned === false) this.#pop.close();
@@ -820,12 +820,14 @@ export class Beside {
     return this.pinned().includes(id) ? this.#pop?.shows(id) : undefined;
   }
 
-  /** Brings thread `id` back in sight in the popover pinned with it. Says whether one is. */
-  bringThread(id: string): boolean {
-    if (!this.pinned().includes(id)) return false;
+  /**
+   * Brings thread `id` back in sight in the popover pinned with it, and says whether that moved it;
+   * nothing while none is.
+   */
+  bringThread(id: string): boolean | undefined {
+    if (!this.pinned().includes(id)) return undefined;
     this.#settleScroll();
-    this.#pop?.bring(id);
-    return true;
+    return this.#pop?.bring(id);
   }
 
   closePopover(): boolean {

@@ -69,7 +69,7 @@ import {
 import { marking, marksChanged } from './marks.ts';
 import { PeekBlock, PeekWidget, peekShownAt } from './peek.ts';
 import { heldByScreenKey } from './screen.ts';
-import { cursorBox, lineInSight, lineOn } from './sight.ts';
+import { cursorBox, lineInSight, lineOn, movesLine } from './sight.ts';
 import { watchRests, type Word, wordAnchor, wordUnder } from './words.ts';
 
 /** Opens a whole-file view of `init`'s file in `parent`, which tells `on` what happens in it. */
@@ -641,8 +641,10 @@ class WholeFile implements FileView {
     if (lineInSight(view, from, this.dom.getBoundingClientRect())) return undefined;
     return {
       line: () => {
-        this.#showAt(number, this.dom.clientHeight * LAND_AT);
+        const down = this.dom.clientHeight * LAND_AT;
+        const moved = movesLine(view, from, () => this.#showAt(number, down));
         landLine(view, number);
+        return moved;
       },
     };
   }

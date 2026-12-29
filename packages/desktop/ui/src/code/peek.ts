@@ -210,8 +210,8 @@ export class PeekBlock {
 
   // Keys: Lo's alone. There's no Vim in a peek.
 
-  keyState(): { mode: Mode; pending: boolean; target: Target } {
-    return { mode: 'normal', pending: false, target: { kind: 'line', at: this.at } };
+  keyState(): { mode: Mode; pending: boolean; target: Target; plain: boolean } {
+    return { mode: 'normal', pending: false, target: { kind: 'line', at: this.at }, plain: true };
   }
 
   passKeys(): void {}

@@ -667,16 +667,18 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   diff under 900 px it asks for side by side there too, which Lo keeps for every diff that narrow,
   across restarts, until you ask for inline, with `gi` in one or as the setting. A panel that opens
   beside the diff can take it under 900 px, and closing it brings the two sides back. As the layout
-  changes with the width, the cursor's line stays where it is, or the line at the top of the screen
-  where the cursor is off it, and a thread or a comment box that's open stays open, with focus where
-  it was. While you drag a panel's edge or the window's, the diff turns inline once, and back only
-  as the drag ends. `⇥` switches sides. The seam between the sides drags to share the width between
-  them, and `>`, `<` and `=` widen, narrow and even the side the cursor is on. The share is the
-  window's, kept for every diff and across restarts. Each side keeps at least 240 px or a quarter of
-  the diff, and a diff 480 px wide splits evenly. A narrower one is always inline, and Side by side
-  and Inline both refuse, saying to widen the window first: the menu dims them and the palette
-  leaves them out. As the sides change width, the first row under the file's header stays where it
-  is, and the rows stay level.
+  changes, by `gi` or with the width, the cursor's line stays where it is, or the line at the top of
+  the screen where the cursor is off it, or the line a comment box you're writing in is under. By
+  either end of the diff it's as near to there as the scroll goes, and back there as the layout
+  changes back. A thread or a comment box that's open stays open, with focus where it was. While you
+  drag a panel's edge or the window's, the diff turns inline once, and back only as the drag ends.
+  `⇥` switches sides. The seam between the sides drags to share the width between them, and `>`, `<`
+  and `=` widen, narrow and even the side the cursor is on. The share is the window's, kept for
+  every diff and across restarts. Each side keeps at least 240 px or a quarter of the diff, and a
+  diff 480 px wide splits evenly. A narrower one is always inline, and Side by side and Inline both
+  refuse, saying to widen the window first: the menu dims them and the palette leaves them out. As
+  the sides change width, the first row under the file's header stays where it is, and the rows stay
+  level.
 - **Drawn from its first files.** The diff shows once the files of its first screen are in: those
   you come back to or asked for, or else the first. The rest show their headers, with "Reading
   file…" under them, and fill in from where you are outward, while the comment box you're writing
@@ -729,11 +731,11 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   can't see, whatever else at the cursor you can. One on a file, as `e`, `za`, `gf` or `yp`, takes
   the one the file tree marks: the cursor's while its line is on screen, and otherwise the one at
   the top. One on a line, as `c`, `s` or `yy`, or on a thread, as `r` or `x`, brings it back first,
-  and the next press acts. In sight means some of it can be seen: not under the header pinned at the
-  top, nor behind anything over it. A popover over the line closes, keeping what's written in it. A
-  key on a row of a list, in the stack's tree, the file tree, the threads panel, the timeline, the
-  merge queue, a glossary or Recent, brings the row back the same way, and one that moves goes on
-  from it wherever it is.
+  and the next press acts. Where nothing moves for that, the same press acts. In sight means some of
+  it can be seen: not under the header pinned at the top, nor behind anything over it. A popover
+  over the line closes, keeping what's written in it. A key on a row of a list, in the stack's tree,
+  the file tree, the threads panel, the timeline, the merge queue, a glossary or Recent, brings the
+  row back the same way, and one that moves goes on from it wherever it is.
 - **Whitespace.** Whitespace changes are shown, and a key hides them.
 - **Renames.** A renamed file shows as a rename, with any changes to its contents.
 - **Generated files.** Files the repo's `.gitattributes` marks `linguist-generated`, and common
@@ -1260,6 +1262,9 @@ trust.
   finds that these don't, the box says so and offers the file, the text kept. On lines whose last
   comment is still being sent, `c` opens another box. Otherwise it opens the draft kept on that
   line, or, where a comment there goes on the file or the PR itself, the newest draft kept for it.
+  Text a box opened with is no draft, since nobody wrote it: closed with just that, an edit or a
+  suggested change leaves no mark, and nothing is kept, though the comment changed on GitHub or a
+  push moved the lines meanwhile. It's yours once you've changed it, or sent a suggestion as it is.
   Comments can also be written on an overview's code blocks (section 8), by the mouse as in the
   diff.
 - **In the diff.** A thread is its mark beside the code, and opens over the code in a popover under
@@ -1489,12 +1494,14 @@ switch's thumb spans both views on screen; `` ` `` steps the reading view, and `
 view. A link to code shows it in the diff on the right, its line Landing, and gives the code focus;
 `⌃o` goes back to where the link was. Focus moving from block to block in the overview, or from
 review to review and thread to thread on the timeline, takes the diff along, leaving focus where it
-is. Under 480 px, the timeline's markers are smaller, so its cards keep the room. However narrow it
-is, it never scrolls sideways: a row's words wrap beside its date, which stays on their first line,
-or goes under them where they'd have less room than a name takes. A thread's line under a review
-stays one line. Its words go first, then who wrote the last reply, then "replies", "Out of date" and
-"Resolved" for their marks, then its lines, and the file's name last, cut at its start so its end
-shows. What a line leaves out is in a tooltip, and a screen reader still hears it.
+is. `⏎` on the timeline leaves it there too, and shows even a thread the diff on screen doesn't, as
+the threads panel does. Under 480 px, the timeline's markers are smaller, so its cards keep the
+room. However narrow it is, it never scrolls sideways: a row's words wrap beside its date, which
+stays on their first line, or goes under them where they'd have less room than a name takes. A
+thread's line under a review stays one line. Its words go first, then who wrote the last reply, then
+"replies", "Out of date" and "Resolved" for their marks, then its lines, and the file's name last,
+cut at its start so its end shows. What a line leaves out is in a tooltip, and a screen reader still
+hears it.
 
 It lists the threads of the view on screen, so each layer of a stack shows its own. A run of layers
 has none of its own, and the panel says to show one of its layers. Threads are grouped by file in
@@ -1504,7 +1511,7 @@ shows who started the thread, where it is, its replies, whether it's resolved, a
 its first comment as plain words, with none of its Markdown, as a collapsed thread in the diff does.
 Outdated threads are labeled with the revision and line they were written on. It lists the
 unresolved threads at first, and `f` steps to all threads, then to yours: the ones you started or
-replied in.
+replied in. Each PR keeps its own filter, layer by layer, also when Lo restarts.
 
 `j` and `k` move through it, and `x` resolves or unresolves the thread the keyboard is on. `⏎` or a
 click shows the thread in the diff, opened, where a jump lands, and focus stays in the panel; with
@@ -1576,17 +1583,18 @@ be new, and shows as it comes. Whatever comes, what you were reading stays where
   same from the first frame and whatever a push changes: the file and line, the opening of what the
   review said there, how many replies came once someone answered and who wrote the last, and whether
   it's resolved. Each is a line high from the first frame, so nothing moves as the threads are read.
-  `j` and `k` stop at each. `⏎` or a click shows it in the diff, with `⌃o` back, `r` replies to it
-  there, and `x` resolves or unresolves it, as the line says it would. `i` and `dd` edit and delete
-  the comment the line shows, where that's yours. While they're read, or one is being resolved, a
-  key on it says so. Past six, the first unresolved ones show, then a line that says how many more
-  there are and how many of those are unresolved, which `⏎`, `za` or a click opens. Resolving one
-  while you're there leaves it where it is: the six are chosen again when you next come to the
-  timeline. A review newer than the threads Lo has read says how many comments it left, with Show in
-  diff, until its lines come. If the threads can't be read, the review says so once, with Try again,
-  and if only some can, its last line says how many of its comments are missing: "Can’t show 2 more
-  comments". Once those are read, the keyboard on that line goes to the first of them, and code
-  beside stays where it is.
+  `j` and `k` stop at each. `⏎` or a click shows it in the diff, with `⌃o` back: with code beside,
+  the keyboard stays on the timeline, and otherwise the diff takes its place, and the keyboard. `r`
+  replies to it there, and `x` resolves or unresolves it, as the line says it would. `i` and `dd`
+  edit and delete the comment the line shows, where that's yours. While they're read, or one is
+  being resolved, a key on it says so. Past six, the first unresolved ones show, then a line that
+  says how many more there are and how many of those are unresolved, which `⏎`, `za` or a click
+  opens. Resolving one while you're there leaves it where it is: the six are chosen again when you
+  next come to the timeline. A review newer than the threads Lo has read says how many comments it
+  left, with Show in diff, until its lines come. If the threads can't be read, the review says so
+  once, with Try again, and if only some can, its last line says how many of its comments are
+  missing: "Can’t show 2 more comments". Once those are read, the keyboard on that line goes to the
+  first of them, and code beside stays where it is.
 - **When, who and where.** An event says how long ago it was, with its day and time in a tooltip, as
   a comment in a thread does. A post edited since says so, and when in its tooltip. A bot's name has
   a "Bot" tag beside it. A commit is a link to its page on GitHub, and what mentions the PR a link
@@ -1992,6 +2000,11 @@ The key you asked with always acts: again, in a word or not, `c` opens the box o
 It's the same where the key only brought its line back on screen: once you type on, the status bar
 says "Press `c` again to comment".
 
+Two keys typed one after another are one shortcut, however long the pause between them. Where
+they're none, neither does anything, so `]x` never resolves a thread, nor `ge` marks a file viewed,
+and the status bar says where they work, as "`]f` works in the diff" from the timeline, or "`]x`
+isn't a shortcut". In code with Vim keys on, Vim gets both instead, and none of Lo's commands does.
+
 A count typed before a key repeats it, as in Vim, for `e`, `yy`, `]s` and `[s`, and `j` and `k` in
 the file tree: `3e` marks three files viewed, and `2yy` copies two lines as they show. A count
 before any other key in the code goes to Vim with it, and `Esc` drops one. The status bar shows the
@@ -2056,12 +2069,12 @@ tab isn't one of those, as its other layers may be open.
 The tabs come back in their order after a restart, each PR where you left it, layer by layer: the
 view on screen; the line at the top of the diff, or of a file shown whole, and your cursor's; the
 tree beside it, with the folders you opened and closed, its filter, its place and the file it marks;
-your place in the overview and on the timeline; the sections you folded; and the revisions you
-compared. An overview you haven't read opens at its top, and a push you haven't seen shows what
-changed since you last looked. A line a push has moved is found again by short hashes of it and the
-lines around it, so none of the code is kept. In a post or a block of an overview, your place is by
-the paragraph, item or picture at the top of the screen, so the same words are there though a
-picture above them is another height by then. A run of layers isn't kept.
+which threads the panel lists; your place in the overview and on the timeline; the sections you
+folded; and the revisions you compared. An overview you haven't read opens at its top, and a push
+you haven't seen shows what changed since you last looked. A line a push has moved is found again by
+short hashes of it and the lines around it, so none of the code is kept. In a post or a block of an
+overview, your place is by the paragraph, item or picture at the top of the screen, so the same
+words are there though a picture above them is another height by then. A run of layers isn't kept.
 
 `⌘⇧T` opens the tab closed last again, where it was in the strip, at the layer it showed and where
 you were in it, or shows that layer in the tab whose stack has it, and then the one closed before
@@ -2071,8 +2084,9 @@ it.
   it, the merge status and the revision picker.
 - **Left.** The stack tree, with the file tree below it.
 - **Middle.** The overview, the diff or the timeline. `g1`, `g2` and `g3` go to each, as the switch
-  in the header says under the pointer, and `` ` `` cycles between them. With code beside, the
-  overview or the timeline sits on the left and the diff, inline, on the right.
+  in the header says under the pointer: one on screen already takes the keyboard, from a panel or
+  the view beside it. `` ` `` cycles between them. With code beside, the overview or the timeline
+  sits on the left and the diff, inline, on the right.
 - **Right.** The threads panel, or the references `gr` lists, one at a time.
 
 Each panel opens and closes with a key. With no PR open, Lo shows the PRs you opened recently,
