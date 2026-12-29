@@ -47,6 +47,7 @@ import {
   setScopeSource,
   type Target,
 } from '../commands/index.ts';
+import { keepClearOfLines } from '../clear.ts';
 import { cutShort } from '../cut.ts';
 import { dragEdge, limitOf, onceLetGo, resizing } from '../drag.ts';
 import { EDIT_SLOT_EVENT } from '../edits.ts';
@@ -4799,6 +4800,7 @@ class View implements DiffView {
       move: (moved, to) => this.#moveBox(moved, to),
       lines: (to) => on.lines?.(to),
     });
+    if (box.thread === undefined) keepClearOfLines(box.dom, this.dom);
     const first = 'from' in at ? Math.min(at.from, at.to) : place.line;
     const from = first < place.line ? { side: place.side, line: first } : undefined;
     this.#boxes.set(key, { box, place, from });
