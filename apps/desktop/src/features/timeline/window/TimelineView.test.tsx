@@ -1222,6 +1222,27 @@ test('a drag over a thread’s line selects its words, and a click shows the thr
   expect(toThread.mock.lastCall?.[1]).toBe('T2');
 });
 
+/** What `⏎` on the row `element` draws asks of the diff: the thread, and whether the keyboard stays. */
+async function pressEnter(element: HTMLElement) {
+  await act(async () => {
+    await command('timeline.showInDiff').run({ kind: 'row', row: element.dataset['key']! });
+  });
+  return toThread.mock.lastCall?.slice(1);
+}
+
+test('`⏎` shows a thread and leaves the keyboard on the timeline beside the code, and gives it up where the diff takes its place', async () => {
+  threads = held('ready', [thread('T1', 41), thread('T2', 60)]);
+  const host = await drawTimeline();
+  act(() => takeTimeline(readWith([review(2)])));
+  await settle();
+  const [card, first] = [...host.querySelectorAll<HTMLElement>('[role="option"]')].slice(1);
+  expect(await pressEnter(first!)).toEqual(['T1', false]);
+  said.beside = true;
+  expect(await pressEnter(first!)).toEqual(['T1', true]);
+  // A review shows at its first thread, from the timeline still.
+  expect(await pressEnter(card!)).toEqual(['T1', true]);
+});
+
 test('a review whose threads can’t be read says so once, with a way to read them again', async () => {
   threads = held('failed');
   const host = await drawTimeline();

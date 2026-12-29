@@ -1079,7 +1079,7 @@ class View implements DiffView {
     this.#chosen = init.layout;
     this.#tight = init.tight ?? init.layout;
     this.#takeRoom(true);
-    if (this.#fitted() === 'inline') this.#toggleLayout(false);
+    if (this.#fitted() === 'inline') this.#drawLayout('inline');
     this.#watchFile();
 
     this.probe = new ViewProbe({
@@ -1494,7 +1494,12 @@ class View implements DiffView {
     if (layout === this.#chosen && tight === this.#tight) return;
     this.#chosen = layout;
     this.#tight = tight;
-    this.#fitLayout(true, () => this.#toggleLayout(options.focus ?? true));
+    this.#fitLayout(true, () => {
+      // A cursor a key just moved comes on screen first: that's where the reader is.
+      this.#measured();
+      this.#refitLayout();
+      if ((options.focus ?? true) && !this.#hasFocus()) this.#focusPane();
+    });
   }
 
   get room(): SideRoom {
@@ -2104,9 +2109,9 @@ class View implements DiffView {
   #taking: { hosts: Set<ThreadHost>; kept: At | undefined; fresh: Set<ThreadHost> } | undefined;
   #takeFrame = 0;
   /**
-   * Whether threads first drawn since the reader's last input come of it: shown another way, laid
-   * out again, or waiting for it. What the caller draws in one a moment after it's asked comes of
-   * it too, and leaves what they read where it is.
+   * Whether threads first drawn since the reader's last input come of it: shown another way, or
+   * waiting for it. What the caller draws in one a moment after it's asked comes of it too, and
+   * leaves what they read where it is.
    */
   #drawnForInput = false;
 
@@ -2628,13 +2633,15 @@ class View implements DiffView {
 
   /**
    * What `#keepReading` keeps in place, of what's on screen: the thread `clicked` is in; or else the
-   * comment box focus is in, or the thread; or else the cursor's line.
+   * comment box focus is in, or the thread, or the peek; or else the cursor's line.
    */
   #reading(clicked: EventTarget | null): Reading | undefined {
+    const peek = this.#peek;
     const read =
       this.#readingAt(this.#threadAround(clicked)) ??
       this.#writing() ??
-      this.#readingAt(this.#threadAround(this.dom.ownerDocument.activeElement));
+      this.#readingAt(this.#threadAround(this.dom.ownerDocument.activeElement)) ??
+      this.#readingAt(peek?.block.hasFocus ? { ...peek, element: peek.block.dom } : undefined);
     if (read) return read;
     const pane = this.#activePane();
     const view = this.#viewOf(pane);
@@ -2950,8 +2957,6 @@ class View implements DiffView {
     if (jumped && this.#atOf(jumped.at)) {
       return { at: jumped.at, offset: screen.top - this.#jumpedAt(jumped) };
     }
-    const view = this.#inline?.view;
-    if (!view) return undefined;
     const held = this.#holding;
     const holding = held && performance.now() < this.#holdEnds && !this.#scrolledAway(held);
     const drawn = holding ? this.#spotTop(held.at) : undefined;
@@ -2959,11 +2964,33 @@ class View implements DiffView {
     const shift = held && drawn !== undefined ? drawn - this.#heldAt(held.at) : 0;
     const reader = this.#readerNow();
     if (reader) return { at: reader.at, offset: reader.offset + shift };
-    const shown = new DOMRect(screen.x, screen.y + shift, screen.width, screen.height);
-    const found = lineOnScreen(view, shown);
-    if (!found) return undefined;
-    const line = view.state.doc.lineAt(found.pos).number;
-    return { at: this.#spot(this.#placeAt('inline', line)), offset: shown.top - found.top };
+    return this.#firstNow(shift);
+  }
+
+  /**
+   * The first line that starts on screen, the new side's of two in a row, and where it is, as
+   * `viewport()` says: with `shift`, once everything has moved up by that many pixels.
+   */
+  #firstNow(shift = 0): Viewport | undefined {
+    const { x, y, width, height } = this.dom.getBoundingClientRect();
+    const screen = new DOMRect(x, y + shift, width, height);
+    const drawn = this.#panes().flatMap((pane) => {
+      const view = this.#viewOf(pane);
+      const found = lineOnScreen(view, screen);
+      if (!found) return [];
+      const line = view.state.doc.lineAt(found.pos).number;
+      return [{ at: this.#spot(this.#placeAt(pane, line)), offset: screen.top - found.top }];
+    });
+    return drawn.toReversed().toSorted((a, b) => b.offset - a.offset)[0];
+  }
+
+  /**
+   * What a change of layout keeps where it is, as `viewport()` says: the line the reader's at, while
+   * it's on screen, or else the first that starts there, so one that runs on above the screen moves
+   * nothing below it as it wraps onto more or fewer rows; or else what's at the top.
+   */
+  #keptNow(): Viewport {
+    return this.#readerNow() ?? this.#firstNow() ?? this.viewport();
   }
 
   /**
@@ -4389,6 +4416,19 @@ class View implements DiffView {
       this.#findingAgain = false;
       if (!this.#gone.signal.aborted) this.finder.changed();
     });
+  }
+
+  /**
+   * Whether focus is in the view, or in the popover beside its lines, or on its way back to a
+   * comment box or the peek, moved from one editor to another.
+   */
+  #hasFocus(): boolean {
+    return (
+      this.dom.contains(this.dom.ownerDocument.activeElement) ||
+      this.#beside.hasFocus() ||
+      this.#peek?.block.hasFocus === true ||
+      [...this.#boxes.values()].some(({ box }) => box.hasFocus)
+    );
   }
 
   /** Focuses the editor where `reveal` last put the cursor, or the one that had focus last. */
@@ -6424,70 +6464,20 @@ class View implements DiffView {
   }
 
   /**
-   * Shows the inline layout, or side by side again, keeping the line at the cursor in view, and
-   * gives it focus unless `focus` is false.
-   */
-  #toggleLayout(focus = true): void {
-    // Its lines are drawn somewhere else now.
-    this.#beside.close();
-    // Focus in the peek stays there, and its line is what stays in view, the cursor going to it as
-    // it would as the peek closes.
-    const peek = this.#peek?.block.hasFocus === true ? this.#peek : undefined;
-    // Lines, threads and hints waiting to change on screen change with the layout, which moves it
-    // all.
-    this.#letThreadsGo('all', false);
-    this.#letHintsGo();
-    this.#drawnForInput = true;
-    // What was at the top inline is noted afresh once it's shown, and a jump's line, or one held,
-    // is no longer where the screen is: it goes to the cursor.
-    this.#inlineTop = undefined;
-    this.#jumped = undefined;
-    this.#holding = undefined;
-    const pane = this.#activePane();
-    const view = this.#viewOf(pane);
-    const line = view.state.doc.lineAt(view.state.selection.main.head).number;
-    const cursor = this.#placeAt(pane, line);
-    const from = peek?.place ?? cursor;
-    // Whether the cursor is on the peek's line already: inline, an unchanged line is either side's.
-    const onPeek =
-      peek !== undefined &&
-      (pane === 'inline'
-        ? this.#docLine('inline', peek.place) === line
-        : cursor.file === peek.place.file &&
-          cursor.side === peek.place.side &&
-          cursor.line === peek.place.line);
-    let shown: Pane;
-    if (this.#pane === 'split') {
-      this.#drawLayout('inline');
-      shown = 'inline';
-    } else {
-      this.#drawLayout('split');
-      // The cursor stays on screen as the sides settle, as after any key that moves it.
-      this.#aligner.follow();
-      shown = from.side;
-    }
-    this.#show(shown, from, focus && !peek);
-    if (!peek) return;
-    // The cursor went to the peek's line, with focus not in its editor: said as any move of it is,
-    // and as a jump, from another line.
-    if (!onPeek) this.#on.jumped(this.#spot(cursor), this.#spot(peek.place));
-    this.#tell(shown);
-    // Drawn now, where the editor scrolls to, so it can take focus.
-    this.#viewOf(shown).lineBlockAtHeight(0);
-    peek.block.focus();
-  }
-
-  /**
-   * Draws the layout the box now fits, as it changes width, keeping what the reader reads where it
-   * is: the line they're at while it's on screen, or else the line at the top as they saw it, or the
-   * line the view holds, stays, and is held as the new layout settles, the rows level side by side;
-   * a jump's line stays a jump's. The cursor keeps its line and column, off screen or on, and focus
-   * stays where it was: in the code, it's in the code drawn now. Lines, threads and hints waiting to
-   * change on screen change with it. What's pinned beside lines stays, by its lines.
+   * Draws the layout asked for in the room the box has, as either changes, keeping what the reader
+   * reads where it is: the line they're at while it's on screen, or else the line at the top as they
+   * saw it, or the line the view holds, stays, or goes as near to there as the scroll does by either
+   * end, and from there back as the layout changes again. It's held there as the new layout settles,
+   * the rows level side by side; a jump's line stays a jump's. The cursor keeps its line and column,
+   * off screen or on, and focus stays where it was: in the code, it's in the code drawn now. Lines,
+   * threads and hints waiting to change on screen change with it. What's pinned beside lines stays,
+   * by its lines.
    */
   #refitLayout(): void {
     // Where the reader saw it, before the new width wrapped the lines anew.
-    const top = this.#seenAt() ?? this.viewport();
+    const seen = this.#seenAt();
+    const top =
+      this.#refitted && this.#sameSpot(seen, this.#refitted.left) ? this.#refitted.top : seen;
     const jumped = this.#jumped !== undefined && this.#samePlace(this.#jumped.at, top.at);
     this.#beside.relaying();
     this.#letThreadsGo('all', false);
@@ -6511,7 +6501,16 @@ class View implements DiffView {
     this.#lastPane = shown;
     this.#hold(top, jumped);
     this.#putBack(top);
+    this.#refitted = { top, left: this.#keptNow() };
     this.#beside.place();
+  }
+
+  /** What the last change of layout kept, `top`, and what's there since, which another would keep. */
+  #refitted: { readonly top: Viewport; readonly left: Viewport } | undefined;
+
+  /** Whether `a` and `b` are the same line or header at the same place on screen. */
+  #sameSpot(a: Viewport, b: Viewport): boolean {
+    return this.#samePlace(a.at, b.at) && Math.abs(a.offset - b.offset) < 1;
   }
 
   /**
@@ -6528,9 +6527,9 @@ class View implements DiffView {
    * Where the reader saw what a change of layout keeps in place, though the lines may have wrapped
    * anew at the box's new width since: a jump's line, where the jump put it; a line the view holds;
    * or, if they've wrapped anew, the line they were at as the layout shown last noted it on screen,
-   * or else the first there; or the line they're at, if it's on screen.
+   * or else the first there; or what `#keptNow` finds.
    */
-  #seenAt(): Viewport | undefined {
+  #seenAt(): Viewport {
     const jumped = this.#jumped;
     if (jumped && this.#atOf(jumped.at)) {
       return {
@@ -6540,9 +6539,9 @@ class View implements DiffView {
     }
     const held = this.#heldTop();
     if (held) return held;
-    if (this.#pane === 'inline') return this.#rewrappedTop() ?? this.#readerNow();
+    if (this.#pane === 'inline') return this.#rewrappedTop() ?? this.#keptNow();
     const kept = this.#aligner.seenAt();
-    if (!kept) return this.#readerNow();
+    if (!kept) return this.#keptNow();
     // Noted before any change to the file since, so no further than its end.
     const { doc } = this.#viewOf(kept.side).state;
     const line = doc.lineAt(Math.min(kept.pos, doc.length)).number;
@@ -6864,19 +6863,6 @@ class View implements DiffView {
     if (control && this.dom.contains(control)) return control;
     if (under.closest('.cm-line') || under.matches(UNDER_CODE)) return undefined;
     return under.closest('.cm-content > *, .cm-gutter, .lo-diffview > *') ?? under;
-  }
-
-  /** Shows `pane`, scrolled to `place` with the cursor there, and focus in it unless `focus` is false. */
-  #show(pane: Pane, place: At, focus: boolean): void {
-    const view = this.#viewOf(pane);
-    view.requestMeasure();
-    const line = this.#docLine(pane, place);
-    const pos = view.state.doc.line(line).from;
-    view.dispatch({
-      selection: { anchor: pos },
-      effects: EditorView.scrollIntoView(pos, { y: 'center' }),
-    });
-    if (focus) view.focus();
   }
 
   /**

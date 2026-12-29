@@ -217,6 +217,10 @@ test('what went wrong shows until the next review goes, and the button still sub
     'You have a draft summary you haven’t seen.',
   );
   expect(failed({ kind: 'late' }).problem?.reason).toBe('It took too long to send.');
+  const unconfirmed = { kind: 'comments', why: 'unconfirmed', comments: ['C_1'] } as const;
+  expect(failed({ ...unconfirmed, comments: ['C_1'], deletes: 1 }).problem?.reason).toBe(
+    '1 delete isn’t confirmed.',
+  );
   // Its answer lost, and found not to have gone.
   expect(failed({ kind: 'unanswered' }).problem?.reason).toBe('GitHub didn’t respond.');
   expect(failed(undefined).problem?.reason).toBe('GitHub didn’t respond.');
