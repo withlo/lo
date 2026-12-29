@@ -249,20 +249,26 @@ export function approveAndShip(snapshot: MergeSnapshot): ApproveAndShip {
   return { kind: 'plan', plan };
 }
 
-/** Whether `review` is `login`'s approval of `head`. */
-function isApprovalOf(review: Review, login: string, head: string): boolean {
+/** Whether `review` is `login`'s, of `on`, and says `state`. */
+function isReviewOf(
+  review: Review,
+  login: string,
+  state: ReviewState,
+  on: string | undefined,
+): boolean {
   return (
     sameLogin(review.author, login) &&
-    review.state === 'APPROVED' &&
+    review.state === state &&
     review.commit !== undefined &&
-    sameCommit(review.commit, head)
+    on !== undefined &&
+    sameCommit(review.commit, on)
   );
 }
 
 /** Whether the snapshot shows your approval of `head`: your latest review approves it. */
 export function showsYourApproval(snapshot: MergeSnapshot, head: string): boolean {
   const { login } = snapshot.viewer;
-  return latestReviews(snapshot).some((review) => isApprovalOf(review, login, head));
+  return latestReviews(snapshot).some((review) => isReviewOf(review, login, 'APPROVED', head));
 }
 
 /**
@@ -488,8 +494,56 @@ export function onceYouApproved(snapshot: MergeSnapshot): MergeSnapshot {
     return snapshot;
   }
   // Shown and not counted yet, it would read as an approval that a rule doesn't take.
-  const before = reviews.filter((review) => !isApprovalOf(review, viewer.login, head));
+  const before = reviews.filter((review) => !isReviewOf(review, viewer.login, 'APPROVED', head));
   return withYourApproval({ ...snapshot, reviews: before });
+}
+
+/**
+ * The snapshot once you requested changes on the revision `on`, which it may be from before of: as it
+ * is where it shows that, and else as GitHub should have it by then. The request takes the place of
+ * your latest review. Where it counts, changes are requested, and that blocks the merge where the
+ * rules require a review: elsewhere GitHub merges it all the same.
+ */
+export function onceYouRequestedChanges(
+  snapshot: MergeSnapshot,
+  on: string | undefined,
+): MergeSnapshot {
+  const { viewer, rules, reviewDecision, mergeState } = snapshot;
+  const { approvalCounts: counts, login } = viewer;
+  const state = 'CHANGES_REQUESTED';
+  const shown = latestReviews(snapshot).some((review) => isReviewOf(review, login, state, on));
+  if (shown && (!counts || reviewDecision === state)) return snapshot;
+  const asked = withYourReview(snapshot, state, on);
+  if (!counts) return asked;
+  const blocks = rules.requiredApprovals > 0 || rules.codeOwnerReview;
+  return {
+    ...asked,
+    reviewDecision: state,
+    mergeState: blocks && githubLetsItMerge(snapshot) ? 'BLOCKED' : mergeState,
+  };
+}
+
+/** `snapshot` with your review of `on` in place of your latest, and the request for it dropped. */
+function withYourReview(
+  snapshot: MergeSnapshot,
+  state: ReviewState,
+  on: string | undefined,
+): MergeSnapshot {
+  const { approvalCounts: counts, login, teams } = snapshot.viewer;
+  const review: Review = {
+    author: login,
+    state,
+    commit: on,
+    counts,
+    onBehalfOf: counts ? teams : [],
+  };
+  return {
+    ...snapshot,
+    reviews: [...snapshot.reviews.filter(({ author }) => !sameLogin(author, login)), review],
+    reviewRequests: snapshot.reviewRequests.filter(
+      ({ reviewer }) => !(reviewer.kind === 'user' && sameLogin(reviewer.login, login)),
+    ),
+  };
 }
 
 /**
@@ -508,20 +562,7 @@ export function onceYouApproved(snapshot: MergeSnapshot): MergeSnapshot {
 function withYourApproval(snapshot: MergeSnapshot): MergeSnapshot {
   const { viewer } = snapshot;
   const yours = (login: string) => sameLogin(login, viewer.login);
-  const approval: Review = {
-    author: viewer.login,
-    state: 'APPROVED',
-    commit: snapshot.head,
-    counts: viewer.approvalCounts,
-    onBehalfOf: viewer.approvalCounts ? viewer.teams : [],
-  };
-  const approved: MergeSnapshot = {
-    ...snapshot,
-    reviews: [...snapshot.reviews.filter((review) => !yours(review.author)), approval],
-    reviewRequests: snapshot.reviewRequests.filter(
-      (request) => !(request.reviewer.kind === 'user' && yours(request.reviewer.login)),
-    ),
-  };
+  const approved = withYourReview(snapshot, 'APPROVED', snapshot.head);
 
   const requesters = changesRequestedBy(snapshot);
   const onlyYouRequested = requesters.length > 0 && requesters.every(yours);

@@ -240,12 +240,17 @@ function setup(options: Setup = {}) {
   const settling: ((answer: Approved) => void)[] = [];
   /** The head GitHub took an approval of, and what your review of it said before. */
   let given: { head: string; was: string | undefined } | undefined;
+  /** The pull request you've requested changes on, and when, as the review feature has it, if you have. */
+  let requested: { pr: number; at: number } | undefined;
   /** Whether Lo can't tell of the last approval sent. */
   let unsure = options.unsure ?? false;
   /** The last approval sent stands as `now` says, as the review feature has it from then on. */
   const stands = (now: Approved): Approved => {
     const head = approved.at(-1)?.[1] ?? '';
-    if (now.kind === 'approved') given = { head, was: yoursIn(cached.value) };
+    if (now.kind === 'approved') {
+      given = { head, was: yoursIn(cached.value) };
+      requested = undefined;
+    }
     unsure = now.kind === 'unknown';
     return now;
   };
@@ -578,11 +583,16 @@ function setup(options: Setup = {}) {
         approved.push([id, head, shown]);
         return stands((await options.approve?.()) ?? { kind: 'approved' });
       },
-      given(_login, _pull, { value }) {
-        if (given?.head !== value.pullRequest.head) return false;
+      verdict(login, pull, { value }) {
+        const { head } = value.pullRequest;
+        if (login !== 'rozed-bot') return undefined;
+        if (requested?.pr === pull.number) return { event: 'REQUEST_CHANGES', on: head };
         const now = yoursIn(value);
-        return now === undefined || now === given.was || now === 'APPROVED';
+        const counts = now === undefined || now === given?.was || now === 'APPROVED';
+        return given?.head === head && counts ? { event: 'APPROVE', on: head } : undefined;
       },
+      requested: (login, pull, since) =>
+        login === 'rozed-bot' && requested?.pr === pull.number && requested.at >= since,
       onItsWay: () => onItsWay,
       unsure: () => unsure,
       settled: () => new Promise((resolve) => settling.push(resolve)),
@@ -709,6 +719,10 @@ function setup(options: Setup = {}) {
       review: (now: typeof onItsWay | 'unsure') => {
         unsure = now === 'unsure';
         onItsWay = now === 'unsure' ? undefined : now;
+      },
+      /** You request changes, on #138 unless it says, or that didn't go or was dismissed. */
+      requested: (now: boolean, pr = 138) => {
+        requested = now ? { pr, at: clock } : undefined;
       },
       /** A poll lands, and the poller keeps what it read. */
       facts: (facts: MergeFacts) => {
@@ -3434,6 +3448,166 @@ function stops({ published }: Run): string[] {
   );
   return said.filter((each, at) => each !== said[at - 1]);
 }
+
+/**
+ * What `make` sets up, with you requesting changes, on #138 or `pr`, as a write, its first or its
+ * `nth`, reads what it checks.
+ */
+function requestedAs(make: (options: Setup) => Run, { nth = 1, pr = 138 } = {}): Run {
+  let writes = 0;
+  const run: Run = make({
+    meanwhile: () => {
+      writes += 1;
+      if (writes === nth) run.set.requested(true, pr);
+    },
+  });
+  return run;
+}
+
+/** That nothing of `run`'s merges, or would, and it holds no turn. */
+async function sendsNoMerge(run: Run): Promise<void> {
+  await moment();
+  expect([run.sent, run.auto]).toEqual([[], []]);
+  expect(run.turns.busy(PULL.repo, [138, 139])).toEqual([]);
+}
+
+describe('once you request changes', () => {
+  const REQUESTED = { kind: 'notSent', why: 'You requested changes.' };
+
+  it('no merge, queue entry or auto-merge is offered, or goes, until it didn’t go or was dismissed', async () => {
+    const cases: [MergeFacts, Asked][] = [
+      [factsOf(), 'merge'],
+      [factsOf({ queueRequired: true }), 'merge'],
+      [factsOf(WAITING), 'autoMerge'],
+    ];
+    for (const [facts, asked] of cases) {
+      const run = setup({ facts });
+      const offer = await run.offer(asked);
+      run.set.requested(true);
+      const { merge, autoMerge } = await run.offers();
+      expect([merge, autoMerge]).toEqual([{ kind: 'status' }, { kind: 'status' }]);
+      // Pressed before the panel had heard.
+      expect(run.confirm(offer)).toEqual({ kind: 'again', why: 'The merge status has changed.' });
+      await moment();
+      expect([run.sent, run.auto, run.published]).toEqual([[], [], []]);
+      run.set.requested(false);
+      expect(run.confirm(await run.offer(asked))).toEqual({ kind: 'sent' });
+    }
+  });
+
+  it('what was pressed before never goes, held or not, where its turn is still to come', async () => {
+    const waits = factsOf(WAITING);
+    const { named } = await setup({ facts: waits }).offer('autoMerge');
+    const { together } = await onMerged().offer();
+    const auto = (options: Setup) => setup({ facts: waits, ...options });
+    const queue = (options: Setup) =>
+      setup({ facts: factsOf({ queueRequired: true }), ...options });
+    const held: [Run, Partial<Shown>][] = [
+      [requestedAs(setup), {}],
+      [requestedAs(auto), { kind: 'autoMerge', named }],
+      // A chain's bottom layer, before it moves.
+      [requestedAs(onMerged), { together }],
+    ];
+    for (const [run, change] of held) await press(run, change);
+    const confirmed: [Run, Asked][] = [
+      [requestedAs(setup), 'merge'],
+      [requestedAs(queue), 'merge'],
+      [requestedAs(auto), 'autoMerge'],
+      [requestedAs(onMerged), 'merge'],
+    ];
+    for (const [run, asked] of confirmed) run.confirm(await run.offer(asked));
+    for (const [run] of [...held, ...confirmed]) {
+      expect(await run.ended('notSent')).toMatchObject({ state: REQUESTED, together: null });
+      await sendsNoMerge(run);
+      expect(run.moves).toEqual([]);
+    }
+  });
+
+  it('a press Lo still reads for doesn’t go either, an approval that would take its place included', async () => {
+    const plain = reading();
+    await press(plain);
+    const ship = setup({ facts: reviewing() });
+    ship.hold.place();
+    await press(ship, aloneIn(ship));
+    for (const run of [plain, ship]) {
+      run.set.requested(true);
+      run.release();
+      expect((await run.ended('notSent')).state).toEqual(REQUESTED);
+      expect(run.approved).toEqual([]);
+      await sendsNoMerge(run);
+    }
+  });
+
+  it('nothing merges after an approval, or in auto-merge’s place, nor once a chain’s bottom layer moved', async () => {
+    const instead: Run = setup({
+      facts: reviewing(CHECKING),
+      autoOn: () => {
+        instead.set.requested(true);
+        return Promise.resolve({ refusal: 'canMergeNow' });
+      },
+    });
+    const turn = requestedAs((options) => setup({ facts: reviewing(), ...options }), { nth: 2 });
+    for (const run of [instead, turn]) {
+      expect(run.confirm(await run.offer('ship'))).toEqual({ kind: 'sent' });
+      expect(await run.ended('notSent')).toMatchObject({ state: REQUESTED, approval: 'done' });
+      expect([run.approved.length, run.sent]).toEqual([1, []]);
+    }
+    const chain = requestedAs(onMerged, { nth: 2 });
+    chain.confirm(await chain.offer());
+    expect(await chain.ended('notSent')).toMatchObject({
+      state: REQUESTED,
+      together: { phase: 'stopped', text: '#138’s base branch is now main.' },
+    });
+    await sendsNoMerge(chain);
+    expect(chain.moves.map(({ pr }) => pr)).toEqual([138]);
+  });
+
+  it('nothing merges past the rules that didn’t name it, and it does where it was named', async () => {
+    const owed = factsOf(REVIEW_OWED);
+    const since = requestedAs((options) => setup({ facts: owed, ...options }));
+    since.confirm(await since.offer('override'), SQUASH, '138');
+    expect((await since.ended('refused')).state).toMatchObject({
+      refusal: { kind: 'bypassChanged' },
+    });
+    expect(since.sent).toEqual([]);
+
+    const before = setup({ facts: owed });
+    before.set.requested(true);
+    before.set.slept(1);
+    const offer = await before.offer('override');
+    expect(offer.named?.blockers).toContainEqual({ kind: 'changesRequested', by: ['rozed-bot'] });
+    before.confirm(offer, SQUASH, '138');
+    await before.ended('merged');
+  });
+
+  it('a stack doesn’t merge with a layer you requested them on, and a chain does with one it only moves', async () => {
+    const stack = requestedAs(stacked, { pr: 137 });
+    stack.confirm(await stack.offer());
+    expect((await stack.ended('notSent')).state).toEqual({
+      kind: 'notSent',
+      why: 'You requested changes on #137.',
+    });
+    expect(stack.sent).toEqual([]);
+    const chain = requestedAs(onMerged, { pr: 139 });
+    chain.confirm(await chain.offer());
+    await vi.waitFor(() => expect(chain.moves.map(({ pr }) => pr)).toEqual([138, 139]));
+    expect(chain.sent).toHaveLength(1);
+  });
+
+  it('what has left goes on, and an approval after it merges', async () => {
+    const left = setup();
+    left.confirm(await left.offer());
+    left.set.requested(true);
+    await left.ended('merged');
+
+    const run = setup({ facts: reviewing() });
+    run.set.requested(true);
+    run.set.slept(1);
+    expect((await run.offers()).merge).toEqual({ kind: 'status' });
+    run.confirm(await run.offer('ship'));
+    expect(await run.ended('merged')).toMatchObject({ approval: 'done' });
+  });
+});
 
 describe('a press says that it’s delayed', () => {
   it('from the start behind another write of the account’s, until it leaves, and never by itself', async () => {

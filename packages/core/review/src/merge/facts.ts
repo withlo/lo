@@ -37,7 +37,7 @@ import {
   type MergeMethod,
 } from './github.ts';
 import { sameLogin } from './reviews.ts';
-import { onceYouApproved } from './ship.ts';
+import { onceYouApproved, onceYouRequestedChanges } from './ship.ts';
 
 /** What GitHub doesn't say: what's on screen, what Lo remembers and what the local copy knows. */
 export interface Local {
@@ -54,10 +54,11 @@ export interface Local {
    */
   readonly headContainsBase: boolean | undefined;
   /**
-   * Whether GitHub took your approval of its head a moment ago, which these facts may be from before
-   * of: it counts all the same ({@link onceYouApproved}).
+   * Your verdict that these facts may be from before of, an approval of their head or a request for
+   * changes on any: it counts all the same ({@link onceYouApproved}, {@link onceYouRequestedChanges}).
    */
-  readonly approved?: boolean | undefined;
+  readonly yours?:
+    { readonly event: 'APPROVE' | 'REQUEST_CHANGES'; readonly on: string | null } | undefined;
 }
 
 /** The list name GitHub gives the head's checks. */
@@ -484,5 +485,9 @@ export function mergeSnapshot(facts: MergeFacts, local: Local): MergeSnapshot {
     checksCutShort: checksCutShort(facts),
     leftOut: facts.leftOut.length > 0,
   };
-  return local.approved === true ? onceYouApproved(snapshot) : snapshot;
+  const { yours } = local;
+  if (!yours) return snapshot;
+  return yours.event === 'APPROVE'
+    ? onceYouApproved(snapshot)
+    : onceYouRequestedChanges(snapshot, yours.on ?? undefined);
 }

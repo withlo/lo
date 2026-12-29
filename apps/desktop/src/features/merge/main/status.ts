@@ -190,8 +190,6 @@ export interface StatusInput {
   readonly facts: MergeFacts;
   /** What GitHub doesn't say: the head on screen, the method remembered, the local copy's answer. */
   readonly local: Local;
-  /** The account's verdict on the head that GitHub took and `facts` may be from before of. */
-  readonly verdict?: YourVerdict['event'] | undefined;
   /** When GitHub last confirmed it, in milliseconds since the Unix epoch. */
   readonly readAt: number;
   /** Why the last read since failed, while Lo can't read it again. */
@@ -238,7 +236,6 @@ function placedAs({ taking, onto, tries }: Place): Placement {
 export function stateOf({
   facts,
   local,
-  verdict,
   readAt,
   stale,
   stall,
@@ -293,9 +290,7 @@ export function stateOf({
     unchecked: snapshot.uncheckedRules.map(uncheckedOf),
     base: text(rulesBase(facts)),
     queue: { required: queue.required, method: queue.method ?? null },
-    yours: verdict
-      ? { event: verdict, on: facts.pullRequest.head }
-      : yoursIn(snapshot, facts.login),
+    yours: yoursIn(snapshot, facts.login),
     approvedBy: latestReviews(snapshot)
       .filter((review) => review.counts && review.state === 'APPROVED')
       .map((review) => text(review.author)),
