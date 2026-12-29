@@ -29,7 +29,7 @@ import { places } from './kept.ts';
 import type { Entry, Loader, Ready } from './loader.ts';
 import { selectedNext } from './selection.ts';
 import { drawnFor, revealWaiting } from './tabs.ts';
-import { type DrawnDiff, onBoxes, onThreads, threader } from './threads.ts';
+import { type DrawnDiff, onBoxes, threader } from './threads.ts';
 import { drawnName, onWanted, wantedIn } from './wanted.ts';
 
 /**
@@ -243,7 +243,6 @@ export function useWait(
     (listener: () => void) => {
       const hearing = [
         onBoxes(tab, listener),
-        onThreads(tab, listener),
         onWanted(listener),
         onShowNow(listener),
         onHands(listener),

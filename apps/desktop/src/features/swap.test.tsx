@@ -1162,6 +1162,34 @@ test('the push waits for the lines of the file the reader has gone to', async ()
   });
 });
 
+test('lines selected over several files go across once the push has the lines of each', async () => {
+  const files = Array.from({ length: 14 }, (_, at) => versions(`src/${at + 10}.ts`));
+  const { host } = await opened(files);
+  const last = Promise.withResolvers<void>();
+  work.texts = (places) => (places.includes(13) ? last.promise : Promise.resolve());
+  goTo(30, 11);
+  const selected = {
+    pane: 'new',
+    // From the last of them up to where the reader is.
+    anchor: { file: fileAt(13), side: 'new', line: 5, column: 2 },
+    head: { file: fileAt(11), side: 'new', line: 30, column: 0 },
+    across: [
+      { file: fileAt(11), side: 'new', from: 30, to: 40 },
+      { file: fileAt(12), side: 'new', from: 1, to: 40 },
+      { file: fileAt(13), side: 'new', from: 1, to: 5 },
+    ],
+  } as const;
+  act(() => expect(drawnFor(TAB.id)!.view.select(selected)).toBe(true));
+  const was = drawnFor(TAB.id)!.view.selected();
+  act(() => mainAt(R5, files));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
+  last.resolve();
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+  expect(drawnFor(TAB.id)!.view.selected()).toEqual(was);
+});
+
 test('two comments between the lines go across as they were, with Vim keys on, each in its mode', async () => {
   settingsAre({ 'editor.vim': true, 'comments.threads': 'between' });
   onTestFinished(() => settingsAre({}));
