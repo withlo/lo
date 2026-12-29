@@ -602,12 +602,15 @@ export class Writer {
    * there goes with a review only where the reader saw it was.
    */
   readonly #unwanted = new Set<string>();
-  /** The threads just sent on removed lines, by ID: from which view, where, and by which base. */
+  /**
+   * The comments just sent on removed lines, by their sends: from which view, where, by which base,
+   * and when. Not every answer of GitHub's names a comment's thread.
+   */
   readonly #byBase = new Map<
     string,
     { target: Target; id: string; place: ThreadPlaceRow; base: string; at: number }
   >();
-  /** Those of them whose base branch changed as they went, so they may be on other lines. */
+  /** The sends of those whose base branch changed as they went, so they may be on other lines. */
   readonly #baseMoved = new Set<string>();
   /** The waits before looking for comments whose answers were lost. */
   readonly #looking = new Set<ReturnType<typeof setTimeout>>();
@@ -695,20 +698,21 @@ export class Writer {
 
   /**
    * GitHub has view `id`'s pull request on its base branch's commit `base`. A comment on a removed
-   * line that just went is numbered by the one Lo had heard of, and GitHub may have put it on that
-   * line by this one: where it isn't the same line, or Lo can't tell, its thread says so.
+   * line that's on its way, or just went, is numbered by the one Lo had heard of, and GitHub may have
+   * put it on that line by this one: where it isn't the same line, or Lo can't tell, its thread says
+   * so.
    */
   async #baseHeard(id: string, base: string): Promise<void> {
-    for (const [thread, sent] of this.#byBase) {
+    for (const [send, sent] of this.#byBase) {
       const late = this.#now() - sent.at > BASE_HEARD;
       if (!late && (sent.id !== id || sent.base === base)) continue;
-      this.#byBase.delete(thread);
+      this.#byBase.delete(send);
       if (late) continue;
       const { target, place } = sent;
       const old = { at: null, base: sent.base };
       const now = await this.#numbered(id, place, old, { at: null, base });
       if (typeof now === 'object' && placeJson(now) === placeJson(place)) continue;
-      this.#baseMoved.add(thread);
+      this.#baseMoved.add(send);
       this.#options.found?.(target.login, target.pull);
     }
   }
@@ -1698,6 +1702,10 @@ export class Writer {
     const sentAt = this.#now();
     this.#options.drafts.markSent(login, pull, place, text, sentAt);
     this.#awaits(key, { target, place, text, at: sentAt, lost: false });
+    const send = this.#sends.get(key);
+    if (send !== undefined && place.kind === 'thread' && onOldSide(place)) {
+      this.#byBase.set(send, { target, id, place: { ...place, commit: on }, base, at: sentAt });
+    }
     this.#changed(target);
     let replanned = false;
     while (!('refusal' in write)) {
@@ -1739,10 +1747,6 @@ export class Writer {
         return { kind: 'lost', thread };
       }
       this.#knowMade(key, sent.comment);
-      if (place.kind === 'thread' && onOldSide(place) && thread !== undefined) {
-        const placed = { ...place, commit: on };
-        this.#byBase.set(thread, { target, id, place: placed, base, at: this.#now() });
-      }
       this.#posted(target, key, place, text);
       // A reply sent to be posted at once joins a pending review Lo hadn't read, quietly: GitHub's
       // answer says so, and the box does too.
@@ -1867,7 +1871,10 @@ export class Writer {
             }),
           }
         : thread;
-      return this.#baseMoved.has(thread.id) ? { ...own, baseMoved: true } : own;
+      const started = names.get(thread.comments[0]?.id ?? '');
+      return started !== undefined && this.#baseMoved.has(started)
+        ? { ...own, baseMoved: true }
+        : own;
     });
   }
 
