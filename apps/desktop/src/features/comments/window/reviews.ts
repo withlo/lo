@@ -1,13 +1,14 @@
 // The threads each review left comments in, as the timeline lists them under the review: a line for
-// each, in the left panel's order of files, with where it is, what the review said there, and what
-// came of it.
+// each, with where it is, what the review said there, and what came of it. They go in the order the
+// left panel would list their files in, told by the files' names alone: the threads are read before
+// the pull request's files are, and no line moves as those come or a push changes them.
 
 import { lineRefText } from '@lo/review';
 import { useEffect, useMemo } from 'react';
 
 import { catchUpRevisions, revisionLabel, useRevisions } from '../../revisions/window/shared.ts';
 import { useTabState } from '../../tab/window/shared.ts';
-import { useFileOrder, useFilesListed } from '../../tree/window/shared.ts';
+import { orderByName, useOrderMode } from '../../tree/window/shared.ts';
 import type { ThreadCommentRow, ThreadRow } from '../contract.ts';
 import { excerptOf, useExcerpts } from './excerpts.ts';
 import { byFile } from './list.ts';
@@ -56,16 +57,14 @@ export interface ReviewThreads {
   readonly lines: ReadonlyMap<string, readonly ReviewLine[]>;
   /** Each thread's replies, by the thread's ID, in the order they came. */
   readonly replies: ReadonlyMap<string, readonly Reply[]>;
-  /** Whether the lines are in the files' order: they go by path until the files are known. */
-  readonly ordered: boolean;
   /** They put right the first ones GitHub gave, so no reply they add to those is new. */
   readonly amends?: boolean | undefined;
 }
 
 /** What a thread's lines are made from. */
 interface LineOptions {
-  /** The files, by path, in the order the left panel lists them. */
-  readonly order: readonly string[];
+  /** The files a review's threads are in, by path, in the order they go. */
+  readonly order: (paths: readonly string[]) => readonly string[];
   readonly label: RevisionLabel;
   /** A comment's opening as one line of plain text, from its Markdown. */
   readonly excerpt: (markdown: string) => string;
@@ -94,36 +93,50 @@ function answersTo(row: ThreadRow, comment: ThreadCommentRow): readonly ThreadCo
 
 /**
  * The line of each of `rows` under each review with a comment in it, by the review's ID, in the
- * files' order. A review that only replied in a thread has a line for it too, with its reply's
- * words.
+ * order `order` gives its own files. A review that only replied in a thread has a line for it too,
+ * with its reply's words.
  */
 export function reviewLines(
   rows: readonly ThreadRow[],
   { order, label, excerpt }: LineOptions,
 ): Map<string, ReviewLine[]> {
-  const lines = new Map<string, ReviewLine[]>();
-  for (const row of byFile(rows, order).flatMap((file) => file.rows)) {
+  /** What each review said first in each of its threads. */
+  const said = new Map<string, Map<ThreadRow, ThreadCommentRow>>();
+  for (const row of rows) {
     for (const [review, comment] of firstsIn(row)) {
-      const replies = answersTo(row, comment);
-      const line: ReviewLine = {
-        thread: row.id,
-        comment: comment.id,
-        path: row.path,
-        where: lineRefText(refOf(row, label), true),
-        words: excerpt(comment.body),
-        url: comment.url,
-        own: row.comments.filter((each) => each.review === review).length,
-        replies: replies.length,
-        // GitHub shows a deleted account as "ghost".
-        last: replies.length === 0 ? undefined : (replies.at(-1)?.author ?? 'ghost'),
-        pending: row.comments.filter((each) => each.state === 'PENDING').length,
-        resolved: row.resolved,
-        outdated: row.outdated,
-      };
-      const others = lines.get(review);
-      if (others) others.push(line);
-      else lines.set(review, [line]);
+      const own = said.get(review);
+      if (own) own.set(row, comment);
+      else said.set(review, new Map([[row, comment]]));
     }
+  }
+  const lineOf = (review: string, row: ThreadRow, comment: ThreadCommentRow): ReviewLine => {
+    const replies = answersTo(row, comment);
+    return {
+      thread: row.id,
+      comment: comment.id,
+      path: row.path,
+      where: lineRefText(refOf(row, label), true),
+      words: excerpt(comment.body),
+      url: comment.url,
+      own: row.comments.filter((each) => each.review === review).length,
+      replies: replies.length,
+      // GitHub shows a deleted account as "ghost".
+      last: replies.length === 0 ? undefined : (replies.at(-1)?.author ?? 'ghost'),
+      pending: row.comments.filter((each) => each.state === 'PENDING').length,
+      resolved: row.resolved,
+      outdated: row.outdated,
+    };
+  };
+  const lines = new Map<string, ReviewLine[]>();
+  for (const [review, own] of said) {
+    const files = byFile(
+      [...own.keys()],
+      order([...new Set([...own.keys()].map((row) => row.path))]),
+    );
+    lines.set(
+      review,
+      files.flatMap((file) => file.rows.map((row) => lineOf(review, row, own.get(row)!))),
+    );
   }
   return lines;
 }
@@ -142,7 +155,6 @@ function repliesIn(rows: readonly ThreadRow[]): Map<string, Reply[]> {
 const NONE: Omit<ReviewThreads, 'status'> = {
   lines: new Map(),
   replies: new Map(),
-  ordered: false,
 };
 
 /**
@@ -151,8 +163,7 @@ const NONE: Omit<ReviewThreads, 'status'> = {
  */
 export function useReviewThreads(view: string): ReviewThreads {
   const threads = useTabState(listed, view);
-  const order = useFileOrder(view);
-  const ordered = useFilesListed(view);
+  const mode = useOrderMode();
   const revisions = useRevisions(view);
   useEffect(() => {
     // Main said nothing of them yet, as for a view just opened on its timeline.
@@ -172,14 +183,13 @@ export function useReviewThreads(view: string): ReviewThreads {
     return {
       status: threads.missing > 0 ? 'partly' : 'ready',
       lines: reviewLines(threads.threads, {
-        order,
+        order: (paths) => orderByName(paths, mode),
         label: (head) => revisionLabel(revisions, head),
         excerpt: excerptOf,
       }),
       replies: repliesIn(threads.threads),
-      ordered,
       amends: threads.amends,
     };
     // `read` says when the openings are to be read again.
-  }, [threads, order, ordered, revisions, read]);
+  }, [threads, mode, revisions, read]);
 }
