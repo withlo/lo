@@ -168,6 +168,21 @@ export class RequestQueue {
     }
   }
 
+  /**
+   * Whether a write asked for now would wait for another request to end: a write under way or waiting,
+   * or, while requests go one at a time, any under way. The spacing after the last write is no such wait.
+   */
+  get ahead(): boolean {
+    const slow = this.#isSlow(this.#clock());
+    const holds = [...this.#under].some(({ priority }) => slow || priority === undefined);
+    return holds || this.#writes.length > 0;
+  }
+
+  /** Whether requests go one at a time at `now`. */
+  #isSlow(now: number): boolean {
+    return (this.#slowUntil ?? now) > now;
+  }
+
   /** Has requests go one at a time until `until`, by the clock, as after GitHub asked for fewer. */
   slow(until: number): void {
     this.#slowUntil = Math.max(until, this.#slowUntil ?? until);
@@ -236,8 +251,7 @@ export class RequestQueue {
   /** Takes the request to go next out of those waiting, if one may go now. */
   #next(): Waiter | undefined {
     const now = this.#clock();
-    const slow = (this.#slowUntil ?? now) > now;
-    if (this.#under.size >= (slow ? 1 : MOST)) return undefined;
+    if (this.#under.size >= (this.#isSlow(now) ? 1 : MOST)) return undefined;
     const under = [...this.#under];
     const reading = under.flatMap(({ priority }) => priority ?? []);
 
