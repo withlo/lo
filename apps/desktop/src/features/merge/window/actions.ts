@@ -6,8 +6,9 @@
 
 import { runControl, type Target } from '@lo/ui/commands';
 
-import { focusedTarget } from '../../../window/commands/bar.ts';
+import { focusedTarget, runFromBar } from '../../../window/commands/bar.ts';
 import { focusMiddle, registry } from '../../../window/commands/registry.ts';
+import { goToUnresolved } from '../../comments/window/shared.ts';
 import { activeTab, namedIn, pullOf, withoutBidi, type PullTab } from '../../tab/window/shared.ts';
 import type { MergeState } from '../contract.ts';
 import { main } from './main.ts';
@@ -339,7 +340,7 @@ export function hasConversation(): true | string {
 
 /**
  * Closes the panel and, once it's gone and focus is back where it was, goes to the next unresolved
- * thread in the middle view.
+ * thread, from the diff's cursor where the diff is on screen.
  */
 export function nextConversation(): void {
   const open = opened();
@@ -353,7 +354,12 @@ export function nextConversation(): void {
       return;
     }
     focusMiddle();
-    registry().run('diff.nextThread', focusedTarget());
+    const tab = activeTab();
+    if (tab?.kind !== 'pull' || tab.id !== open.id) return;
+    goToUnresolved(tab, () => {
+      const ran = runFromBar(registry(), 'diff.nextThread', focusedTarget());
+      return ran === true && focusedTarget().kind === 'header';
+    });
   };
   requestAnimationFrame(go);
 }

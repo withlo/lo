@@ -192,6 +192,16 @@ export default defineCommands(
       when: timeline,
       menu: { on: 'row', order: 40 },
     },
+    /** Copies the link to where `openOnGithub` goes, but where that's only the pull request. */
+    copyLink: {
+      label: 'Copy link',
+      description: 'To the comment or the event.',
+      group: 'Tabs',
+      keys: ['y l'],
+      targets: ['row'],
+      when: timeline,
+      menu: { on: 'row', order: 35 },
+    },
   },
   { scopes: ['timeline'] },
 );

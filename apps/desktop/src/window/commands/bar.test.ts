@@ -180,9 +180,7 @@ describe('a click in the app menu', () => {
       'view.missing isn’t in the app menu.',
     );
     // Still only where it can run.
-    expect(runFromBar(registry, 'view.threads', { kind: 'none' })).toBe(
-      'Threads panel doesn’t apply here.',
-    );
+    expect(runFromBar(registry, 'view.threads', { kind: 'none' })).toBe('Go to a file first');
     expect(ran).toEqual(['inline']);
   });
 
@@ -297,7 +295,7 @@ describe('a step the app menu shares with a key in the diff', () => {
     expect(enabled(none)).toBe(false);
     const hidden = diffAt(line, true);
     expect(enabled(none)).toBe(false);
-    expect(runFromBar(registry, 'diff.nextFile', none)).toBe('Next file doesn’t apply here.');
+    expect(runFromBar(registry, 'diff.nextFile', none)).toBe('Go to the diff first');
     hidden();
     expect(ran).toEqual([]);
   });

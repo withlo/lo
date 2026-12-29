@@ -98,7 +98,7 @@ function whenRested(follow: () => void): void {
  * has recorded it already, which recording again leaves as it is, and walking the history records
  * nothing.
  */
-function leave(): void {
+export function leave(): void {
   const from = here();
   if (from) registry().history.record(from);
 }

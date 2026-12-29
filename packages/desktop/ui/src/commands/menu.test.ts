@@ -434,6 +434,28 @@ describe('a right-click menu', () => {
     expect(items.find((item) => item.id === 'diff.show')?.keys).toEqual(['⏎']);
   });
 
+  it('greys one whose label says it all with no reason, which its key still gives', () => {
+    const back = defineCommands('keys', {
+      back: {
+        label: 'Back',
+        group: 'Go',
+        keys: ['ctrl+o'],
+        menu: { on: 'none', order: 10 },
+        why: 'key',
+      },
+    });
+    const refused: string[] = [];
+    const nowhere = new Registry({
+      system: 'mac',
+      commands: handlers(back, { back: { ...run, enabled: () => 'Nowhere to go back to' } }),
+      onRefused: (reason) => refused.push(reason),
+    });
+    const [item] = menuSections(nowhere, { kind: 'none' }).flat();
+    expect(item).toMatchObject({ label: 'Back', disabled: '' });
+    nowhere.run('keys.back', { kind: 'none' });
+    expect(refused).toEqual(['Nowhere to go back to']);
+  });
+
   it('asks each handler about the target clicked', () => {
     const asked: Target[] = [];
     const checked = new Registry({

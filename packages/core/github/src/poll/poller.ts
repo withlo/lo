@@ -301,9 +301,11 @@ export interface WriteOptions<T> {
    * What it changes of each pull request it names. A run of one of those sent before the write ended
    * may have read it as it was, so what it answers of that is never put in place of what's shown:
    * it's read again. What a poll or a run brings of everything else is kept, whenever the write went,
-   * so a push, or someone else's comment, shows as soon as it would have.
+   * so a push, or someone else's comment, shows as soon as it would have. Where only its answer says
+   * what it changed, it's worked out from that: `nothing`, as of a merge GitHub took to run later,
+   * has nothing read again. One that failed may have changed it all.
    */
-  changes: Changes;
+  changes: Changes | ((answer: T) => Changes | 'nothing');
   /**
    * What its answer says of the reads {@link Poller.readCached} keeps for each pull request it
    * names, which hold it, and say so, before the write answers. It's laid over what a run sent
@@ -1678,9 +1680,12 @@ export class Poller {
       this.#pulls.get(pull.key)?.reads.get(kind.name) === read
     ) {
       read.value = layOver(read.writes, entry.value);
-      // Asked to read it again meanwhile, as a refresh does, it's read whatever the stamp says.
-      read.stamp = read.generation === generation ? entry.stamp : undefined;
+      const written = !sameJson(read.value, entry.value);
+      // Asked to read it again meanwhile, as a refresh does, it's read whatever the stamp says, and
+      // so is what a write changed meanwhile ({@link Poller.#lay}).
+      read.stamp = read.generation === generation && !written ? entry.stamp : undefined;
       read.fetchedAt = entry.fetchedAt;
+      if (written) this.#save(pull, read);
       this.#emit({ kind: 'read', pull, name: kind.name });
     }
     this.#wake();
@@ -1934,6 +1939,7 @@ export class Poller {
     own.value = best.value;
     own.fetchedAt = best.fetchedAt;
     own.stamp = seen ? latest : undefined;
+    this.#save(pull, own);
     return this.cachedRead(pull, STACK_LAYERS);
   }
 
@@ -2165,11 +2171,20 @@ export class Poller {
     if (sameJson(read.value, value)) return;
     read.value = value;
     read.stamp = undefined;
-    const entry = { value, fetchedAt: read.fetchedAt };
+    this.#save(pull, read);
+    this.#emit({ kind: 'read', pull, name });
+  }
+
+  /**
+   * Keeps what `read` of `pull` holds, once something other than a run of it changed that. A run that
+   * brings the same only dates what's kept anew, which has to be what it holds.
+   */
+  #save(pull: PullRef, { kind: { name }, value, fetchedAt, stamp: stamped }: ReadState): void {
+    if (fetchedAt === undefined) return;
+    const entry = { value, fetchedAt, stamp: stamped };
     this.#cache.put(this.#login, pull.key, [{ name, entry }]).catch((error: unknown) => {
       this.#log(`writing the cache: ${String(error)}`);
     });
-    this.#emit({ kind: 'read', pull, name });
   }
 
   /**
@@ -2238,8 +2253,10 @@ export class Poller {
     options: WriteOptions<T>,
   ): Promise<Settled<T>> {
     const { changes, took, again, whilePaused, content, signal, followUp } = options;
-    const wrote = (said?: readonly Took[]) => {
-      for (const target of targets) this.#wrote(target, changes, said);
+    /** What it changed: of all it may have, what its answer, `ended`, says it did. */
+    const changedBy = (ended: Settled<T>): Changes | 'nothing' => {
+      if (typeof changes !== 'function') return changes;
+      return ended.ok ? changes(ended.value) : 'all';
     };
     let result: Settled<T> | undefined;
     while (result === undefined) {
@@ -2275,6 +2292,11 @@ export class Poller {
           // the write after it sees what this one's answer said. What fails here is no answer to it.
           let said: readonly Took[] | undefined;
           if (answer.ok) this.#safely(() => (said = took?.(answer.value)));
+          const wrote = (left?: readonly Took[]) => {
+            const changed = changedBy(answer);
+            if (changed === 'nothing') return;
+            for (const target of targets) this.#wrote(target, changed, left);
+          };
           this.#safely(() => wrote(said));
           this.#safely(() => {
             this.#answeredWith(client, answer);
@@ -2300,7 +2322,10 @@ export class Poller {
         }
       }
     });
-    await Promise.all(targets.map((target) => this.#invalidate(target, changes)));
+    const changed = changedBy(ended);
+    if (changed !== 'nothing') {
+      await Promise.all(targets.map((target) => this.#invalidate(target, changed)));
+    }
     return ended;
   }
 
@@ -3995,7 +4020,7 @@ export class Poller {
             value: rules,
             fetchedAt: tried ? wall : (state.rules?.fetchedAt ?? wall),
           };
-          put(RULES, rules);
+          put(RULES, rules, undefined, state.rules.fetchedAt);
           if (changed) this.#emit({ kind: 'trunkRules', repo: target });
         }
         // A write changed the open pull requests since this poll was chosen, so it may have read

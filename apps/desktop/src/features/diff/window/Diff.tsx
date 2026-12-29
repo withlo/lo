@@ -25,6 +25,7 @@ import {
   Button,
   EmptyState,
   Glyphs,
+  keepToastsClear,
   Problem,
   motionReduced,
   swapIn,
@@ -400,6 +401,8 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
       made.layer.classList.remove(...UNSEEN);
       const cuts = motionReduced() || threader()?.enters?.(tab.id) === true;
       takePlace(made, under, going.current, cuts);
+      // A comment box in it has had focus since it was drawn, and shows only now.
+      keepToastsClear();
     });
     coming.current = { made, frame };
     // A new view only for new files, or a new order of them; one held, as the tab comes back.

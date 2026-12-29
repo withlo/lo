@@ -49,7 +49,7 @@ import { Post, type PostPull } from './Post.tsx';
 import { posting, waitsSince } from './posting.ts';
 import { held } from './threads.ts';
 
-/** The tag on a thread holding a draft in a box that's closed, in a popover's head. */
+/** The tag on a thread holding a draft in a box that's closed, in its head. */
 const DRAFT = 'Draft';
 
 /** The tag on one on a removed line whose base branch changed as it was sent. */
@@ -111,9 +111,9 @@ export function Card({
   const revisions = useRevisions(view);
   const replied = useTabState(replying, view, (ids) => ids.has(id));
   const edited = useTabState(editing, view);
-  // In a popover, a draft in a box that's closed shares the dot with a pending comment: a tag says
+  // On its mark, a draft in a box that's closed shares the dot with a pending comment: a tag says
   // which.
-  const hasDraft = useTabState(drafted, view, (ids) => popover && ids.has(id));
+  const hasDraft = useTabState(drafted, view, (ids) => ids.has(id));
   const asked = useTabState(acting, view, (acts) => acts.get(id));
   const isClosed = useTabState(
     closedActs,
