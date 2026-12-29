@@ -1,7 +1,7 @@
 // Each view's merge status, in main: what decides whether its pull request can merge, read through
 // the account's poller, which keeps it, once the view has been on screen, and followed as the
-// poller reads it again, as the threads are. The poller reads again only for the pull request on
-// screen, so a view off screen keeps its last status, and where it sits isn't worked out again.
+// poller reads it again, as the threads are. The poller reads again for the pull request on screen,
+// and for one off screen once it changed: where that one sits isn't worked out again until it's back.
 // Each read is mapped with the head on screen (the newer side of what the view compares), the
 // method remembered for the repository, and, where the base branch's rules require the head up to
 // date, whether the local copy's head holds the base branch's tip, which stays unknown until the

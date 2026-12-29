@@ -3,6 +3,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type * as Revisions from '../../revisions/window/shared.ts';
 import type {
   ReviewView,
   ThreadCommentRow,
@@ -32,6 +33,13 @@ import {
   threadOfReview,
   whenThreadsCome,
 } from './threads.ts';
+
+/** The head each view has on screen, by its id. */
+const heads = vi.hoisted(() => new Map<string, string>());
+vi.mock('../../revisions/window/shared.ts', async (original) => ({
+  ...(await original<typeof Revisions>()),
+  headOnScreen: (tab: string) => heads.get(tab),
+}));
 
 /** The reads of openings the background process was asked for, to answer when a test says. */
 const reads: { bodies: string[]; answer: () => void; fail: () => void }[] = [];
@@ -309,6 +317,19 @@ describe('a diff on screen that isn’t of the newest push', () => {
     expect(lineAt(id, older.writtenOn)).toEqual([newLine(2)]);
     // On one it never was on, it's nowhere.
     expect(lineAt(id, 'd'.repeat(40))).toEqual([]);
+  });
+
+  it('has them there still after many pushes, as while its tab is behind another', () => {
+    const id = fresh();
+    heads.set(id, WAS);
+    const older = { ...thread('T1', 'First'), writtenOn: 'c'.repeat(40), originalLine: 2 };
+    takeThreads(view(id, [{ ...older, currentOn: WAS, line: 5 }]));
+    for (let push = 1; push <= 20; push++) {
+      const on = push.toString(16).padStart(40, '0');
+      takeThreads(view(id, [{ ...older, currentOn: on, line: 5 + push }]));
+    }
+    expect(lineAt(id, WAS)).toEqual([newLine(5)]);
+    expect(lineAt(id, '14'.padStart(40, '0'))).toEqual([newLine(25)]);
   });
 
   it('has its comparison’s older side still, though main’s threads come with the next', () => {

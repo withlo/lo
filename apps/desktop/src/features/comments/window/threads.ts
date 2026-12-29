@@ -9,7 +9,7 @@ import type { ThreadView } from '@lo/ui/code';
 
 import { tabState } from '../../tab/window/shared.ts';
 import type { DrawnDiff } from '../../diff/window/shared.ts';
-import { revisionLabel, revisionsOf } from '../../revisions/window/shared.ts';
+import { headOnScreen, revisionLabel, revisionsOf } from '../../revisions/window/shared.ts';
 import type { FileThreads } from '../../tree/window/shared.ts';
 import type { Compared, ReviewView, ThreadRow, ThreadsSent, ThreadsView } from '../contract.ts';
 import { viewOf } from '../sendings.ts';
@@ -99,13 +99,14 @@ export function comparedBy(
 /** Where a thread's lines are on one head, which never changes. */
 type On = Pick<ThreadRow, 'currentOn' | 'line' | 'startLine'>;
 
-/** How many heads each thread's lines are kept on. */
+/** How many heads each thread's lines are kept on, the newest, beside the one on screen. */
 const HEADS = 10;
 
 /**
  * Where each of a view's threads has been, by its id, on each of the heads GitHub last had it on,
  * newest first. GitHub says where one is on the newest only, which the diff on screen isn't always
- * of: a push waits to be loaded, and then for its own diff.
+ * of: a push waits to be loaded, and then for its own diff. Many can come before that, as while the
+ * tab is behind another.
  */
 const places = tabState<ReadonlyMap<string, readonly On[]>>(() => new Map());
 
@@ -114,11 +115,16 @@ const places = tabState<ReadonlyMap<string, readonly On[]>>(() => new Map());
  */
 function keepPlaces(view: string, rows: readonly ThreadRow[]): void {
   const before = places.get(view);
+  const shown = headOnScreen(view);
   const now = new Map<string, readonly On[]>();
   for (const { id, outdated, currentOn, line, startLine } of rows) {
     const was = before.get(id) ?? [];
     const others = was.filter((on) => on.currentOn !== currentOn);
-    now.set(id, outdated ? was : [{ currentOn, line, startLine }, ...others].slice(0, HEADS));
+    const all = outdated ? was : [{ currentOn, line, startLine }, ...others];
+    now.set(
+      id,
+      all.filter((on, at) => at < HEADS || on.currentOn === shown),
+    );
   }
   places.set(view, now);
 }

@@ -63,6 +63,7 @@ function fakePoller() {
   const views = replayFetch('queue_view_e2e');
   const removals = replayFetch('queue_removal_e2e');
   const asked: string[] = [];
+  const priorities: unknown[] = [];
   const again: string[] = [];
   const state: { failing: boolean; view?: (view: QueueView) => QueueView } = { failing: false };
   const status: PollStatus = {
@@ -81,7 +82,8 @@ function fakePoller() {
     token: new Token('x'),
   });
   const poller: QueuePoller = {
-    async readOnce(request) {
+    async readOnce(request, _signal, priority) {
+      priorities.push(typeof priority === 'function' ? priority() : priority);
       if (state.failing) throw new Error('GitHub can’t be reached.');
       const read = await request(client);
       const change = state.view;
@@ -104,6 +106,7 @@ function fakePoller() {
   return {
     poller,
     asked,
+    priorities,
     again,
     state,
     signOut: () => tell(true),
@@ -336,6 +339,21 @@ describe('a pull request that leaves the queue', () => {
     reads.heard({ id: 't1', view: known() });
     await vi.advanceTimersByTimeAsync(0);
     expect(reads.current('t1').left).toBeNull();
+  });
+
+  it('reads why behind what’s on screen, once its tab is behind another', async () => {
+    const { poller, asked, priorities } = fakePoller();
+    let active = 't1';
+    const { reads } = readsOf(poller, { onScreen: () => active });
+    reads.heard({ id: 't1', view: known() });
+    await vi.advanceTimersByTimeAsync(0);
+    active = 't2';
+    reads.shown(active);
+    reads.heard({ id: 't1', view: known('blocked') });
+    await vi.advanceTimersByTimeAsync(PLACE_EVERY * 3);
+    expect(asked).toEqual(['queue', 'removal']);
+    expect(priorities).toEqual(['next', 'background']);
+    expect(reads.current('t1').left).toMatchObject({ why: { kind: 'failedChecks' } });
   });
 
   it('reads why once more when GitHub’s last removal is from before it joined, then can’t tell', async () => {

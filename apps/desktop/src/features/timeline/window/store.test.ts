@@ -7,18 +7,22 @@ import { beforeAll, beforeEach, expect, test, vi } from 'vitest';
 
 import { type FakeBridge, installBridge } from '../../../window/test/bridge.ts';
 import type * as Comments from '../../comments/window/shared.ts';
+import type { ReviewThreads } from '../../comments/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
 import type { Item, TimelineView } from '../contract.ts';
 import {
   claim,
   look,
+  lookAgain,
+  newsIn,
   places,
   readTimeline,
   reviewsListed,
   showTimeline,
   shownTimelines,
   sidebars,
+  takeReviewThreads,
   takeSidebar,
   takeTimeline,
   unseen,
@@ -117,6 +121,38 @@ function review(name: string): { cursor: string; item: Item } {
   };
 }
 
+/** The same, with a review of mona's before the comments that say `said`. */
+function withReview(said: readonly string[]): TimelineView {
+  const all = read('Plain words.', said);
+  return {
+    ...all,
+    timeline: { ...all.timeline!, items: [review('PRR_1'), ...all.timeline!.items] },
+  };
+}
+
+/** That review's one thread, with replies of ivo's, by their ids. */
+function replies(...ids: readonly string[]): ReviewThreads {
+  const line = {
+    thread: 'PRRT_1',
+    comment: 'PRRC_1',
+    path: 'src/a.ts',
+    where: 'line 5',
+    words: 'Why?',
+    url: 'https://github.com/rozed-dev/e2e/pull/94#discussion_r1',
+    own: 1,
+    replies: ids.length,
+    last: 'ivo',
+    pending: 0,
+    resolved: false,
+    outdated: false,
+  };
+  return {
+    status: 'ready',
+    lines: new Map([['PRR_1', [line]]]),
+    replies: new Map([['PRRT_1', ids.map((each) => ({ id: each, author: 'ivo', review: null }))]]),
+  };
+}
+
 /** What main answers when it's asked for a timeline: nothing yet, unless a test says. */
 let answer: () => unknown = () => new Promise(() => undefined);
 
@@ -180,6 +216,34 @@ test('a timeline read behind another view is there as the reader comes to it, as
   ]);
   takeTimeline(read('Plain words.', ['First', 'Second', 'Third']));
   expect(unseen.get(id).size).toBe(1);
+});
+
+test('what came while its tab was behind another is new as it comes back, until it’s been on screen', async () => {
+  showTimeline(tab());
+  takeTimeline(withReview(['First']));
+  posts.ready();
+  await vi.waitFor(() => expect(shownTimelines.get(id)).toBeDefined());
+  const leave = look(id, { take() {}, still: () => false, seen: () => [] });
+  takeReviewThreads(id, replies('One'));
+  leave();
+  // Drawn nowhere, it takes what's read.
+  const now = withReview(['First', 'Second']);
+  takeTimeline(now);
+  expect(shownTimelines.get(id)).toBe(now);
+
+  const onScreen = new Set<string>();
+  const again = look(id, {
+    take() {},
+    still: () => false,
+    seen: (keys) => [...keys].filter((key) => onScreen.has(key)),
+  });
+  takeReviewThreads(id, replies('One', 'Two'));
+  lookAgain(id);
+  expect(newsIn(id)?.says).toBe('2 new events');
+  for (const key of unseen.get(id)) onScreen.add(key);
+  lookAgain(id);
+  expect(newsIn(id)?.says).toBe('1 new reply');
+  again();
 });
 
 test('what puts the first answer right goes on screen at once, wherever the reader is, with nothing new', async () => {

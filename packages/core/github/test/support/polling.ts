@@ -87,6 +87,15 @@ export function describeRequest(request: Request, body: string): string {
   return `${request.method} ${path}${url.search}${condition}`;
 }
 
+/** The number of the pull request a request is about, from its path or its query's variables. */
+function numberIn(request: Request, body: string): number | undefined {
+  const [, inPath] = /\/pulls\/(\d+)$/.exec(new URL(request.url).pathname) ?? [];
+  if (inPath !== undefined) return Number(inPath);
+  const variables = asJson(parseOrNothing(body));
+  const number = isObject(variables) && isObject(variables['variables']) && variables['variables'];
+  return number && typeof number['number'] === 'number' ? number['number'] : undefined;
+}
+
 /** `json`, if it's JSON. */
 function asJson(json: unknown): Json | undefined {
   return isJson(json) ? json : undefined;
@@ -138,10 +147,11 @@ export class Network {
   readonly fetch: typeof globalThis.fetch = async (input, init) => {
     const request = new Request(input, init);
     const sent = Math.floor((performance.now() - this.start) / 1000);
-    const what = describeRequest(request, bodyText(init?.body));
+    const body = bodyText(init?.body);
+    const what = describeRequest(request, body);
     this.log.push([sent, what]);
     const offline = this.offline;
-    const there = this.#there?.(what)?.response;
+    const there = this.#there?.(what, numberIn(request, body))?.response;
     const delay = typeof this.#delay === 'function' ? this.#delay(what) : this.#delay;
     if (delay !== undefined) await wait(delay, init?.signal ?? undefined);
     if (offline) {
@@ -188,10 +198,11 @@ function renew(): Promise<Grant> {
 export type Delay = number | ((what: string) => number | undefined);
 
 /**
- * What GitHub answers a request, as things are when it's sent, however long the answer takes to come.
- * Nothing leaves it to what was recorded.
+ * What GitHub answers a request, as things are when it's sent, however long the answer takes to come,
+ * with the number of the pull request it's about, if it names one. Nothing leaves it to what was
+ * recorded.
  */
-export type There = (what: string) => Interaction | undefined;
+export type There = (what: string, number?: number) => Interaction | undefined;
 
 export interface PollingOptions {
   /** How long each request takes, in milliseconds. */

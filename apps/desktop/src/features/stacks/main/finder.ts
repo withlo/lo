@@ -786,7 +786,8 @@ export class StackFinder {
       return;
     }
     if (!tab.onScreen || !poller) {
-      // Nothing reads them off screen; coming back asks again, to start from a newer read.
+      // Off screen, only a change to the pull request reads them; coming back asks again, to start
+      // from a newer read.
       if (followed.asked) followed.asked.again = true;
       return;
     }
