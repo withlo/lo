@@ -34,7 +34,7 @@ import {
 } from '../contract.ts';
 import type { GoesWith } from '../service.ts';
 import { holdsPullComment } from './conversation.ts';
-import { DraftStore } from './drafts.ts';
+import { DraftStore, placeJson } from './drafts.ts';
 import { PressedStore } from './pressed.ts';
 import { threadRows as threadRowsOf } from './threads.ts';
 import { holdsComment, Writer, type WriterOptions, type WriterPoller } from './writer.ts';
@@ -2929,6 +2929,50 @@ describe('a lost answer', () => {
     expect(fake.readAt.at(-1)).toBe(sentAt + 31_000);
     expect(drafts.get('rozed-bot', PULL, onLine())).toMatchObject({ text: 'Lost?', sent: null });
     expect(last()).toMatchObject([{ sending: 'notPosted' }]);
+  });
+
+  test('one kept before Lo said what each was pressed to go in is looked for, and counts as in the review', async () => {
+    vi.useFakeTimers();
+    const database = openDatabase(':memory:');
+    migrate(database, Object.fromEntries(Object.entries(migrations).toSorted().slice(0, 8)));
+    const at = Date.now();
+    const keep = (place: DraftPlaceRow, text: string, sent = false, waits?: 'review') =>
+      database
+        .prepare(
+          `INSERT INTO comments_drafts
+             (account, owner, repo, number, place, body, sent, sent_at, saved_at, waits)
+           VALUES ('rozed-bot', 'rozed-dev', 'e2e', 94, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(placeJson(place), text, sent ? text : null, sent ? at : null, at, waits ?? null);
+    keep({ kind: 'conversation' }, 'On the pull request.', true);
+    keep({ kind: 'edit', thread: 'PRRT_1', comment: 'PRRC_1' }, 'Edited.', true);
+    keep({ kind: 'reply', thread: 'PRRT_1' }, 'A reply.', true);
+    keep(ON_FILE, 'Only typed.');
+    keep(onLine(), 'Posted.', true);
+    keep(onLine(OLDER), 'With a file.', false, 'review');
+    migrate(database, migrations);
+
+    const fake = poller([]);
+    fake.threads.now = { nodes: [node('src/backoff.ts', 'Posted.')], missing: 0 };
+    const { made, last } = writer(fake, info(), database);
+    expect(last().map(({ text, sending, pressed }) => [text, sending, pressed])).toEqual([
+      ['On the pull request.', 'checking', 'alone'],
+      ['Edited.', 'checking', 'alone'],
+      ['A reply.', 'checking', 'review'],
+      ['Only typed.', null, undefined],
+      ['Posted.', 'checking', 'review'],
+      ['With a file.', null, undefined],
+    ]);
+    expect(made.unsaid()).toMatchObject([{ place: onLine(OLDER) }]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(last().map(({ text, pressed }) => [text, pressed])).toEqual([
+      ['On the pull request.', 'alone'],
+      ['Edited.', 'alone'],
+      ['A reply.', 'review'],
+      ['Only typed.', undefined],
+      ['With a file.', 'review'],
+    ]);
+    expect(fake.sent).toEqual([]);
   });
 
   test('on the pull request, is looked for in a read of its timeline made after the wait, never one kept from before', async () => {
