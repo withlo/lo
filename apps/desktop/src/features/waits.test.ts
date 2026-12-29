@@ -1112,19 +1112,27 @@ describe('what a review leaves out of the comments pressed to go in it', () => {
     }
   });
 
-  test('is one refused as it was sent on its own, then pressed to go in the review with a file on its way in', async () => {
-    for (let said = 0; said <= 4 * TRIP; said += 1) {
-      const { github, box, press, says, attach, attached, left } = writing(5_000 + said);
-      github.comes.push('refused', 'refused');
-      await inTime([0, () => press('now')]);
-      expect(left()).toEqual([[], 'alone']);
-      attach();
-      await inTime([2 * TRIP, () => press('review')], [said, says]);
-      expect(box.state.uploading).toBe(true);
-      expect(left()[0]).toEqual([]);
-      attached();
-      await inTime();
-      expect([said, ...left()]).toEqual([said, [NOT_SENT], 'review']);
-    }
-  });
+  test.each([
+    ['GitHub refuses', false],
+    ['main refuses before it takes it', true],
+  ])(
+    'is one refused as it was sent on its own, then pressed to go in the review with a file on its way in, that %s',
+    async (_who, atOnce) => {
+      for (let said = 0; said <= 4 * TRIP; said += 1) {
+        const number = (atOnce ? 6_000 : 5_000) + said;
+        const { github, box, press, says, refusing, attach, attached, left } = writing(number);
+        github.comes.push('refused', 'refused');
+        await inTime([0, () => press('now')]);
+        expect(left()).toEqual([[], 'alone']);
+        attach();
+        await inTime([2 * TRIP, () => press('review')], [said, says]);
+        expect(box.state.uploading).toBe(true);
+        expect(left()[0]).toEqual([]);
+        refusing(atOnce);
+        attached();
+        await inTime();
+        expect([said, ...left()]).toEqual([said, [NOT_SENT], 'review']);
+      }
+    },
+  );
 });

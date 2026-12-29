@@ -2329,6 +2329,9 @@ async function openedRefused(kind: 'quit' | 'notInDiff' = 'quit') {
   await send(made.box, 'review');
   expect(missed.get(VIEW)).toEqual([NOT_SENT]);
   await made.box.saved;
+  // Main's drafts say how it went too, and what comes after is news of its own.
+  standsOnFive({ sending: 'sending', sent: 'Ship it?' });
+  standsAs('notPosted');
   return made;
 }
 
