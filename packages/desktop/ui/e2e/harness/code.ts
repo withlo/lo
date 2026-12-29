@@ -80,7 +80,7 @@ function setLines(wrapped: number, added = 0, before = 20): void {
   );
 }
 
-const textOf = (lines: readonly string[]): string => `${lines.join('\n')}\n`;
+const textOf = (lines: readonly string[]): string => lines.map((line) => `${line}\n`).join('');
 
 /** `count` lines: `name` and the line's number on each. */
 const linesOf = (name: string, count: number): string[] =>
@@ -291,6 +291,12 @@ function view(): DiffView {
 function file(): FileView {
   if (!whole) throw new Error('The page has no whole-file view yet.');
   return whole;
+}
+
+/** Has the whole file, whose lines were `was`, take those a push has it with. */
+function pushedFrom(was: readonly string[]): void {
+  const { changes } = diffText(textOf(was), textOf(changed));
+  file().setFile({ lines: changed, changes, marks: [] });
 }
 
 /** Draws the file's new version whole. */
@@ -1005,8 +1011,13 @@ const harness = {
   pushFile(added: number, before = 20): void {
     const was = changed;
     setLines(0, added, before);
-    const { changes } = diffText(textOf(was), textOf(changed));
-    file().setFile({ lines: changed, changes, marks: [] });
+    pushedFrom(was);
+  },
+  /** A push leaves the whole file its first `count` lines alone. */
+  cutFile(count: number): void {
+    const was = changed;
+    changed = was.slice(0, count);
+    pushedFrom(was);
   },
   /**
    * Draws a file of `lines` whole, one of them short, and says how many rows each takes, which its

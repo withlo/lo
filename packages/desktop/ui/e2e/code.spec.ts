@@ -1055,6 +1055,41 @@ test('a push leaves the whole file’s cursor its column and its place on the sc
   near([await lineTop(page, 35)], [before]);
 });
 
+test('a push that cuts off the end of the whole file, or all of it, with that on screen, shows what’s left, the cursor on screen or off it, and one that has lines again shows them from the first', async () => {
+  const page = await openWhole();
+  const push = (count: number | undefined) =>
+    page.evaluate((left) => {
+      if (left === undefined) window.harness.pushFile(0);
+      else window.harness.cutFile(left);
+    }, count);
+  const keyAt = () => page.evaluate(() => window.harness.cursorLine());
+  for (const cursor of [298, 2]) {
+    await page.evaluate((line) => window.harness.fileCursor(line), cursor);
+    await frames(page);
+    await page.locator('.lo-fileview').evaluate((box) => box.scrollTo(0, box.scrollHeight));
+    await frames(page);
+    expect(await lineTop(page, 298)).toBeDefined();
+
+    await push(50);
+    await frames(page);
+    const last = await lineTop(page, 50);
+    expect(last).toBeGreaterThanOrEqual(0);
+    expect(last).toBeLessThan(await page.evaluate(() => innerHeight));
+    expect(await keyAt()).toBe(Math.min(cursor, 50));
+    await page.keyboard.press('ArrowUp');
+    expect(await keyAt()).toBe(Math.min(cursor, 50) - 1);
+
+    await push(0);
+    await frames(page);
+    // With no lines, the cursor is on the file itself.
+    expect(await keyAt()).toBeUndefined();
+    await push(undefined);
+    await frames(page);
+    expect(await lineTop(page, 2)).toBeLessThan(60);
+    expect(await keyAt()).toBe(1);
+  }
+});
+
 test('in the whole file, a search that finds nothing has the screen as it was before it', async () => {
   const page = await openWhole();
   await page.evaluate(() => {

@@ -287,9 +287,9 @@ class WholeFile implements FileView {
     if (!this.keepsSelected(changes)) endSelection(view);
     // What an earlier jump has yet to scroll comes first.
     view.lineBlockAtHeight(0);
-    const read = this.#readAcross(changes);
     const edits = view.state.changes(editsOf(view.state.doc, this.#count, changes, lines));
     const doc = edits.apply(view.state.doc);
+    const read = this.#readAcross(changes, doc);
     const cursor = this.#count === 0 ? undefined : this.#cursorAcross(changes, edits, doc);
     this.#count = lines.length;
     this.#starts = lineStarts(lines);
@@ -345,16 +345,21 @@ class WholeFile implements FileView {
   }
 
   /**
-   * The line that stays where it is on screen as `changes` are made: the one it is then, and how far
-   * under the top of the box. It's the cursor's, while that's on screen, or else the first there, of
-   * those `changes` leave as they are; or where there's none, what's in the first one's place.
+   * The line that stays where it is on screen as `changes` are made: the one it is in `next`, the
+   * text they make, and how far under the top of the box. It's the cursor's, while that's on screen,
+   * or else the first there, of those `changes` leave as they are; or where there's none, what's in
+   * the first one's place, or the last line, where they take out all from there on. None in a file
+   * that had no lines, whose new ones show from the first.
    */
-  #readAcross(changes: readonly LineChange[]): { line: number; down: number } | undefined {
+  #readAcross(
+    changes: readonly LineChange[],
+    next: Text,
+  ): { line: number; down: number } | undefined {
     const view = this.#view;
     const { doc, selection } = view.state;
     const screen = this.dom.getBoundingClientRect();
     const first = lineOnScreen(view, screen);
-    if (!first) return undefined;
+    if (!first || this.#count === 0) return undefined;
     const at = (number: number) => {
       const top = drawnTop(view, doc.line(number).from);
       return top !== undefined && top < screen.bottom ? top - screen.top : undefined;
@@ -372,7 +377,8 @@ class WholeFile implements FileView {
       const now = lineAfter(changes, line);
       if (now.same) return { line: now.line, down };
     }
-    return { line: lineAfter(changes, top).line, down: first.top - screen.top };
+    const line = Math.min(lineAfter(changes, top).line, next.lines);
+    return { line, down: first.top - screen.top };
   }
 
   /**
