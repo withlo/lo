@@ -113,7 +113,7 @@ const answers: Record<string, (input: unknown) => unknown> = {
   'diff.shown': () => undefined,
   async 'diff.texts'(input): Promise<FileText[]> {
     const { at, files } = contract.requests.texts.input.parse(input);
-    if (at === R5) await work.texts?.(files);
+    if (at !== R4) await work.texts?.(files);
     return files.map((nth) => {
       const lines = at !== R4 && nth === 0 && !work.leaves ? AT_R5 : AT_R4;
       return { kind: 'texts', old: OLD.join('\n'), new: lines.join('\n') };
@@ -333,13 +333,13 @@ async function opened(files = FILES, threads: readonly ThreadRow[] = []) {
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
-  const draw = (shown = true) => {
+  /** Draws it on screen, or behind another view of its tab, or with another tab on screen. */
+  const draw = (as: 'shown' | 'hidden' | 'gone' = 'shown') => {
+    const shown = as === 'shown';
     setViewsShown(TAB.id, shown ? [DIFF_VIEW] : []);
     act(() =>
       root.render(
-        <Slots views={featureViews()}>
-          <Diff tab={TAB} shown={shown} />
-        </Slots>,
+        <Slots views={featureViews()}>{as !== 'gone' && <Diff tab={TAB} shown={shown} />}</Slots>,
       ),
     );
   };
@@ -449,6 +449,20 @@ function drawnUnseen(): Promise<void> {
   });
 }
 
+/** Has `type` happen on the page, as the reader's pointer, wheel or input method has it. */
+function reader(type: string, of: Record<string, unknown> = {}): void {
+  const on = document.activeElement ?? document.body;
+  act(() => void on.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), of)));
+}
+
+/** Once the note over the diff at `host` says `text`, or nothing. */
+async function noteSays(host: HTMLElement, text: string | undefined): Promise<void> {
+  await vi.waitFor(async () => {
+    await settled();
+    expect(onScreen(host).note).toBe(text);
+  });
+}
+
 /** Where a draft on line `line` of the newer side of the file at `path` is, at `commit`. */
 const draftOn = (path: string, commit: string, line: number): DraftPlaceRow => ({
   kind: 'thread',
@@ -536,8 +550,8 @@ test('a comment on lines the push doesn’t have holds it back, which the note s
     expect(onScreen(host).note).toBe('r5 waits for your comment');
   });
   // Another tab and back, it waits still, as it was.
-  draw(false);
-  draw(true);
+  draw('hidden');
+  draw();
   await settled();
   expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
   expect(boxes(host)).toMatchObject([{ text: 'Why? Go on.' }]);
@@ -616,6 +630,114 @@ test('a comment with nothing typed goes to its line as the changes start elsewhe
   expect(boxes(host)).toMatchObject([{ focused: true }]);
 });
 
+test.each([
+  ['a press', 'pointerdown', 'pointerup'],
+  ['a word an input method has half written', 'compositionstart', 'compositionend'],
+])('%s holds the push back until it’s over, asked for or not', async (_, start, end) => {
+  const { host } = await opened();
+  await commentOn(0, 20);
+  type('Why?');
+  reader(start);
+  loads()();
+  await settled();
+  // `⌘R` shows it over the comment, and not from under the reader's hands.
+  await act(() => refresh());
+  await noteSays(host, 'r5 is ready');
+  expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
+  expect(boxes(host)).toEqual([{ text: 'Why?', focused: true }]);
+  reader(end);
+  await vi.waitFor(async () => {
+    await settled();
+    expect(onScreen(host)).toMatchObject({ held: false, head: R5, note: undefined });
+  });
+});
+
+test('what’s open over the diff holds the push back until it closes, unless the reader asks for it there', async () => {
+  const { host } = await opened();
+  goTo(20);
+  const over = document.createElement('div');
+  over.setAttribute('data-lo-over', '');
+  document.body.append(over);
+  onTestFinished(() => over.remove());
+  loads()();
+  await noteSays(host, 'r5 is ready');
+  expect(host.querySelector('[role="status"] ~ button')).toBeNull();
+  expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
+  // As it leaves, it's shut already.
+  over.inert = true;
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+
+  over.inert = false;
+  act(() => mainAt(R6, FILES));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: true, head: R5 });
+  act(() => void showRevision(TAB.id, R6));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R6 });
+});
+
+test('a key held down holds the push back for a second at most, and nothing is said of it', async () => {
+  const { host } = await opened();
+  goTo(20);
+  pressIn(document.activeElement, { key: 'j', repeat: true });
+  const at = performance.now();
+  loads()();
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
+  await vi.waitFor(
+    async () => {
+      await settled();
+      expect(onScreen(host).note).toBeUndefined();
+      expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+    },
+    { timeout: 4_000 },
+  );
+  expect(performance.now() - at).toBeGreaterThan(900);
+  reader('keyup');
+});
+
+test('the note stops saying the push waits for a comment as another is read', async () => {
+  const { host } = await opened();
+  await commentOn(0, 20);
+  type('Why?');
+  loads()();
+  await noteSays(host, 'r5 waits for your comment');
+  act(() => mainAt(R6, null));
+  await noteSays(host, undefined);
+  act(() => mainAt(R6, FILES));
+  await noteSays(host, 'r6 waits for your comment');
+});
+
+test('a push ready while another tab was on screen waits for the comment all the same', async () => {
+  const { host, draw } = await opened();
+  await commentOn(0, 20);
+  type('Why?');
+  const come = loads();
+  draw('gone');
+  come();
+  await settled();
+  draw();
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
+  expect(boxes(host)).toMatchObject([{ text: 'Why?' }]);
+});
+
+test('the diff is there again as a push loads after one that couldn’t be read', async () => {
+  const { host } = await opened();
+  goTo(20);
+  act(() => mainAt(R5, null));
+  act(() => mainAt(R5, null, { kind: 'local' }));
+  await settled();
+  expect(host.querySelector('[data-lo-diff]')).toBeNull();
+  act(() => mainAt(R6, null));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: true, head: R4, line: 20 });
+  act(() => mainAt(R6, FILES));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R6 });
+});
+
 test('the push waits for the lines of the file the reader has gone to', async () => {
   const files = Array.from({ length: 14 }, (_, at) => versions(`src/${at + 10}.ts`));
   const { host } = await opened(files);
@@ -631,6 +753,19 @@ test('the push waits for the lines of the file the reader has gone to', async ()
   last.resolve();
   await settled();
   expect(onScreen(host)).toMatchObject({ held: false, head: R5, line: 20 });
+  // Those that are slow to come are waited for no longer than the reader wants.
+  const never = Promise.withResolvers<void>();
+  onTestFinished(() => never.resolve());
+  work.texts = (places) => (places.includes(0) ? never.promise : Promise.resolve());
+  act(() => mainAt(R6, files));
+  goTo(20, 0);
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: true, head: R5 });
+  await vi.waitFor(async () => {
+    await act(() => refresh());
+    await settled();
+    expect(onScreen(host)).toMatchObject({ held: false, head: R6 });
+  });
 });
 
 test('two comments between the lines go across as they were, with Vim keys on, each in its mode', async () => {
@@ -759,11 +894,11 @@ test('a place asked for behind another view shows in the diff it’s of, though 
   loads()();
   await settled();
   const from = (line: number, commit?: string) => {
-    draw(false);
+    draw('hidden');
     act(() =>
       showPlace(TAB.id, 'src/a.ts', line, undefined, 'new', 'go', commit ? { commit } : undefined),
     );
-    draw(true);
+    draw();
     return settled();
   };
   await from(30, R4);
@@ -861,7 +996,7 @@ test('a push that can’t be read is never said to show, however often it’s as
   expect(host.textContent).toContain(first instanceof Error && first.message);
   expect(await asked()).toEqual(first);
   // From another view it's what main shows.
-  draw(false);
+  draw('hidden');
   expect(await asked()).toBe(R5);
 });
 
@@ -904,11 +1039,11 @@ test('the diff is said to be drawn once it’s of what the tab compares, not as 
   expect(drawn).toEqual([R4]);
   // Another view and back, as main is on the push and the diff hasn't heard yet, and once it has.
   act(() => loadedAt(R5));
-  draw(false);
-  draw(true);
+  draw('hidden');
+  draw();
   const come = loads();
-  draw(false);
-  draw(true);
+  draw('hidden');
+  draw();
   await settled();
   expect(shown).toEqual([R4, R4, R4]);
   expect(drawn).toEqual([R4]);

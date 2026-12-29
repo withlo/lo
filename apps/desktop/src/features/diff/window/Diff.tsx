@@ -12,36 +12,16 @@
 // that comes back on screen meanwhile draws it again. The next is drawn in a layer of its own over
 // it, unseen until its editors have laid it out, and then takes its place in one Swap, in the frame
 // the note and the tree change in: no frame shows the box empty. It takes over all at once as it's
-// drawn: where the reader is by then, the comment boxes open, as they are, and focus, so a key acts
-// once, on one of the two, and an open box loses no letter. It waits for the lines of the files the
-// reader is at, and for a comment being written on lines it doesn't have, until GitHub has that, or
-// it's closed, or the reader asks for it, as `⌘R` does, or for something only it has, as a thread:
-// the note says so. A view is drawn before the frame it's first seen in, so a tab coming back on
+// drawn: where the reader is by then, the comment boxes open, as they are, and focus, so a key or a
+// press acts once, on one of the two, and an open box loses no letter. What the reader is at holds it
+// back, as a comment being written on lines it doesn't have (`waits.ts`), and the note says so
+// (`WaitNote.tsx`). A view is drawn before the frame it's first seen in, so a tab coming back on
 // screen shows its code at once. What arrives after it's drawn goes into the view in place
 // (`drawing.ts`). The tree follows the file on screen, and asks the diff to show the files it picks.
 // Under it, once every file it shows is viewed, a line says so, with what's next (`AllViewed.tsx`).
 
-import {
-  Button,
-  EmptyState,
-  Glyphs,
-  Problem,
-  motionReduced,
-  swapIn,
-  useControl,
-  useSlow,
-  whenSettled,
-} from '@lo/ui';
-import type { Target } from '@lo/ui/commands';
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react';
+import { EmptyState, Problem, motionReduced, swapIn, useSlow, whenSettled } from '@lo/ui';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 
 import { Slot } from '../../../window/slots.tsx';
@@ -49,9 +29,7 @@ import { FindIn } from '../../find/window/shared.ts';
 import {
   comparedIn,
   failsRevision,
-  onShowNow,
   revisionLabel,
-  showsNow,
   useRevisions,
   useViewedMarks,
 } from '../../revisions/window/shared.ts';
@@ -67,7 +45,7 @@ import {
   type PullTab,
 } from '../../tab/window/shared.ts';
 import { holdTree, orderIn, type OrderMode, useOrderMode } from '../../tree/window/shared.ts';
-import type { DiffProblem, DiffState } from '../contract.ts';
+import type { DiffProblem } from '../contract.ts';
 import { AllViewed } from './AllViewed.tsx';
 import { whitespace as whitespaceSetting } from '../settings.ts';
 import { carried } from './carried.ts';
@@ -81,10 +59,11 @@ import { main } from './main.ts';
 import { usePage } from './page.ts';
 import { placesFor } from './places.ts';
 import { notes } from './shared.ts';
-import { drawnFor, loaderOf, revealWaiting, useSnapshot } from './tabs.ts';
+import { loaderOf, useSnapshot } from './tabs.ts';
 import { useSaysWaiting, useThreadsSettled } from './settled.ts';
-import { type DrawnDiff, onBoxes, threader } from './threads.ts';
-import { drawnName, onWanted, wantedIn } from './wanted.ts';
+import { onBoxes, threader } from './threads.ts';
+import { useSaysWait, WaitNote } from './WaitNote.tsx';
+import { comesTo, fileAt, fileOf, useWait } from './waits.ts';
 import { DIFF_VIEW } from './whole.ts';
 
 /** The orders each tab's diffs are drawn in, newest first: the next one's, and that on screen. */
@@ -132,84 +111,6 @@ function listedIn(tab: string, ready: Ready, mode: OrderMode, ids: FileIds): Lis
 function comparedWith(comparison: string): string | undefined {
   return /^head:[^:]*:[^:]*:(.*)$/.exec(comparison)?.[1];
 }
-
-/** The file `target` is in, when it's in one. */
-function fileOf(target: Target | undefined): string | undefined {
-  if (target?.kind === 'line') return target.at.file;
-  if (target?.kind === 'header' || target?.kind === 'file') return target.file;
-  return undefined;
-}
-
-/** The file of `entries` at `path`, by its path or its old one. */
-function fileAt(path: string | undefined, entries: readonly Entry[]): string | undefined {
-  if (path === undefined) return undefined;
-  const own = entries.find(({ versions }) => versions.path.text === path);
-  return (own ?? entries.find(({ versions }) => versions.previous?.text === path))?.id;
-}
-
-/**
- * The files of `entries` the reader comes to in tab `tab`'s diff, the one at the top of the screen
- * first: that of a thread, a place or a comment box asked for, and, unless the view that shows them
- * is `drawn`, where they are, or were as it went from the screen, and those of the comment boxes
- * open in it, which open in the next as it's drawn.
- */
-function comesTo(tab: string, entries: readonly Entry[], drawn: boolean): string[] {
-  const wanted = wantedIn(tab);
-  const files = [
-    fileOf(revealWaiting(tab)),
-    wanted?.kind === 'thread'
-      ? fileAt(threader()?.pathOf?.(tab, wanted.thread), entries)
-      : fileOf(wanted?.target),
-    fileAt(threader()?.sought?.(tab), entries),
-  ];
-  if (!drawn) {
-    const view = drawnFor(tab)?.view;
-    const place = view
-      ? { viewport: view.viewport(), cursor: view.keyState().target }
-      : places.get(tab)?.place;
-    files.push(fileOf(place?.viewport.at), fileOf(place?.cursor));
-    for (const path of threader()?.written?.(tab) ?? []) files.push(fileAt(path, entries));
-  }
-  return files.filter((file) => file !== undefined);
-}
-
-/**
- * What tab `tab`'s next diff, whose files `next` are ready in `loader`, waits for before it takes
- * the place of the one on screen: `lines`, those of a file the reader is at, on their way, or
- * `comment`, one being written on lines it doesn't have, unless the reader asked for its revision by
- * name, or for something only the next has, which would wait for the comment as that waits for them.
- * With no `next`, there's none to draw, as where it can't be read, and the comment holds what says
- * so.
- */
-function waitsFor(
-  tab: string,
-  loader: Loader,
-  next: Listed | undefined,
-): 'lines' | 'comment' | undefined {
-  const drawn = next ? diffOf(next.ready, next.entries, loader) : NOTHING;
-  const at = loader.snapshot().state?.at;
-  const asked = (at && showsNow(tab, at)) || (next && askedOfNext(tab, loader));
-  const comment = !asked && threader()?.keeps?.(tab, drawn);
-  if (comment) return 'comment';
-  const files = next ? comesTo(tab, next.entries, false) : [];
-  return files.some((file) => loader.awaits(file)) ? 'lines' : undefined;
-}
-
-/**
- * Whether the reader asked for something in tab `tab` that the diff on screen, as `loader` kept it,
- * doesn't have: a thread, or a place in another comparison, which the next is to show. A place the
- * code beside a reading view only follows to isn't asked for.
- */
-function askedOfNext(tab: string, loader: Loader): boolean {
-  const wanted = wantedIn(tab);
-  if (wanted?.kind === 'thread') return threader()?.has?.(tab, wanted.thread) !== true;
-  if (!wanted || wanted.follows) return false;
-  const { held } = loader.snapshot();
-  return held !== undefined && wanted.left === drawnName(held.at, held.comparison);
-}
-
-/** A diff with no files. */
-const NOTHING: DrawnDiff = { at: '', comparison: null, compareFrom: null, start: null, files: [] };
 
 /**
  * A pull request's tab's diff. While another middle view is on screen it stays drawn, hidden, so
@@ -288,22 +189,13 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
   const comes = want ?? (said && said.kind !== 'waiting' ? `none|${said.text}` : undefined);
   /** What the view on screen shows, held or not, by its key. */
   const [drawnKey, setDrawnKey] = useState<string>();
-  /** The next view the reader asked for as it waited for their comment. */
-  const [named, setNamed] = useState<string>();
-  const waits = useSyncExternalStore(
-    useCallback(
-      (listener: () => void) => {
-        const hearing = [onBoxes(tab.id, listener), onWanted(listener), onShowNow(listener)];
-        return () => {
-          for (const unhear of hearing) unhear();
-        };
-      },
-      [tab.id],
-    ),
-    () =>
-      again && comes !== undefined && comes !== named
-        ? waitsFor(tab.id, loader, want === undefined ? undefined : next)
-        : undefined,
+  const { waits, show } = useWait(
+    tab.id,
+    loader,
+    again && comes !== undefined
+      ? { key: comes, files: want === undefined ? undefined : next }
+      : undefined,
+    shown,
   );
   // What that waits to know is asked for here, as the boxes open change: drawing asks nothing.
   useEffect(() => {
@@ -312,15 +204,17 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
     seek();
     return onBoxes(tab.id, seek);
   }, [again, next, loader, tab.id]);
-  // Once it's drawn, another like it waits again.
-  useEffect(() => {
-    if (again === undefined) setNamed(undefined);
-  }, [again]);
   // While the next isn't ready, or waits, the view on screen goes on, held.
   const goes = waits === undefined ? want : undefined;
   const holds = goes === undefined && again !== undefined && nonceValue !== undefined;
   const shows = holds ? again.key : goes;
   const stale = holds || (drawnKey !== undefined && drawnKey !== want);
+  // The box stays while a view is drawn in it, held or not, until there's nothing to draw and the
+  // loader has said why: a wait for what's next, such as the local copy, leaves the view held, and
+  // so does what the next waits for.
+  const showsBox =
+    waits !== undefined ||
+    keepsBox({ drawable, held: stale, said: said?.text, waiting: snapshot.state?.waiting });
   // Drawn before the frame it's first seen in. Until there's a view to draw, the one drawn stays,
   // held, on what the loader kept of it as it started on the next. A tab that comes back on screen
   // meanwhile draws the one it had again. The next is drawn over it, unseen, and takes over at once
@@ -392,38 +286,38 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
     }
     // Over the view on screen, unseen, until the editors have measured it in the next frame; then
     // in its place, with the note and the tree, before that frame is drawn.
-    made.layer.classList.add(...UNSEEN);
+    made.layer.classList.add(UNSEEN);
     const frame = requestAnimationFrame(() => {
       coming.current = undefined;
       view.current = made;
       flushSync(() => setDrawnKey(key));
-      made.layer.classList.remove(...UNSEEN);
+      made.layer.classList.remove(UNSEEN);
       const cuts = motionReduced() || threader()?.enters?.(tab.id) === true;
       takePlace(made, under, going.current, cuts);
     });
     coming.current = { made, frame };
-    // A new view only for new files, or a new order of them; one held, as the tab comes back.
-  }, [shows, holds, again, nonceValue]);
+    // A new view only for new files, or a new order of them; one held, as the tab comes back, or as
+    // another push loads after one that couldn't be read.
+  }, [shows, holds, again, nonceValue, showsBox]);
 
-  // `⌘R` again, as the note's button, shows the next view though it waits for a comment.
-  const waiting = waits === 'comment' && shown ? comes : undefined;
+  // `⌘R` again, as the note's button, shows the next view though it waits.
+  const slow = useSlow(waits !== undefined);
+  const refreshes = shown && (waits === 'comment' || (waits === 'lines' && slow));
   useEffect(() => {
-    if (waiting === undefined) return undefined;
+    if (!refreshes) return undefined;
     return onRefresh((id) => {
       if (id !== tab.id) return false;
-      setNamed(waiting);
+      show();
       return true;
     });
-  }, [tab.id, waiting]);
+  }, [tab.id, refreshes, show]);
 
-  // The box stays while a view is drawn in it, held or not, until there's nothing to draw and the
-  // loader has said why: a wait for what's next, such as the local copy, leaves the view held, and
-  // so does a comment being written in it.
-  const showsBox =
-    waits === 'comment' ||
-    keepsBox({ drawable, held: stale, said: said?.text, waiting: snapshot.state?.waiting });
   const holding = stale && showsBox;
-  const saysWait = useSaysWait(waits, holding);
+  // What can't be drawn isn't ready: a comment holds what says so all the same.
+  const saysWait = useSaysWait(
+    want !== undefined || waits === 'comment' ? waits : undefined,
+    holding && goes !== undefined,
+  );
   // The files the line under the diff counts: every one it shows, once they're all known.
   const files = useMemo(
     () => (ready && !ready.partial ? ready.entries.map(({ versions }) => versions) : undefined),
@@ -509,11 +403,13 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
           tab,
           held: holding,
           waits: saysWait && (
-            <NextWaits
+            <WaitNote
               tab={tab.id}
-              next={snapshot.state}
-              drawn={again?.ready}
-              onShow={() => setNamed(comes)}
+              waits={saysWait}
+              at={snapshot.state?.at}
+              range={rangeOf(snapshot.state?.comparison ?? null, revisionsOf)}
+              drawn={again?.ready.at}
+              onShow={show}
             />
           ),
         }}
@@ -569,8 +465,11 @@ interface Kept extends Drawing {
 /** A view's layer: the whole box, over the page, so the one under it shows nowhere through it. */
 const LAYER = 'absolute inset-0 bg-bg';
 
-/** A layer drawn but not yet seen, over the view on screen. */
-const UNSEEN = ['opacity-0', 'pointer-events-none'];
+/**
+ * A layer drawn but not yet seen, over the view on screen: it takes a press already, as it does a
+ * key, since the one under it takes none.
+ */
+const UNSEEN = 'opacity-0';
 
 /**
  * Draws a view in a new layer of `parent`, over whatever's there, and keeps where the reader rests in
@@ -664,62 +563,6 @@ function takeAllDown(
   const last = view.current;
   view.current = undefined;
   if (last) takeDown(last);
-}
-
-/**
- * Whether the note over tab's diff says that the next view waits for a comment: once it has for long
- * enough to see, and until the next has come, so the note goes in the frame it does. `waits` is what
- * it waits for now, and `holds` whether the view on screen is still there.
- */
-function useSaysWait(waits: 'lines' | 'comment' | undefined, holds: boolean): boolean {
-  const slow = useSlow(waits === 'comment');
-  const last = useRef(false);
-  const says = slow || (last.current && holds && waits === undefined);
-  useLayoutEffect(() => {
-    last.current = says;
-  });
-  return says;
-}
-
-/**
- * What the note over the diff says while the next view waits for a comment being written: that it
- * does, with a button that shows it now, as `⌘R` does. The comment is kept as a draft then.
- */
-function NextWaits({
-  tab,
-  next,
-  drawn,
-  onShow,
-}: {
-  tab: string;
-  /** What the next view is of. */
-  next: Pick<DiffState, 'at' | 'comparison'> | undefined;
-  drawn: Ready | undefined;
-  onShow: () => void;
-}) {
-  const refresh = useControl('tab.refresh');
-  const revisions = useRevisions(tab);
-  const range = rangeOf(next?.comparison ?? null, revisions);
-  const pushed = range === undefined && next?.at !== drawn?.at;
-  const name = range ?? (pushed ? revisionLabel(revisions, next?.at ?? '') : undefined);
-  const subject = name ?? (pushed ? 'The newest push' : 'The new base');
-  return (
-    <span className="flex flex-none items-center gap-8">
-      <span role="status" className="whitespace-nowrap">
-        <Glyphs text={`${subject} waits for your comment`} />
-      </span>
-      <Button
-        variant="secondary"
-        size="sm"
-        hintKeys={refresh?.off === undefined ? refresh?.keys : undefined}
-        // Focus stays in the comment until the next view is there.
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={onShow}
-      >
-        <Glyphs text={`Show ${name ?? 'latest'}`} />
-      </Button>
-    </span>
-  );
 }
 
 /**

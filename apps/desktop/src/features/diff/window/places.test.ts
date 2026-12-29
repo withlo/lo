@@ -122,6 +122,7 @@ function loader(): Loader {
     moves: never,
     highlight: never,
     order: () => [],
+    writing: () => false,
     log: () => undefined,
   });
   seen.loader = made;

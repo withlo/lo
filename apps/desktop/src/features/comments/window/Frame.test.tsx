@@ -83,34 +83,6 @@ afterEach(() => {
   said.newStart = undefined;
 });
 
-test('a word an input method starts as the one before ends is half written until it’s in too', async () => {
-  const box = new Box('v1', { kind: 'reply', thread: 'T1' }, 'review', '');
-  const parts = {
-    head: part(),
-    note: part(),
-    preview: part(),
-    dropzone: part(),
-    uploads: part(),
-    foot: part(),
-  };
-  const around = document.createElement('div');
-  around.append(...Object.values(parts));
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the frame only draws with it here.
-  const frame = frameOf(box)(parts, {} as Composer);
-  const say = (type: string) => around.dispatchEvent(new CompositionEvent(type));
-  say('compositionstart');
-  expect(box.composing).toBe(true);
-  say('compositionend');
-  say('compositionstart');
-  await later();
-  expect(box.composing).toBe(true);
-  say('compositionend');
-  expect(box.composing).toBe(true);
-  await later();
-  expect(box.composing).toBe(false);
-  frame.destroy();
-});
-
 test('a box is from the account it’s written as, as it leaves with its view switched to another', () => {
   said.accounts = 2;
   const box = new Box('v11', ON_LINE, 'review', 'Kept');

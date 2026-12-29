@@ -1,0 +1,86 @@
+// @vitest-environment jsdom
+import { KEY_EVENT, listen } from '@lo/ui/commands';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+
+import { createRegistry } from './commands/registry.ts';
+import { handsFull, handsMove, onHands, SCROLLED, WRITTEN } from './hands.ts';
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  handsFull();
+});
+
+afterEach(() => {
+  window.dispatchEvent(new Event('blur'));
+  vi.useRealTimers();
+});
+
+function say(type: string, of: Record<string, unknown> = {}): void {
+  document.body.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), of));
+}
+
+test('a press is under way until the click it ends in, or until it’s let go where the page doesn’t hear', () => {
+  const heard = vi.fn<() => void>();
+  const stop = onHands(heard);
+  say('pointerdown');
+  expect(handsFull()).toBe(true);
+  say('pointermove', { buttons: 1 });
+  say('pointerup');
+  // The click comes now, on what was pressed.
+  expect(handsFull()).toBe(true);
+  vi.advanceTimersByTime(0);
+  expect(handsFull()).toBe(false);
+  expect(heard).toHaveBeenCalledTimes(2);
+  for (const end of [
+    () => say('pointercancel'),
+    () => say('pointermove', { buttons: 0 }),
+    () => window.dispatchEvent(new Event('blur')),
+  ]) {
+    say('pointerdown');
+    end();
+    expect(handsFull()).toBe(false);
+  }
+  stop();
+  say('pointerdown');
+  expect(heard).toHaveBeenCalledTimes(8);
+});
+
+test('an input method’s word is half written until it’s in, and so is one that starts as it ends', () => {
+  say('compositionstart');
+  say('compositionend');
+  vi.advanceTimersByTime(WRITTEN - 1);
+  say('compositionstart');
+  vi.advanceTimersByTime(WRITTEN);
+  expect(handsFull()).toBe(true);
+  say('compositionend');
+  vi.advanceTimersByTime(WRITTEN - 1);
+  expect(handsFull()).toBe(true);
+  vi.advanceTimersByTime(1);
+  expect(handsFull()).toBe(false);
+});
+
+test('what’s on screen moves while the wheel turns, and while a key is held, which a command’s is told by too', () => {
+  say('wheel');
+  vi.advanceTimersByTime(SCROLLED - 1);
+  say('wheel');
+  vi.advanceTimersByTime(SCROLLED - 1);
+  expect(handsMove()).toBe(true);
+  vi.advanceTimersByTime(1);
+  expect(handsMove()).toBe(false);
+
+  const stop = listen(window, createRegistry([], 'mac'));
+  const press = (repeat: boolean) =>
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', bubbles: true, repeat }));
+  press(false);
+  expect(handsMove()).toBe(false);
+  press(true);
+  expect(handsMove()).toBe(true);
+  vi.advanceTimersByTime(SCROLLED);
+  expect(handsMove()).toBe(true);
+  say('keyup');
+  expect(handsMove()).toBe(false);
+  // One told of by itself, as the app menu's, isn't held.
+  say(KEY_EVENT);
+  expect(handsMove()).toBe(false);
+  stop();
+});

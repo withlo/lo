@@ -70,6 +70,7 @@ function diffOf(ids: readonly string[]) {
   const fake = {
     tab: 't1',
     order: ids,
+    writing: () => false,
     loader: { snapshot: () => ({ ready: { entries } }) },
     viewedHere: (id: string, marked: boolean, next: string | undefined) => {
       went.push([id, marked, next]);

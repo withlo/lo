@@ -8,17 +8,17 @@ import { LogoMotion } from './LogoMotion.tsx';
 /** How long a view waits with nothing shown before `Loading` appears: a quick load never shows it. */
 export const LOADING_DELAY_MS = 300;
 
-/** Whether `busy` has held for {@link LOADING_DELAY_MS}: a wait shorter than that says nothing. */
-export function useSlow(busy: boolean): boolean {
+/** Whether `busy` has held for `delay`, {@link LOADING_DELAY_MS}: a shorter wait says nothing. */
+export function useSlow(busy: boolean, delay = LOADING_DELAY_MS): boolean {
   const [slow, setSlow] = useState(false);
   useEffect(() => {
     if (!busy) return undefined;
-    const timer = setTimeout(() => setSlow(true), LOADING_DELAY_MS);
+    const timer = setTimeout(() => setSlow(true), delay);
     return () => {
       clearTimeout(timer);
       setSlow(false);
     };
-  }, [busy]);
+  }, [busy, delay]);
   return busy && slow;
 }
 

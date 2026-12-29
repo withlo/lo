@@ -2266,11 +2266,6 @@ describe('as another diff takes the place of the one on screen', () => {
     box.set({ focused: false });
     drawn[0]!.composer.replace(0, 0, 'Why?');
     expect(keepsDiff(VIEW, pushed)).toBe(true);
-    // An input method's word half written keeps it, whatever the next has.
-    box.composing = true;
-    expect(keepsDiff(VIEW, same)).toBe(true);
-    box.composed();
-    expect(keepsDiff(VIEW, same)).toBe(false);
     // Main moves its draft to the push, where its file is the same: it stays in its box, on the
     // lines it was written on, until the diff of that is drawn.
     Object.assign(writing, { held: true });
@@ -2308,12 +2303,30 @@ describe('as another diff takes the place of the one on screen', () => {
       fakeShown().files.map((file) => ({ ...file, blobs: { ...blobs, ...change } }));
     shown.files = files({});
     expect(keepsDiff(VIEW, nextDiff({ at: NEWER, files: files({ new: OLDER }) }))).toBe(true);
-    const next = nextDiff({ at: NEWER, files: files({}) });
+    // Its own side alone counts, whatever the other shows, as from where they left off.
+    const next = nextDiff({
+      at: NEWER,
+      files: files({ old: OLDER }).map((file) => ({ ...file, since: true })),
+    });
     expect(keepsDiff(VIEW, next)).toBe(false);
     crossBoxes(VIEW, next);
     expect(box.state.place).toEqual({ ...onLines(null, 5), commit: NEWER });
     // Main is told nothing: there's nothing in it to keep.
     expect(asked('comments.draft')).toEqual([]);
+  });
+
+  test('one with nothing typed waits for none on a line of a file the push deletes too, or on a whole file', async () => {
+    const { shown } = fakeDiff();
+    const gone = shown.files.map((file) => ({ ...file, blobs: { old: OLDER, new: undefined } }));
+    shown.files = gone;
+    const next = nextDiff({ at: NEWER, files: gone });
+    for (const at of [
+      { kind: 'line', at: { file: 'f0', side: 'old', line: 5 } } as const,
+      { kind: 'header', file: 'f0', side: 'new' } as const,
+    ]) {
+      await comment(tab(), at, 'review');
+      expect(keepsDiff(VIEW, next)).toBe(false);
+    }
   });
 
   test('one on the older side waits until main has said where its line is, as the changes start elsewhere', async () => {

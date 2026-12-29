@@ -284,15 +284,36 @@ export function returnToMiddle(): void {
 }
 
 /** What `@lo/ui` marks a dialog, a menu or a popover with that takes the keys while it's open. */
-const OVER = '[data-lo-over]';
+const OVER = 'data-lo-over';
+
+/** The dialog, menu or popover that takes the keys now: the last opened, and none on its way out. */
+function overNow(): HTMLElement | undefined {
+  const open = [...document.querySelectorAll<HTMLElement>(`[${OVER}]`)];
+  return open.findLast((each) => each.closest('[inert]') === null);
+}
+
+/** Whether a dialog, a menu or a popover that takes the keys is open. */
+export function isOver(): boolean {
+  return overNow() !== undefined;
+}
+
+/**
+ * Calls `listener` as {@link isOver} may say otherwise, and as much else changes on the page: for no
+ * longer than something waits for it. Returns a function that stops it.
+ */
+export function onOver(listener: () => void): () => void {
+  const changes = new MutationObserver(listener);
+  const attributeFilter = ['inert', OVER];
+  changes.observe(document.body, { subtree: true, childList: true, attributeFilter });
+  return () => changes.disconnect();
+}
 
 /**
  * Gives focus back to a dialog, a menu or a popover that's open and lost it, so no key acts on
  * what's under it, and `Esc` closes it. Says whether one is open.
  */
 function toPopup(): boolean {
-  const open = [...document.querySelectorAll<HTMLElement>(OVER)];
-  const top = open.findLast((each) => each.closest('[inert]') === null);
+  const top = overNow();
   // Its keys may be those of a list in it.
   const scope = `[${SCOPE_ATTRIBUTE}]`;
   const keys = top?.matches(scope) ? top : top?.querySelector<HTMLElement>(scope);

@@ -220,6 +220,7 @@ const work: LoaderWork = {
   highlight: ({ files }) =>
     Promise.resolve(highlighting ? files.map(() => ({ new: Uint32Array.from([0, 1, 1]) })) : []),
   order: () => [],
+  writing: () => false,
   log: () => undefined,
 };
 

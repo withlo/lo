@@ -687,15 +687,20 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   ready, the diff on screen and the file tree go on as they were, marked as at work: you can move,
   comment and approve, and everything goes by the revision you see. Then the next takes their place
   all at once, where you are by then. A comment box open goes on in it, with every letter you type,
-  and stays where it is on the screen while you write in it. It waits for the lines of the file
-  you're in, and for a comment you're writing on lines it doesn't have, until you close it, or
-  GitHub has it: one GitHub doesn't take is in its box again, on its lines. The note says so, "r5
-  waits for your comment", with "Show r5", which `⌘R` does too, as does "Show r5" anywhere else: the
-  comment is kept as a draft. Going to a thread or a place that only the next one has shows it as
-  well. A definition or a reference found in the code on screen opens there, and the next goes on
-  waiting; one found in another revision opens at the same code. Code beside a reading view follows
-  to the same code where the diff on screen has it, stays where it is otherwise, and brings the next
-  one in no sooner.
+  and stays where it is on the screen while you write in it. A definition or a reference found in
+  the code on screen opens there, and the next goes on waiting; one found in another revision opens
+  at the same code. Code beside a reading view follows to the same code where the diff on screen has
+  it, stays where it is otherwise, and brings the next one in no sooner.
+- **What the next one waits for.** Nothing you're at is taken from under you. A comment you're
+  writing on lines the next one doesn't have holds it until you close the comment, or GitHub has it:
+  one GitHub doesn't take is in its box again, on its lines. So do the lines of the file you're in,
+  while they're on their way. The note over the diff says which once it's more than a moment, "r5
+  waits for your comment", or, if they're slow, "r5 waits for this file’s lines", with "Show r5",
+  which `⌘R` does too. "Show r5" anywhere else shows it as well, and so does going to a thread or a
+  place that only the next one has: the comment is kept as a draft. A press, a drag, an input
+  method's word half written, and a dialog, a menu or a popover that's open hold it too, always,
+  unless "Show r5" is pressed in that dialog: it comes as they end, and the note says "r5 is ready"
+  meanwhile. What a key held down or the wheel moves holds it for a second at most.
 - **Going to what's on its way.** A jump to the next change, thread or note stops at the header of a
   file still on its way, so it passes nothing you haven't seen. The same key there waits, and goes
   on to the file's first, or its last going back, once the file is in. A jump to a line or a thread
@@ -778,8 +783,8 @@ for the latest, where GitHub's own diff starts, so both number the old side's li
 - **The note.** Over a diff of part of the PR, one line says what it compares and what to know of
   it: "r3 → r5 · since last opened", that it compares across a rebase, why a comparison failed, or
   one that came too late to be shown first. The full diff has none, since the PR's header says what
-  it is, so its code gets the room, but while a newer push waits for your comment. Lines on screen
-  stay where they are as the note comes and goes.
+  it is, so its code gets the room, but while a newer push is ready and waits. Lines on screen stay
+  where they are as the note comes and goes.
 - **Tree.** When comparing two revisions, the tree highlights only the files that changed between
   them.
 - **Overview.** The picker marks the revision the overview was written for.

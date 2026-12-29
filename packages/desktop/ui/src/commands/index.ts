@@ -92,7 +92,7 @@ export {
   type KeymapLine,
 } from './keymap.ts';
 export { CAUGHT_ATTRIBUTE, catchFocus, movedByKey } from './focus.ts';
-export { KEY_EVENT, listen, takeKeys, type ListenOptions } from './listener.ts';
+export { isRepeat, KEY_EVENT, listen, takeKeys, type ListenOptions } from './listener.ts';
 export { cameUp, isModifier } from './press.ts';
 export { takeTyping, typesText, type Typing } from './typing.ts';
 export {
