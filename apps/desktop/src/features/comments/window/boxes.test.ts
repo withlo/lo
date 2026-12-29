@@ -6546,7 +6546,10 @@ describe('beside lines', () => {
     expect(drawn).toHaveLength(3);
   });
 
-  test('of the boxes open between lines, the one written in last is open beside them', async () => {
+  test.each([
+    ['written in last', 3],
+    ['with focus', 5],
+  ])('of the boxes open between lines, the one %s is open beside them', async (_, on) => {
     showsNext('between');
     const { drawn, drafts } = fakeDiff();
     for (const line of [3, 5]) {
@@ -6554,12 +6557,13 @@ describe('beside lines', () => {
       drawn.at(-1)!.on.change(`On line ${line}`);
     }
     boxIn(drawn[0]!).writtenAt += 1000;
+    boxIn(drawn[1]!).set({ focused: on === 5 });
     showsNext('beside', ...drawn);
-    expect(drawn.slice(2).map(({ composer }) => composer.text)).toEqual(['On line 3']);
+    expect(drawn.slice(2).map(({ composer }) => composer.text)).toEqual([`On line ${on}`]);
     await marked();
     expect(drafts.current.map(({ words, shown }) => [words, shown])).toEqual([
-      ['line 3', true],
-      ['line 5', false],
+      ['line 3', on === 3],
+      ['line 5', on === 5],
     ]);
   });
 });

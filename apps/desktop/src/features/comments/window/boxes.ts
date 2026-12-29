@@ -2921,7 +2921,7 @@ export function openInBlock(
 /**
  * Threads are about to show another way, which closes the boxes open in code. What it returns is
  * called once they do: those open again there, each as it was, with its cursor and its focus. Beside
- * lines one opens in a view, the one written in last.
+ * lines one opens in a view: the one with focus, or else the one written in last.
  */
 export function keepOpenAcross(): () => void {
   const open: { box: Box; kept: Kept | undefined; focused: boolean }[] = [];
@@ -2934,7 +2934,10 @@ export function keepOpenAcross(): () => void {
       open.push({ box, kept: drawnIn === 'diff' ? kept : undefined, focused });
     }
   }
-  open.sort((one, other) => other.box.writtenAt - one.box.writtenAt);
+  open.sort(
+    (one, other) =>
+      Number(other.focused) - Number(one.focused) || other.box.writtenAt - one.box.writtenAt,
+  );
   return () => {
     const again = new Set<string>();
     for (const { box, kept, focused } of open) {
