@@ -3,8 +3,8 @@
 // main keeps by their IDs. Main watches the ref while the pull request's tab is on screen, and a
 // newer commit is offered, never put in place of the one on screen. With it, the repository's
 // definitions: what `refs/lo/terms` holds in the pull request's base repository, and the bytes of
-// its `terms.json`, which the window reads in the background process; and an edit of one of them,
-// which main writes to the ref as the tab's account.
+// its `terms.json`, which the window reads in the background process; an edit of one of them, which
+// main writes to the ref as the tab's account; and which overview workflow the repository has.
 
 import type { Account, Origin, StoreProblem, Written } from '@lo/artifact';
 import { z } from 'zod';
@@ -376,6 +376,16 @@ export type EditOutcome =
   | { kind: 'failed'; cause: Cause; details: string | null }
   | { kind: 'unconfirmed'; commit: string; details: string | null };
 
+/**
+ * A repository's overview workflow, as its default branch has it, as `workflow` replies:
+ *
+ * - `none`: it has none;
+ * - `installed`: the one the overview skill's installer writes, which runs the checker's `version`;
+ * - `unknown`: Lo can't tell, as for one a team wrote for itself.
+ */
+export type RepoWorkflow =
+  { kind: 'none' } | { kind: 'installed'; version: string } | { kind: 'unknown' };
+
 /** The most files one `files` asks for: `artifact.md` and every figure an overview may show. */
 export const FILES_LIMIT = 101;
 
@@ -742,6 +752,12 @@ export const contract = defineContract('overview', {
      * is done, however it went.
      */
     retryStore: { input: byId, reply: reply<void>() },
+    /**
+     * Which overview workflow the tab's repository has, for why terms that waited for a merged pull
+     * request didn't join the definitions. Read from GitHub each time, as the tab's account, and
+     * refused as `refused` without one.
+     */
+    workflow: { input: byId, reply: reply<RepoWorkflow>() },
     /**
      * Edits a term of the tab's repository's definitions, as the tab's account, `as`: one commit of
      * `terms.json` on the one `refs/lo/terms` holds, through GitHub's API, and the ref moved to it,

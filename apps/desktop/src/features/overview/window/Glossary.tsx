@@ -3,9 +3,9 @@
 // by, whether the reader ignores it, and what its row holds expanded), with the names Lo finds in
 // its text, the term's menu, "Stop ignoring", which rows are expanded and what a row and a card
 // run; the line under the byline that says what the pull request suggests and what waits for its
-// merge, with "Go to glossary"; the note under the Glossary heading when they can't be used; and
-// the section's foot, once they're read: how many terms the repo's glossary holds, and "Glossary",
-// which shows it in its tab.
+// merge, with "Go to glossary"; the note under the Glossary heading when they can't be used, or
+// where terms didn't join them for want of a workflow that would; and the section's foot, once
+// they're read: how many terms the repo's glossary holds, and "Glossary", which shows it in its tab.
 
 import { sameDefinition, STORE_LIMITS, type Account } from '@lo/artifact';
 import {
@@ -29,7 +29,7 @@ import {
   type TermShownDetails,
   type TermWriter,
 } from '@lo/ui/overview';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 
 import { loginImage } from '../../../window/images.ts';
@@ -39,7 +39,7 @@ import { useTabState, withoutBidi } from '../../tab/window/shared.ts';
 import glossaryKeys from '../../glossary/keys.ts';
 import termKeys from '../../terms/keys.ts';
 import keys from '../keys.ts';
-import type { TermNow } from '../contract.ts';
+import type { RepoWorkflow, TermNow } from '../contract.ts';
 import type { StoredTerm } from '../jobs.ts';
 import {
   addsTerm,
@@ -51,6 +51,7 @@ import {
 } from './definitions.ts';
 import { useNow, useOffline } from './hooks.ts';
 import { stopIgnoringTerm } from './ignoring.ts';
+import { main } from './main.ts';
 import { namesIn } from './mentions.ts';
 import {
   definitionsLine,
@@ -62,13 +63,15 @@ import {
   STORE_TITLE,
   storeReason,
   WAITING_HIDDEN,
+  workflowWords,
 } from './says.ts';
+import { CHECKER_VERSION, INSTALL_REPO_COMMAND } from './skill.ts';
 import { changeFailures, dropFailure, sameSuggestion, type ChangeFailure } from './changes.ts';
 import { Changed } from './EditTerm.tsx';
 import { readAction } from './States.tsx';
 import { termMenu } from './termMenu.ts';
 import { expandedRows } from './expanded.ts';
-import { readTermsAgain, type RepoName, type StoreFailure } from './terms.ts';
+import { readTermsAgain, storeStates, type RepoName, type StoreFailure } from './terms.ts';
 import { working, workKey, type Working } from './working.ts';
 
 /** The command that goes to the Glossary section, from the line under the byline. */
@@ -93,7 +96,8 @@ const SHOW_GLOSSARY = `${glossaryKeys.feature}.show`;
 /**
  * What tab `tab`'s overview, of a pull request in `repo`, shows for each of its terms with the
  * repo's definitions, `definitions` (`useDefinitions`), once it shows, and the note its Glossary
- * section has when they can't be used. Who wrote a definition ages as it stays on screen.
+ * section has when they can't be used, or its terms didn't join them. Who wrote a definition ages as
+ * it stays on screen.
  */
 export function useOverviewTerms(
   tab: string,
@@ -108,12 +112,20 @@ export function useOverviewTerms(
   const off = useOffline(tab);
   const { terms, subject } = definitions ?? {};
   const open = subject?.state !== undefined && isOpen(subject.state);
+  const checkedAt = terms?.kind === 'read' ? terms.checkedAt : null;
+  const workflow = useWorkflow(tab, (definitions?.late ?? 0) > 0, checkedAt);
+  const wrong = workflow && workflowWords(workflow, CHECKER_VERSION);
   const note = useMemo(
     () =>
       terms?.kind === 'unreadable' ? (
         <StoreNote tab={tab} why={terms.why} waits={open} />
-      ) : undefined,
-    [tab, terms, open],
+      ) : (
+        // Over the terms that didn't join, with the command that writes the workflow.
+        wrong && (
+          <Problem layout="inline" tone="warn" {...wrong} commands={[INSTALL_REPO_COMMAND]} />
+        )
+      ),
+    [tab, terms, open, wrong],
   );
   const names = useMemo(() => definitions && namesIn(definitions), [definitions]);
   const foot = useMemo(
@@ -566,6 +578,39 @@ function StoreNote({ tab, why, waits }: { tab: string; why: StoreFailure; waits:
       details={details === undefined ? undefined : withoutBidi(details)}
     />
   );
+}
+
+/**
+ * Which overview workflow tab `tab`'s repo has, once main says: asked only where some of the pull
+ * request's terms didn't join the glossary, `late`, and the account can push, so it can merge what
+ * would put it right. Asked again each time the glossary is read, at `checkedAt`, as someone may have
+ * by then, and nothing's known where it can't be read.
+ */
+function useWorkflow(
+  tab: string,
+  late: boolean,
+  checkedAt: number | null,
+): RepoWorkflow | undefined {
+  const push = useTabState(storeStates, tab, (state) => state?.push === true);
+  const [said, setSaid] = useState<{ tab: string; workflow: RepoWorkflow }>();
+  const asks = late && push;
+  useEffect(() => {
+    if (!asks) return undefined;
+    let live = true;
+    main()
+      .workflow({ id: tab })
+      .then((workflow) => {
+        if (live) setSaid({ tab, workflow });
+      })
+      .catch((error: unknown) => {
+        console.error("Lo couldn't read the repo's overview workflow:", error);
+        if (live) setSaid(undefined);
+      });
+    return () => {
+      live = false;
+    };
+  }, [tab, asks, checkedAt]);
+  return asks && said?.tab === tab ? said.workflow : undefined;
 }
 
 /** What to do about the repo's definitions not being read, `why`: none where `tryAgain` can't help. */

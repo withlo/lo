@@ -1,8 +1,9 @@
 // What the overview's view says: who wrote it and when, and whose copy it is; why it can't be shown
 // (its findings by line, its sizes by kind, the format it's in) and why it couldn't be fetched,
 // with when it's fetched again; what it suggests and what waits for its merge; why the repo's
-// definitions can't be used, and why a term's row can't offer what they hold. Plain functions of
-// what main and the check found, so each wording is tested alone.
+// definitions can't be used, why its workflow added none of what waited, and why a term's row can't
+// offer what they hold. Plain functions of what main and the check found, so each wording is tested
+// alone.
 
 import {
   FORMAT,
@@ -16,7 +17,7 @@ import { ago, bytes, clock, plainName } from '@lo/ui';
 
 import { explain } from '../../../window/explain.ts';
 import type { PullState } from '../../tab/contract.ts';
-import type { Byline, OverviewCommit, Problem } from '../contract.ts';
+import type { Byline, OverviewCommit, Problem, RepoWorkflow } from '../contract.ts';
 import type { Copy } from './facts.ts';
 import type { StoreFailure } from './terms.ts';
 
@@ -274,6 +275,42 @@ export const JOINED_UNKNOWN = 'Not known yet whether it joined the glossary';
 /** What a term that still waits for pull request `number` says of it, once it's known it does. */
 export function didntJoin(number: number): string {
   return `Didn’t join the glossary when #${number} merged`;
+}
+
+/** What's wrong with a repo's overview workflow, and what the command under it does about it. */
+export interface WorkflowWords {
+  readonly title: string;
+  readonly reason: string;
+}
+
+const NO_WORKFLOW: WorkflowWords = {
+  title: 'No overview workflow',
+  reason: 'Terms join at merge only with it. Run this in your clone, then merge what it adds.',
+};
+const OLD_WORKFLOW: WorkflowWords = {
+  title: 'Overview workflow out of date',
+  reason: 'Run this in your clone, then merge what it changes.',
+};
+
+/** The order of versions, each three numbers: `0.1.9` before `0.1.10`. */
+const VERSIONS = new Intl.Collator('en', { numeric: true });
+
+/**
+ * Why a merged pull request's terms didn't join, where the repo's `workflow` says: it has none, or
+ * one that runs a checker older than `carried`, the version Lo carries. Nothing where it doesn't.
+ */
+export function workflowWords(workflow: RepoWorkflow, carried: string): WorkflowWords | undefined {
+  switch (workflow.kind) {
+    case 'none':
+      return NO_WORKFLOW;
+    case 'installed':
+      return VERSIONS.compare(workflow.version, carried) < 0 ? OLD_WORKFLOW : undefined;
+    case 'unknown':
+      return undefined;
+    default:
+      workflow satisfies never;
+      return undefined;
+  }
 }
 
 /** The note on a new term's name, `name`, that the glossary has. */

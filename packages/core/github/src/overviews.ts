@@ -4,8 +4,8 @@
  * files, as they are, by their IDs, or one by its path in the commit, before the commit's tree has
  * named its ID. The tree is {@link repoTree}'s. With them, which pull requests in a repository have
  * an overview, as a stack's tree marks its layers; the refs a base repository keeps copies of forks'
- * overviews on; a stack's overview's refs; and any other ref Lo reads the same way, such as the
- * repository's definitions'.
+ * overviews on; a stack's overview's refs; any other ref Lo reads the same way, such as the
+ * repository's definitions'; and the overview workflow's file.
  */
 
 import type { Conditional, GithubClient } from './client.ts';
@@ -359,6 +359,44 @@ export async function fileBytes(
     // GitHub breaks it into lines.
     return base64Decode(file.text('content').replaceAll(/\s/g, ''));
   });
+}
+
+/** The most of the overview workflow's file Lo reads, in bytes: far more than it has. */
+export const WORKFLOW_LIMIT = 64 * 1024;
+
+/**
+ * What a repository's default branch has where its overview workflow goes: nothing; a file, with its
+ * `text`; or something Lo reads nothing of: a folder, a link, or a file past
+ * {@link WORKFLOW_LIMIT}.
+ */
+export type WorkflowFile = { kind: 'none' } | { kind: 'file'; text: string } | { kind: 'other' };
+
+/** The REST path of the overview workflow's file on `repo`'s default branch. */
+export function workflowPath(repo: RepoRef): string {
+  return `/repos/${repo.owner}/${repo.name}/contents/.github/workflows/lo-overview.yml`;
+}
+
+/** GitHub's answer for that file, read. A folder's is a list. */
+export function readWorkflowFile(json: unknown): WorkflowFile {
+  if (Array.isArray(json)) return { kind: 'other' };
+  const file = new Fields(json, 'file');
+  if (file.text('type') !== 'file' || file.integer('size') > WORKFLOW_LIMIT) {
+    return { kind: 'other' };
+  }
+  // Its base64 comes in lines.
+  const bytes = base64Decode(file.text('content').replace(/\s/g, ''));
+  if (!bytes) throw unexpected("the file isn't in base64");
+  return { kind: 'file', text: new TextDecoder().decode(bytes) };
+}
+
+/** The overview workflow's file on `repo`'s default branch, for an account that can read it. */
+export async function workflowFile(client: GithubClient, repo: RepoRef): Promise<WorkflowFile> {
+  try {
+    return await client.get(workflowPath(repo), readWorkflowFile);
+  } catch (error) {
+    if (error instanceof GithubError && error.detail.kind === 'notFound') return { kind: 'none' };
+    throw error;
+  }
 }
 
 /** `sha`, if it's an object's ID as GitHub writes one: 40 hex digits, or 64. */
