@@ -2364,6 +2364,25 @@ describe('an approval GitHub took', () => {
     }
   });
 
+  test('counts no more once a later review of yours is found, though not what that said', async () => {
+    vi.useFakeTimers();
+    const taken = new TakenStore(reviewsDatabase());
+    const at = Date.now();
+    const approval = { state: 'APPROVED', head: HEAD, sentAt: at, at, was: new Set<string>() };
+    taken.keep('rozed-bot', PULL, approval);
+    const { made, state } = setup({
+      taken,
+      pending: pendingOn(HEAD),
+      answers: [lost()],
+      reads: [{ reviews: [review({ id: 'PRR_1', state: 'DISMISSED' })], ahead: 0 }],
+    });
+    await made.submit('t1', HEAD, 'REQUEST_CHANGES', 'Hold on.');
+    expect(taken.list()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(CATCHES_UP);
+    expect(state()).toBeNull();
+    expect(taken.list()).toEqual([]);
+  });
+
   test('is kept for a day, and one Lo can’t read is left out', () => {
     const database = reviewsDatabase();
     let now = Date.now();
