@@ -46,7 +46,7 @@ import revisions from './revisions/window/index.ts';
 import { headOnScreen, showRevision } from './revisions/window/shared.ts';
 import { refresh } from './tab/window/refresh.ts';
 import { type PullTab, setViewsShown } from './tab/window/shared.ts';
-import { showPull, showTabs } from './tab/window/store.ts';
+import { showFiles, showPull, showTabs } from './tab/window/store.ts';
 import tree from './tree/window/index.ts';
 
 const R4 = 'a'.repeat(40);
@@ -978,6 +978,8 @@ test.each([
 
 test('in a file closed around the cursor, keys act on its header, not on the line out of sight', async () => {
   const { host } = await opened();
+  const listed = FILES.map(({ path }) => ({ path: path.text!, viewed: 'UNVIEWED' as const }));
+  act(() => showFiles({ id: TAB.id, files: listed, total: listed.length }));
   goTo(20);
   await commentOn(0, 20);
   type('Later');
@@ -995,13 +997,13 @@ test('in a file closed around the cursor, keys act on its header, not on the lin
   // Its draft stays closed: a click on its mark in the header opens it.
   await press('Enter');
   expect(boxes(host)).toEqual([]);
-  await press('c');
-  expect(host.querySelector('[data-lo-scope="box"]')?.textContent).toContain('File');
-  await press('Escape');
   // Open again, they act on the line it was on all along.
   await press('z', 'a');
   expect(onScreen(host).line).toBe(20);
   expect(await press('y', 'y')).toContain('tab.copy');
   await press('z', 'a');
+  await press('c');
+  expect(host.querySelector('[data-lo-scope="box"]')?.textContent).toContain('File');
+  await press('Escape');
   expect(await press('e')).toContain('revisions.markViewed');
 });

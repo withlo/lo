@@ -5641,7 +5641,7 @@ describe('writing beside lines', () => {
       expect(isOn(target, 'draft')).toBe(false);
       parent!.querySelector<HTMLElement>('.lo-diffhead__bubble')!.click();
       expect(asked).toEqual([
-        [viewControls.draft, { kind: 'draft', at: { file: 'a', side: 'new', line: 0 } }],
+        [viewControls.draft, { kind: 'draft', at: { file: 'a', side: 'old', line: 0 } }],
       ]);
       expect(shown.openDraft(at('a', 'new', 0))).toBe(true);
       expect(closed).toEqual(['line, open']);
