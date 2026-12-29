@@ -2006,12 +2006,17 @@ class View implements DiffView {
   openThread(id: string, open: boolean | 'toggle'): boolean {
     // Beside lines a thread opens in the popover, which this closes, and nothing else.
     if (this.#mode === 'beside') return this.#beside.openThread(id, open);
+    return this.#openThread(id, open, true);
+  }
+
+  /** Opens or closes thread `id` between lines, as the reader `asked`, or had it in another view. */
+  #openThread(id: string, open: boolean | 'toggle', asked: boolean): boolean {
     const host = this.#hosts.get(id);
     if (!host) return false;
     const next = open === 'toggle' ? !host.open : open;
     if (next === host.open) return true;
     this.#release(host);
-    host.setOpen(next);
+    host.setOpen(next, asked);
     // Its bubble says so: a file's thread's, in the file's header.
     const file = this.#index.get(host.thread.at.file);
     if (file !== undefined) {
@@ -4095,7 +4100,7 @@ class View implements DiffView {
   goOn({ threads, pinned }: Omit<Left, 'files'>): void {
     if (this.#mode === 'between') {
       this.#keepTop(() => {
-        for (const [id, open] of threads) this.openThread(id, open);
+        for (const [id, open] of threads) this.#openThread(id, open, false);
       }, true);
     }
     if (pinned) this.#beside.goOn(pinned);

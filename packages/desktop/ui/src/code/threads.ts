@@ -167,11 +167,11 @@ export class ThreadHost {
     return true;
   }
 
-  /** Opens or collapses it, as the reader asked: its next change of size is theirs. */
-  setOpen(open: boolean): void {
+  /** Opens or collapses it, as the reader `asked`: then its next change of size is theirs. */
+  setOpen(open: boolean, asked = true): void {
     if (open === this.#open) return;
     this.#open = open;
-    this.#asked = true;
+    if (asked) this.#asked = true;
     this.#content?.update(this.thread);
   }
 
