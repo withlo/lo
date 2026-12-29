@@ -706,6 +706,24 @@ describe('editing', () => {
     expect(last()).toEqual([]);
   });
 
+  test('of one GitHub can’t find as it goes says it’s gone, or out of the account’s sight with its pull request', async () => {
+    const fake = poller([{ refusal: 'gone' }, { refusal: 'gone' }]);
+    const { made, last } = writer(fake);
+    await made.editing('t1', EDIT, 'Start higher?');
+    fake.comments.set(MINE, { body: 'Start higher?' });
+    expect(await made.edit('t1', EDIT, 'Mine.')).toEqual({
+      kind: 'refused',
+      refusal: { kind: 'gone' },
+    });
+    fake.pull.seen = false;
+    expect(await made.edit('t1', EDIT, 'Mine.')).toEqual({
+      kind: 'refused',
+      refusal: { kind: 'github', message: 'rozed-bot can no longer see this pull request.' },
+    });
+    expect(fake.sent).toHaveLength(2);
+    expect(last()).toMatchObject([{ text: 'Mine.', sending: null, sent: null }]);
+  });
+
   test('an answer that was lost is settled by the comment’s text in a read made after', async () => {
     vi.useFakeTimers();
     const cases: [Now | undefined, string, object[]][] = [
