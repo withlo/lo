@@ -603,9 +603,12 @@ const harness = {
     note.style.cssText = `flex: none; height: ${height}px`;
     root().before(note);
   },
-  /** `src/a.ts`'s 60 lines come, in the scene where they're on their way, as the app has them come. */
-  come(): void {
-    const a = linesOf('a', 60);
+  /**
+   * `src/a.ts`'s lines come, `count` of them, in the scene where they're on their way, as the app has
+   * them come.
+   */
+  come(count = 60): void {
+    const a = linesOf('a', count);
     const lines = { old: [], new: a };
     const diff = diffText(undefined, textOf(a));
     view().keepStill(() => view().setLines([{ id: 'a', lines, diff }]));
