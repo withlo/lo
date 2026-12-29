@@ -17,7 +17,7 @@ import {
 } from '../../../window/commands/notices.tsx';
 import { client } from '../../../window/ipc.ts';
 import { pendingIn, reviewNow, reviewUploading } from '../../comments/window/shared.ts';
-import { howComments, SUBMIT_THERE, UPLOADING } from '../../review/contract.ts';
+import { changesIn, howComments, SUBMIT_THERE, UPLOADING } from '../../review/contract.ts';
 import {
   headLoading,
   headOnScreen,
@@ -95,8 +95,10 @@ export function oldWhy(tab: PullTab, state: MergeState): string | undefined {
 /** Why an approval from view `view` can't go now, for a comment that goes with it. */
 function heldIn(view: string): string | undefined {
   if (reviewUploading(view)) return UPLOADING;
-  const { size } = reviewNow(view).checked;
-  return size === 0 ? undefined : howComments('checking', size);
+  const { checked } = reviewNow(view);
+  return checked.size === 0
+    ? undefined
+    : howComments('checking', checked.size, changesIn(checked.values()));
 }
 
 /** What `tab`'s merge panel shows of `state`, for its main button and `a`. */

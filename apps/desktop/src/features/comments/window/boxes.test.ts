@@ -62,6 +62,7 @@ import type {
   DraftPlaceRow,
   DraftRow,
   SendOutcome,
+  ThreadCommentRow,
   ThreadRow,
   UploadOutcome,
 } from '../contract.ts';
@@ -102,8 +103,9 @@ import {
   lastDiscarded,
   leaveBoxes,
   leavingFrom,
-  leftOut,
+  joinReview,
   markDrafts,
+  missed,
   undiscard,
   undiscarding,
   UNDO_TIME,
@@ -2839,7 +2841,7 @@ describe('a box on a code block', () => {
       const second = await open('And here');
       say(onFile);
       await vi.waitFor(() => expect(box.state.refusal).toEqual({ kind: 'elsewhere' }));
-      expect(leftOut.get(VIEW)).toEqual({ unsent: 1, unconfirmed: 0 });
+      expect(missed.get(VIEW)).toEqual([NOT_SENT]);
       expect(asked('comments.send')).toEqual([]);
       await vi.waitFor(() =>
         expect(second.state).toMatchObject({
@@ -5423,6 +5425,10 @@ function standsAs(sending: 'checking' | 'notPosted' | 'unknown'): void {
   standsOnFive({ sending, ...(sending !== 'notPosted' && { sent: 'Ship it?' }) });
 }
 
+/** What's missed of a comment that goes in the review: it wasn't sent, or nobody can say. */
+const NOT_SENT = { edit: undefined, unsure: false };
+const UNSURE = { edit: undefined, unsure: true };
+
 /** A comment of a review that waits, its answer lost, which main looks for. */
 async function reviewed() {
   mainHas();
@@ -5433,7 +5439,7 @@ async function reviewed() {
   answer({ kind: 'lost' });
   await done;
   standsAs('checking');
-  expect(leftOut.get(VIEW)).toEqual({ unsent: 0, unconfirmed: 0 });
+  expect(missed.get(VIEW)).toEqual([]);
   return { drawn, box, id: sentId(box.send!) };
 }
 
@@ -5725,8 +5731,8 @@ describe('beside lines', () => {
 
   describe('in a review pressed since', () => {
     test.each([
-      ['notPosted', { unsent: 1, unconfirmed: 0 }],
-      ['unknown', { unsent: 0, unconfirmed: 1 }],
+      ['notPosted', NOT_SENT],
+      ['unknown', UNSURE],
     ] as const)(
       'it says nothing itself as it’s %s, is left out, and can be shown',
       async (how, left) => {
@@ -5738,14 +5744,14 @@ describe('beside lines', () => {
           .slice(boxes)
           .filter(({ composer, options }) => composer.focused > 0 || options?.focus);
         expect(focused).toEqual([]);
-        expect(leftOut.get(VIEW)).toEqual(left);
+        expect(missed.get(VIEW)).toEqual([left]);
         expect(showing(VIEW, ['C_other'])).toBeUndefined();
         showing(VIEW, ['C_other', id])!();
         expect(boxIn(drawn.at(-1)!)).toBe(box);
         expect(drawn.at(-1)).toMatchObject({ options: { focus: true } });
         // Discarded, there's nothing left out, nor to show.
         act(box, 'discard');
-        expect(leftOut.get(VIEW)).toEqual({ unsent: 0, unconfirmed: 0 });
+        expect(missed.get(VIEW)).toEqual([]);
         expect(showing(VIEW, [id])).toBeUndefined();
       },
     );
@@ -5773,16 +5779,75 @@ describe('beside lines', () => {
       const first = await sendLater(box);
       first.answer(refused);
       await first.done;
-      expect(leftOut.get(VIEW)).toEqual({ unsent: 1, unconfirmed: 0 });
+      expect(missed.get(VIEW)).toEqual([NOT_SENT]);
       const again = await sendLater(box);
-      expect(leftOut.get(VIEW)).toEqual({ unsent: 0, unconfirmed: 0 });
+      expect(missed.get(VIEW)).toEqual([]);
       expect(unsentAmong(VIEW, [sentId(box.send!)])).toBeUndefined();
       again.answer(refused);
       await again.done;
       answers['comments.send'] = () => refused;
       await send(box, 'now');
       expect(box.state.refusal).toEqual(refused.refusal);
-      expect(leftOut.get(VIEW)).toEqual({ unsent: 0, unconfirmed: 0 });
+      expect(missed.get(VIEW)).toEqual([]);
+    });
+
+    test.each(['GitHub refused it', 'Lo found it never came'])(
+      'it’s left out whatever’s typed in it since, until it’s sent again: %s',
+      async (how) => {
+        const { box, drawn } = how.startsWith('Lo') ? await reviewed() : await opened();
+        if (how.startsWith('Lo')) standsAs('notPosted');
+        else {
+          answers['comments.send'] = () => ({ kind: 'refused', refusal: { kind: 'quit' } });
+          await send(box, 'review');
+        }
+        expect(missed.get(VIEW)).toEqual([NOT_SENT]);
+        drawn.at(-1)!.on.change('Ship it now?');
+        // Main says no more of how it went, once it has what's typed.
+        standsOnFive({ text: 'Ship it now?' });
+        expect(box.state).toMatchObject({ sending: null });
+        box.set({ refusal: undefined });
+        expect(missed.get(VIEW)).toEqual([NOT_SENT]);
+        expect(unsentAmong(VIEW, [sentId(box.send!)])).toBe(box);
+        // With nothing in it, there's nothing to send.
+        box.set({ text: '' });
+        expect(missed.get(VIEW)).toEqual([]);
+        box.set({ text: 'Ship it now?' });
+        expect(missed.get(VIEW)).toEqual([NOT_SENT]);
+        const { answer, done } = await sendLater(box);
+        expect(missed.get(VIEW)).toEqual([]);
+        answer(TAKEN);
+        await done;
+        expect(missed.get(VIEW)).toEqual([]);
+      },
+    );
+
+    test('one main sent before this window was there goes in it once the pending review is known', () => {
+      threads.whenReviewComes(joinReview);
+      onTestFinished(() => threads.whenReviewComes(() => undefined));
+      const mine = threadRow('T_mine', 9);
+      mainHas({ ...mine, comments: mine.comments.map((each) => ({ ...each, state: 'PENDING' })) });
+      fakeDiff();
+      const lost = (['checking', 'unknown'] as const).map((sending, at) =>
+        row(onLines(null, 5 + at), 'Ship it?', {
+          sending,
+          sent: 'Ship it?',
+          send: `e1d1a1b2-52a5-4d0b-8a53-0f6a4b0f1a0${at}`,
+          restored: true,
+        }),
+      );
+      takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: lost });
+      expect(shownStates()).toEqual(['PENDING', 'SUBMITTED']);
+      const is = (kind: 'none' | 'pending') =>
+        threads.takeReview({
+          id: VIEW,
+          review: kind === 'none' ? { kind } : { kind, id: 'PRR_1', commit: HEAD, comments: 1 },
+        });
+      // The review it may have started may be read later.
+      is('none');
+      expect([shownStates(), missed.get(VIEW)]).toEqual([['PENDING', 'SUBMITTED'], []]);
+      is('pending');
+      expect([shownStates(), missed.get(VIEW)]).toEqual([['PENDING', 'PENDING'], [UNSURE]]);
+      expect(threads.held.get(VIEW).review?.review).toMatchObject({ comments: 2 });
     });
 
     test('it says so itself once Lo looks for it again, whatever the review said', async () => {
@@ -6332,6 +6397,11 @@ function shownRows(): readonly ThreadRow[] {
   return threads.held.get(VIEW).threads?.threads ?? [];
 }
 
+/** Whether each of their comments is pending, or posted. */
+function shownStates(): ThreadCommentRow['state'][] {
+  return shownRows().flatMap(({ comments }) => comments.map(({ state }) => state));
+}
+
 /** The IDs of the comments in each of {@link shownRows}. */
 function shownComments(): string[][] {
   return shownRows().map(({ comments }) => comments.map(({ id }) => id));
@@ -6774,6 +6844,9 @@ describe('acting on a thread', () => {
     expect(drawn[1]).toMatchObject({ at: { thread: 'T2' }, composer: { text: 'Mine, edited.' } });
     expect(box.state.refusal).toMatchObject({ kind: 'github' });
     expect([...editing.get(VIEW)]).toEqual(['C_mine']);
+    // A review says which comment it is, and shows its box.
+    expect(missed.get(VIEW)).toEqual([{ edit: 'C_mine', unsure: false }]);
+    expect(unsentAmong(VIEW, ['C_mine'])).toBe(box);
   });
 
   test('an edit whose answer was lost is GitHub’s as soon as the threads show it', async () => {

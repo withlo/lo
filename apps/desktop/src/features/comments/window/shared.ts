@@ -27,7 +27,7 @@ import {
   boxFocused,
   boxOpen,
   leavingFrom as leaving,
-  leftOut,
+  missed,
   showDraft,
   takeBack as takeBackBox,
   takeOffer,
@@ -224,7 +224,7 @@ export function pendingIn(view: string, login: string): string[] {
 
 /** What goes with a review submitted from view `view` now. */
 export function reviewNow(view: string): ReviewNow {
-  return goesNow(threadsOf(view), acting.get(view), outbox.get(view), leftOut.get(view));
+  return goesNow(threadsOf(view), acting.get(view), outbox.get(view), missed.get(view));
 }
 
 /** {@link reviewNow}, again as it changes. */
@@ -232,7 +232,7 @@ export function useReviewNow(view: string): ReviewNow {
   const rows = useThreads(view);
   const acts = useTabState(acting, view);
   const going = useTabState(outbox, view);
-  const left = useTabState(leftOut, view);
+  const left = useTabState(missed, view);
   return useMemo(() => goesNow(rows, acts, going, left), [rows, acts, going, left]);
 }
 

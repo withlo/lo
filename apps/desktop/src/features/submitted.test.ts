@@ -219,7 +219,7 @@ test('pressed while Lo looks for one of them, it waits from the press, and theyâ
   mainHas(commented('T1', 'PRR_1'));
   mainCounts('PRR_1', 1);
   adds('two', 'checking');
-  expect([...reviewNow(id).checked]).toEqual([sentId('two')]);
+  expect([...reviewNow(id).checked]).toEqual([[sentId('two'), 'comment']]);
   press();
   const both = { threads: ['T1', sentId('two')], counted: 2 };
   expect(pending()).toEqual(both);

@@ -3,7 +3,7 @@
 // your own, Approve and Request changes dimmed with why; its main button named for the verdict,
 // which `⇥` changes from anywhere in it, and `⌘⏎` presses; and what a press that can't go says.
 
-import { act } from 'react';
+import { act, type Ref } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, expect, onTestFinished, test, vi } from 'vitest';
 
@@ -34,9 +34,11 @@ vi.mock('../../tab/window/shared.ts', async (original) => ({
   tabHolding: () => ({ id: 'v0', kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 94 }),
 }));
 
+const NONE_LEFT = vi.hoisted(() => ({ unsent: 0, unconfirmed: 0, unsaved: 0, unsure: 0 }));
+
 /** What goes with a review now, and the comments that can be shown, to send again, and those that were. */
 const written = vi.hoisted(() => ({
-  now: { threads: [], checked: new Set(), left: { unsent: 0, unconfirmed: 0 } } as ReviewNow,
+  now: { threads: [], checked: new Map(), left: NONE_LEFT } as ReviewNow,
   unsent: [] as string[],
   shown: [] as string[],
 }));
@@ -51,7 +53,11 @@ vi.mock('../../comments/window/shared.ts', async (original) => ({
 }));
 
 // The summary's editor is the comment box's, tested with it.
-vi.mock('./Summary.tsx', () => ({ Summary: () => null }));
+vi.mock('./Summary.tsx', () => ({
+  Summary: ({ editor }: { editor: Ref<HTMLTextAreaElement> }) => (
+    <textarea ref={editor} aria-label="Summary" />
+  ),
+}));
 
 const bridge = installBridge({
   'review.submit': () => new Promise(() => undefined),
@@ -66,7 +72,7 @@ beforeAll(() => {
 });
 
 afterEach(() => {
-  written.now = { threads: [], checked: new Set(), left: { unsent: 0, unconfirmed: 0 } };
+  written.now = { threads: [], checked: new Map(), left: NONE_LEFT };
   written.unsent = [];
   written.shown = [];
   act(() => {
@@ -142,6 +148,7 @@ const press = (key: string, more: KeyboardEventInit = {}) =>
   });
 
 const status = () => dialog()?.querySelector('[role="status"]')?.textContent;
+const summary = () => dialog()?.querySelector('textarea');
 
 test('someone else’s pull request offers every verdict, and `⇥` goes round them, naming the button', () => {
   render('COMMENT');
@@ -238,7 +245,23 @@ test.each([
   expect(bridge.calls).toEqual([]);
   leaves();
   expect(reviewStore.getState().dialog).toBeUndefined();
-  expect(sents.get('v0')).toBeUndefined();
+  expect(bridge.calls).toEqual([['review.takeBack', { id: 'v0' }]]);
+});
+
+test('Cancel takes it back for as long as it says Cancel, and once its answer is lost, it says Close', () => {
+  render('APPROVE');
+  bridge.calls.length = 0;
+  act(() => {
+    sents.set('v0', { event: 'APPROVE', on: HEAD, pending: 'PRR_1', stage: 'lost' });
+    submitting.set('v0', 'checking');
+  });
+  expect(buttons()[0]).toBe('Close');
+  act(() => {
+    sents.set('v0', { event: 'APPROVE', on: HEAD, pending: 'PRR_1', stage: 'going' });
+    submitting.set('v0', 'sending');
+  });
+  expect(buttons()).toEqual(['Cancel', 'Approving…']);
+  press('Escape');
   expect(bridge.calls).toEqual([['review.takeBack', { id: 'v0' }]]);
 });
 
@@ -258,8 +281,8 @@ const pendingSays = () =>
 test('it says which comment the review waits for, and what’s left out, and still submits', () => {
   written.now = {
     threads: [pendingThread('C_1', 5), pendingThread('C_2', 9)],
-    checked: new Set(['C_2']),
-    left: { unsent: 1, unconfirmed: 0 },
+    checked: new Map([['C_2', 'comment']]),
+    left: { ...NONE_LEFT, unsent: 1, unsaved: 1 },
   };
   render('APPROVE');
   expect(pendingSays()).toEqual([
@@ -267,6 +290,7 @@ test('it says which comment the review waits for, and what’s left out, and sti
     'a.ts · line 9Says C_2.Checking…',
     '1 comment isn’t confirmed yet. The review waits for it.',
     '1 comment wasn’t sent, so it’s left out.',
+    '1 edit wasn’t saved, so the old text goes.',
   ]);
   press('Enter', { metaKey: true });
   expect(reviewStore.getState().dialog).toBeUndefined();
@@ -274,7 +298,7 @@ test('it says which comment the review waits for, and what’s left out, and sti
 });
 
 test('it says what’s left out where nothing goes with it, too', () => {
-  written.now = { ...written.now, left: { unsent: 0, unconfirmed: 2 } };
+  written.now = { ...written.now, left: { ...NONE_LEFT, unconfirmed: 2 } };
   render('APPROVE', 'mira-chen', 0);
   expect(pendingSays()).toEqual(['2 comments aren’t confirmed, so they’re left out.']);
   expect(dialog()?.textContent).not.toContain('pending comment');
@@ -298,20 +322,37 @@ const showsComment = () =>
     ({ textContent }) => textContent === 'Show comment',
   );
 
-test('back for a comment that wasn’t sent, it starts on what shows that, and `⌘⏎` submits from there', async () => {
+test('back for a comment that wasn’t sent, it starts on what shows that, and `⌘⏎` submits from there once it’s been there a moment', async () => {
+  const clock = vi.spyOn(Event.prototype, 'timeStamp', 'get').mockReturnValue(1_000);
+  onTestFinished(() => clock.mockRestore());
   await renderFailed(true);
   expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe(
     'Couldn’t approve aaaaaaa 1 comment wasn’t sent.',
   );
   expect(showsComment()).toBeDefined();
   expect(document.activeElement).toBe(showsComment());
+  // Pressed as it comes, whatever was pressed before, it was meant for what was there.
+  clock.mockReturnValue(1_020);
+  press('Enter', { metaKey: true });
+  expect(sents.get('v0')).toMatchObject({ stage: 'failed' });
+  clock.mockReturnValue(1_400);
+  press('Tab');
   press('Enter', { metaKey: true });
   expect(sents.get('v0')).toMatchObject({ stage: 'going' });
 });
 
 test('opened by the reader, it offers the same, and starts where it always does', async () => {
   await renderFailed(false);
-  expect(document.activeElement).not.toBe(showsComment());
+  expect(document.activeElement).toBe(summary());
+  // Between it and the summary, `⇥` and `⇧⇥` move focus, and change the verdict anywhere else.
+  press('Tab', { shiftKey: true });
+  expect(document.activeElement).toBe(showsComment());
+  press('Tab');
+  expect(document.activeElement).toBe(summary());
+  expect(buttons()).toContain('Approve');
+  press('Tab');
+  expect(document.activeElement).toBe(summary());
+  expect(buttons()).toContain('Comment');
   act(() => showsComment()?.click());
   expect(reviewStore.getState().dialog).toBeUndefined();
   expect(written.shown).toEqual(['C_1']);

@@ -11,7 +11,7 @@ import { z } from 'zod';
 
 import { defineContract, reply } from '../../ipc/contract.ts';
 import { login as account } from '../accounts/contract.ts';
-import { BODY_LIMIT } from '../comments/contract.ts';
+import { BODY_LIMIT, type Unsettled } from '../comments/contract.ts';
 import { oid, pullOpening, tabId, type PullOpening } from '../tab/contract.ts';
 
 /** What submitting a review does, by GraphQL's names: `@lo/review`'s `ReviewEvent`. */
@@ -20,8 +20,8 @@ export type ReviewEventRow = z.output<typeof reviewEvent>;
 
 /**
  * Where submitting from a view stands, while it does: `waiting`, while Lo looks for a comment that
- * goes with it whose answer was lost, or an edit or a delete, before which nothing goes, and it can
- * still be taken back (`takeBack`); `sending`, while it waits its turn or for GitHub's answer;
+ * goes with it whose answer was lost, or an edit or a delete, before which nothing goes; `sending`,
+ * while it waits its turn, until which it can be taken back (`takeBack`), or for GitHub's answer;
  * `checking`, once GitHub's answer was lost, until a read of your reviews says whether it was
  * submitted; `notSubmitted`, when it found it wasn't; `unknown`, when it couldn't tell, until a look
  * the reader asks for (`check`) does.
@@ -50,7 +50,7 @@ const heldReview = z.strictObject({
  * - `summaryUnseen`: Lo keeps a summary the dialog hadn't got yet as it was pressed;
  * - `uploading`: a comment you pressed to go in it waits for a file in it to upload;
  * - `comments`: `comments` keep it from going as it was pressed, for `why` ({@link howComments}), by
- *   the IDs the dialog listed them by;
+ *   the IDs the dialog listed them by, `edits` of them for an edit, and `deletes` for their delete;
  * - `ownPullRequest`: you opened it, and GitHub takes only comments from its author;
  * - `approved`: it would approve again, saying nothing more, what GitHub just took your approval of;
  * - `paused`: GitHub asked Lo to hold off writing until `until`;
@@ -88,6 +88,8 @@ export const submitRefusal = z.discriminatedUnion('kind', [
       'changed',
     ]),
     comments: z.array(z.string()).nonempty(),
+    edits: z.number().int().positive().optional(),
+    deletes: z.number().int().positive().optional(),
   }),
   z.strictObject({ kind: z.literal('ownPullRequest') }),
   z.strictObject({ kind: z.literal('approved') }),
@@ -160,15 +162,42 @@ export const IN_A_LAYER = 'Show a single layer to submit a review';
 /** Why your review can't go yet: a file in what goes with it is on its way in. */
 export const UPLOADING = 'A file is still uploading';
 
+/** How many of the comments GitHub hasn't answered for that's so of for an edit, or for their delete. */
+interface Changes {
+  readonly edits?: number | undefined;
+  readonly deletes?: number | undefined;
+}
+
+/** How many of `unsettled`, what of each comment GitHub hasn't answered for, are of which change. */
+export function changesIn(unsettled: Iterable<Unsettled | undefined>): Changes {
+  const all = [...unsettled];
+  const of = (what: Unsettled) => all.filter((each) => each === what).length || undefined;
+  return { edits: of('edit'), deletes: of('delete') };
+}
+
+/** `count` comments, of which `edits` and `deletes` are said as those: "1 comment and 1 delete". */
+function named(count: number, { edits = 0, deletes = 0 }: Changes): string {
+  const each = [
+    [count - edits - deletes, 'comment'],
+    [edits, 'edit'],
+    [deletes, 'delete'],
+  ] as const;
+  const all = each.flatMap(([some, noun]) =>
+    some > 0 ? [`${some} ${noun}${some > 1 ? 's' : ''}`] : [],
+  );
+  return all.length > 2 ? `${all[0]}, ${all[1]} and ${all[2]}` : all.join(' and ');
+}
+
 /**
  * What keeps a review from going, of `count` comments: they weren't sent; edits of them weren't saved;
- * they're still there, though the reader deleted them (`undeleted`); whether they, an edit or a delete
+ * they're still there, though the reader deleted them (`undeleted`); whether they, or their `changes`,
  * went isn't known (`unconfirmed`), or isn't yet, while Lo looks (`checking`); or the reader `deleted`
  * or `changed` them as the review waited.
  */
 export function howComments(
   why: Extract<SubmitRefusal, { kind: 'comments' }>['why'],
   count: number,
+  changes: Changes = {},
 ): string {
   const one = count === 1;
   const comments = one ? '1 comment' : `${count} comments`;
@@ -180,9 +209,9 @@ export function howComments(
     case 'undeleted':
       return `${comments} you deleted ${one ? 'is' : 'are'} still in your pending review`;
     case 'unconfirmed':
-      return `${comments} ${one ? 'isn’t' : 'aren’t'} confirmed`;
+      return `${named(count, changes)} ${one ? 'isn’t' : 'aren’t'} confirmed`;
     case 'checking':
-      return `${comments} ${one ? 'isn’t' : 'aren’t'} confirmed yet`;
+      return `${named(count, changes)} ${one ? 'isn’t' : 'aren’t'} confirmed yet`;
     case 'deleted':
     case 'changed':
       return `You ${why} a comment in it`;
@@ -360,8 +389,9 @@ export const contract = defineContract('review', {
       reply: reply<SubmitOutcome>(),
     },
     /**
-     * Takes back the review pressed on view `id`'s pull request, while it's `waiting`: it never goes,
-     * and its summary stays. Replies whether there was one: any other is on its way, or over.
+     * Takes back the review pressed on view `id`'s pull request, up to the moment it leaves: it never
+     * goes, and its summary stays. Replies whether it was in time: where it wasn't, it has left, or is
+     * over.
      */
     takeBack: { input: z.strictObject({ id: tabId }), reply: reply<boolean>() },
     /**

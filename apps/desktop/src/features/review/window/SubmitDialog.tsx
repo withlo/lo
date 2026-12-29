@@ -7,6 +7,7 @@
 // looks, or, where a comment in it wasn't sent, with the way to that. One that waits for a comment in
 // it is taken back by the button that leaves; a click outside leaves it waiting. The dialog says so
 // before the press too, and what's left out. What can't go dims the button, or the verdict, with why.
+// `⇧⇥` goes from the summary to the button of what's wrong, and `⇥` back.
 
 import { Button, Dialog, Problem, SegmentedControl } from '@lo/ui';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -57,9 +58,6 @@ import { Summary } from './Summary.tsx';
 /** `⇥`, which chooses the next verdict, as every system shows it. */
 const NEXT = ['⇥'];
 
-/** The other way on, where Lo can't read all that would go. */
-const THERE = [{ label: SUBMIT_THERE, onClick: submitThere }];
-
 /**
  * The comments of your pending review that go with it, each with where it is and its opening, and
  * whether the review waits for it, as `now` has it; and under them what it waits for, and what's
@@ -74,7 +72,7 @@ function Pending({
   comments: readonly PendingComment[];
   now: ReviewNow;
 }) {
-  const lines = pendingLines(now.checked.size, now.left);
+  const lines = pendingLines(now);
   if (count === 0 && lines.length === 0) return null;
   return (
     <section aria-label="Pending comments" className="flex flex-col gap-6">
@@ -137,13 +135,21 @@ export function SubmitDialog() {
   usePauseEnd(useTabState(kepts, view)?.pausedUntil);
   const accounts = useAccounts();
   const editor = useRef<HTMLElement>(null);
-  const shows = useRef<HTMLButtonElement>(null);
+  // The button of what's wrong, if it has one.
+  const way = useRef<HTMLButtonElement>(null);
   // One that opened by itself, for a comment in it, starts on the way to that.
   const [first] = useState(() => ({
     get current(): HTMLElement | null {
-      return shows.current ?? editor.current;
+      const { back } = reviewStore.getState().dialog ?? {};
+      return (back === true ? way.current : null) ?? editor.current;
     },
   }));
+  const onStep = (by: 1 | -1) => {
+    const { activeElement: at } = document;
+    if (by === 1 && at !== null && at === way.current) editor.current?.focus();
+    else if (by === -1 && way.current && editor.current?.contains(at) === true) way.current.focus();
+    else stepVerdict(by);
+  };
   const label = (head: string) => revisionLabel(comparison, head);
 
   const step = stepNow();
@@ -164,10 +170,10 @@ export function SubmitDialog() {
   const off = step?.off;
   const why = open?.tried === true ? off : undefined;
   const problem = step?.problem;
+  // The other way on, where Lo can't read all that would go.
+  const there = [{ label: SUBMIT_THERE, onClick: submitThere, ref: way }];
   const missing = open && problem?.missing && showsMissing(open.view, problem.missing);
-  const comment = missing && [
-    { label: SHOW_COMMENT, onClick: missing, ref: open.back === true ? shows : undefined },
-  ];
+  const comment = missing && [{ label: SHOW_COMMENT, onClick: missing, ref: way }];
 
   return (
     <Dialog
@@ -181,7 +187,8 @@ export function SubmitDialog() {
       description={subject && open && subtitleOf(subject, open.number, label)}
       size="md"
       over={open?.over}
-      onStep={stepVerdict}
+      onStep={onStep}
+      unasked={open?.back === true}
       state={problem ? 'failed' : 'ask'}
       action={
         step && {
@@ -202,7 +209,7 @@ export function SubmitDialog() {
           widest: 'Request changes',
         }
       }
-      problem={problem && { ...problem, others: problem.onGithub ? THERE : comment }}
+      problem={problem && { ...problem, others: problem.onGithub ? there : comment }}
       initialFocus={first}
       container={document.getElementById('root')}
       testId="submit-review"

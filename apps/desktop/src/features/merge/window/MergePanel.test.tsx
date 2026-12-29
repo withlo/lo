@@ -22,6 +22,7 @@ import { beforeAll, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { notices, withdraw } from '../../../window/commands/notices.tsx';
 import { createRegistry, registry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
+import type { Unsettled } from '../../comments/contract.ts';
 import type * as CommentsShared from '../../comments/window/shared.ts';
 import type * as RevisionsShared from '../../revisions/window/shared.ts';
 import { showsRevision } from '../../revisions/window/shared.ts';
@@ -87,7 +88,11 @@ vi.mock('../../revisions/window/shared.ts', async (original) => ({
 const written = vi.hoisted(() => ({
   uploading: false,
   /** What goes with a review now, of which `checked` are looked for. */
-  review: { threads: [], checked: new Set<string>(), left: { unsent: 0, unconfirmed: 0 } },
+  review: {
+    threads: [],
+    checked: new Map<string, string>(),
+    left: { unsent: 0, unconfirmed: 0, unsaved: 0, unsure: 0 },
+  },
   heard: new Set<() => void>(),
 }));
 
@@ -176,7 +181,7 @@ beforeEach(() => {
   trying = () => true;
   kept = undefined;
   written.uploading = false;
-  written.review = { ...written.review, checked: new Set() };
+  written.review = { ...written.review, checked: new Map() };
   on.shown = HEAD;
   on.newer = null;
   on.compared = undefined;
@@ -236,10 +241,11 @@ function uploads(now: boolean): void {
   });
 }
 
-/** Lo looks for `ids`, comments that go in your pending review. */
-function looksFor(...ids: string[]): void {
+/** Lo looks for `unsettled`, each of a comment of your pending review. */
+function looksFor(...unsettled: Unsettled[]): void {
   act(() => {
-    written.review = { ...written.review, checked: new Set(ids) };
+    const checked = new Map(unsettled.map((what, at) => [`PRRC_${at}`, what]));
+    written.review = { ...written.review, checked };
     for (const listener of written.heard) listener();
   });
 }
@@ -1100,7 +1106,7 @@ it('approves nothing while a comment that goes with it waits for a file, and can
 
 it('approves nothing while Lo looks for a comment that goes with it, says so, and merges as ever', async () => {
   await opened(owedOf());
-  looksFor('PRRC_1');
+  looksFor('comment');
   // Merging waits for none.
   expect(primary()?.getAttribute('aria-disabled')).not.toBe('true');
   act(() => ship());
@@ -1110,8 +1116,8 @@ it('approves nothing while Lo looks for a comment that goes with it, says so, an
   send();
   await later();
   expect(asked('merge.confirm')).toEqual([]);
-  looksFor('PRRC_1', 'PRRC_2');
-  expect(panel()?.textContent).toContain('2 comments aren’t confirmed yet.');
+  looksFor('delete', 'comment');
+  expect(panel()?.textContent).toContain('1 comment and 1 delete aren’t confirmed yet.');
   looksFor();
   expect(primary()?.getAttribute('aria-disabled')).not.toBe('true');
 });

@@ -98,6 +98,7 @@ import {
   type ThreadPlaceRow,
   type ThreadRow,
   type UnsaidAct,
+  type Unsettled,
 } from '../contract.ts';
 import { CATCHES_UP, LOOKS } from '../../review/contract.ts';
 import type { GoesWith, NotWith } from '../service.ts';
@@ -266,12 +267,14 @@ interface ReviewPressed {
   readonly left: Map<string, GoingWith>;
   /** What keeps it from going as it was pressed, by the comment. */
   readonly not: Map<string, NotWith>;
+  /** What of each comment GitHub hadn't answered for, but for one that's itself. */
+  readonly changes: Map<string, Unsettled>;
   readonly heard: (now: GoesWith) => void;
 }
 
 /** What a review pressed waits for: a comment on its way, an edit or a delete, and the comment. */
 interface GoingWith {
-  readonly what: 'comment' | 'edit' | 'delete';
+  readonly what: Unsettled;
   readonly comment: string;
 }
 
@@ -1288,7 +1291,8 @@ export class Writer {
     const shown = new Set(ids);
     const left = new Map<string, GoingWith>();
     const not = new Map<string, NotWith>();
-    const review: ReviewPressed = { shown, left, not, heard };
+    const changes = new Map<string, Unsettled>();
+    const review: ReviewPressed = { shown, left, not, changes, heard };
     const sends = new Map([...this.#sends].map(([key, send]) => [sentId(send), key]));
     const made = new Set([...this.#made.values()].map(sentId));
     for (const id of shown) {
@@ -1312,6 +1316,8 @@ export class Writer {
       if (!pending || !UNSETTLED.has(row.stands)) continue;
       left.set(key, { what: 'delete', comment: row.comment });
     }
+    for (const { what, comment } of left.values())
+      if (what !== 'comment') changes.set(comment, what);
     this.#reviews.add(review);
     return {
       now: this.#standsFor(review),
@@ -1322,7 +1328,7 @@ export class Writer {
   }
 
   /** How what a review pressed goes with stands now. */
-  #standsFor({ left, not }: ReviewPressed): GoesWith {
+  #standsFor({ left, not, changes }: ReviewPressed): GoesWith {
     const looked = (key: string) =>
       (this.#sending.get(key) ?? this.#acts.get(key)?.row.stands) === 'checking';
     const of = (why: NotWith) =>
@@ -1338,6 +1344,7 @@ export class Writer {
         deleted: of('deleted'),
         changed: of('changed'),
       },
+      changes,
     };
   }
 
@@ -2436,9 +2443,9 @@ export class Writer {
    * sent before Lo started has no `how`, and says nothing.
    *
    * One whose own delete may have been done ({@link Writer.#maybeGone}) is settled only by such a
-   * late read of it, whatever that finds: one before then may show it as it goes. With `afresh`, as
-   * for one sent before Lo started, only what Lo reads for it from now on settles it: what's kept of
-   * the pull request may be from before such a delete.
+   * late read, whatever that finds: one before then may show it as it goes. With `afresh`, as for one
+   * sent before Lo started, only threads read from now on settle it: those kept may be from before
+   * such a delete.
    *
    * One whose draft has gone meanwhile, as with its account, is looked for no more.
    */
@@ -2494,7 +2501,7 @@ export class Writer {
         const shown = heldComment(poller, pull, thread, comment);
         if (shown && sameCommentText(shown.body, text)) this.#posted(target, key, place, text);
       };
-      this.#lookAfter(target, key, at, still, { look, held: afresh ? undefined : held }, unknown);
+      this.#lookAfter(target, key, at, still, { look, held }, unknown);
       return;
     }
     if (place.kind === 'conversation') {
@@ -2517,12 +2524,13 @@ export class Writer {
         const timeline = poller.cachedRead<PullRequestTimeline>(pull, TIMELINE)?.value;
         if (timeline && posted(timeline, at + ahead)) this.#posted(target, key, place, text);
       };
-      this.#lookAfter(target, key, at, still, { look, held: afresh ? undefined : held }, unknown);
+      this.#lookAfter(target, key, at, still, { look, held }, unknown);
       return;
     }
     // The threads may have named it already.
     const { found: known } = this.#unanswered.get(key) ?? {};
     const missing: Unanswered = { target, place, text, at, lost: true, found: known };
+    const from = this.#now();
     this.#awaits(key, missing);
     const left = this.#maybeGone.get(key);
     if (left) {
@@ -2536,7 +2544,13 @@ export class Writer {
         if (still()) this.#look(target, key, place, text, found, how);
         return undefined;
       };
-      this.#lookAfter(target, key, at, still, { look }, unknown);
+      const held = (poller: WriterPoller, _: number, sure: (readAt: number) => boolean): void => {
+        const list = poller.cachedRead(pull, REVIEW_THREADS);
+        const found = heldComment(poller, pull, thread, comment);
+        if (!list || !found || !sure(list.fetchedAt)) return;
+        this.#look(target, key, place, text, found, how);
+      };
+      this.#lookAfter(target, key, at, still, { look, held }, unknown);
       return;
     }
     const look = async (poller: WriterPoller, sure: boolean) => {
@@ -2561,11 +2575,13 @@ export class Writer {
       return undefined;
     };
     const held = (poller: WriterPoller, ahead: number): void => {
-      const list = poller.cachedRead<ReviewThreadList>(pull, REVIEW_THREADS)?.value;
-      const found = list && this.#which(missing, threadRows(list), ahead);
+      const list = poller.cachedRead<ReviewThreadList>(pull, REVIEW_THREADS);
+      if (!list || (afresh && list.fetchedAt < from)) return;
+      if (afresh) missing.found = undefined;
+      const found = this.#which(missing, threadRows(list.value), ahead);
       if (found) this.#look(target, key, place, text, found, how);
     };
-    this.#lookAfter(target, key, at, still, { look, held: afresh ? undefined : held }, unknown);
+    this.#lookAfter(target, key, at, still, { look, held }, unknown);
   }
 
   /**
@@ -2579,10 +2595,11 @@ export class Writer {
    * For a write sent before Lo started that's when Lo started: nothing of the last one's was on its way
    * by then. When GitHub can't be read, as while offline, or a `sure` read leaves something out, Lo
    * looks again in a while too. Once {@link LOOKS} looks couldn't tell, or GitHub refuses the read,
-   * `unknown` settles it. `missed`, if there's one, hears each look that doesn't. `held`, if there's
-   * one, settles it sooner, where what the poller
-   * reads meanwhile of the pull request shows it went, by GitHub's clock, `ahead` of this computer's:
-   * that it doesn't yet says nothing. Nothing more once `still` says it's no longer wanted, or Lo stops.
+   * it's `unknown`. `missed`, if there's one, hears each look that doesn't settle it. `held`, if
+   * there's one, does whenever what the poller reads of the pull request shows it went, by GitHub's
+   * clock, `ahead` of this computer's, once it's `unknown` too: that it doesn't yet says nothing. It's
+   * told whether what's read at a time is `sure`, as a look's read is. Nothing more once `still` says
+   * it's no longer wanted, or Lo stops.
    */
   #lookAfter(
     { login, pull }: Target,
@@ -2594,7 +2611,9 @@ export class Writer {
       look,
       missed,
     }: {
-      held?: ((poller: WriterPoller, ahead: number) => void) | undefined;
+      held?:
+        | ((poller: WriterPoller, ahead: number, sure: (readAt: number) => boolean) => void)
+        | undefined;
       look: (poller: WriterPoller, sure: boolean) => Promise<'again' | undefined>;
       missed?: (() => void) | undefined;
     },
@@ -2643,18 +2662,23 @@ export class Writer {
     // No longer than that, though the clock was set back since.
     later(Math.min(settleAfter, Math.max(0, at + settleAfter - this.#now())));
     if (!held) return;
+    const sure = (readAt: number) =>
+      performance.now() - (this.#now() - readAt) >= lostAt + catchesUp;
     const follow = async (): Promise<void> => {
       const poller = await this.#options.poller(login);
       const see = async (): Promise<void> => {
         const ahead = await this.#aheadNow(login, poller);
-        if (ahead !== undefined && still()) held(poller, ahead);
+        if (ahead !== undefined && still()) held(poller, ahead, sure);
       };
       const failed = (error: unknown): void => {
         this.#options.log(`following a write whose answer was lost: ${describe(error)}`);
       };
       const stop = poller.onEvent((event: PollEvent) => {
         if (!still()) stop();
-        else if (event.kind === 'read' && event.pull.equals(pull)) see().catch(failed);
+        // What was kept from before may show it already, which only a read that changes nothing says.
+        else if ((event.kind === 'read' || event.kind === 'confirmed') && event.pull.equals(pull)) {
+          see().catch(failed);
+        }
       });
       // What it read as the answer was lost may show it already.
       await see();

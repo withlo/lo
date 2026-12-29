@@ -75,9 +75,11 @@ import {
 } from '../contract.ts';
 import { comments, main } from './main.ts';
 import {
+  couldntCancel,
   couldntSubmit,
   headOnScreen,
   held,
+  isGoing,
   nextVerdict,
   notConfirmedOn,
   NO_ANSWER,
@@ -491,17 +493,16 @@ export function closeDialog(): void {
 }
 
 /**
- * The dialog's reader leaves it: the review it shows, while that waits to go, is taken back in the
- * same frame, with its summary kept, and what's said of it goes. One main hasn't been handed yet
- * never is, and one that left just then says so itself.
+ * The dialog's reader leaves it: the review it shows on its way, or waiting to be, is taken back, its
+ * summary kept. One main hasn't been handed yet never is. The header says how any other stands until
+ * main has it taken back, as its answer says ({@link send}), or it goes on: once it had left, a toast
+ * says that.
  */
 export function leave(): void {
   const { dialog } = reviewStore.getState();
   closeDialog();
-  if (!dialog || submitting.get(dialog.view) !== 'waiting') return;
-  const { view } = dialog;
-  setSent(view, undefined);
-  setSubmitting(view, null);
+  if (!dialog || !isGoing(sents.get(dialog.view), submitting.get(dialog.view))) return;
+  const { view, number } = dialog;
   const unhanded = handing.get(view);
   if (unhanded) {
     unhanded.drop();
@@ -509,6 +510,12 @@ export function leave(): void {
   }
   main()
     .takeBack({ id: view })
+    .then((inTime) => {
+      const sent = sents.get(view);
+      // One that didn't go for something else says so itself.
+      if (inTime || sent === undefined || sent.stage === 'failed') return;
+      notify(couldntCancel(sent.event, `#${number}`), 'It had already gone.', { tone: 'warning' });
+    })
     .catch((error: unknown) => console.error("Lo couldn't take a review back:", error));
 }
 
@@ -680,6 +687,9 @@ function saidWith(outcome: SubmitOutcome): { state: Submitting | null } | undefi
   }
 }
 
+/** The review last pressed on each view in this window. */
+const lastPressed = tabState<Sent | undefined>(() => undefined);
+
 /** A review as it was pressed: what goes, whatever the window shows by then. */
 interface Pressed {
   readonly view: string;
@@ -743,7 +753,8 @@ export function submit(drawn: Primary | undefined = stepNow()): void {
   // it since, wasn't on screen.
   const text = known ? box.state.text : box.typed;
   // What waits to be saved goes with it: main keeps it as the summary until GitHub takes it.
-  if (saving?.view === view) {
+  const unsaved = saving?.view === view;
+  if (saving && unsaved) {
     clearTimeout(saving.timer);
     saving = undefined;
   }
@@ -756,6 +767,7 @@ export function submit(drawn: Primary | undefined = stepNow()): void {
   // Main says so too, as it has it: a comment in it that Lo looks for holds it from the press.
   if (reviewNow(view).checked.size > 0) setSubmitting(view, 'waiting');
   setSent(view, sent);
+  lastPressed.set(view, sent);
   reviewStore.setState({ dialog: undefined });
   const pull = { repo: `${tab.owner}/${tab.repo}`, number: dialog.number };
   const asked = inputsSoFar();
@@ -776,7 +788,11 @@ export function submit(drawn: Primary | undefined = stepNow()): void {
     does();
   };
   const go = takes(() => void send(pressed));
-  const drop = takes(() => undefined);
+  const drop = takes(() => {
+    setSent(view, undefined);
+    setSubmitting(view, null);
+    if (unsaved) void save(view, as, box.state.text);
+  });
   handing.set(view, { handed: Promise.allSettled([before]).then(go), go, drop });
 }
 
@@ -828,6 +844,10 @@ async function send(pressed: Pressed): Promise<void> {
   const said = saidWith(outcome);
   const open = tabHolding(view) !== undefined;
   const late = answers.answered(asked, said !== undefined) || submitting.get(view) === 'waiting';
+  // Main said how it went by then, where the header says how another one stands, pressed since.
+  const now = sents.get(view);
+  const isPast = now?.followed === true || lastPressed.get(view) !== sent;
+  if (now?.stage === 'going' && isPast) return;
   if (late && open) {
     setSubmitting(view, said?.state ?? null);
     remember(view, false);
@@ -841,8 +861,7 @@ async function send(pressed: Pressed): Promise<void> {
       failed(pressed, outcome.refusal);
       break;
     case 'takenBack':
-      // As its account was removed: the reader who takes it back has seen it go.
-      if (sents.get(view) === sent) setSent(view, undefined);
+      if (open) setSent(view, undefined);
       break;
     case 'lost':
       if (open) stands(view, { ...sent, stage: 'lost' });

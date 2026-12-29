@@ -30,6 +30,7 @@ import {
   type EditPlaceRow,
   refusedAtOnce,
   type UnsaidAct,
+  type Unsettled,
 } from '../contract.ts';
 import type { GoesWith } from '../service.ts';
 import { changeRefused, sinceAsked } from './acting.ts';
@@ -836,12 +837,17 @@ describe('what a review pressed goes with, of the changes asked before it', () =
     deleted: [],
     changed: [],
   };
-  const held: GoesWith = { left: 1, checking: [], not: none };
-  const checked = { ...held, checking: [MINE] };
-  const answered = { ...held, left: 0 };
+  /** How it stands: that `what` is on its way of the comment `MINE`, looked for, or answered for. */
+  const goes = (what?: Unsettled) => {
+    const changes = new Map(what ? [[MINE, what] as const] : []);
+    const held: GoesWith = { left: 1, checking: [], not: none, changes };
+    return { held, checked: { ...held, checking: [MINE] }, answered: { ...held, left: 0 } };
+  };
+  const { answered: nothing } = goes();
 
   test('is an edit of a comment it shows, until a read has it, and one that wasn’t taken wasn’t sent', async () => {
     vi.useFakeTimers();
+    const { held, checked, answered } = goes('edit');
     for (const [now, over] of [
       ['Mine.', answered],
       ['Start higher?', { ...answered, not: { ...none, unsaved: [MINE] } }],
@@ -850,10 +856,10 @@ describe('what a review pressed goes with, of the changes asked before it', () =
       const { made } = writer(fake);
       await made.editing('t1', EDIT, 'Start higher?');
       fake.comments.set(MINE, { body: 'Start higher?', state: 'PENDING' });
-      expect(follows(made, MINE)).toEqual([answered]);
+      expect(follows(made, MINE)).toEqual([nothing]);
       const editing = made.edit('t1', EDIT, 'Mine.');
       const heard = follows(made, MINE);
-      expect(follows(made, 'PRRC_2')).toEqual([answered]);
+      expect(follows(made, 'PRRC_2')).toEqual([nothing]);
       expect(await editing).toEqual({ kind: 'lost' });
       expect(heard).toEqual([held, checked]);
       fake.comments.set(MINE, { body: now, state: 'PENDING' });
@@ -864,6 +870,7 @@ describe('what a review pressed goes with, of the changes asked before it', () =
 
   test('is the delete of a pending comment it doesn’t show, until that’s known, whatever came of it', async () => {
     vi.useFakeTimers();
+    const { held, checked, answered } = goes('delete');
     for (const went of [true, false]) {
       const fake = poller([lost()]);
       fake.comments.set(MINE, { body: 'Start higher?', state: 'PENDING' });
@@ -886,6 +893,7 @@ describe('what a review pressed goes with, of the changes asked before it', () =
     fake.comments.set(MINE, { body: 'Start higher?', state: 'PENDING' });
     const { made, stands } = writer(fake);
     await made.remove('t1', THREAD, MINE, asked, page());
+    const { checked, answered } = goes('delete');
     const heard = follows(made);
     fake.threads.now = new GithubError({ kind: 'network', failure: 'offline', message: 'down' });
     await vi.advanceTimersByTimeAsync(69_000);
@@ -894,7 +902,7 @@ describe('what a review pressed goes with, of the changes asked before it', () =
     expect(heard.at(-1)).toEqual({ ...answered, not: { ...none, unconfirmed: [MINE] } });
     expect(stands()).toMatchObject([{ change: 'delete', stands: 'unknown' }]);
     // By then it's on its card, for the next one to show.
-    expect(follows(made, MINE)).toEqual([answered]);
+    expect(follows(made, MINE)).toEqual([nothing]);
   });
 
   test('isn’t the delete of a posted comment, nor a resolve', async () => {
@@ -904,11 +912,12 @@ describe('what a review pressed goes with, of the changes asked before it', () =
     const { made } = writer(fake);
     await made.remove('t1', THREAD, MINE, { ...asked, pending: false }, page());
     await made.resolve('t1', 'PRRT_2', true, page());
-    expect(follows(made, MINE)).toEqual([answered]);
+    expect(follows(made, MINE)).toEqual([nothing]);
   });
 
   test('goes by where the comment is as it’s deleted, not by where it was shown', async () => {
     vi.useFakeTimers();
+    const { held, checked, answered } = goes('delete');
     // Shown as posted, as the review it was in went, which didn't go after all.
     const lose = poller([lost()]);
     lose.comments.set(MINE, { body: 'Start higher?', state: 'PENDING' });
@@ -932,8 +941,8 @@ describe('what a review pressed goes with, of the changes asked before it', () =
     const { made } = writer(fake);
     const [shows, doesnt] = [follows(made, MINE), follows(made, 'PRRC_9')];
     await made.remove('t1', THREAD, MINE, asked, page());
-    expect(shows).toEqual([answered, { ...answered, not: { ...none, deleted: [MINE] } }]);
-    expect(doesnt).toEqual([answered]);
+    expect(shows).toEqual([nothing, { ...nothing, not: { ...none, deleted: [MINE] } }]);
+    expect(doesnt).toEqual([nothing]);
   });
 
   test('is a delete an earlier run sent, which Lo looks for as it starts', async () => {
@@ -943,7 +952,7 @@ describe('what a review pressed goes with, of the changes asked before it', () =
     const over = keptBy({ comment: MINE, change: 'delete' }, Date.now());
     const { made } = writer(fake, info(), over);
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(follows(made)).toEqual([checked]);
+    expect(follows(made)).toEqual([goes('delete').checked]);
   });
 });
 

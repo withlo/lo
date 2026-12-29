@@ -1343,10 +1343,11 @@ trust.
   words typed in haste never approve. It has the revision, the verdict, a summary box, your pending
   comments, and the account you're acting as where you have more than one. The verdicts are Approve,
   Comment and Request changes. `⇥` is the next one, from the summary too, so a stray `⇥` from
-  Comment never lands on Approve, and the main button is named for the one chosen. On your own PRs
-  only Comment can be chosen, since GitHub allows nothing else there. The dialog is there whole in
-  the next frame, from what Lo has already, and the revision it names stays on screen: a newer one
-  GitHub answers with meanwhile is offered as any push is.
+  Comment never lands on Approve, and the main button is named for the one chosen. While something
+  went wrong that has a button, `⇧⇥` goes from the summary to that button, and `⇥` back. On your own
+  PRs only Comment can be chosen, since GitHub allows nothing else there. The dialog is there whole
+  in the next frame, from what Lo has already, and the revision it names stays on screen: a newer
+  one GitHub answers with meanwhile is offered as any push is.
 - **After the press.** The dialog closes at once, and the header says your verdict in Approve…'s
   place, "You approved r5", with a ring once GitHub takes more than a moment. The review goes at the
   revision that was on screen, though you load another, leave the tab or close it, and with a newer
@@ -1367,23 +1368,25 @@ trust.
   toast where that isn't on screen.
 - **A comment Lo still looks for.** A review goes with no comment its dialog didn't count, and the
   dialog counts none that wasn't sent, or that Lo can't tell of. It says so under its list: "1
-  comment wasn't sent, so it's left out." While Lo looks for a comment in it whose answer was lost,
-  or an edit of one, the review waits. The dialog says that before you press: the comment's row ends
-  in "Checking…", and under the list is "1 comment isn't confirmed yet. The review waits for it."
-  After the press the header says "Checking… then approves r5". Once the comment is found, the
-  review goes by itself, on the revision it was pressed on. If the comment wasn't sent, or Lo can't
-  tell, the review doesn't go either, and the dialog comes back with why, "1 comment wasn't sent.",
-  and with "Show comment", which opens that where you wrote it. If you've gone on to something else,
-  a toast says it instead. The delete of a pending comment holds a review the same way, so one you
-  deleted is never published unseen: if it didn't go, "1 comment you deleted is still in your
-  pending review." `Esc` in the dialog, opened again meanwhile, or its Cancel, takes the press back;
-  a click outside leaves it waiting. Deleting or editing a comment in it takes it back too: that
-  goes at once, the header says "Couldn't approve r5", and its tooltip and the dialog say why: "You
-  deleted a comment in it." What you write meanwhile goes after it, and says "After your review".
-  The repo's account can't be switched until it has gone. It has 30 seconds from the answer it
-  waited for, and two minutes in all. Quitting takes it back too, and Lo says so when it next
-  starts. Approve and merge doesn't wait: it's dimmed meanwhile, with "1 comment isn't confirmed
-  yet".
+  comment wasn't sent, so it's left out.", and of an edit, "1 edit wasn't saved, so the old text
+  goes." One Lo couldn't tell of is in it again once a read shows it there. While Lo looks for a
+  comment in it whose answer was lost, or an edit of one, the review waits. The dialog says that
+  before you press: the comment's row ends in "Checking…", and under the list is "1 comment isn't
+  confirmed yet. The review waits for it." After the press the header says "Checking… then approves
+  r5". Once the comment is found, the review goes by itself, on the revision it was pressed on. If
+  the comment wasn't sent, or Lo can't tell, the review doesn't go either, and the dialog comes back
+  with why, "1 comment wasn't sent.", and with "Show comment", which opens that where you wrote it.
+  If you've gone on to something else, a toast says it instead. The delete of a pending comment
+  holds a review the same way, so one you deleted is never published unseen: "1 delete isn't
+  confirmed yet", and if it didn't go, "1 comment you deleted is still in your pending review."
+  `Esc` in the dialog, opened again, or its Cancel, takes any review back until the moment it
+  leaves, and if it had left, a toast says so; a click outside leaves it be. Deleting or editing a
+  comment in one that waits takes it back too: that goes at once, the header says "Couldn't approve
+  r5", and its tooltip and the dialog say why: "You deleted a comment in it." What you write
+  meanwhile goes after it, and says "After your review". The repo's account can't be switched until
+  it has gone. It has 30 seconds from the answer it waited for, and two minutes in all. Quitting
+  takes it back too, and Lo says so when it next starts. Approve and merge doesn't wait: it's dimmed
+  meanwhile, with "1 comment isn't confirmed yet".
 - **Shown everywhere.** From the press the review's comments are posted, nothing counts them as
   pending, and the review is in the timeline, with a ring where its time goes while GitHub takes
   more than a moment. What goes with it is what was pending at the press: a comment sent since is on
@@ -1915,8 +1918,9 @@ any other: it passes on every press as it was drawn (`keeps`), and says how it w
 `onOpenChange`). Pressed twice in a moment it counts once, so a doubled `⌘⏎` never sends what the
 first one opened, as a double click doesn't; opened by another key, as with `A ⌘⏎` or `m ⌘⏎`, it
 goes as fast as you type it. A panel that opens under the pointer, as the merge panel and Submit
-review do, takes no click in its first 350 ms, and never a double click, however slow. Plain `⏎`
-opens, goes to or picks something, and never sends.
+review do, takes no click in its first 350 ms, and never a double click, however slow. One that
+opens by itself, as Submit review does for a review that didn't go, takes no `⌘⏎` then either. Plain
+`⏎` opens, goes to or picks something, and never sends.
 
 Copying is always `y` plus a letter; there's no single-key `y`. `⌃o` returns from anywhere a key
 took you: from the code back to the overview block, from a definition or the other end of moved code

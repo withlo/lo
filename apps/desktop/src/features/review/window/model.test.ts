@@ -1,7 +1,8 @@
 import { clock } from '@lo/ui';
 import { expect, test } from 'vitest';
 
-import type { PendingReviewRow, ThreadRow } from '../../comments/contract.ts';
+import type { PendingReviewRow, ThreadRow, Unsettled } from '../../comments/contract.ts';
+import type { ReviewNow } from '../../comments/window/shared.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
 import type { ReviewEventRow, SubmitRefusal } from '../contract.ts';
 import {
@@ -339,15 +340,27 @@ test('the header says why a review didn’t go, once it didn’t', () => {
 });
 
 test('under the comments it lists, the dialog says what the review waits for, and what’s left out', () => {
-  const none = { unsent: 0, unconfirmed: 0 };
-  expect(pendingLines(0, none)).toEqual([]);
-  expect(pendingLines(1, none)).toEqual([
-    '1 comment isn’t confirmed yet. The review waits for it.',
+  const none = { unsent: 0, unconfirmed: 0, unsaved: 0, unsure: 0 };
+  const lines = (checked: Unsettled[], left: Partial<ReviewNow['left']> = {}) =>
+    pendingLines({
+      threads: [],
+      checked: new Map(checked.map((what, at) => [`C_${at}`, what])),
+      left: { ...none, ...left },
+    });
+  expect(lines([])).toEqual([]);
+  expect(lines(['comment'])).toEqual(['1 comment isn’t confirmed yet. The review waits for it.']);
+  expect(lines(['delete'])).toEqual(['1 delete isn’t confirmed yet. The review waits for it.']);
+  expect(lines(['delete', 'comment'])).toEqual([
+    '1 comment and 1 delete aren’t confirmed yet. The review waits for them.',
   ]);
-  expect(pendingLines(2, { unsent: 1, unconfirmed: 2 })).toEqual([
-    '2 comments aren’t confirmed yet. The review waits for them.',
+  expect(lines(['edit', 'comment', 'delete', 'comment'])).toEqual([
+    '2 comments, 1 edit and 1 delete aren’t confirmed yet. The review waits for them.',
+  ]);
+  expect(lines([], { unsent: 1, unconfirmed: 2, unsaved: 1, unsure: 2 })).toEqual([
     '1 comment wasn’t sent, so it’s left out.',
     '2 comments aren’t confirmed, so they’re left out.',
+    '1 edit wasn’t saved, so the old text goes.',
+    '2 edits aren’t confirmed.',
   ]);
 });
 

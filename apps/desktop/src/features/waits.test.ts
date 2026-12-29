@@ -1,11 +1,14 @@
+// @vitest-environment jsdom
 // A review whose comments GitHub hadn't all answered for as it was pressed, as main has the comments
 // and the review feature joined: what GitHub is sent, and in what order, is never a review with fewer
-// comments than its dialog counted, nor one with more, nor one with a comment the reader then deletes.
+// comments than its dialog counted, nor one with more, nor one with a comment the reader then deletes,
+// nor, with the window joined to main, one the reader took back while main still had it.
 
 import {
   GithubError,
   type PendingReviewRead,
-  type PullRef,
+  type PollEvent,
+  PullRef,
   REVIEW_THREADS,
   PENDING_REVIEW,
   type ReviewThread,
@@ -20,6 +23,8 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { openDatabase } from '../main/database.ts';
 import { migrate } from '../main/migrations.ts';
 import { TestWindow } from '../main/test/window.ts';
+import { notices } from '../window/commands/notices.tsx';
+import { installBridge } from '../window/test/bridge.ts';
 import {
   type ActsView,
   type DraftsView,
@@ -29,11 +34,26 @@ import {
 import { DraftStore } from './comments/main/drafts.ts';
 import { PressedStore as ActsPressed } from './comments/main/pressed.ts';
 import { summaries } from './comments/main/summary.ts';
+import { threadRows } from './comments/main/threads.ts';
 import { Writer, type WriterPoller } from './comments/main/writer.ts';
-import type { Submission } from './review/contract.ts';
+import { onPendingReview } from './comments/window/shared.ts';
+import { layComment, takeReview, takeThreads } from './comments/window/threads.ts';
+import type { ReviewEventRow, ShownComments, Submission } from './review/contract.ts';
 import { PressedStore } from './review/main/pressed.ts';
 import { Submitter, type SubmitPoller } from './review/main/submitter.ts';
+import {
+  closeDialog,
+  heard,
+  leave,
+  openDialog,
+  submit,
+  summaryBox,
+  typed,
+} from './review/window/actions.ts';
+import { reviewStore, sents, submitting, takeReview as counts } from './review/window/store.ts';
 import { writtenIn, type PullTabInfo } from './tab/service.ts';
+import type * as TabShared from './tab/window/shared.ts';
+import type { PullTab } from './tab/window/shared.ts';
 
 const migrations = import.meta.glob<string>('./*/migrations/*.sql', {
   eager: true,
@@ -43,6 +63,26 @@ const migrations = import.meta.glob<string>('./*/migrations/*.sql', {
 
 const HEAD = 'a'.repeat(40);
 const LOGIN = 'rozed-bot';
+const PULL = new PullRef('rozed-dev', 'e2e', 94);
+
+/** The one tab open in the window, on screen. */
+const open = vi.hoisted(() => ({
+  tab: { kind: 'pull', id: 't1', owner: 'rozed-dev', repo: 'e2e', number: 94 } as PullTab,
+}));
+vi.mock('./tab/window/shared.ts', async (original) => ({
+  ...(await original<typeof TabShared>()),
+  pullOf: () => ({
+    acting: { kind: 'account', login: 'rozed-bot' },
+    connection: { kind: 'live' },
+    header: { state: 'open', author: 'mira-chen' },
+    shown: 'a'.repeat(40),
+  }),
+  runOf: () => undefined,
+  tabHolding: (id: string) => (open.tab.id === id ? open.tab : undefined),
+  namedIn: () => open.tab,
+  activeTab: () => open.tab,
+}));
+
 /** The comment your pending review holds as each test starts. */
 const FIRST = 'C_1';
 
@@ -93,10 +133,15 @@ class Github {
   readonly comes: Comes[] = [];
   /** The reviews submitted: each one's verdict, and the text of the comments it published. */
   readonly published: { event: string; comments: string[] }[] = [];
+  /** The summary of each of them. */
+  readonly summaries: string[] = [];
   /** Whether it can be read. */
   up = true;
+  /** What each read, and each write before it leaves and once it has, takes: nothing, unless it's set. */
+  takes: (() => Promise<void>) | undefined;
   /** The threads as the poller has them: a write whose answer is lost leaves them as they were. */
   #threads = this.threads();
+  readonly #hears = new Set<(event: PollEvent) => void>();
   #made = 1;
 
   get poller(): WriterPoller & SubmitPoller {
@@ -113,9 +158,14 @@ class Github {
               : undefined;
         return value && { value, fetchedAt: Date.now() };
       },
-      sendReview: (_pull: PullRef, write: ReviewWrite, hooks?: { going?: () => void }) => {
-        hooks?.going?.();
-        return this.#answer(...this.#asked(write));
+      sendReview: async (_pull: PullRef, write: ReviewWrite, hooks?: { going?: () => void }) => {
+        await this.takes?.();
+        try {
+          hooks?.going?.();
+          return await this.#answer(...this.#asked(write));
+        } finally {
+          await this.takes?.();
+        }
       },
       deleteComment: (_pull: PullRef, { id }: { id: string }) =>
         this.#answer(`delete ${this.#comment(id)?.body ?? id}`, () => {
@@ -128,16 +178,27 @@ class Github {
           if (held) (held.state ? this.posted : this.pending).set(id, { ...held, body });
         });
       },
-      readOnce: (request: (client: unknown) => Promise<unknown>) => request(this.#client),
+      readOnce: (request: (client: unknown) => Promise<unknown>) =>
+        this.takes?.().then(() => request(this.#client)) ?? request(this.#client),
       readAfresh: () => undefined,
       readSince: () => ({ kind: 'stale' }),
       pendingReview: () => Promise.resolve(undefined),
       writesHeldUntil: () => undefined,
       took: (_pull: PullRef, _changes: readonly Took[]) => undefined,
-      onEvent: () => () => undefined,
+      onEvent: (hears: (event: PollEvent) => void) => {
+        this.#hears.add(hears);
+        return () => this.#hears.delete(hears);
+      },
     };
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only these are asked for.
     return made as unknown as WriterPoller & SubmitPoller;
+  }
+
+  /** The poller reads #94's threads, as it does for a tab on screen. */
+  reads(): void {
+    this.#threads = this.threads();
+    const { name } = REVIEW_THREADS;
+    for (const hears of this.#hears) hears({ kind: 'read', pull: PULL, name });
   }
 
   /** The reader's comments, as the dialog lists them. */
@@ -171,10 +232,13 @@ class Github {
       return this.#adding([write.variables.threads ?? []].flat()[0]);
     }
     if (write.kind === 'addThread') return this.#adding(write.variables);
-    if (write.kind !== 'submitReview') throw new Error(`Not a write made here: ${write.kind}`);
-    const { event } = write.variables;
+    if (write.kind !== 'submitReview' && write.kind !== 'review') {
+      throw new Error(`Not a write made here: ${write.kind}`);
+    }
+    const { event, body } = write.variables;
     const submits = (): Sent => {
-      this.published.push({ event, comments: textsOf(this.pending) });
+      this.published.push({ event: event ?? '', comments: textsOf(this.pending) });
+      this.summaries.push(body ?? '');
       for (const [id, held] of this.pending) this.posted.set(id, { ...held, state: 'SUBMITTED' });
       this.pending.clear();
       return { review: 'PRR_1' };
@@ -317,8 +381,11 @@ function threadOf(id: string, { body, line, createdAt }: Held): ReviewThread {
   };
 }
 
-/** Main, with #94 open in one tab, its pending review holding `First.`, and GitHub as it goes. */
-function main() {
+/**
+ * Main, with #94 open in one tab, or the pull request `on` is of, its pending review holding `First.`,
+ * and GitHub as it goes. `hears` hears how the reviews stand.
+ */
+function main(on: PullTabInfo = VIEW, hears: (now: Submission) => void = () => undefined) {
   const database = openDatabase(':memory:');
   migrate(
     database,
@@ -335,7 +402,7 @@ function main() {
   const acts: ActsView[] = [];
   const said: Submission[] = [];
   const store = new DraftStore(database);
-  const view = (id: string) => (id === VIEW.id ? VIEW : undefined);
+  const view = (id: string) => (id === on.id ? on : undefined);
   const written = (id: string, login: string) => {
     const info = view(id);
     return info && writtenIn(info, login);
@@ -364,15 +431,18 @@ function main() {
     drafts: summaries(() => store),
     pressed: new PressedStore(database),
     readReviews: () => Promise.resolve({ reviews: [], ahead: 0 }),
-    publish: (each) => said.push(each),
+    publish: (each) => {
+      said.push(each);
+      hears(each);
+    },
     summaryChanged: () => undefined,
     approvalChanged: () => undefined,
     refused: () => undefined,
-    front: () => VIEW.id,
+    front: () => on.id,
     log: () => undefined,
   });
-  writer.follow(VIEW.id);
-  submitter.follow(VIEW.id);
+  writer.follow(on.id);
+  submitter.follow(on.id);
   const page = new TestWindow().page();
   let sends = 0;
   return {
@@ -382,24 +452,25 @@ function main() {
     /** Adds the comment `text` to your pending review, on line `line`: the ID it's drawn under. */
     add: (text: string, line = 9): string => {
       const send = `00000000-0000-4000-8000-${String((sends += 1)).padStart(12, '0')}`;
-      void writer.send(VIEW.id, onLine(line), text, 'review', { send });
+      void writer.send(on.id, onLine(line), text, 'review', { send });
       return sentId(send);
     },
     /** Deletes the comment `id`, which says `body`, shown as `pending` or posted. */
     remove: (id: string, body = 'First.', pending = true) =>
-      writer.remove(VIEW.id, `T_${id}`, id, { body, pending, onlyComment: true }, page),
+      writer.remove(on.id, `T_${id}`, id, { body, pending, onlyComment: true }, page),
     /** Opens the pending comment `id`, which says `body`, to edit it: what has it say something else. */
     edit: async (id = FIRST, body = 'First.') => {
       const place = { kind: 'edit', thread: `T_${id}`, comment: id } as const;
-      await writer.editing(VIEW.id, place, body);
-      return (text: string) => writer.edit(VIEW.id, place, text);
+      await writer.editing(on.id, place, body);
+      return (text: string) => writer.edit(on.id, place, text);
     },
     /** Approves, from a dialog that lists `ids`. */
     approve: (ids: readonly string[]) => {
       const shown = { count: ids.length, ids: [...ids] };
       const press = { page, at: Date.now(), shown, known: true };
-      return submitter.submit(VIEW.id, HEAD, 'APPROVE', '', press);
+      return submitter.submit(on.id, HEAD, 'APPROVE', '', press);
     },
+    page,
     /** How the review stands. */
     stands: () => said.at(-1)?.state ?? null,
     drafts: () => drafts.at(-1)?.drafts ?? [],
@@ -417,6 +488,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  reviewStore.setState({ dialog: undefined });
   vi.useRealTimers();
 });
 
@@ -477,6 +549,26 @@ describe('a comment whose answer was lost', () => {
       refusal: { kind: 'pendingUnseen', unseen: 1 },
     });
     expect(github.published).toEqual([]);
+  });
+
+  test('that nobody could tell of is found by the next read of the threads, and the next review, which lists it, takes it along', async () => {
+    const { github, add, edit, approve, drafts } = main();
+    github.comes.push('lost, taken', 'lost, taken');
+    add('Second.');
+    await vi.advanceTimersByTimeAsync(0);
+    void (await edit())('First, again.');
+    await vi.advanceTimersByTimeAsync(1_000);
+    github.up = false;
+    await vi.advanceTimersByTimeAsync(70_000);
+    expect(drafts()).toMatchObject([{ sending: 'unknown' }, { sending: 'unknown' }]);
+    github.up = true;
+    github.reads();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(drafts()).toEqual([]);
+    await expect(approve(github.ids)).resolves.toMatchObject({ kind: 'submitted' });
+    expect(github.published).toEqual([
+      { event: 'APPROVE', comments: ['First, again.', 'Second.'] },
+    ]);
   });
 
   test('found only as the review waits for another, which didn’t list it, keeps it from going', async () => {
@@ -557,7 +649,7 @@ describe('the delete of a comment, its answer lost', () => {
       await vi.advanceTimersByTimeAsync(31_000);
       await expect(review).resolves.toEqual({
         kind: 'refused',
-        refusal: { kind: 'comments', why: 'undeleted', comments: ['C_2'] },
+        refusal: { kind: 'comments', why: 'undeleted', comments: ['C_2'], deletes: 1 },
       });
       expect(github.writes).toEqual(['add Second.', 'delete Second.']);
       expect(github.published).toEqual([]);
@@ -656,7 +748,149 @@ test('an edit in a review that GitHub refuses keeps the review from going, and s
   await expect(saved).resolves.toMatchObject({ kind: 'refused' });
   await expect(review).resolves.toEqual({
     kind: 'refused',
-    refusal: { kind: 'comments', why: 'unsaved', comments: [FIRST] },
+    refusal: { kind: 'comments', why: 'unsaved', comments: [FIRST], edits: 1 },
   });
   expect(github.published).toEqual([]);
+});
+
+/** Numbers from 0 to 1 that look random, the same each time from one `seed`. */
+function numbersFrom(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
+    return state / 2 ** 32;
+  };
+}
+
+/** What the window asks main, by the channel. */
+const asks: Record<string, (input: unknown) => unknown> = {};
+
+/** A review as the window hands it to main. */
+interface Asked {
+  readonly on: string;
+  readonly event: ReviewEventRow;
+  readonly body: string;
+  readonly shown: ShownComments;
+  readonly known: boolean;
+  readonly at: number;
+}
+
+/**
+ * A window on pull request `number`, joined to its main, whose pending review holds `First.` and a
+ * comment whose answer was lost. What either says takes a moment to come, and GitHub 60 to 400 ms, as
+ * `random` has it: what the window asks comes in order, and so do main's answers, and what it says by
+ * itself, but not one in order with another.
+ */
+function joined(number: number, random: () => number) {
+  const wait = (least: number, most: number) =>
+    new Promise<void>((resolve) => setTimeout(resolve, least + random() * (most - least)));
+  const lane = () => {
+    let last: Promise<unknown> = Promise.resolve();
+    return () => (last = Promise.all([last, wait(0, 5)]));
+  };
+  const [there, back, says] = [lane(), lane(), lane()];
+  const id = `w${number}`;
+  const hears = (now: Submission) => void says().then(() => heard(now));
+  const { github, submitter, page, add } = main({ ...VIEW, id, number }, hears);
+  github.takes = () => wait(60, 400);
+  const asked = async (does: () => unknown) => {
+    await there();
+    const answer = await does();
+    await back();
+    return answer;
+  };
+  /** The summary of the review main heard of last, and each it was asked to take back, and when. */
+  let pressed = '';
+  const canceled: { summary: string; when: 'waiting' | 'sending' | 'gone' }[] = [];
+  asks['review.dialog'] = () => asked(() => submitter.dialog(id));
+  asks['review.draft'] = () => undefined;
+  asks['comments.excerpts'] = () => [];
+  asks['review.submit'] = (input) =>
+    asked(() => {
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as the contract has it.
+      const { on, event, body, ...press } = input as Asked;
+      pressed = body;
+      return submitter.submit(id, on, event, body, { ...press, page });
+    });
+  asks['review.takeBack'] = () =>
+    asked(() => {
+      const gone = github.summaries.includes(pressed);
+      const when = submitter.waitingOn(id) === undefined ? 'sending' : 'waiting';
+      canceled.push({ summary: pressed, when: gone ? 'gone' : when });
+      return submitter.takeBack(id);
+    });
+  open.tab = { kind: 'pull', id, owner: 'rozed-dev', repo: 'e2e', number };
+  summaryBox(id).took('');
+  takeThreads({
+    id,
+    status: 'ready',
+    threads: threadRows(github.threads()),
+    missing: 0,
+    compared: null,
+    problem: null,
+  });
+  const review = { kind: 'pending', id: 'PRR_1', commit: HEAD, comments: 1 } as const;
+  takeReview({ id, review });
+  github.comes.push('lost, taken');
+  const send = add('Second.');
+  layComment(id, {
+    send: send.slice(sentId('').length),
+    place: onLine(9),
+    text: 'Second.',
+    author: LOGIN,
+    on: HEAD,
+    pending: true,
+    state: 'checking',
+    at: Date.now(),
+  });
+  return {
+    github,
+    canceled,
+    /** Approves, with a summary of its own, where the dialog lets it. */
+    press: (summary: string) => {
+      openDialog(open.tab, 'APPROVE');
+      typed(summary);
+      submit();
+      closeDialog();
+    },
+    /** Leaves the dialog, opened again, with Cancel. */
+    cancel: () => {
+      openDialog(open.tab, 'APPROVE');
+      leave();
+    },
+    /** How the header says the last review pressed stands, and whether that went. */
+    header: () => [sents.get(id)?.stage, submitting.get(id)],
+    went: () => github.summaries.includes(pressed),
+  };
+}
+
+test('taken back in its dialog around when the comment is found, a review never goes that main still had, and one that had gone says so', async () => {
+  installBridge(asks);
+  onPendingReview(counts);
+  const random = numbersFrom(543);
+  const met = new Set<string>();
+  for (let nth = 1; nth <= 200; nth += 1) {
+    const { github, canceled, press, cancel, header, went } = joined(nth, random);
+    press('One.');
+    await vi.advanceTimersByTimeAsync(9_900 + random() * 1_500);
+    cancel();
+    if (random() < 0.5) {
+      await vi.advanceTimersByTimeAsync(random() * 300);
+      press('Two.');
+      await vi.advanceTimersByTimeAsync(random() * 1_500);
+      if (random() < 0.5) cancel();
+    }
+    // Before the toast has gone by itself.
+    await vi.advanceTimersByTimeAsync(20);
+    const toasts = notices().map(({ title }) => title);
+    await vi.advanceTimersByTimeAsync(10_000);
+    const gone = canceled.filter(({ when }) => when === 'gone');
+    const kept = canceled.filter(({ when }) => when !== 'gone');
+    for (const { when } of canceled) met.add(when);
+    for (const { summary } of kept) expect(github.summaries).not.toContain(summary);
+    expect(new Set(github.summaries).size).toBe(github.summaries.length);
+    expect(header()).toEqual([went() ? 'done' : undefined, null]);
+    expect(toasts).toEqual(gone.length > 0 ? [`Couldn’t cancel the approval of #${nth}`] : []);
+  }
+  expect(met).toEqual(new Set(['waiting', 'sending', 'gone']));
 });

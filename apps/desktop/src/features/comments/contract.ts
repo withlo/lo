@@ -647,6 +647,9 @@ export const QUIT = 'It wasn’t sent before Lo quit';
 /** What the button says that shows the comment that wasn't sent, where it was written. */
 export const SHOW_COMMENT = 'Show comment';
 
+/** What of a comment GitHub hasn't answered for: the comment itself, an edit of it, or its delete. */
+export type Unsettled = 'comment' | 'edit' | 'delete';
+
 /**
  * Whether main gave `refusal` at once, before it said anything of what was asked on `drafts` or
  * `acts`: as nothing it can send (`signIn`, `run`), one on its way already (`busy`), one nobody
