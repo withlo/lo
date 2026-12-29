@@ -332,6 +332,16 @@
   contain: inline-size;
 }
 /*
+ * Where what has focus waits, out of sight, while the block that draws it is off the page
+ * (`keepfocus.ts`): over the window's top, so nothing takes it as on screen.
+ */
+.lo-away {
+  position: fixed;
+  bottom: 100%;
+  left: 0;
+  pointer-events: none;
+}
+/*
  * Vim's block cursor glows, as the design has it, without blinking, in every code view: Vim's
  * package starts the blink again each time the editor's viewport changes, which in a scroll is
  * every frame, and with it running, frames of a long fling went from 17 ms to 30 to 60. The package
