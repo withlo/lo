@@ -1391,6 +1391,103 @@ test('side by side, the code stays where it is across as a file with longer line
 for (const [layout, mode] of [
   ['split', 'between'],
   ['inline', 'between'],
+  ['inline', 'beside'],
+] as const) {
+  test(`${layout}, threads ${mode} lines, what’s typed in a comment box goes in it as a large diff’s files come in around it, and however far it’s scrolled away`, async () => {
+    app = await launch(await harness());
+    const page = await app.firstWindow();
+    await page.waitForFunction(() => 'harness' in window);
+    await page.evaluate(([shown, threads]) => window.harness.openLarge(shown, threads), [
+      layout,
+      mode,
+    ] as const);
+    await frames(page);
+    const written = () => page.evaluate(() => window.harness.written());
+    /** A file comes in, and what's on the page then, before a frame, and once it's drawn. */
+    const comes = (id: string) =>
+      page.evaluate(async (which) => {
+        window.harness.comes(which);
+        const now = window.harness.written();
+        await window.waits.frames('what the file moves', 4);
+        return [now, window.harness.written()];
+      }, id);
+    /** The reader's wheel turned by `by`, its scroll there as it's heard, as the browser has it. */
+    const scrolls = (by: number) =>
+      page.evaluate(async (far) => {
+        const view = document.querySelector('.lo-diffview')!;
+        view.scrollTop += far;
+        view.dispatchEvent(new WheelEvent('wheel', { deltaY: far, bubbles: true }));
+        await window.waits.frames('the scroll', 4);
+      }, by);
+    const { top, line } = await written();
+    // In the middle of the text, where it goes on after every one.
+    await page.keyboard.press('ArrowLeft');
+    const typed = 'as they come';
+    for (const [at, id] of ['f0', 'f6', 'f3', 'f7', 'f5', 'f8'].entries()) {
+      await page.keyboard.type(typed.slice(at * 2, at * 2 + 2));
+      for (const seen of await comes(id)) {
+        expect(seen).toMatchObject({ text: `word${typed.slice(0, at * 2 + 2)}s`, focus: 'text' });
+        near([seen.top, seen.line], [top, line]);
+        // Nor does it stop what plays in the thread beside it.
+        expect(seen.plays).toBe(mode === 'between');
+      }
+    }
+    // A word an input method composes goes in it as any does.
+    const session = await page.context().newCDPSession(page);
+    for (const text of ['に', 'にh', 'にほ']) {
+      await session.send('Input.imeSetComposition', {
+        text,
+        selectionStart: text.length,
+        selectionEnd: text.length,
+      });
+    }
+    await session.send('Input.insertText', { text: '日' });
+    expect(await written()).toMatchObject({ text: `word${typed}日s`, focus: 'text' });
+    await page.keyboard.press('Backspace');
+
+    // What's selected stays so, and what's typed can be undone.
+    await page.keyboard.press('Shift+ArrowLeft');
+    await page.keyboard.press('Shift+ArrowLeft');
+    for (const seen of await comes('f4'))
+      expect(seen).toMatchObject({ selected: 'me', focus: 'text' });
+    await page.keyboard.press('ControlOrMeta+z');
+    expect((await written()).text).toBe('words');
+
+    if (mode === 'beside') return;
+    // Far away it isn't drawn, and has its focus still, for its own keys, and what's typed goes in it,
+    // on screen again.
+    for (const [by, keys] of [
+      [30_000, ['ControlOrMeta+Enter', 'x', 'y', 'z']],
+      [-30_000, ['Tab', 'Shift+Tab', 'x', 'y', 'z']],
+    ] as const) {
+      await scrolls(by);
+      expect(await written()).toMatchObject({ focus: 'text', top: undefined });
+      for (const key of keys) await page.keyboard.press(key);
+      await frames(page);
+      const seen = await written();
+      expect(seen.focus).toBe('text');
+      expect(seen.top).toBeGreaterThan(PINNED);
+      expect(seen.top).toBeLessThan(500);
+    }
+    expect(await written()).toMatchObject({ text: 'wordxyzxyzs', sends: 1 });
+
+    // A card keeps its focus too, and a video in it plays on.
+    await page.evaluate(() => window.harness.toCard());
+    for (const seen of await comes('f2'))
+      expect(seen).toMatchObject({ focus: 'card', plays: true });
+    // Far away as its file closes, it's in no block any more, and lets focus go.
+    await scrolls(30_000);
+    const waits = () => page.evaluate(() => document.querySelector('.lo-away') !== null);
+    expect(await waits()).toBe(true);
+    await page.evaluate(() => window.harness.closeFiles('b'));
+    await frames(page);
+    expect(await waits()).toBe(false);
+  });
+}
+
+for (const [layout, mode] of [
+  ['split', 'between'],
+  ['inline', 'between'],
   ['split', 'beside'],
 ] as const) {
   test(`${layout}, threads ${mode} lines, a comment box being written in stays where it is as the lines of a file above it come in`, async () => {
@@ -2815,6 +2912,69 @@ for (const mode of ['beside', 'between'] as const) {
     expect(await bringBack(page, 'line')).toBe(false);
   });
 }
+
+for (const how of ['narrowed', 'asked to'] as const) {
+  test(`what’s typed in a comment box goes in it as the diff turns inline and back, ${how}, though its lines are far off the screen for a moment`, async () => {
+    app = await launch(await harness());
+    const page = await app.firstWindow();
+    await page.waitForFunction(() => 'harness' in window);
+    // Every line wraps, on more rows once it's inline: those above move the box far down at once.
+    await page.evaluate(() => {
+      window.harness.open('split', 300);
+      window.harness.scrollTo(20, 0);
+    });
+    await frames(page);
+    await page.evaluate(() => window.harness.cursor(120));
+    await frames(page);
+    await page.evaluate(() => window.harness.compose(123, 'words'));
+    await frames(page);
+    let text = 'words';
+    for (const [letter, layout] of [
+      ['x', 'inline'],
+      ['e', 'split'],
+    ] as const) {
+      await page.evaluate(
+        ([to, narrows]) => {
+          if (narrows) window.harness.narrow(to === 'inline' ? 479 : 900);
+          else window.harness.layout(to);
+        },
+        [layout, how === 'narrowed'] as const,
+      );
+      await frames(page);
+      expect(await page.evaluate(() => window.harness.written())).toMatchObject({
+        text,
+        focus: 'text',
+      });
+      await page.keyboard.type(letter);
+      await frames(page);
+      text += letter;
+      const seen = await page.evaluate(() => window.harness.written());
+      expect(seen).toMatchObject({ text, focus: 'text' });
+      expect(seen.top).toBeGreaterThan(0);
+      expect(seen.top).toBeLessThan(700);
+    }
+  });
+}
+
+test('in a long block of code on a page, a comment box scrolled far away keeps its focus, and what’s typed goes in it, back on screen', async () => {
+  app = await launch(await harness());
+  const page = await app.firstWindow();
+  await page.waitForFunction(() => 'harness' in window);
+  await page.evaluate(() => {
+    window.harness.openExcerpt('between', 300);
+    window.harness.excerptBox(25);
+  });
+  await frames(page);
+  await wheelBy(page, 3_000, 580);
+  const written = () => page.evaluate(() => window.harness.written());
+  expect(await written()).toMatchObject({ focus: 'text', top: undefined });
+  await page.keyboard.type('xyz');
+  await frames(page);
+  const seen = await written();
+  expect(seen).toMatchObject({ text: 'wordsxyz', focus: 'text' });
+  expect(seen.top).toBeGreaterThan(0);
+  expect(seen.top).toBeLessThan(500);
+});
 
 test('inline, Shift with a click on the `+` of a line no range from the cursor’s line can end on comments on that line alone', async () => {
   const page = await openPicking('inline');
