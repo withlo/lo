@@ -277,8 +277,11 @@ export class Loader {
   /** Whether the view has said whether to show whitespace, which loading waits for. */
   #whitespaceKnown = false;
   #sink: Sink | undefined;
-  /** The files kept out that the reader loaded, by id: they load in every diff after it too. */
-  readonly #asked = new Set<string>();
+  /**
+   * The files kept out that the reader loaded, by id, in it or in what was: they load in every diff
+   * after it too.
+   */
+  #asked = new Set<string>();
   /** Which files the reader comes to, as the view is next drawn: see {@link comesTo}. */
   #comesTo: ComesTo = () => [];
   readonly #listeners = new Set<() => void>();
@@ -319,6 +322,7 @@ export class Loader {
     copy.#whitespace = this.#whitespace;
     for (const [id, shown] of this.#shown) copy.#shown.set(id, shown);
     for (const [id, failure] of this.#failed) copy.#failed.set(id, failure);
+    copy.#asked = this.#asked;
     copy.#moves = this.#moves;
     copy.#changed();
     return copy;

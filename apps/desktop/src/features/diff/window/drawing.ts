@@ -168,11 +168,6 @@ export interface Drawing {
    */
   hold(copy: Loader): void;
   /**
-   * The large files the reader asked to load, for the next view to: those whose lines aren't in, and
-   * of a view held, those that came since, unless the reader closed them.
-   */
-  asks(): readonly string[];
-  /**
    * Says whether the diff is the middle view on screen: while it's hidden, its keys and its place
    * in the window's history are another view's, and once it's shown again it takes them back,
    * shows a place asked for meanwhile, and takes focus that's nowhere in particular.
@@ -345,8 +340,6 @@ export interface DrawOptions {
    * nothing of what's on screen, which is what's next.
    */
   held?: boolean | undefined;
-  /** Large files to load, as the reader asked for them in the view this takes the place of. */
-  asked?: readonly string[] | undefined;
 }
 
 /** How many views the page has drawn, for the smoke test. */
@@ -462,8 +455,6 @@ export function draw(options: DrawOptions): Drawing {
   };
   /** Files the reader asked to load, which come in as soon as they arrive. */
   const asked = new Set<string>();
-  /** Those they asked for while the view was held, which the next one shows too. */
-  const askedHeld = new Set<string>();
   /** Files whose lines came and wait their turn to go in, as the loader has them by then. */
   const coming = new Set<string>();
   const pacer = new Pacer();
@@ -789,7 +780,6 @@ export function draw(options: DrawOptions): Drawing {
         pending.delete(id);
         if (waiting?.change === 'bring' && apply(id, 'bring', waiting.start)) return;
         asked.add(id);
-        if (heldNow) askedHeld.add(id);
         loader.load(id);
       },
       copied: (without, none) => {
@@ -1224,9 +1214,12 @@ export function draw(options: DrawOptions): Drawing {
   if (options.left) view.goOn(options.left);
   const last = threader()?.lastStop?.(tab.id);
   if (last !== undefined) view.walkFrom(last);
-  // Asked for in the view before, a file still kept out here loads, as `za` on it does.
-  for (const id of options.asked ?? []) {
-    if (drawn.get(id) === 'out') view.fold({ kind: 'header', file: id, side: 'new' }, 'toggle');
+  // One the reader loaded in the view before since this one's files were listed is kept out here: it
+  // loads as `za` on it does, unless they closed it.
+  for (const { id } of entries) {
+    const closed = options.left?.files.get(id)?.closed === true;
+    if (drawn.get(id) !== 'out' || !loader.loaded(id) || closed) continue;
+    view.fold({ kind: 'header', file: id, side: 'new' }, 'toggle');
   }
   made = true;
   return {
@@ -1254,9 +1247,6 @@ export function draw(options: DrawOptions): Drawing {
       loader = copy;
       deaf = hear();
     },
-    asks: () => [
-      ...new Set([...asked, ...askedHeld].filter((id) => drawn.get(id) !== 'collapsed')),
-    ],
     stop() {
       setShown(false);
       pacer.stop();

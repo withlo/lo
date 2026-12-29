@@ -999,14 +999,20 @@ describe('a diff that goes on while the loader is on the next', () => {
     await frames();
     expect(told).toEqual(['lines d1 local shown']);
     expect(loads).not.toHaveBeenCalled();
-    const asked = drawing?.asks();
-    expect(asked).toEqual(['d1']);
-    const last = drawing;
-    told.length = 0;
-    drawing = drawReady(loader, undefined, { at: NEXT, asked });
-    last?.stop();
-    // As `za` on it does.
-    expect(told).toEqual(['fold toggle']);
+    const last = drawing!;
+    for (const [closes, does] of [
+      [false, ['fold toggle']],
+      [true, []],
+    ] as const) {
+      if (closes) closed.add('d1');
+      const left = last.left();
+      told.length = 0;
+      drawing = drawReady(loader, undefined, { at: NEXT, left });
+      // As `za` on it does.
+      expect(told).toEqual(does);
+      drawing.stop();
+    }
+    last.stop();
   });
 
   it('shows a thread asked for once, and so does the next', async () => {
