@@ -29,6 +29,7 @@ import {
   readComparison,
   type ReadFiles,
   RepoRef,
+  sameLogin,
 } from '@lo/github';
 import { LARGE_FILE_BYTES, MAX_SHOWN_BYTES, tooLargeToShow, type TooLarge } from '@lo/review';
 
@@ -188,11 +189,34 @@ function downloadTooLarge(error: unknown): boolean {
   );
 }
 
+/** Whether `at`'s files are as `listed` names them, which their places are of. */
+function isListed(at: At, listed: Listed): boolean {
+  return (
+    at.head === listed.at &&
+    (at.comparing?.key ?? null) === listed.comparison &&
+    (at.compareFrom ?? null) === listed.compareFrom &&
+    (at.start ?? null) === listed.start &&
+    (at.since ?? null) === listed.since &&
+    at.from === listed.from
+  );
+}
+
+/** Whether `a` and `b` are the same account, or both nobody. */
+function sameActing(a: Acting, b: Acting): boolean {
+  if (a.kind !== 'account' || b.kind !== 'account') return a.kind === b.kind;
+  return sameLogin(a.login, b.login);
+}
+
 export class DiffTab {
   readonly id: string;
   readonly #options: DiffTabOptions;
   #info: PullTabInfo | undefined;
   #at: At | undefined;
+  /**
+   * What the window drew last, which it goes on showing until it draws what's next: as while a
+   * comment is being written there, for as long as that takes. It still asks for its files' texts.
+   */
+  #drawn: At | undefined;
   /** What the diff waits for before anything is drawn, if anything. */
   #waiting: string | undefined;
   #closed = false;
@@ -231,7 +255,10 @@ export class DiffTab {
    */
   update(info: PullTabInfo, screen: OnScreen = { kind: 'head' }): void {
     if (this.#closed) return;
+    const was = this.#info?.acting;
     this.#info = info;
+    // What the account before read goes with it.
+    if (was && !(info.acting && sameActing(was, info.acting))) this.#drawn = undefined;
     if (screen.kind === 'waiting') {
       if (this.#at !== undefined || this.#waiting !== screen.why) {
         this.#at = undefined;
@@ -415,26 +442,21 @@ export class DiffTab {
   drawn(head: string, compareFrom: string | null): void {
     const at = this.#at;
     if (this.#closed || at?.head !== head || (at.compareFrom ?? null) !== compareFrom) return;
+    this.#drawn = at;
     this.#options.drawn(head);
   }
 
-  /** The texts of the files at places `files` of the diff, while its files are still `listed`. */
+  /**
+   * The texts of the files at places `files` of the diff, while its files are still `listed`, or of
+   * the one the window still shows, until it has drawn the next.
+   */
   async texts(listed: Listed, files: readonly number[]): Promise<FileText[]> {
-    const at = this.#at;
     const { from } = listed;
-    if (
-      !at ||
-      at.head !== listed.at ||
-      (at.comparing?.key ?? null) !== listed.comparison ||
-      (at.compareFrom ?? null) !== listed.compareFrom ||
-      (at.start ?? null) !== listed.start ||
-      (at.since ?? null) !== listed.since ||
-      at.from !== from ||
-      !at.files
-    ) {
-      throw new IpcError('moved', 'The diff is of another head, comparison, start or source now.');
+    const at = [this.#at, this.#drawn].find((each) => each && isListed(each, listed));
+    const list = at?.files;
+    if (!at || !list) {
+      throw new IpcError('moved', 'This revision is out of date.');
     }
-    const list = at.files;
     const asked = files.map((place) => {
       const file = list[place];
       if (!file) throw new IpcError('invalid', `The diff has no file at place ${place}.`);
@@ -585,6 +607,7 @@ export class DiffTab {
 
   close(): void {
     this.#closed = true;
+    this.#drawn = undefined;
   }
 
   /** A blob's text, or `null` for no blob. */

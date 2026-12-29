@@ -170,6 +170,50 @@ function firstsIn(): { loader: Loader; come: () => void } {
   return { loader, come: () => rest.resolve() };
 }
 
+/**
+ * A loader whose view, `heard`, stays on 14 files and a large one at HEAD as `next` comes, the
+ * last two of the 14 still on their way. Each read of texts is noted by its head and how many
+ * files it's of, and `come` lets those of HEAD after its first screen in.
+ */
+async function heldAt(next: DiffState) {
+  const files = [
+    ...Array.from({ length: 14 }, (_, index) => versions(`f${index}.ts`)),
+    versions('huge.ts', 'large'),
+  ];
+  const { done, list } = work();
+  list(files);
+  const reads: string[] = [];
+  let come: (() => void) | undefined;
+  const loader = new Loader({
+    ...done,
+    async texts(input) {
+      reads.push(`${input.at === HEAD ? 'was' : 'next'} ${input.files.length}`);
+      if (input.at === HEAD && reads.length > 1) {
+        await new Promise<void>((resolve) => {
+          come = resolve;
+        });
+      }
+      return done.texts(input);
+    },
+  });
+  loader.setWhitespace(true);
+  loader.take(state(files));
+  await settle(loader);
+  const letGo = loader.attach(sink(loader).made);
+  loader.take(next);
+  letGo();
+  const copy = loader.held();
+  if (!copy) throw new Error('nothing was drawn');
+  const { made, heard } = sink(copy);
+  copy.attach(made);
+  return { files, loader, copy, heard, reads, come: () => come?.() };
+}
+
+/** What of `heard`, as {@link sink} notes it, is of a file's lines. */
+function linesIn(heard: readonly string[]): string[] {
+  return heard.filter((line) => line.startsWith('lines'));
+}
+
 async function settle(loader: Loader): Promise<void> {
   for (let round = 0; round < 20; round++) await new Promise((resolve) => setTimeout(resolve, 0));
   void loader;
@@ -754,7 +798,7 @@ describe('a tab’s diff in the window', () => {
     list([...files, versions('b.ts')]);
     loader.take(state(null, null, NEXT));
     expect(loader.snapshot()).toMatchObject({ ready: undefined, held: drawn });
-    // A copy of it to go on with, or draw again, which has its lines worked out and loads nothing.
+    // A copy of it to go on with, or draw again, which has its lines worked out.
     const copy = loader.held();
     expect(copy?.snapshot()).toMatchObject({ ready: drawn, state: was });
     expect(copy?.shown('d0')).toBe(lines);
@@ -798,6 +842,67 @@ describe('a tab’s diff in the window', () => {
     loader.attach(sink(loader).made);
     expect(loader.snapshot().held).toBeUndefined();
     expect(loader.held()).toBeUndefined();
+  });
+
+  describe('while its view stays on what was', () => {
+    it('loads the large file its reader asks for', async () => {
+      const { loader, copy, heard, come } = await heldAt(state([versions('f0.ts')], 'local', NEXT));
+      await settle(loader);
+      come();
+      await settle(loader);
+      heard.length = 0;
+
+      copy.load('d14');
+      expect(copy.awaits('d14')).toBe(true);
+      await settle(loader);
+      come();
+      await settle(loader);
+      expect(linesIn(heard)).toEqual(['lines d14 local']);
+      expect(copy.awaits('d14')).toBe(false);
+      // The next has files of its own.
+      expect(loader.awaits('d14')).toBe(false);
+    });
+
+    it('goes on with the files on their way once the next has its first', async () => {
+      const next = Array.from({ length: 13 }, (_, index) => versions(`f${index}.ts`));
+      const { loader, copy, heard, reads, come } = await heldAt(state(next, 'local', NEXT));
+      await settle(loader);
+      expect(reads).toEqual(['was 12', 'was 2', 'next 12', 'was 2', 'next 1']);
+      expect([loader, copy].map((each) => each.awaits('d13'))).toEqual([false, true]);
+
+      come();
+      await settle(loader);
+      expect(linesIn(heard)).toEqual(['lines d12 local', 'lines d13 local']);
+      expect(copy.awaits('d13')).toBe(false);
+    });
+
+    it('goes on at once while the next has no files listed, and stops for its first', async () => {
+      const { files, loader, copy, heard, reads, come } = await heldAt(state(null, null, NEXT));
+      await settle(loader);
+      expect(reads).toEqual(['was 12', 'was 2', 'was 2']);
+      // One the reader asks for goes on after the next's first too.
+      copy.load('d14');
+      loader.take(state(files.slice(0, 1), 'local', NEXT));
+      await settle(loader);
+      expect(reads.slice(3)).toEqual(['was 1', 'next 1', 'was 3']);
+      expect(heard).toEqual([]);
+
+      come();
+      await settle(loader);
+      expect(linesIn(heard)).toEqual(['lines d12 local', 'lines d13 local', 'lines d14 local']);
+    });
+
+    it('stops once the next is drawn', async () => {
+      const { loader, heard, reads, come } = await heldAt(
+        state([versions('f0.ts')], 'local', NEXT),
+      );
+      await settle(loader);
+      expect(reads.at(-1)).toBe('was 2');
+      loader.attach(sink(loader).made);
+      come();
+      await settle(loader);
+      expect(heard).toEqual([]);
+    });
   });
 
   it('says which files’ lines are on their way', async () => {

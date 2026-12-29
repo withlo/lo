@@ -57,6 +57,7 @@ function snapshotOf(
           at: STATE.at ?? '',
           comparison: null,
           compareFrom: START,
+          since: null,
           start: null,
           first: null,
           from,

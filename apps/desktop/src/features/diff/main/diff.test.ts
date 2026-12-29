@@ -311,6 +311,51 @@ describe('a pull request’s diff', { timeout: 60_000 }, () => {
     await expect(diff.texts(listOf(before), [place])).rejects.toMatchObject({ code: 'moved' });
   });
 
+  it('gives the texts of the diff the window drew until it draws the next', async () => {
+    const repo = await e2eClone();
+    await repo.fetchCommits(APP_PULL.number, [parseOid(APP_PULL.firstHead)]);
+    const { diff, settled } = diffTab({ clone: () => Promise.resolve(repo) });
+    const next = { ...e2eInfo(READY), shown: APP_PULL.firstHead, latest: APP_PULL.firstHead };
+    const nextReady: LocalState = {
+      ...READY,
+      head: APP_PULL.firstHead,
+      base: APP_PULL.firstBase,
+      mergeBase: APP_PULL.firstBase,
+    };
+    diff.update(e2eInfo(READY));
+    const was = await settled((each) => each.from === 'local');
+    const large = find(was, 'data/numbers.txt').place;
+    diff.drawn(APP_PULL.head, null);
+
+    // The next is on its way, and then in, while what's drawn stays, as for a comment written there.
+    diff.update(next);
+    const texts = expect.objectContaining({ kind: 'texts' });
+    expect(await diff.texts(listOf(was), [large])).toEqual([texts]);
+    diff.update({ ...next, local: nextReady });
+    const now = await settled((each) => each.at === APP_PULL.firstHead && each.from === 'local');
+    expect(await diff.texts(listOf(was), [large])).toEqual([texts]);
+    const { place } = find(now, 'src/legacy.ts');
+    expect(await diff.texts(listOf(now), [place])).toEqual([texts]);
+
+    diff.drawn(APP_PULL.firstHead, null);
+    await expect(diff.texts(listOf(was), [large])).rejects.toMatchObject({ code: 'moved' });
+    expect(await diff.texts(listOf(now), [place])).toEqual([texts]);
+  });
+
+  it('lets the diff the window drew go with the account that read it', async () => {
+    const repo = await e2eClone();
+    const { diff, settled } = diffTab({ clone: () => Promise.resolve(repo) });
+    const next = { ...e2eInfo(), shown: APP_PULL.firstHead, latest: APP_PULL.firstHead };
+    diff.update(e2eInfo(READY));
+    const was = await settled((each) => each.from === 'local');
+    diff.drawn(APP_PULL.head, null);
+    diff.update({ ...next, acting: { kind: 'account', login: 'Rozed-Bot' } });
+    expect(await diff.texts(listOf(was), [0])).toHaveLength(1);
+
+    diff.update({ ...next, acting: { kind: 'account', login: 'someone-else' } });
+    await expect(diff.texts(listOf(was), [0])).rejects.toMatchObject({ code: 'moved' });
+  });
+
   it('reads a file whole in the base only once it knows where the files start', async () => {
     const repo = await e2eClone();
     const { diff, settled } = diffTab({ clone: () => Promise.resolve(repo) });

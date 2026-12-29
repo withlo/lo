@@ -688,10 +688,12 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   code found after it's drawn is labelled once it's off screen, or as you move.
 - **While the next one loads.** Another push or comparison takes a moment to work out. Until it's
   ready, the diff on screen and the file tree go on as they were, marked as at work: you can move,
-  comment and approve, and everything goes by the revision you see. Then the next takes their place
-  all at once, where you are by then. A comment box open goes on in it, with every letter you type,
-  and stays where it is on the screen while you write in it. It waits for the lines of the file
-  you're in, and for a comment you're writing on lines it doesn't have, until you close it, or
+  comment and approve, and everything goes by the revision you see. Its files still on their way
+  come in after the next one's first, and a large one as you ask for it: one Lo can no longer read,
+  as after a force-push, says why, with "Show r5" beside "Try again". Then the next takes their
+  place all at once, where you are by then. A comment box open goes on in it, with every letter you
+  type, and stays where it is on the screen while you write in it. It waits for the lines of the
+  file you're in, and for a comment you're writing on lines it doesn't have, until you close it, or
   GitHub has it: one GitHub doesn't take is in its box again, on its lines. The note says so, "r5
   waits for your comment", with "Show r5", which `⌘R` does too, as does "Show r5" anywhere else: the
   comment is kept as a draft. Going to a thread or a place that only the next one has shows it as
