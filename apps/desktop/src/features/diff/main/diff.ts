@@ -29,6 +29,7 @@ import {
   readComparison,
   type ReadFiles,
   RepoRef,
+  sameLogin,
 } from '@lo/github';
 import { LARGE_FILE_BYTES, MAX_SHOWN_BYTES, tooLargeToShow, type TooLarge } from '@lo/review';
 
@@ -83,6 +84,16 @@ export interface DiffReads {
     limits: ReadFiles,
     wanted: () => boolean,
   ): Promise<PullFiles>;
+  /**
+   * Asks for the first page of the pull request's files as `login`, before the head it's at is
+   * known, for {@link DiffReads.pullFiles} to begin with: only while it's `wanted` as its turn comes.
+   */
+  beginPullFiles(
+    login: string,
+    pull: PullRef,
+    limits: ReadFiles,
+    wanted: () => boolean,
+  ): Promise<void>;
 }
 
 export interface DiffTabOptions {
@@ -137,6 +148,11 @@ interface At {
 
 const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
 
+const NOT_DOWNLOADED = 'It couldn’t be downloaded.';
+
+/** A file's version the local copy lacks. */
+class LackedBlob extends Error {}
+
 /** A side of a file too large to show, with the limit it's over, which the window words. */
 class TooLargeSide extends Error {
   readonly why: TooLarge;
@@ -188,13 +204,38 @@ function downloadTooLarge(error: unknown): boolean {
   );
 }
 
+/** Whether `at`'s files are as `listed` names them, which their places are of. */
+function isListed(at: At, listed: Listed): boolean {
+  return (
+    at.head === listed.at &&
+    (at.comparing?.key ?? null) === listed.comparison &&
+    (at.compareFrom ?? null) === listed.compareFrom &&
+    (at.start ?? null) === listed.start &&
+    (at.since ?? null) === listed.since &&
+    at.from === listed.from
+  );
+}
+
+/** Whether `a` and `b` are the same account, or both nobody. */
+function sameActing(a: Acting, b: Acting): boolean {
+  if (a.kind !== 'account' || b.kind !== 'account') return a.kind === b.kind;
+  return sameLogin(a.login, b.login);
+}
+
 export class DiffTab {
   readonly id: string;
   readonly #options: DiffTabOptions;
   #info: PullTabInfo | undefined;
   #at: At | undefined;
+  /**
+   * What the window drew last, which it goes on showing until it draws what's next: as while a
+   * comment is being written there, for as long as that takes. It still asks for its files' texts.
+   */
+  #drawn: At | undefined;
   /** What the diff waits for before anything is drawn, if anything. */
   #waiting: string | undefined;
+  /** Whether its files were asked for before the head was known ({@link DiffTab.begin}). */
+  #begun = false;
   #closed = false;
 
   constructor(options: DiffTabOptions) {
@@ -231,7 +272,10 @@ export class DiffTab {
    */
   update(info: PullTabInfo, screen: OnScreen = { kind: 'head' }): void {
     if (this.#closed) return;
+    const was = this.#info?.acting;
     this.#info = info;
+    // What the account before read goes with it.
+    if (was && !(info.acting && sameActing(was, info.acting))) this.#drawn = undefined;
     if (screen.kind === 'waiting') {
       if (this.#at !== undefined || this.#waiting !== screen.why) {
         this.#at = undefined;
@@ -306,6 +350,32 @@ export class DiffTab {
       at.started.add('github');
       void this.#fromGithub(at, info.acting);
     }
+  }
+
+  /**
+   * The reader waits on the diff. The first time Lo opens its pull request, GitHub is asked for the
+   * first page of its files while the tab asks for the pull request itself, which says the head,
+   * rather than after that. Without an account they're asked for as usual, since a push in between
+   * has that page read twice, and GitHub allows few requests.
+   */
+  begin(): void {
+    const info = this.#info;
+    if (this.#begun || !info?.fresh || info.compareFrom !== undefined) return;
+    if (info.acting?.kind !== 'account') return;
+    const { login } = info.acting;
+    this.#begun = true;
+    // Until the head is known, and never as an account the tab has left since.
+    const wanted = () => {
+      const acting = this.#info?.acting;
+      const same = acting?.kind === 'account' && acting.login === login;
+      return same && !this.#closed && this.#at === undefined;
+    };
+    const pull = PullRef.of(repositoryOf(info), info.number);
+    this.#options.reads
+      .beginPullFiles(login, pull, limitsAs(info.acting), wanted)
+      .catch((error: unknown) =>
+        this.#options.log(`asking GitHub for the changed files: ${describe(error)}`),
+      );
   }
 
   /**
@@ -415,26 +485,21 @@ export class DiffTab {
   drawn(head: string, compareFrom: string | null): void {
     const at = this.#at;
     if (this.#closed || at?.head !== head || (at.compareFrom ?? null) !== compareFrom) return;
+    this.#drawn = at;
     this.#options.drawn(head);
   }
 
-  /** The texts of the files at places `files` of the diff, while its files are still `listed`. */
+  /**
+   * The texts of the files at places `files` of the diff, while its files are still `listed`, or of
+   * the one the window still shows, until it has drawn the next.
+   */
   async texts(listed: Listed, files: readonly number[]): Promise<FileText[]> {
-    const at = this.#at;
     const { from } = listed;
-    if (
-      !at ||
-      at.head !== listed.at ||
-      (at.comparing?.key ?? null) !== listed.comparison ||
-      (at.compareFrom ?? null) !== listed.compareFrom ||
-      (at.start ?? null) !== listed.start ||
-      (at.since ?? null) !== listed.since ||
-      at.from !== from ||
-      !at.files
-    ) {
-      throw new IpcError('moved', 'The diff is of another head, comparison, start or source now.');
+    const at = [this.#at, this.#drawn].find((each) => each && isListed(each, listed));
+    const list = at?.files;
+    if (!at || !list) {
+      throw new IpcError('moved', 'This revision is out of date.');
     }
-    const list = at.files;
     const asked = files.map((place) => {
       const file = list[place];
       if (!file) throw new IpcError('invalid', `The diff has no file at place ${place}.`);
@@ -459,11 +524,14 @@ export class DiffTab {
     const blobs = asked.flatMap(({ file }) =>
       [file.old?.blob, file.new?.blob].filter((blob) => blob !== undefined),
     );
+    /** Why those it lacks couldn't be downloaded, as when a force-push has GitHub drop them. */
+    let undownloaded: string | undefined;
     try {
       // What the comparison downloaded is there already; anything since removed comes again.
       if (!repo.offline) await repo.download(blobs.map((blob) => parseOid(blob)));
     } catch (error) {
-      this.#options.log(`downloading the files to show: ${describe(error)}`);
+      undownloaded = describe(error);
+      this.#options.log(`downloading the files to show: ${undownloaded}`);
     }
     const texts: FileText[] = [];
     for (const { file } of asked) {
@@ -474,11 +542,13 @@ export class DiffTab {
           new: await this.#read(repo, file.new?.blob),
         });
       } catch (error) {
-        texts.push(
-          error instanceof TooLargeSide
-            ? { kind: 'missing', why: error.message, tooLarge: error.why }
-            : { kind: 'missing', why: describe(error) },
-        );
+        if (error instanceof TooLargeSide) {
+          texts.push({ kind: 'missing', why: error.message, tooLarge: error.why });
+        } else if (error instanceof LackedBlob && undownloaded !== undefined) {
+          texts.push({ kind: 'missing', why: undownloaded, reason: NOT_DOWNLOADED });
+        } else {
+          texts.push({ kind: 'missing', why: describe(error) });
+        }
       }
     }
     return texts;
@@ -562,7 +632,7 @@ export class DiffTab {
           return { kind: 'tooLarge', why: { kind: 'size', size: null } };
         }
         this.#options.log(`downloading a file to show whole: ${describe(error)}`);
-        throw new IpcError('unavailable', 'It couldn’t be downloaded.');
+        throw new IpcError('unavailable', NOT_DOWNLOADED);
       }
       size = (await find())?.size;
     }
@@ -585,13 +655,14 @@ export class DiffTab {
 
   close(): void {
     this.#closed = true;
+    this.#drawn = undefined;
   }
 
   /** A blob's text, or `null` for no blob. */
   async #read(repo: Repo, blob: string | undefined): Promise<string | null> {
     if (blob === undefined) return null;
     const bytes = await repo.readBlob(parseOid(blob), { maxBytes: MAX_SHOWN_BYTES });
-    if (bytes === undefined) throw new Error('The local copy doesn’t have it.');
+    if (bytes === undefined) throw new LackedBlob('The local copy doesn’t have it.');
     // A minified bundle on one line is as slow to lay out as it is large.
     const tooLarge = tooLargeToShow(bytes.length, [bytes]);
     if (tooLarge !== undefined) throw new TooLargeSide(tooLarge);
@@ -737,7 +808,7 @@ export class DiffTab {
   async #fromGithub(at: At, acting: Acting): Promise<void> {
     const info = this.#info;
     if (!info) return;
-    const repository = new RepoRef(info.repository.owner, info.repository.name);
+    const repository = repositoryOf(info);
     const pull = PullRef.of(repository, info.number);
     try {
       const compared =
@@ -772,11 +843,7 @@ export class DiffTab {
    */
   async #pullFiles(at: At, acting: Acting, pull: PullRef): Promise<GithubFiles | undefined> {
     if (!this.#current(at)) return undefined;
-    const limits = {
-      maxPages: MAX_PAGES,
-      // Without an account, GitHub allows 60 requests an hour, and nothing else polls.
-      keepRequests: acting.kind === 'anonymous' ? KEEP_ANONYMOUS : KEEP_REQUESTS,
-    };
+    const limits = limitsAs(acting);
     const listed = await this.#options.reads.pullFiles(acting, pull, at.head, limits, () =>
       this.#current(at),
     );
@@ -815,6 +882,20 @@ export class DiffTab {
     if (this.#closed) return;
     this.#options.publish(this.state());
   }
+}
+
+/** How much of a pull request's file list to read as `acting`. */
+function limitsAs(acting: Acting): ReadFiles {
+  return {
+    maxPages: MAX_PAGES,
+    // Without an account, GitHub allows 60 requests an hour, and nothing else polls.
+    keepRequests: acting.kind === 'anonymous' ? KEEP_ANONYMOUS : KEEP_REQUESTS,
+  };
+}
+
+/** The repository of the pull request `info` is of, as it's named now. */
+function repositoryOf({ repository }: PullTabInfo): RepoRef {
+  return new RepoRef(repository.owner, repository.name);
 }
 
 /** The files GitHub listed, and whether it left some out. */

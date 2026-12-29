@@ -286,6 +286,8 @@ export class PullTab {
    * GitHub gives replaces it, without saying there's a newer push.
    */
   #provisional = false;
+  /** Whether nothing Lo had stood in for GitHub's answer as the tab came on screen. */
+  #fresh = false;
   /** GitHub's newest head, as it has said since the tab was shown, or until it has, as Lo had it. */
   #latest: string | undefined;
   /** Told once GitHub's newest head is another than the one on screen. */
@@ -870,6 +872,7 @@ export class PullTab {
       mergedAt: this.#mergedAt,
       stackSize: this.#stackSize,
       shown: this.#started ? this.#shown : undefined,
+      ...(this.#fresh && this.#shown === undefined ? { fresh: true } : {}),
       latest: this.#latest,
       // GitHub's, once it has said: one Lo saved may be another by now.
       base: this.#base?.said ? this.#base.sha : undefined,
@@ -1197,6 +1200,7 @@ export class PullTab {
     if (this.#shown === undefined) {
       this.#useSaved();
       this.#startLocal({ fetch: false });
+      this.#fresh = this.#shown === undefined;
     }
     this.#publish();
   }

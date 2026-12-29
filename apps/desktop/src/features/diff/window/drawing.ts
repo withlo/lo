@@ -62,7 +62,7 @@ import type { Entry, Loader, Moved, Ready, Shown, Sink } from './loader.ts';
 import { main } from './main.ts';
 import { followLabel } from './moved.ts';
 import { renderNotes } from './notes.ts';
-import { renderProblem } from './problems.tsx';
+import { problemsOf } from './problems.tsx';
 import { noMore, STOPS } from './spent.ts';
 import { linesCame, setDrawn, takeReveal } from './tabs.ts';
 import { drawnName, shown as shownWanted, type Wanted, wantedIn } from './wanted.ts';
@@ -168,8 +168,8 @@ export interface Drawing {
    */
   hold(copy: Loader): void;
   /**
-   * The large files the reader asked to load whose lines aren't in: of a view held, the next one's
-   * to load.
+   * The large files the reader asked to load, for the next view to: those whose lines aren't in, and
+   * of a view held, those that came since, unless the reader closed them.
    */
   asks(): readonly string[];
   /**
@@ -459,6 +459,8 @@ export function draw(options: DrawOptions): Drawing {
   };
   /** Files the reader asked to load, which come in as soon as they arrive. */
   const asked = new Set<string>();
+  /** Those they asked for while the view was held, which the next one shows too. */
+  const askedHeld = new Set<string>();
   /** Files whose lines came and wait their turn to go in, as the loader has them by then. */
   const coming = new Set<string>();
   const pacer = new Pacer();
@@ -756,7 +758,7 @@ export function draw(options: DrawOptions): Drawing {
       nonce: options.nonce,
       // Drawn behind another middle view, its place is held once it's first shown.
       hidden: !options.shown,
-      renderProblem,
+      renderProblem: problemsOf(tab.id),
       renderNotes,
       threads: threader()?.mode?.() ?? 'between',
       // The sides as the window's layout has them for every side-by-side diff, from the first frame.
@@ -781,8 +783,8 @@ export function draw(options: DrawOptions): Drawing {
         pending.delete(id);
         if (waiting?.change === 'bring' && apply(id, 'bring', waiting.start)) return;
         asked.add(id);
-        // Held, the next view loads it.
-        if (!heldNow) loader.load(id);
+        if (heldNow) askedHeld.add(id);
+        loader.load(id);
       },
       copied: (without, none) => {
         if (none) refuse(NOT_LOADED);
@@ -1245,7 +1247,9 @@ export function draw(options: DrawOptions): Drawing {
       loader = copy;
       deaf = hear();
     },
-    asks: () => [...asked],
+    asks: () => [
+      ...new Set([...asked, ...askedHeld].filter((id) => drawn.get(id) !== 'collapsed')),
+    ],
     stop() {
       setShown(false);
       pacer.stop();
