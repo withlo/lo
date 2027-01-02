@@ -5405,6 +5405,51 @@ describe('threads’ lane', () => {
       release();
     }
   });
+
+  test('a bubble in a file’s header names no key, as a key there is the file’s', () => {
+    const toggle = defineCommands('diff', {
+      toggleThread: {
+        label: 'Collapse thread',
+        group: 'Comments',
+        keys: ['z a'],
+        targets: ['thread'],
+        when: { scope: 'diff', on: 'card' },
+      },
+    });
+    const opens = defineCommands('comments', {
+      openDraft: {
+        label: 'Open draft',
+        group: 'Comments',
+        keys: ['enter'],
+        targets: ['draft'],
+        when: { scope: 'diff', on: 'draft' },
+      },
+    });
+    const release = holdRegistry(
+      new Registry({ system: 'mac', commands: testCommands([], [toggle, opens]) }),
+    );
+    vi.useFakeTimers();
+    try {
+      const shown = open();
+      const tipOn = (): string | undefined => {
+        const over = parent!.querySelector('.lo-diffhead__bubble')!;
+        over.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+        vi.advanceTimersByTime(TIP_DELAY);
+        const words = document.querySelector('.lo-tip')?.textContent;
+        over.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+        return words ?? undefined;
+      };
+      shown.setThreads([onFile('mine', 'a')], plain().render);
+      expect(tipOn()).toBe('Collapse thread');
+      shown.setThreads([], plain().render);
+      shown.setDrafts([{ at: at('a', 'new', 6), words: 'line 6', open: () => undefined }]);
+      shown.setCollapsed('a', true);
+      expect(tipOn()).toBe('Open draft');
+    } finally {
+      vi.useRealTimers();
+      release();
+    }
+  });
 });
 
 /**
