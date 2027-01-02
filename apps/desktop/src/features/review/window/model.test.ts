@@ -382,8 +382,8 @@ test('the header says your review from the press, then as GitHub has it', () => 
 test('a comment leaves your verdict on the revision on screen as the header has it', () => {
   const at = 100_000;
   const says = (read: ReturnType<typeof verdictRead>, change: Partial<Sent> = {}, state = null) => {
-    const comment = sent('COMMENT', { stage: 'done', at, ...change });
-    return standingOf({ sent: comment, state, on: R3, newer: true, read }, label);
+    const last = sent('COMMENT', { stage: 'done', at, ...change });
+    return standingOf({ sent: last, state, on: R3, newer: true, read }, label);
   };
   const going = { stage: 'going', at: undefined } as const;
   const approved = verdictRead(R3, at - 1);

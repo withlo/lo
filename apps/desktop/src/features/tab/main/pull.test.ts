@@ -289,6 +289,12 @@ function unseen() {
   };
 }
 
+/** The merge status of a pull request in `state`, of which a tab reads nothing else. */
+function factsSaying(state: string): MergeFacts {
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only its state is read.
+  return { pullRequest: { state } } as unknown as MergeFacts;
+}
+
 describe('a pull request’s tab', { timeout: 60_000 }, () => {
   it('opens as the account that can see it, with its header, files and local copy at the head it opened at', async () => {
     const { github } = replayGithub('app_e2e');
@@ -1046,15 +1052,13 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     const poller = replay.pollers.get('rozed-bot');
     if (!poller) throw new Error('rozed-bot has no poller.');
     const { pull } = tab;
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only its state is read.
-    const facts = (state: string) => ({ pullRequest: { state } }) as unknown as MergeFacts;
-    let says = facts('OPEN');
+    let says = factsSaying('OPEN');
     void poller.readCached(pull, MERGE_FACTS, () => Promise.resolve(says));
     await expect.poll(() => poller.cachedRead(pull, MERGE_FACTS)?.value).toEqual(says);
     // Open still, as while a merge runs, or once its answer was lost.
     expect(sent.pull?.header?.state).toBe('open');
     // Its own answer says it merged, before anything of it is read again.
-    says = facts('MERGED');
+    says = factsSaying('MERGED');
     poller.took(pull, [took(MERGE_FACTS, () => says)]);
     expect(sent.pull?.header).toMatchObject({ title: TITLE, state: 'merged' });
     expect([tab.info().state, kept.at(-1)]).toEqual(['merged', { title: TITLE, state: 'merged' }]);
