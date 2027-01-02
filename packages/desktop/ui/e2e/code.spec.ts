@@ -1881,6 +1881,17 @@ for (const [layout, next] of [
     const top = await under(0);
     expect(top).toBeLessThan(1);
     near([await under(34), await under(0), await under(34)], [top + 34, top + 34, top + 34]);
+    // So it does with a banner that opens in the first frames of the push.
+    await under(0);
+    await page.evaluate(() => window.harness.putAt('a', 50));
+    await page.evaluate(async (shown) => {
+      window.harness.openNumbered({ a: [1, 200] }, true, shown);
+      for (const tall of [4, 12, 22, 34]) {
+        window.harness.note(tall);
+        await window.waits.frames('the banner to open a little further');
+      }
+    }, layout);
+    near([await under(34)], [top + 34]);
   });
 }
 
