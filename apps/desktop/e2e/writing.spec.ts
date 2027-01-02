@@ -20,7 +20,8 @@
 // box opens at its key all the same, and gives the keys back as its comment is sent; two sent one
 // after the other, as `app_comments_two` recorded, are on their lines and in the count of the review
 // before GitHub has answered either, and the second joins the review the first starts. A window that
-// crashes as one is sent comes back by itself on the same line, and the comment goes once.
+// crashes as one is sent comes back by itself on the same line, and the comment goes once. A box
+// being written in as Lo quits, or as the window crashes, is open again with focus.
 
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -776,6 +777,38 @@ test.describe('when the window crashes as a comment is typed', () => {
     await letGo();
     expect(front.operations).not.toContain('ResolveReviewThread');
     expect(await inWindow(app, onLineTwoNow)).toEqual({ threads: 1, boxes: 1 });
+  });
+});
+
+test.describe('when Lo quits as a comment is typed', () => {
+  test.use({ cassette: 'app_comments_write' });
+
+  test('its box is open again with focus, and what’s typed until then goes in it, resolving nothing', async ({
+    app,
+    page,
+    front,
+    remote,
+  }) => {
+    test.setTimeout(90_000);
+    await open(page);
+    await onLineTwo(page);
+    await page.keyboard.press('c');
+    await expect(boxes(page)).toHaveCount(1);
+    await page.keyboard.type('Is two e');
+    await app.close();
+
+    const again = await launchOffline(front.origin, remote);
+    try {
+      const letGo = await holdOn(again.app, 'x');
+      await expect
+        .poll(() => inWindow(again.app, writtenNow), { timeout: 20_000 })
+        .toMatch(/^Is two ex{5,}$/);
+      await letGo();
+      expect(front.operations).not.toContain('ResolveReviewThread');
+      expect(await inWindow(again.app, onLineTwoNow)).toEqual({ threads: 1, boxes: 1 });
+    } finally {
+      await again.app.close();
+    }
   });
 });
 
