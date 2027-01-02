@@ -249,8 +249,10 @@ and the whole-file view.
   account they act as, as long as that one can see it. Opening never waits to find out: the tab
   opens at once as the account Lo's own memory names (the open tabs' one, the one remembered for the
   repo, the one that opened the PR last, the owner's, or the only one there is), and asks GitHub
-  which can see it only when that one can't, or when there's none to name. Where two tabs ask, and
-  the second is answered otherwise than the first, it asks again, of the first's account. "as
+  which can see it only when that one can't, or when there's none to name. With no account, a public
+  PR is read signed out. Once one that can see it is added, from that tab or anywhere else, every
+  tab read signed out goes on as it, with what's on screen in place. Where two tabs ask, and the
+  second is answered otherwise than the first, it asks again, of the first's account. "as
   rozed-bot", at the end of a PR's header, or of a merge queue's or a glossary's title, changes it
   for the whole repo: every open tab of it, its merge queue and its glossary. It's there on a page
   that can't be read too. Lo remembers that for the repo, over its owner's answer. Drafts stay with

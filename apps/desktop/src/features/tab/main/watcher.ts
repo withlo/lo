@@ -85,7 +85,7 @@ export class Watcher {
           for (const tab of this.#tabs.values()) tab.accountGone(event.login);
           this.#forgetAccount(event.login);
         } else if (event.kind === 'added') {
-          for (const tab of this.#tabs.values()) tab.accountAdded();
+          for (const tab of this.#tabs.values()) tab.accountAdded(event.login);
         }
       }),
       git.onCache(() => this.#gitChanged()),

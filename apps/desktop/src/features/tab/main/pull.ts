@@ -769,12 +769,12 @@ export class PullTab {
   }
 
   /**
-   * An account was added, or signed in again: a tab whose pull request its account, or nobody,
+   * Account `login` was added, or signed in again: a tab whose pull request its account, or nobody,
    * couldn't see works out its account again, which may be the new one, and so does one that reads
-   * as nobody under the rate limit, which an account's own limit may lift. A tab that goes on as
-   * nobody works out again which signed-out account its failures name.
+   * as nobody under the rate limit, which an account's own limit may lift. Any other that reads as
+   * nobody goes on as the account ({@link #goOnAs}).
    */
-  accountAdded(): void {
+  accountAdded(login: string): void {
     if (this.#closed) return;
     if (this.#unseen() || this.#limitedAsNobody()) {
       this.#forgetAccount();
@@ -783,7 +783,28 @@ export class PullTab {
       this.#publish();
       return;
     }
-    if (this.#acting?.kind === 'anonymous') void this.#nameSignedOut();
+    if (this.#acting?.kind === 'anonymous') void this.#goOnAs(login);
+  }
+
+  /**
+   * Has the tab, which reads as nobody, act as `login`, just signed in, if that sees its repository:
+   * it reads as nobody only for want of an account that does, never because the reader chose it. One
+   * that stays nobody's works out again which signed-out account its failures name.
+   */
+  async #goOnAs(login: string): Promise<void> {
+    const { github } = this.#options;
+    const turn = this.#turn;
+    try {
+      const { visible } = await github.accountForRepo(this.pull.repo);
+      if (visible.some((each) => sameLogin(each, login))) {
+        const poller = await github.poller(login);
+        if (!this.#stale(turn)) this.actAs(poller);
+        return;
+      }
+    } catch (error) {
+      this.#options.log(`reading ${this.pull.toString()} as ${login}: ${describe(error)}`);
+    }
+    await this.#nameSignedOut();
   }
 
   /** Whether the tab reads as nobody and GitHub's rate limit for nobody holds its reads back. */

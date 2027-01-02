@@ -266,6 +266,23 @@ function signedOutAccount(refusal: () => Promise<Response>) {
   };
 }
 
+/** The tab's GitHub, with no account until `add`, and a tab that reads on it as nobody. */
+async function readAsNobody(logins?: Parameters<typeof replayGithub>[1]) {
+  const { github } = replayGithub('app_e2e', logins);
+  let added = false;
+  const accounts = () => (added ? github.accounts() : Promise.resolve([]));
+  const opened = tabFor({ github: { ...github, accounts }, git: await testGit() });
+  const { tab, sent } = opened;
+  tab.show();
+  await expect.poll(() => sent.pull?.header?.title, { timeout: 20_000 }).toBe(TITLE);
+  expect(sent.pull?.acting).toEqual({ kind: 'anonymous' });
+  const add = (login: string) => {
+    added = true;
+    tab.accountAdded(login);
+  };
+  return { ...opened, add };
+}
+
 /**
  * The tab's GitHub, with no account until `add`, and a GitHub that answers nobody's reads as
  * a private repository's: it has no such pull request.
@@ -1386,7 +1403,7 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       .toMatchObject({ kind: 'failed', cause: { kind: 'rateLimit', resets: reset * 1000 } });
     // Signed in, the account's own limit reads it, long before nobody's resets.
     signIn();
-    tab.accountAdded();
+    tab.accountAdded('rozed-bot');
     await expect.poll(() => sent.pull?.acting).toEqual({ kind: 'account', login: 'rozed-bot' });
     await expect.poll(() => sent.pull?.header?.title).toBe(TITLE);
     expect(sent.pull?.problem).toBe(null);
@@ -1466,7 +1483,7 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
 
     // Signed in again: the tab works out its account again, which sees it.
     signIn();
-    tab.accountAdded();
+    tab.accountAdded('rozed-bot');
     await expect.poll(() => sent.pull?.acting).toEqual({ kind: 'account', login: 'rozed-bot' });
     await expect.poll(() => sent.pull?.header?.title).toBe(TITLE);
     expect(sent.pull?.problem).toBe(null);
@@ -1666,6 +1683,33 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     });
   });
 
+  describe('opened as nobody, of a public pull request', () => {
+    it('goes on as the account added, with what it shows in place', async () => {
+      const { tab, sent, kept, add } = await readAsNobody();
+      const before = sent.pulls.length;
+      add('rozed-bot');
+      await expect.poll(() => sent.pull?.acting).toEqual({ kind: 'account', login: 'rozed-bot' });
+      await expect.poll(() => sent.pull?.reading, { timeout: 20_000 }).toBeUndefined();
+      // Its header was never away, as it would be in a tab that opened again.
+      const since = sent.pulls.slice(before);
+      expect(since.every((each) => each.header?.title === TITLE && each.problem === null)).toBe(
+        true,
+      );
+      expect(kept.findLast((each) => 'login' in each)).toEqual({ login: 'rozed-bot' });
+      tab.close();
+    });
+
+    it('stays nobody’s where the account added can’t see it', async () => {
+      const { tab, sent, add } = await readAsNobody({ fetches: { 'rozed-bot': hidden } });
+      const said = sent.pulls.length;
+      add('rozed-bot');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(sent.pulls).toHaveLength(said);
+      expect(sent.pull).toMatchObject({ acting: { kind: 'anonymous' }, problem: null });
+      tab.close();
+    });
+  });
+
   describe('opened as nobody, of a pull request nobody can see without signing in', () => {
     it('opens again as the account added, which may see it', async () => {
       const { github, add } = unseen();
@@ -1679,7 +1723,7 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
 
       // Signed in: the tab works out its account again, and the account sees it.
       add();
-      tab.accountAdded();
+      tab.accountAdded('rozed-bot');
       await expect.poll(() => sent.pull?.acting).toEqual({ kind: 'account', login: 'rozed-bot' });
       await expect.poll(() => sent.pull?.header?.title).toBe(TITLE);
       expect(sent.pull?.problem).toBe(null);
@@ -1698,7 +1742,7 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       await expect.poll(() => sent.pull?.header?.title).toBe(TITLE);
       // Open as the account, a tab has nothing to look for again: another sign-in leaves it be.
       const before = sent.pulls.length;
-      tab.accountAdded();
+      tab.accountAdded('rozed-bot');
       expect(sent.pulls.length).toBe(before);
       expect(sent.pull?.acting).toEqual({ kind: 'account', login: 'rozed-bot' });
       tab.close();
