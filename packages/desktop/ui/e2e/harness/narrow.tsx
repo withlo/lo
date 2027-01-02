@@ -1,8 +1,8 @@
 // The page the narrow spec drives: an out-of-date overview's callout, and a code block whose lines
 // changed since, each in an overview's frame the spec narrows and widens, an overview with a
 // walkthrough of twelve steps and tabs, a long path in a box of its own, a thread's card between
-// lines, its comment on its way and on GitHub, on one line, and beside them in a popover, and a card
-// whose head has more than it can say.
+// lines, its comment on its way and on GitHub, on one line, and beside them in a popover, pinned
+// too, and a card whose head has more than it can say.
 
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -214,6 +214,22 @@ function Scene() {
           lines={LINES}
           canResolve
           menu
+          variant="popover"
+        />
+      </div>
+      {/* Pinned, with the keyboard on it, so its buttons show their keys. */}
+      <div id="pinnedpop" className="bg-bg-overlay" style={{ width: '480px' }}>
+        <Thread
+          comments={[
+            { id: 'c1', author: 'tess-okafor', when: 'just now', at: AT, body: <p>{SAID}</p> },
+          ]}
+          resolved={false}
+          open
+          focused
+          lines={LINES}
+          canResolve
+          canReply
+          keys={{ resolve: ['x'], reply: ['r'] }}
           variant="popover"
         />
       </div>
