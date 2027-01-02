@@ -977,6 +977,184 @@ test('auto merge is off in the merge facts as github answers turning it off', as
   });
 });
 
+/** Auto-merge as rozed-bot turned it on. */
+const AUTO = { method: 'SQUASH', enabledBy: 'rozed-bot' };
+
+/** The merge facts of a pull request with auto-merge as `autoMerge` has it, and `more` of it. */
+function factsOf(
+  autoMerge: MergeFacts['pullRequest']['autoMerge'],
+  more: Partial<MergeFacts['pullRequest']> = {},
+): MergeFacts {
+  const can = { viewerCanEnableAutoMerge: !autoMerge, viewerCanDisableAutoMerge: !!autoMerge };
+  const pullRequest = { state: 'OPEN', head: 'r1', inQueue: false, autoMerge, ...can, ...more };
+  return unchecked<MergeFacts>({ leftOut: [], pullRequest });
+}
+
+/**
+ * #1 open for 6 seconds with auto-merge on, then turned off, which GitHub answers as recorded, or as
+ * `changed` makes of that. What its status says from then on is `github.says`; `reads` has the second
+ * each read after that went in.
+ */
+async function turnedOff(name: string, changed?: (answered: Interaction['response']) => void) {
+  const found = cassette('merge_writes_e2e_auto_merge').interactions.find(
+    ({ interaction }) => interaction.request.operation === 'DisablePullRequestAutoMerge',
+  );
+  if (!found) throw new Error('the recording turns auto-merge off');
+  const off = structuredClone(found.interaction);
+  changed?.(off.response);
+  // #2's check and details are #1's.
+  const r = recorded();
+  const second = [at(r, 1), at(r, 2)];
+  for (const { request } of second) object(request.variables)['number'] = 2;
+  const t = await Polling.start(name, [...r, ...second, off]);
+  const github = { says: factsOf(AUTO) };
+  const reads: number[] = [];
+  const show = (pull: number) =>
+    t.poller.readCached(pr(pull), MERGE_FACTS, () => {
+      reads.push(t.now());
+      return Promise.resolve(github.says);
+    });
+  const shown = (pull = 1) => t.poller.cachedRead(pr(pull), MERGE_FACTS)?.value.pullRequest;
+  void t.poller.setOpen(pr(1));
+  void show(1);
+  await t.runUntil(6);
+  expect(shown()?.autoMerge).toEqual(AUTO);
+  reads.length = 0;
+  const id = object(off.request.variables)['pullRequestId'];
+  if (typeof id !== 'string') throw new Error('the recording names the pull request');
+  /** Turns it off, and has what's ready then run. */
+  const turnOff = async () => {
+    const answered = await outcome(t.finish(t.poller.disableAutoMerge(pr(1), id)));
+    await t.run();
+    return answered;
+  };
+  return { t, github, reads, show, shown, turnOff };
+}
+
+test('a status from before auto-merge was turned off doesn’t bring it back, and has all else', async () => {
+  const { t, github, reads, shown, turnOff } = await turnedOff('auto_off_late');
+  const since = {
+    head: 'r2',
+    inQueue: true,
+    queuePosition: 2,
+    reviewDecision: 'APPROVED',
+  } as const;
+  github.says = factsOf(AUTO, since);
+  expect(await turnOff()).toMatchObject({ ok: true });
+  expect(reads).toEqual([6]);
+  const can = { viewerCanEnableAutoMerge: true, viewerCanDisableAutoMerge: false };
+  expect(shown()).toMatchObject({ ...since, ...can, autoMerge: undefined });
+  // One made in those 5 seconds for something else says it too.
+  github.says = factsOf(AUTO, { state: 'MERGED' });
+  await t.runUntil(8);
+  t.poller.readMergeFactsAgain(pr(1));
+  await t.runUntil(10);
+  expect(shown()).toMatchObject({ state: 'MERGED', autoMerge: undefined });
+  // Read once more once every server has it, however many of them said that.
+  github.says = factsOf(undefined);
+  await t.runUntil(15);
+  expect(reads).toEqual([6, 8, 11]);
+  expect(shown()?.autoMerge).toBeUndefined();
+});
+
+test('auto-merge that a status still has 5 s after it was turned off is on', async () => {
+  const { t, reads, shown, turnOff } = await turnedOff('auto_off_on_still');
+  await turnOff();
+  await t.runUntil(10);
+  expect(shown()?.autoMerge).toBeUndefined();
+  await t.runUntil(15);
+  expect(shown()?.autoMerge).toEqual(AUTO);
+  expect(reads).toEqual([6, 11]);
+});
+
+test('a status that has auto-merge off, as it was turned off, isn’t read once more', async () => {
+  const { t, github, reads, turnOff } = await turnedOff('auto_off_in_time');
+  github.says = factsOf(undefined);
+  await turnOff();
+  await t.runUntil(15);
+  expect(reads).toEqual([6]);
+});
+
+test('auto-merge turned on by someone else, or another way, once it was turned off is on at once', async () => {
+  for (const other of [
+    { ...AUTO, enabledBy: 'jun-park' },
+    { ...AUTO, method: 'REBASE' },
+  ]) {
+    const { t, github, reads, shown, turnOff } = await turnedOff('auto_off_others');
+    github.says = factsOf(other);
+    await turnOff();
+    expect(shown()?.autoMerge).toEqual(other);
+    await t.runUntil(15);
+    expect(reads).toEqual([6]);
+  }
+});
+
+test('auto-merge that Lo turned on again is on at once, whether or not GitHub’s answer came', async () => {
+  for (const answered of [true, false]) {
+    const { t, github, reads, shown, turnOff } = await turnedOff('auto_off_on_again');
+    github.says = factsOf(undefined);
+    await turnOff();
+    await t.runUntil(8);
+    github.says = factsOf(AUTO);
+    const on = t.poller.writeChanging([pr(1)], taken, {
+      changes: 'all',
+      again: () => [{ name: MERGE_FACTS.name, afresh: false }],
+      took: () => (answered ? [took(MERGE_FACTS, () => factsOf(AUTO))] : []),
+    });
+    await t.finish(on);
+    await t.run();
+    expect(shown()?.autoMerge).toEqual(AUTO);
+    await t.runUntil(10);
+    expect(shown()?.autoMerge).toEqual(AUTO);
+    expect(reads).toEqual([6, 8]);
+  }
+});
+
+/** What makes GitHub's answer a refusal. */
+function refuses(answered: Interaction['response']): void {
+  answered.body = { data: null, errors: [{ type: 'UNPROCESSABLE', message: 'No.' }] };
+}
+
+/** What makes it one where auto-merge is on all the same. */
+function staysOn(answered: Interaction['response']): void {
+  const { disablePullRequestAutoMerge: changed } = object(object(answered.body)['data']);
+  const autoMergeRequest = { mergeMethod: AUTO.method, enabledBy: { login: AUTO.enabledBy } };
+  Object.assign(object(object(changed)['pullRequest']), { autoMergeRequest });
+}
+
+/** What makes it one that doesn't say whether the write is in. */
+function loses(answered: Interaction['response']): void {
+  answered.status = 502;
+}
+
+test('auto-merge that GitHub didn’t turn off, or gave no answer about, is as its status has it', async () => {
+  for (const changed of [refuses, staysOn, loses]) {
+    const { t, shown, turnOff } = await turnedOff('auto_not_off', changed);
+    await turnOff();
+    expect(shown()?.autoMerge).toEqual(AUTO);
+    await t.runUntil(15);
+    expect(shown()?.autoMerge).toEqual(AUTO);
+  }
+});
+
+test('turning auto-merge off says nothing of another pull request, nor to another account', async () => {
+  const { t, show, shown, turnOff } = await turnedOff('auto_off_elsewhere');
+  await turnOff();
+  expect(shown(1)?.autoMerge).toBeUndefined();
+  void t.poller.setOpen(pr(2));
+  void show(2);
+  await t.runUntil(7);
+  expect(shown(2)?.autoMerge).toEqual(AUTO);
+  // Each account's reads are a poller's of its own, which knows nothing of another's.
+  await t.restart();
+  void t.poller.setOpen(pr(1));
+  void show(1);
+  await t.run();
+  t.poller.readMergeFactsAgain(pr(1));
+  await t.runUntil(9);
+  expect(shown(1)?.autoMerge).toEqual(AUTO);
+});
+
 test('while github asks lo to hold off a base branch change waits then goes', async () => {
   const r = recorded();
   const t = await Polling.start('retarget_waits_while_paused', [

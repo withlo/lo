@@ -373,6 +373,17 @@ export function withAutoMerge(
 }
 
 /**
+ * `facts`, read soon after auto-merge was turned off, without the one that was on in `had`, by the
+ * same account and with the same method: GitHub's servers don't all have it off at once. The facts
+ * don't say when it was turned on, so one that account turned on again since goes too.
+ */
+export function withoutAutoMerge(had: MergeFacts, facts: MergeFacts): MergeFacts {
+  const [was, now] = [had.pullRequest.autoMerge, facts.pullRequest.autoMerge];
+  if (!was || now?.method !== was.method || now.enabledBy !== was.enabledBy) return facts;
+  return withAutoMerge(facts, undefined, facts.pullRequest.inQueue);
+}
+
+/**
  * The branch the pull request merges into, whose rules decide it: a GitHub stack's base for a layer
  * of one, else its own base.
  */

@@ -590,6 +590,11 @@ interface ReadState {
   againAt: number | undefined;
   /** When it's read again after a run that wasn't taken ({@link ReadKind.predates}). */
   laterAt: number | undefined;
+  /**
+   * What the last write that changed it changes of what a run sent before `until` brings, which may be
+   * from before that ({@link Took.late}).
+   */
+  late: { readonly of: (value: unknown) => unknown; readonly until: number } | undefined;
   /** Whether its next run is given nothing Lo has, so it reads everything again. A run that started since clears it. */
   afresh: boolean;
   /** Whether what the cache holds is still loading, which the read waits for. */
@@ -1670,6 +1675,7 @@ export class Poller {
       tried: undefined,
       againAt: undefined,
       laterAt: undefined,
+      late: undefined,
       afresh: false,
       loading: true,
       first,
@@ -2159,6 +2165,7 @@ export class Poller {
     what: readonly string[] | 'anything' | undefined,
   ): void {
     if (what === undefined) return;
+    read.late = undefined;
     read.writes.push(what);
     const run = this.#running.get(readKey(read.kind.name, pull));
     if (run?.sent === undefined || read.value === undefined) return;
@@ -2172,14 +2179,19 @@ export class Poller {
    * it holds. That's no read: what was changed on GitHub since, as a comment just made and deleted
    * there, may leave what it watches as it was, so it's read again whatever the next check says.
    */
-  #lay(state: PullState, { name, change, merged }: Took): void {
+  #lay(state: PullState, { name, change, merged, late }: Took): void {
     const { pull, reads } = state;
     if (merged) state.merged ??= this.#config.monotonic();
     const read = reads.get(name);
     if (!read) return;
     read.writes.push(change);
     if (read.value === undefined || read.fetchedAt === undefined) return;
-    const value = change(read.value);
+    const { value: had } = read;
+    if (late) {
+      const until = this.#config.monotonic() + CHANGE_LANDS_WITHIN;
+      read.late = { of: (brought) => late(had, brought), until };
+    }
+    const value = change(had);
     if (sameJson(read.value, value)) return;
     read.value = value;
     read.stamp = undefined;
@@ -4116,6 +4128,13 @@ export class Poller {
           value = around(value, read.value, new Set(items));
         }
         value = layOver(since, value);
+        // What was still from before a write stays as that left it, and is read again once it can't be.
+        const { late } = read;
+        if (late && sent.at < late.until) {
+          const left = late.of(value);
+          if (left !== value) read.againAt = late.until;
+          value = left;
+        }
         const { latestCheck: check } = state;
         const predates =
           check !== undefined &&

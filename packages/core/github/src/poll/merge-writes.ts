@@ -54,7 +54,7 @@ import {
   type StepDone,
   type Submitted,
 } from '../merge-writes.ts';
-import { asDequeued, withAutoMerge } from '../merge.ts';
+import { asDequeued, withAutoMerge, withoutAutoMerge, type MergeFacts } from '../merge.ts';
 import type { PullSummary } from '../pulls.ts';
 import { PullRef, type RepoRef, type Target } from '../refs.ts';
 import type { WriteOptions } from './poller.ts';
@@ -127,12 +127,16 @@ function paused(until: number): MergeRefusal {
   return { refusal: 'paused', until };
 }
 
-/** What GitHub's `answer` to turning auto-merge on or off leaves: nothing for a refusal. */
+/**
+ * What GitHub's `answer` to turning auto-merge on or off leaves: nothing for a refusal. Once it's off,
+ * the one that was on doesn't come back with what's read soon after.
+ */
 function autoMergeLeft(answer: AutoMergeState | MergeRefusal): Took[] {
   if ('refusal' in answer) return [];
   const { autoMerge, inQueue } = answer;
   const on = autoMerge && { method: autoMerge.method ?? '', enabledBy: autoMerge.enabledBy };
-  return [took(MERGE_FACTS, (facts) => withAutoMerge(facts, on, inQueue))];
+  const change = (facts: MergeFacts) => withAutoMerge(facts, on, inQueue);
+  return [took(MERGE_FACTS, change, on ? undefined : withoutAutoMerge)];
 }
 
 /** What a write to a GitHub stack, or to a base branch, changes: the repository's stacks, and each pull request named. */
