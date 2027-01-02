@@ -1828,7 +1828,7 @@ async function banner(page: Page, tall: number): Promise<void> {
   }
 }
 
-for (const [layout, other] of [
+for (const [layout, next] of [
   ['split', 'inline'],
   ['inline', 'split'],
 ] as const) {
@@ -1840,8 +1840,8 @@ for (const [layout, other] of [
     /** Draws the file from its line `first` on, in place of the last one drawn with `push`. */
     const draw = (first: number, push = true) =>
       page.evaluate(
-        ([from, next, shown]) => {
-          window.harness.openNumbered({ a: [from, 200] }, next, shown);
+        ([from, pushed, shown]) => {
+          window.harness.openNumbered({ a: [from, 200] }, pushed, shown);
         },
         [first, push, layout] as const,
       );
@@ -1872,7 +1872,7 @@ for (const [layout, other] of [
     }
     // In the other layout, too.
     await under(0);
-    await page.evaluate((to) => window.harness.layout(to), other);
+    await page.evaluate((to) => window.harness.layout(to), next);
     near([await under(0), await under(34)], [jumped + 34, jumped + 34]);
     // At the top of the screen, the cursor's line goes down with the banner, and stays there after.
     await under(0);
