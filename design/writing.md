@@ -205,7 +205,7 @@ has one wording.
 | Ready to merge        | It can merge now.                                                                                                                     |
 | Ready for merge queue | It can be added to the merge queue.                                                                                                   |
 | Can’t merge yet       | Something is still to come: a review, running checks.                                                                                 |
-| Needs your approval   | Only the merge panel’s title, over “Approve and merge”, where your approval is all that’s missing.                                    |
+| Needs approval        | Only the merge panel’s title, over “Approve and merge”, where your approval is all that’s missing.                                    |
 | Can’t merge           | Something has to change first: conflicts, a failed check.                                                                             |
 | Auto-merge is on      | GitHub merges it once nothing blocks it.                                                                                              |
 | Changes requested     | Auto-merge is on, and merges it all the same, since no rule requires a pull request.                                                  |

@@ -1107,7 +1107,7 @@ it('approves first once asked, listing each step, and the header says how both g
   expect(titled()).toBe('Can’t merge yet');
   act(() => button('Approve and merge…')?.click());
   expect(primary()?.textContent).toContain('Approve and merge');
-  expect(titled()).toBe('Needs your approval');
+  expect(titled()).toBe('Needs approval');
   expect(header(page)).toBe('Can’t merge yet · Review required');
   expect(button('Approve and merge…')).toBeUndefined();
   expect(panel()?.textContent).toContain('Approve r3.');
