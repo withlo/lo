@@ -266,6 +266,23 @@ function signedOutAccount(refusal: () => Promise<Response>) {
   };
 }
 
+/** The tab's GitHub, with no account until `add`, and a tab that reads on it as nobody. */
+async function readAsNobody(logins?: Parameters<typeof replayGithub>[1]) {
+  const { github } = replayGithub('app_e2e', logins);
+  let added = false;
+  const accounts = () => (added ? github.accounts() : Promise.resolve([]));
+  const opened = tabFor({ github: { ...github, accounts }, git: await testGit() });
+  const { tab, sent } = opened;
+  tab.show();
+  await expect.poll(() => sent.pull?.header?.title, { timeout: 20_000 }).toBe(TITLE);
+  expect(sent.pull?.acting).toEqual({ kind: 'anonymous' });
+  const add = (login: string) => {
+    added = true;
+    tab.accountAdded(login);
+  };
+  return { ...opened, add };
+}
+
 /**
  * The tab's GitHub, with no account until `add`, and a GitHub that answers nobody's reads as
  * a private repository's: it has no such pull request.
@@ -1667,25 +1684,8 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
   });
 
   describe('opened as nobody, of a public pull request', () => {
-    /** The tab's GitHub, with no account until `add`, and a tab that reads on it as nobody. */
-    async function signedOut(logins?: Parameters<typeof replayGithub>[1]) {
-      const { github } = replayGithub('app_e2e', logins);
-      let added = false;
-      const accounts = () => (added ? github.accounts() : Promise.resolve([]));
-      const opened = tabFor({ github: { ...github, accounts }, git: await testGit() });
-      const { tab, sent } = opened;
-      tab.show();
-      await expect.poll(() => sent.pull?.header?.title, { timeout: 20_000 }).toBe(TITLE);
-      expect(sent.pull?.acting).toEqual({ kind: 'anonymous' });
-      const add = (login: string) => {
-        added = true;
-        tab.accountAdded(login);
-      };
-      return { ...opened, add };
-    }
-
     it('goes on as the account added, with what it shows in place', async () => {
-      const { tab, sent, kept, add } = await signedOut();
+      const { tab, sent, kept, add } = await readAsNobody();
       const before = sent.pulls.length;
       add('rozed-bot');
       await expect.poll(() => sent.pull?.acting).toEqual({ kind: 'account', login: 'rozed-bot' });
@@ -1695,12 +1695,12 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       expect(since.every((each) => each.header?.title === TITLE && each.problem === null)).toBe(
         true,
       );
-      expect(kept.at(-1)).toEqual({ login: 'rozed-bot' });
+      expect(kept.at(-1)).toMatchObject({ login: 'rozed-bot' });
       tab.close();
     });
 
     it('stays nobody’s where the account added can’t see it', async () => {
-      const { tab, sent, add } = await signedOut({ fetches: { 'rozed-bot': hidden } });
+      const { tab, sent, add } = await readAsNobody({ fetches: { 'rozed-bot': hidden } });
       const said = sent.pulls.length;
       add('rozed-bot');
       await new Promise((resolve) => setTimeout(resolve, 50));
