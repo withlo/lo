@@ -1519,9 +1519,10 @@ trust.
   switched with GitHub's answer lost, a toast says how it went. If the window closes while a review
   is on its way, the next one shows it so, and says if it didn't go, or if Lo can't tell: in the
   header, or in a toast where that isn't on screen.
-- **What stands after a comment.** It gives no verdict and takes none back, so "You commented on r5"
-  makes way after 4 seconds for what a restart would show: your verdict on that revision, or
-  "Approve…". Changes you request count from the press (section 11).
+- **What stands after a comment.** It gives no verdict and takes none back. Where a verdict of yours
+  stands on the revision on screen, the header goes on saying that, and a toast says "Commented on
+  #4821". Elsewhere it says "You commented on r5", which makes way for "Approve…" after 4 seconds.
+  Changes you request count from the press (section 11).
 - **A comment Lo still looks for.** A review goes with no comment its dialog didn't count, and the
   dialog counts none that wasn't sent, or that Lo can't tell of. It says so under its list: "1
   comment wasn't sent, so it's left out.", and of an edit, "1 edit wasn't saved, so the old text
@@ -1672,7 +1673,8 @@ way at once the next time, and offline. A video plays in its place once you play
 it large. Code has GitHub's colors, a `diff` block looks like one, each block has a Copy, and a
 permalink to code shows its lines, and goes to them in the diff where the diff is at its commit and
 has the file, or else to GitHub. The PR's title, description, labels, reviewers and draft status are
-read-only in Lo.
+read-only in Lo. Beside each reviewer is their verdict, which a comment of theirs since leaves as it
+was, as on GitHub's page.
 
 It's the third middle view, after the overview and the diff. Lo reads it from GitHub as the PR's tab
 comes on screen, and keeps it current from then on: at once while it's on screen, or while the tab
@@ -1766,12 +1768,13 @@ requested". Lo turns neither off by itself. The submit dialog says before the pr
 changes" that it can still merge, and that the merge panel is where to stop that.
 
 A merge you sent shows there from the press: "Merging…", then "Merged into main", with "Open #4822"
-beside it for the PR above it in its stack. A PR that merged or closed before you came to its tab
-has no merge status, since its state, first in the header, says so. A queue entry is "Queued" and
-auto-merge "Auto-merge is on" at once, with a ring while GitHub takes a while. Only one that waits
-in line for another write is "Adding to merge queue…" or "Turning on auto-merge…" until it leaves.
-One that didn't go stays, "Couldn't merge" with why, until you've opened the panel, which says it in
-the same words, and closed it.
+beside it for the PR above it in its stack. Once GitHub says that it merged, the PR's state and its
+tab say so at the same moment. A PR that merged or closed before you came to its tab has no merge
+status, since its state, first in the header, says so. A queue entry is "Queued" and auto-merge
+"Auto-merge is on" at once, with a ring while GitHub takes a while. Only one that waits in line for
+another write is "Adding to merge queue…" or "Turning on auto-merge…" until it leaves. One that
+didn't go stays, "Couldn't merge" with why, until you've opened the panel, which says it in the same
+words, and closed it.
 
 Lo pieces this together from several API calls, for the view on screen only: a tab that isn't shown
 reads nothing, and a tab acting as nobody, or showing a run of layers, has no status. If GitHub
@@ -1917,11 +1920,12 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
 `⌘⇧⏎` opens the merge panel on approving first, and so does its "Approve and merge…" button, there
 whenever your approval is what's missing. The panel then lists each step: "Approve r5.", with your
 summary and pending comments, which go with it, then what follows, "Merge #4821 into main.", its
-entry in the queue, or "Merge #4821 into main once ci passes.", which is auto-merge. `⌘⏎` does all
-of it, and the panel closes. The header says "Approving…" until GitHub has taken the approval, and
-then what a merge, a queue entry or auto-merge says. While the panel is on that, `a` turns nothing
-on. With nothing of yours to approve, on your own PR or one you already approved, the panel is the
-plain one.
+entry in the queue, or "Merge #4821 into main once ci passes.", which is auto-merge. Where your
+approval is all the merge needs, the title is "Needs approval", and else it's the merge status's.
+`⌘⏎` does all of it, and the panel closes. The header says "Approving…" until GitHub has taken the
+approval, and then what a merge, a queue entry or auto-merge says. While the panel is on that, `a`
+turns nothing on. With nothing of yours to approve, on your own PR or one you already approved, the
+panel is the plain one.
 
 - **What it goes for.** What would be left once you've approved: only that, and what waiting clears.
   Where something else is in the way (conflicts, failed checks, changes someone else requested), the
@@ -2293,6 +2297,8 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
   found: nothing is asked of GitHub first, and the tab fills in as GitHub answers, or says why it
   can't be read. Until then it shows the title and state its row had, here and in the list of recent
   PRs. They may be old, so GitHub's take their place, and only GitHub's say what you can do with it.
+- **What it found nothing in.** "No pull requests match “retry”", or, where GitHub wasn't asked, as
+  with nobody signed in or a single letter typed, "No recent pull requests match “r”".
 - **What the box lists stays.** The clipboard's PR is first from the box's first frame, or isn't
   there: the box has focus from the press, and shows once the clipboard has been read, 100 ms later
   at most. So `⏎` opens what was highlighted as the box came, even pressed before it did. For as

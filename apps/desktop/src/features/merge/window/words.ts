@@ -353,6 +353,9 @@ export function staleness(
 /** The verdict of a status that couldn't be read. */
 export const CANT_CHECK = 'Can’t check merge status';
 
+/** What the merge panel is titled where your approval, which its press gives first, is all it needs. */
+export const NEEDS_APPROVAL = 'Needs approval';
+
 /** What the merge panel is titled, once Lo couldn't read what the merge takes with it. */
 export const STACK_UNREAD = 'Couldn’t check the stack';
 

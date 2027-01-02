@@ -1104,8 +1104,11 @@ it('approves first once asked, listing each step, and the header says how both g
   const page = await opened(owedOf());
   expect(primary()?.textContent).toContain('Turn on auto-merge');
   expect(panel()?.textContent).toContain('Review required');
+  expect(titled()).toBe('Can’t merge yet');
   act(() => button('Approve and merge…')?.click());
   expect(primary()?.textContent).toContain('Approve and merge');
+  expect(titled()).toBe('Needs approval');
+  expect(header(page)).toBe('Can’t merge yet · Review required');
   expect(button('Approve and merge…')).toBeUndefined();
   expect(panel()?.textContent).toContain('Approve r3.');
   // What auto-merge waits for by itself isn't on screen.

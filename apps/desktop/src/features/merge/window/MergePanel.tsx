@@ -118,6 +118,7 @@ import {
   onceLine,
   outcomeTitle,
   panelHead,
+  NEEDS_APPROVAL,
   passedLine,
   pushWarning,
   queueLine,
@@ -1038,6 +1039,8 @@ export function MergePanel({
           };
         case 'refused':
           return { kind: 'blocked', verdict: 'Can’t merge', ...into };
+        case 'yours':
+          return { kind: 'waiting', verdict: NEEDS_APPROVAL, ...into };
         case 'status':
           break;
         default:

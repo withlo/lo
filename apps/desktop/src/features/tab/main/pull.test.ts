@@ -5,10 +5,13 @@ import { parseOid } from '@lo/git';
 import {
   GithubClient,
   GithubError,
+  MERGE_FACTS,
   Poller,
   RepoRef,
   Token,
+  took,
   type GitHubUrls,
+  type MergeFacts,
   type PullSummary,
   type RepoAccount,
 } from '@lo/github';
@@ -301,6 +304,12 @@ function unseen() {
       added = true;
     },
   };
+}
+
+/** The merge status of a pull request in `state`, of which a tab reads nothing else. */
+function factsSaying(state: string): MergeFacts {
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only its state is read.
+  return { pullRequest: { state }, leftOut: [] } as unknown as MergeFacts;
 }
 
 describe('a pull request’s tab', { timeout: 60_000 }, () => {
@@ -1050,6 +1059,58 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     expect(sent.pull?.shown).toBe(APP_PULL.firstHead);
     expect(sent.pull?.newer).toBe(null);
     tab.close();
+  });
+
+  it('is merged from GitHub’s own word on, whatever a server that’s behind says after it', async () => {
+    const replay = replayGithub('app_e2e');
+    const { tab, sent, kept } = tabFor({ github: replay.github, git: await testGit() });
+    tab.show();
+    await expect.poll(() => sent.pull?.header?.state).toBe('open');
+    const poller = replay.pollers.get('rozed-bot');
+    if (!poller) throw new Error('rozed-bot has no poller.');
+    const { pull } = tab;
+    let says = factsSaying('OPEN');
+    void poller.readCached(pull, MERGE_FACTS, () => Promise.resolve(says));
+    await expect.poll(() => poller.cachedRead(pull, MERGE_FACTS)?.value).toEqual(says);
+    // Open still, as while a merge runs, or once its answer was lost.
+    expect(sent.pull?.header?.state).toBe('open');
+    // Its own answer says it merged, before anything of it is read again.
+    says = factsSaying('MERGED');
+    poller.took(pull, [took(MERGE_FACTS, () => says)]);
+    expect(sent.pull?.header).toMatchObject({ title: TITLE, state: 'merged' });
+    expect([tab.info().state, kept.at(-1)]).toEqual(['merged', { title: TITLE, state: 'merged' }]);
+    // A read by one of GitHub's servers that hasn't heard.
+    const summary: PullSummary = {
+      id: 'PR_80',
+      number: APP_PULL.number,
+      title: 'A new title',
+      state: 'open',
+      draft: false,
+      updated_at: '2026-11-11T14:00:00Z',
+      head: { ref: 'app/feature', sha: APP_PULL.head },
+      base: { ref: 'app/base', sha: APP_PULL.base },
+      fromFork: false,
+      defaultBranch: 'main',
+    };
+    replay.pollEvent('rozed-bot', { kind: 'summary', pull, summary });
+    expect(sent.pull?.header).toMatchObject({ title: 'A new title', state: 'merged' });
+    tab.close();
+  });
+
+  it('stays merged, as Lo saved it, when what opens it is from a server that’s behind', async () => {
+    const { cache, git } = await saved(false);
+    for (const { value } of cache.entries.values()) {
+      if (typeof value !== 'object' || value === null || !('fromFork' in value)) continue;
+      Object.assign(value, { state: 'closed', merged_at: '2026-11-11T14:00:00Z' });
+    }
+    const { github } = replayGithub('app_e2e', { cache });
+    const opened = tabFor({ github, git, login: 'rozed-bot', repository: 'rozed-dev/e2e' });
+    opened.tab.show();
+    // Its saved details, what opens it, and the first poll after that all say that it's open.
+    await expect.poll(() => opened.kept.filter(({ saved: old }) => old !== true).length).toBe(2);
+    expect(new Set(opened.kept.map(({ state }) => state))).toEqual(new Set(['merged']));
+    expect(opened.sent.pull?.header?.state).toBe('merged');
+    opened.tab.close();
   });
 
   it('offers where its diff starts once its base branch changes, unless its own changes start where it does', async () => {

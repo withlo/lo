@@ -275,9 +275,19 @@ export function litOf(now: PanelNow): Lit | undefined {
  * What the panel's title is of, while nothing is merging: `pressed`, what the main button is doing as
  * it's pressed; `reading`, that Lo is still reading what a press would take; `unread`, that it
  * couldn't; `ended`, how the last press ended, which the reader hasn't seen; `refused`, that it
- * doesn't merge from here; or `status`, how GitHub has it.
+ * doesn't merge from here; `yours`, that it only needs your approval, which a press gives first; or
+ * `status`, how GitHub has it.
  */
-export type TitleOf = 'pressed' | 'reading' | 'unread' | 'ended' | 'refused' | 'status';
+export type TitleOf = 'pressed' | 'reading' | 'unread' | 'ended' | 'refused' | 'yours' | 'status';
+
+/**
+ * Whether your approval is all that's in the way, as far as Lo can tell: what main offers after it is
+ * the merge itself, or its entry in the queue, not auto-merge, which waits for more.
+ */
+function needsYours({ press }: Lit): boolean {
+  const { approval, kind } = press?.shown ?? {};
+  return approval?.alone === false && (kind === 'merge' || kind === 'enqueue');
+}
 
 /** What the panel's title is of, over the main button `lit`. */
 export function titleOf({ state, panel, sent }: PanelNow, lit: Lit | undefined): TitleOf {
@@ -285,7 +295,7 @@ export function titleOf({ state, panel, sent }: PanelNow, lit: Lit | undefined):
   if (lit?.does === 'tryAgain') return lit.now.kind === 'busy' ? 'reading' : 'unread';
   if (sent?.needs) return 'ended';
   // What waits, or is in the way, is so whatever else Lo reads.
-  if (state.verdict !== 'ready') return 'status';
+  if (state.verdict !== 'ready') return lit && needsYours(lit) ? 'yours' : 'status';
   if (lit?.now.kind === 'busy') return 'reading';
   return lit?.does === 'merge' && state.offers.merge.kind === 'no' ? 'refused' : 'status';
 }

@@ -112,6 +112,7 @@ import {
   stepOf,
   stillSaid,
   toastOf,
+  verdictPast,
   whyOf,
   shipStep,
   type Step,
@@ -1013,6 +1014,11 @@ function onScreen({ repo, number }: Pressed['pull']): boolean {
   );
 }
 
+/** Whether the header on screen says the review just sent from `view`: not a comment beside your verdict. */
+function saysIt(view: string, pull: Pressed['pull']): boolean {
+  return onScreen(pull) && !verdictPast(shownOn(view), sents.get(view), yourVerdict(view));
+}
+
 /** View `view`'s review stands as `sent` says, while its tab is open. */
 function stands(view: string, sent: Sent): void {
   if (tabHolding(view)) setSent(view, sent);
@@ -1331,7 +1337,7 @@ function landed(
         },
   );
   // What approves and merges says so once, with what came of the merge.
-  if (onScreen(pull) || saysApproval(pull.repo, pull.number, on ?? undefined)) return;
+  if (saysIt(view, pull) || saysApproval(pull.repo, pull.number, on ?? undefined)) return;
   announce(toastOf(event, pull.number));
 }
 

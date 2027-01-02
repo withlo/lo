@@ -20,7 +20,7 @@ import { useStore } from 'zustand';
 
 import { registry, useKeys } from '../../../window/commands/registry.ts';
 import { explain } from '../../../window/explain.ts';
-import { useAccounts } from '../../accounts/window/shared.ts';
+import { useAccounts, useSignedIn } from '../../accounts/window/shared.ts';
 import type { Blocked, Preview } from '../contract.ts';
 import {
   boxClosed,
@@ -307,6 +307,7 @@ function footNote(state: BoxState, rows: readonly Row[], on: Row): ReactNode {
 export function OpenBox() {
   const state = useStore(boxStore);
   const several = (useAccounts()?.length ?? 0) > 1;
+  const signedIn = useSignedIn() === 'signedIn';
   useKeys();
   const { typed, groups } = state;
   const rows = groups.flatMap(({ items }) => items);
@@ -316,6 +317,9 @@ export function OpenBox() {
   const note = on && footNote(state, rows, on);
   const action = on && rowAction(on);
   const shared = namesShared(state);
+  // With nobody signed in, or too little typed, GitHub isn't asked.
+  const sought =
+    signedIn && searchNow(state) !== undefined ? 'pull requests' : 'recent pull requests';
   return (
     <Palette<Row>
       open={state.open}
@@ -338,7 +342,7 @@ export function OpenBox() {
       message={message}
       empty={
         typed.kind === 'words' && message === undefined ? (
-          <EmptyState fit="row" icon="search-x" title={`No pull requests match “${typed.words}”`} />
+          <EmptyState fit="row" icon="search-x" title={`No ${sought} match “${typed.words}”`} />
         ) : null
       }
       foot={

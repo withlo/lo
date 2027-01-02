@@ -400,7 +400,45 @@ describe('the merge panel’s title', () => {
     expect(titled(stateOf({ place: null }), held({ sending: 'hold' }))).toBe('pressed');
     expect(titled(stateOf({ place: null }))).toBe('reading');
     // What it waits for, or what blocks it, stands whatever Lo still reads.
-    expect(titled(owedOf({ place: null }), held({ ship: true }))).toBe('status');
+    expect(titled(waitingOf({ place: null }))).toBe('status');
+    expect(titled(owedOf({ place: null }), held({ ship: true }))).toBe('yours');
+  });
+
+  it('says that it needs your approval only where that’s all, and the button gives it', () => {
+    const ship = held({ ship: true });
+    const blockers: MergeState['blockers'] = [{ kind: 'changesRequested', by: ['rozed-bot'] }];
+    const yours = owedOf({ verdict: 'blocked', blockers });
+    expect([titled(owedOf(), ship), titled(yours, ship)]).toEqual(['yours', 'yours']);
+    // Asked to merge, or to turn on auto-merge, it says how GitHub has it.
+    expect(titled(owedOf())).toBe('status');
+    // With a second approval to come, a check, or someone else's request, something follows other than
+    // the merge, or nothing does.
+    for (const state of [owedOf(), yours]) {
+      const { offers } = state;
+      if (offers.ship.kind !== 'goes') throw new Error('The approval goes first.');
+      const { offer } = offers.ship;
+      const then = (change: Partial<Offer>) =>
+        titled(
+          {
+            ...state,
+            offers: { ...offers, ship: { kind: 'goes', offer: { ...offer, ...change } } },
+          },
+          ship,
+        );
+      expect(then({ kind: 'enqueue' })).toBe('yours');
+      expect([then({ kind: 'autoMerge' }), then({ kind: 'whenReady' })]).toEqual([
+        'status',
+        'status',
+      ]);
+      // Auto-merge is on already: GitHub merges it, not the press.
+      expect(then({ approval: { ...APPROVAL, alone: true } })).toBe('status');
+      // It has your approval.
+      expect(then({ approval: undefined })).toBe('status');
+    }
+    const others = owedOf({ ship: { kind: 'notPossible', reason: 'blocked' } });
+    expect(titled(others, ship)).toBe('status');
+    // It can merge without it.
+    expect(titled(stateOf({ ship: { kind: 'ship' } }), ship)).toBe('status');
   });
 
   it('says that Lo couldn’t read what the merge takes, until that’s read again', () => {

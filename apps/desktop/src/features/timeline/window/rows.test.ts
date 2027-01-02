@@ -728,6 +728,17 @@ describe('the words of an event', () => {
   });
 });
 
+/** What the card shows beside Jun once their reviews said `states`, in order, after someone else's. */
+function besideJun(...states: string[]): string[] {
+  const reviews = states.map((state, at) =>
+    review('a', { id: `R_${at}`, author: user('Jun'), state }),
+  );
+  const latest = [{ author: user('jun'), state: states.at(-1)! }];
+  const others = review('a', { author: user('ravi-k'), state: 'CHANGES_REQUESTED' });
+  const { items } = timeline([others, ...reviews]);
+  return reviewersOf(sidebarOf({ reviews: latest }), 'mona', items).map(({ state }) => state);
+}
+
 describe('reviewersOf', () => {
   it('lists each reviewer’s latest review, then those asked, leaving out the author', () => {
     expect(
@@ -747,6 +758,7 @@ describe('reviewersOf', () => {
           ],
         }),
         'mona',
+        [],
       ),
     ).toEqual([
       { person: { login: 'Ravi-K', type: 'User' }, state: 'approved' },
@@ -756,6 +768,16 @@ describe('reviewersOf', () => {
   });
 
   it('lists nobody before the sidebar is read', () => {
-    expect(reviewersOf(undefined, 'mona')).toEqual([]);
+    expect(reviewersOf(undefined, 'mona', [])).toEqual([]);
+  });
+
+  it('keeps a reviewer’s verdict through a comment of theirs after it, but not one dismissed', () => {
+    expect(besideJun('APPROVED', 'COMMENTED')).toEqual(['approved']);
+    expect(besideJun('APPROVED', 'CHANGES_REQUESTED', 'COMMENTED', 'COMMENTED')).toEqual([
+      'changes',
+    ]);
+    expect(besideJun('COMMENTED')).toEqual(['commented']);
+    expect(besideJun('APPROVED', 'DISMISSED', 'COMMENTED')).toEqual(['commented']);
+    expect(besideJun('APPROVED', 'DISMISSED')).toEqual(['dismissed']);
   });
 });
