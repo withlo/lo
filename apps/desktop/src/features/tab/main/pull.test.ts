@@ -1080,6 +1080,22 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     tab.close();
   });
 
+  it('stays merged, as Lo saved it, when what opens it is from a server that’s behind', async () => {
+    const { cache, git } = await saved(false);
+    for (const { value } of cache.entries.values()) {
+      if (typeof value !== 'object' || value === null || !('fromFork' in value)) continue;
+      Object.assign(value, { state: 'closed', merged_at: '2026-11-11T14:00:00Z' });
+    }
+    const { github } = replayGithub('app_e2e', { cache });
+    const opened = tabFor({ github, git, login: 'rozed-bot', repository: 'rozed-dev/e2e' });
+    opened.tab.show();
+    // Its saved details, what opens it, and the first poll after that all say that it's open.
+    await expect.poll(() => opened.kept.filter(({ saved: old }) => old !== true).length).toBe(2);
+    expect(new Set(opened.kept.map(({ state }) => state))).toEqual(new Set(['merged']));
+    expect(opened.sent.pull?.header?.state).toBe('merged');
+    opened.tab.close();
+  });
+
   it('offers where its diff starts once its base branch changes, unless its own changes start where it does', async () => {
     const replay = replayGithub('app_e2e');
     const git = await testGit();

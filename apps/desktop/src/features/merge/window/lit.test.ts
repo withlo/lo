@@ -432,6 +432,8 @@ describe('the merge panel’s title', () => {
       ]);
       // Auto-merge is on already: GitHub merges it, not the press.
       expect(then({ approval: { ...APPROVAL, alone: true } })).toBe('status');
+      // It has your approval.
+      expect(then({ approval: undefined })).toBe('status');
     }
     const others = owedOf({ ship: { kind: 'notPossible', reason: 'blocked' } });
     expect(titled(others, ship)).toBe('status');
