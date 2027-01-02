@@ -5982,7 +5982,8 @@ class View implements DiffView {
    * What a control's tooltip says: its command's label and key, or why the command can't run on
    * its target now, which also dims it. A control names its own words in `data-tip` where its
    * state changes what a click does, as the viewed ball's "Unmark viewed" does. One with no command,
-   * as the marker of a new thread, whose click is the line's, has its words alone.
+   * as the marker of a new thread, whose click is the line's, has its words alone. So does a bubble
+   * in a file's header: a key there is the file's.
    */
   #tipOf(control: HTMLElement): Tip | undefined {
     // A mark beside lines has none: what the pointer resting on it shows is its thread.
@@ -6004,7 +6005,8 @@ class View implements DiffView {
     if (shown.off === undefined) control.removeAttribute('aria-disabled');
     else control.setAttribute('aria-disabled', 'true');
     if (shown.off !== undefined) return { label: shown.off };
-    return { label: control.dataset.tip ?? shown.label, keys: shown.keys };
+    const keys = control.matches('.lo-diffhead__bubble') ? undefined : shown.keys;
+    return { label: control.dataset.tip ?? shown.label, keys };
   }
 
   /** A click on one of the view's own controls runs its command, as its key would. */

@@ -168,12 +168,12 @@ export interface BubbleDrawing {
 }
 
 /**
- * A bubble as a control: a click opens or collapses its thread, as `z a` does, and its tooltip
- * says which, with the key, or without one where the view runs the click itself. A screen reader
- * hears it as a button named for its threads, which says whether the thread is open. It's no stop
- * for `Tab`. A draft's own runs Open draft on its line, as `⏎` there does, which opens its box
- * again, and its tooltip says so. So does a thread's with a draft's dot, but where its popover has
- * the draft's box too.
+ * A bubble as a control: a click opens or collapses its thread, as `z a` does, and its tooltip says
+ * which, with the key, or without one where the view runs the click itself, or in a file's header,
+ * where a key is the file's. A screen reader hears it as a button named for its threads, which says
+ * whether the thread is open. It's no stop for `Tab`. A draft's own runs Open draft on its line, as
+ * `⏎` there does, which opens its box again, and its tooltip says so. So does a thread's with a
+ * draft's dot, but where its popover has the draft's box too.
  */
 export function bubbleElement(
   bubble: Bubble,
