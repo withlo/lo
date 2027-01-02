@@ -771,11 +771,11 @@ const harness = {
     document.querySelector<HTMLElement>('.lo-diffcomposer .cm-content')!.focus();
   },
   /**
-   * Draws `files` side by side, all their lines added, each its file's path and its number: `a 1`.
+   * Draws `files` in `layout`, all their lines added, each its file's path and its number: `a 1`.
    * With `push`, that's in place of the last ones drawn, as the app draws a push: the cursor on its
    * line, and that where it was on the screen, or, with it off the screen, what was at the top.
    */
-  openNumbered(files: Numbered, push = false): void {
+  openNumbered(files: Numbered, push = false, layout: DiffLayout = 'split'): void {
     const [was, last] = [numbered, shown];
     const { target } = last?.keyState() ?? {};
     const cursor = push && target?.kind === 'line' && 'line' in target.at ? target.at : undefined;
@@ -800,7 +800,7 @@ const harness = {
           lines: { old: [], new: text },
           header: { additions: text.length, deletions: 0 },
         })),
-        layout: 'split',
+        layout,
         vimKeys: [],
         nonce: 'harness',
       },

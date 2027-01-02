@@ -699,7 +699,9 @@ describe('the comment box being written in', () => {
     const reading = drawing!.place();
     const cursorAt = { at: { kind: 'header', file: 'd1', side: 'new' }, offset: -90 } as const;
     moved.length = 0;
-    for (const place of [writing, { ...reading, cursorAt }, reading]) {
+    // One kept by an older Lo doesn't say how full the screen was.
+    const kept = { ...reading, empty: undefined };
+    for (const place of [writing, { ...reading, cursorAt }, reading, kept]) {
       drawing?.stop();
       drawing = drawReady(loader, place);
     }
@@ -708,6 +710,7 @@ describe('the comment box being written in', () => {
       // As full a screen as it was, whatever's left under it.
       'scroll d1 -90, 40 empty',
       'scroll d0 0, 40 empty',
+      'scroll d0 0, Infinity empty',
     ]);
   });
 });
