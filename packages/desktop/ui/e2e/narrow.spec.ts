@@ -3,7 +3,8 @@
 // the text, the head of a walkthrough and of tabs shows all its words, a path wraps only after a
 // slash, a new thread's comment on its way has the one-line head
 // row its card will, lines or none, and a card's head never draws its words under its buttons. And
-// the card under the pointer shows its head's `⋯`, and a comment's only with the pointer on it.
+// the card under the pointer shows its head's `⋯`, and a comment's only with the pointer on it. And a
+// pinned popover's keys go with the view it's in.
 
 import type { ElectronApplication, Page } from '@playwright/test';
 
@@ -371,6 +372,18 @@ test('beside the lines, a popover’s head stays one line at every width, giving
   const seen = await heads(page, '#landedpop', widths);
   expect(seen[0]!.gaveUp).toContain('detail');
   expect(new Set(seen.map(({ height }) => height)).size).toBe(1);
+});
+
+test('a pinned popover’s keys show, and are hidden with the view it’s in', async () => {
+  const page = await open();
+  const pinned = page.locator('#pinnedpop');
+  const keys = ['x', 'r'].map((key) =>
+    pinned.locator('.key-focus').getByText(key, { exact: true }),
+  );
+  for (const key of keys) await expect(key).toBeVisible();
+  // As a tab hides the view another has taken the place of.
+  await pinned.evaluate((view) => view.classList.add('invisible'));
+  for (const key of keys) await expect(key).toBeHidden();
 });
 
 test('the card under the pointer shows its head’s `⋯`, and a comment’s only with the pointer on that comment', async () => {
