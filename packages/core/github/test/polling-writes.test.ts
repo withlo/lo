@@ -1115,13 +1115,20 @@ function refuses(answered: Interaction['response']): void {
   answered.body = { data: null, errors: [{ type: 'UNPROCESSABLE', message: 'No.' }] };
 }
 
+/** What makes it one where auto-merge is on all the same. */
+function staysOn(answered: Interaction['response']): void {
+  const { disablePullRequestAutoMerge: changed } = object(object(answered.body)['data']);
+  const autoMergeRequest = { mergeMethod: AUTO.method, enabledBy: { login: AUTO.enabledBy } };
+  Object.assign(object(object(changed)['pullRequest']), { autoMergeRequest });
+}
+
 /** What makes it one that doesn't say whether the write is in. */
 function loses(answered: Interaction['response']): void {
   answered.status = 502;
 }
 
-test('auto-merge that GitHub wouldn’t turn off, or gave no answer about, is as its status has it', async () => {
-  for (const changed of [refuses, loses]) {
+test('auto-merge that GitHub didn’t turn off, or gave no answer about, is as its status has it', async () => {
+  for (const changed of [refuses, staysOn, loses]) {
     const { t, shown, turnOff } = await turnedOff('auto_not_off', changed);
     await turnOff();
     expect(shown()?.autoMerge).toEqual(AUTO);
