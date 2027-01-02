@@ -26,11 +26,24 @@ export interface Took {
   readonly change: (value: unknown) => unknown;
   /** Whether it says the pull request merged, which nothing Lo asked for before then takes back. */
   readonly merged?: true;
+  /**
+   * What it changes of a value that's read soon after, given what was held as the write was answered:
+   * not every one of GitHub's servers has a write at once, so the value may be from before it.
+   */
+  readonly late?: ((had: unknown, value: unknown) => unknown) | undefined;
 }
 
-/** `change`, to what the read of `kind` holds. */
-export function took<T>(kind: ReadKind<T>, change: (value: T) => T): Took {
-  return { name: kind.name, change: (value) => change(unchecked<T>(value)) };
+/** `change`, to what the read of `kind` holds, and `late` to what's read of it soon after. */
+export function took<T>(
+  kind: ReadKind<T>,
+  change: (value: T) => T,
+  late?: (had: T, value: T) => T,
+): Took {
+  return {
+    name: kind.name,
+    change: (value) => change(unchecked<T>(value)),
+    late: late && ((had, value) => late(unchecked<T>(had), unchecked<T>(value))),
+  };
 }
 
 /** What `now`, what an accepted review write left, changes. */
