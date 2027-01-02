@@ -1653,6 +1653,17 @@ async function writesAs(box: Box, on: ComposerEvents, text: string): Promise<voi
   await writesIn(box);
 }
 
+/** A draft main has kept since before Lo quit, `text` at `place`. */
+const stored = (place: DraftPlaceRow, text: string) => [row(place, text, { restored: true })];
+
+/** Draws box `box` in the timeline. */
+function drawIn(box: Box) {
+  const on = timelineEvents(box, () => {});
+  const composer = composerOf(box.state.text, on);
+  drawnInTimeline(box, composer, () => {});
+  return { on, composer };
+}
+
 /**
  * Lo starts again, its tab back where the reader was: main has `drafts`, and `typed` is typed before
  * the window has heard so.
@@ -1675,16 +1686,17 @@ async function restart(drafts: DraftRow[], typed = ''): Promise<void> {
 
 describe('the box being written in as Lo quits', () => {
   const LINE = { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } } as const;
-  const kept = (place: DraftPlaceRow, text: string) => [row(place, text, { restored: true })];
+  /** Whether Lo is the app in front. */
+  let inFront = true;
 
   beforeEach(() => {
-    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    inFront = true;
+    const focus = vi.spyOn(document, 'hasFocus').mockImplementation(() => inFront);
     takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [] });
-  });
-
-  afterEach(() => {
-    vi.mocked(document.hasFocus).mockRestore();
-    window.dispatchEvent(new MouseEvent('mousedown'));
+    return () => {
+      focus.mockRestore();
+      window.dispatchEvent(new MouseEvent('mousedown'));
+    };
   });
 
   test.each(['between', 'beside'] as const)(
@@ -1695,7 +1707,7 @@ describe('the box being written in as Lo quits', () => {
       await comment(tab(), LINE, 'review');
       await writesAs(boxIn(before[0]!), before[0]!.on, 'Half a w');
       const ran = commanded;
-      await restart(kept(onLines(null, 5), 'Half a w'), 'e');
+      await restart(stored(onLines(null, 5), 'Half a w'), 'e');
       const { drawn } = fakeDiff();
       restore(VIEW);
       expect(drawn.map(({ composer }) => [composer.text, composer.focused])).toEqual([
@@ -1717,7 +1729,7 @@ describe('the box being written in as Lo quits', () => {
     const { drawn: before } = fakeDiff();
     await comment(tab(), LINE, 'review');
     await writesAs(boxIn(before[0]!), before[0]!.on, 'Half a w');
-    await restart(kept(onLines(null, 5), 'Half a w'));
+    await restart(stored(onLines(null, 5), 'Half a w'));
     window.dispatchEvent(event());
     const ran = commanded;
     press('e');
@@ -1734,7 +1746,7 @@ describe('the box being written in as Lo quits', () => {
     document.body.append(field);
     onTestFinished(() => field.remove());
     const again = async () => {
-      await restart(kept(onLines(null, 5), 'Half a w'));
+      await restart(stored(onLines(null, 5), 'Half a w'));
       const { drawn } = fakeDiff();
       restore(VIEW);
       return drawn[0]!;
@@ -1742,10 +1754,10 @@ describe('the box being written in as Lo quits', () => {
     const { drawn: first } = fakeDiff();
     await comment(tab(), LINE, 'review');
     await writesAs(boxIn(first[0]!), first[0]!.on, 'Half a w');
-    vi.mocked(document.hasFocus).mockReturnValue(false);
+    inFront = false;
     boxIn(first[0]!).blurred(null);
     await marked();
-    vi.mocked(document.hasFocus).mockReturnValue(true);
+    inFront = true;
     const second = await again();
     expect(second.composer.focused).toBe(1);
     boxIn(second).blurred(field);
@@ -1758,7 +1770,7 @@ describe('the box being written in as Lo quits', () => {
     const place = { kind: 'reply', thread: 't1' } as const;
     openAt(VIEW, writing, { kind: 'diff' }, place, 'review');
     await writesAs(boxIn(before[0]!), before[0]!.on, 'So do');
-    await restart(kept(place, 'So do'), ' I');
+    await restart(stored(place, 'So do'), ' I');
     const { drawn } = fakeDiff();
     restore(VIEW);
     expect(drawn).toMatchObject([
@@ -1771,18 +1783,12 @@ describe('the box being written in as Lo quits', () => {
     ['an edit in the timeline', { kind: 'edit', thread: null, comment: 'C1' }],
   ] as const)('is %s', async (_, place) => {
     said.timeline = true;
-    const draw = (box: Box) => {
-      const on = timelineEvents(box, () => {});
-      const composer = composerOf(box.state.text, on);
-      drawnInTimeline(box, composer, () => {});
-      return { on, composer };
-    };
     const ends = place.kind === 'conversation';
     const box = ends ? timelineBox(VIEW, place)! : openInTimeline(VIEW, place, 'Shop');
-    await writesAs(box, draw(box).on, 'Ship');
-    await restart(kept(place, 'Ship'), ' it');
+    await writesAs(box, drawIn(box).on, 'Ship');
+    await restart(stored(place, 'Ship'), ' it');
     const { own, edits } = timelineBoxes.get(VIEW);
-    const { composer } = draw((ends ? own : edits.get('C1'))!);
+    const { composer } = drawIn((ends ? own : edits.get('C1'))!);
     expect(composer).toMatchObject({ text: 'Ship it', focused: 1 });
   });
 });
