@@ -104,6 +104,23 @@ function passes(ms: number): void {
 test.each([
   ['your approval', { event: 'APPROVE', on: HEAD }, 'You approved aaaaaaa'],
   ['your request', { event: 'REQUEST_CHANGES', on: HEAD }, 'You requested changes on aaaaaaa'],
+] as const)('a comment leaves %s on that revision said, from the press on', (_, yours, stands) => {
+  onTestFinished(() => {
+    merge.read = { yours: null, readAt: 0 };
+  });
+  merge.read = { yours, readAt: Date.now() };
+  const { approve } = drawn();
+  const comment = { event: 'COMMENT', on: HEAD, pending: undefined } as const;
+  for (const sent of [
+    { ...comment, stage: 'going' },
+    { ...comment, stage: 'done', at: Date.now() },
+  ] as const) {
+    act(() => sents.set('v0', sent));
+    expect(approve()?.textContent).toBe(stands);
+  }
+});
+
+test.each([
   ['"Approve…"', null, 'Approve…'],
   ['"Approve…" on a newer revision', { event: 'APPROVE', on: 'b'.repeat(40) }, 'Approve…'],
 ] as const)('a comment says so for a moment, and then there’s %s again', (_, yours, stands) => {

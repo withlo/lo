@@ -11,6 +11,7 @@ import {
   decideAccount,
   GithubError,
   isIssue,
+  MERGE_FACTS,
   PENDING_REVIEW,
   PULL_REQUEST_SIDEBAR,
   PUSH_HISTORY,
@@ -56,6 +57,7 @@ import {
   headerFromOpened,
   isForked,
   isUnreached,
+  nextHeader,
   problemOf,
   rateLimitedUntil,
   readPull,
@@ -1245,7 +1247,7 @@ export class PullTab {
       }
       this.#settled = true;
       this.#learnRepository(named);
-      this.#header = headerFromOpened(opened);
+      this.#header = nextHeader(this.#header, headerFromOpened(opened));
       this.#mergedAt = summaryMergedAt(opened.summary);
       this.#learnFork(this.#header, isForked(opened));
       this.#stackSize = opened.toOpen.stack?.size;
@@ -1446,10 +1448,12 @@ export class PullTab {
         this.#reading = false;
         this.#signedInAgain();
         break;
+      case 'read':
+        if (!event.pull.equals(this.pull) || !this.#takeMerge(event.name)) return;
+        break;
       case 'check':
       case 'openPullRequests':
       case 'trunkRules':
-      case 'read':
       case 'confirmed':
       case 'readFailed':
         return;
@@ -1460,8 +1464,22 @@ export class PullTab {
     this.#publish();
   }
 
+  /**
+   * Takes GitHub's word that it merged from the read `name`, where that's news: a merge's own answer
+   * says so there, before its summary and its details are read again. Whether it did.
+   */
+  #takeMerge(name: string): boolean {
+    const header = this.#header;
+    if (name !== MERGE_FACTS.name || !header || header.state === 'merged') return false;
+    const facts = this.#poller?.cachedRead(this.pull, MERGE_FACTS)?.value;
+    if (facts?.pullRequest.state !== 'MERGED') return false;
+    this.#header = { ...header, state: 'merged' };
+    this.#keepHeader();
+    return true;
+  }
+
   #takeSummary(summary: PullSummary): void {
-    this.#header = withSummary(this.#header, summary);
+    this.#header = nextHeader(this.#header, withSummary(this.#header, summary));
     this.#mergedAt = summaryMergedAt(summary);
     this.#keepHeader();
     // Only once the tab is shown is the head on screen chosen, and the local copy fetched.
@@ -1476,7 +1494,7 @@ export class PullTab {
    * cache's, `live: false`, may be from before a push, so they're kept for until GitHub answers.
    */
   #takeDetails(details: PullRequest, fetchedAt: number, { live }: { live: boolean }): void {
-    this.#header = headerFromDetails(details);
+    this.#header = nextHeader(this.#header, headerFromDetails(details));
     this.#learnFork(this.#header, details.isCrossRepository);
     this.#savedAt = fetchedAt;
     this.#keepHeader({ saved: !live });

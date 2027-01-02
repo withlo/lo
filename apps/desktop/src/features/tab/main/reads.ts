@@ -104,6 +104,14 @@ export function withSummary(header: Header | undefined, summary: PullSummary): H
   };
 }
 
+/**
+ * `header`, as GitHub just said it, in place of `before`. A merge is never undone, so once it's known
+ * it stays, whatever one of GitHub's servers that's behind still says.
+ */
+export function nextHeader(before: Header | undefined, header: Header): Header {
+  return before?.state === 'merged' ? { ...header, state: 'merged' } : header;
+}
+
 /** The changed files GitHub's details list, with whether the account marked each viewed. */
 export function filesFromDetails(id: string, details: PullRequest): Files | undefined {
   const { files } = details;

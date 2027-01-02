@@ -785,6 +785,32 @@ test('away from its header, a toast says what the review did', async () => {
   said('COMMENT');
 });
 
+test('a toast says a comment where the header goes on saying your verdict on that revision', async () => {
+  for (const [yours, says] of [
+    [{ event: 'APPROVE', on: HEAD }, ['Commented on #94']],
+    [{ event: 'REQUEST_CHANGES', on: HEAD }, ['Commented on #94']],
+    // The header says it where no verdict of yours stands on that one.
+    [{ event: 'APPROVE', on: OLDER }, []],
+    [null, []],
+  ] as const) {
+    merges.read = { yours, readAt: Date.now() };
+    sents.set('v0', undefined);
+    open('COMMENT');
+    submit();
+    await answered();
+    // What main says after its answer says nothing twice.
+    said('COMMENT');
+    expect(toasts()).toEqual(says);
+    vi.advanceTimersByTime(NOTICE_TIME);
+  }
+  // A verdict, which the header says, has none.
+  open('REQUEST_CHANGES');
+  submit();
+  await answered();
+  said('REQUEST_CHANGES');
+  expect(toasts()).toEqual([]);
+});
+
 test('its tab closed since, the review still goes, and a toast says how it went', async () => {
   open('REQUEST_CHANGES');
   submit();

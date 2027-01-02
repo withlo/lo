@@ -30,6 +30,7 @@ const accounts = vi.hoisted(() => ({ list: [] as { login: string }[] }));
 vi.mock('../../accounts/window/shared.ts', async (original) => ({
   ...(await original<typeof AccountsShared>()),
   useAccounts: () => accounts.list,
+  useSignedIn: () => (accounts.list.length > 0 ? 'signedIn' : 'none'),
 }));
 
 beforeAll(() => {
@@ -192,7 +193,18 @@ describe('the open box’s rows', () => {
     expect(document.body.textContent).not.toContain('Searching GitHub…');
   });
 
+  it('say that only the recent ones were looked at where GitHub wasn’t asked', async () => {
+    answers['open.search'] = () => ({ pulls: [], failed: null });
+    await render('parser');
+    expect(document.body.textContent).toContain('No recent pull requests match “parser”');
+    accounts.list = [{ login: 'rozed-bot' }];
+    act(() => openBox('x'));
+    await settle();
+    expect(document.body.textContent).toContain('No recent pull requests match “x”');
+  });
+
   it('give way to what happened when there are none: no match, or a search that failed', async () => {
+    accounts.list = [{ login: 'rozed-bot' }];
     answers['open.search'] = () => ({ pulls: [], failed: null });
     await render('parser');
     expect(rows()).toEqual([]);

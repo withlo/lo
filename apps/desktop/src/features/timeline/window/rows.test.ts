@@ -747,6 +747,7 @@ describe('reviewersOf', () => {
           ],
         }),
         'mona',
+        [],
       ),
     ).toEqual([
       { person: { login: 'Ravi-K', type: 'User' }, state: 'approved' },
@@ -756,6 +757,23 @@ describe('reviewersOf', () => {
   });
 
   it('lists nobody before the sidebar is read', () => {
-    expect(reviewersOf(undefined, 'mona')).toEqual([]);
+    expect(reviewersOf(undefined, 'mona', [])).toEqual([]);
+  });
+
+  it('keeps a reviewer’s verdict through a comment of theirs after it, but not one dismissed', () => {
+    const says = (...states: string[]) => {
+      const reviews = states.map((state, at) =>
+        review('a', { id: `R_${at}`, author: user('Jun'), state }),
+      );
+      const latest = [{ author: user('jun'), state: states.at(-1)! }];
+      const others = review('a', { author: user('ravi-k'), state: 'CHANGES_REQUESTED' });
+      const { items } = timeline([others, ...reviews]);
+      return reviewersOf(sidebarOf({ reviews: latest }), 'mona', items).map(({ state }) => state);
+    };
+    expect(says('APPROVED', 'COMMENTED')).toEqual(['approved']);
+    expect(says('APPROVED', 'CHANGES_REQUESTED', 'COMMENTED', 'COMMENTED')).toEqual(['changes']);
+    expect(says('COMMENTED')).toEqual(['commented']);
+    expect(says('APPROVED', 'DISMISSED', 'COMMENTED')).toEqual(['commented']);
+    expect(says('APPROVED', 'DISMISSED')).toEqual(['dismissed']);
   });
 });

@@ -379,6 +379,31 @@ test('the header says your review from the press, then as GitHub has it', () => 
   });
 });
 
+test('a comment leaves your verdict on the revision on screen as the header has it', () => {
+  const at = 100_000;
+  const says = (read: ReturnType<typeof verdictRead>, change: Partial<Sent> = {}, state = null) => {
+    const comment = sent('COMMENT', { stage: 'done', at, ...change });
+    return standingOf({ sent: comment, state, on: R3, newer: true, read }, label);
+  };
+  const going = { stage: 'going', at: undefined } as const;
+  const approved = verdictRead(R3, at - 1);
+  expect(says(approved)).toMatchObject({ event: 'APPROVE', text: 'You approved r3', going: false });
+  // It rings while GitHub takes a while over the comment.
+  expect(says(approved, going)).toMatchObject({ text: 'You approved r3', going: true });
+  expect(says(verdictRead(R3, at - 1, 'REQUEST_CHANGES'))?.text).toBe(
+    'You requested changes on r3',
+  );
+  // One on an older revision, or that was dismissed, doesn't stand on this one.
+  for (const read of [verdictRead(R2, at - 1), verdictRead(null, at - 1)]) {
+    expect(says(read)?.text).toBe('You commented on r3');
+    expect(says(read, going)).toMatchObject({ text: 'You commented on r3', going: true });
+  }
+  // Of an older one than the one on screen, it's said as it was.
+  expect(says(verdictRead(R2, at - 1), { on: R2 })?.text).toBe('You commented on r2. r3 is new');
+  // What went wrong with it is said all the same.
+  expect(says(approved, { stage: 'failed', at: undefined })?.text).toBe('Couldn’t comment on r3');
+});
+
 /** What the header says of an approval of r3 that didn't go, for `refusal`. */
 function failedFor(refusal: SubmitRefusal | undefined) {
   return standingOf(

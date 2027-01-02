@@ -5,10 +5,13 @@ import { parseOid } from '@lo/git';
 import {
   GithubClient,
   GithubError,
+  MERGE_FACTS,
   Poller,
   RepoRef,
   Token,
+  took,
   type GitHubUrls,
+  type MergeFacts,
   type PullSummary,
   type RepoAccount,
 } from '@lo/github';
@@ -1032,6 +1035,44 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       });
     expect(sent.pull?.shown).toBe(APP_PULL.firstHead);
     expect(sent.pull?.newer).toBe(null);
+    tab.close();
+  });
+
+  it('is merged from GitHub’s own word on, whatever a server that’s behind says after it', async () => {
+    const replay = replayGithub('app_e2e');
+    const { tab, sent, kept } = tabFor({ github: replay.github, git: await testGit() });
+    tab.show();
+    await expect.poll(() => sent.pull?.header?.state).toBe('open');
+    const poller = replay.pollers.get('rozed-bot');
+    if (!poller) throw new Error('rozed-bot has no poller.');
+    const { pull } = tab;
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only its state is read.
+    const facts = (state: string) => ({ pullRequest: { state } }) as unknown as MergeFacts;
+    let says = facts('OPEN');
+    void poller.readCached(pull, MERGE_FACTS, () => Promise.resolve(says));
+    await expect.poll(() => poller.cachedRead(pull, MERGE_FACTS)?.value).toEqual(says);
+    // Open still, as while a merge runs, or once its answer was lost.
+    expect(sent.pull?.header?.state).toBe('open');
+    // Its own answer says it merged, before anything of it is read again.
+    says = facts('MERGED');
+    poller.took(pull, [took(MERGE_FACTS, () => says)]);
+    expect(sent.pull?.header).toMatchObject({ title: TITLE, state: 'merged' });
+    expect([tab.info().state, kept.at(-1)]).toEqual(['merged', { title: TITLE, state: 'merged' }]);
+    // A read by one of GitHub's servers that hasn't heard.
+    const summary: PullSummary = {
+      id: 'PR_80',
+      number: APP_PULL.number,
+      title: 'A new title',
+      state: 'open',
+      draft: false,
+      updated_at: '2026-11-11T14:00:00Z',
+      head: { ref: 'app/feature', sha: APP_PULL.head },
+      base: { ref: 'app/base', sha: APP_PULL.base },
+      fromFork: false,
+      defaultBranch: 'main',
+    };
+    replay.pollEvent('rozed-bot', { kind: 'summary', pull, summary });
+    expect(sent.pull?.header).toMatchObject({ title: 'A new title', state: 'merged' });
     tab.close();
   });
 

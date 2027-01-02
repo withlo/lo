@@ -683,6 +683,19 @@ export function verdictIn(sent: Sent | undefined): Sent | undefined {
   return sent?.event === 'COMMENT' ? undefined : sent;
 }
 
+/**
+ * Your verdict on `on`, the revision on screen, where the review last `sent` only commented: the header
+ * goes on saying that verdict, as GitHub counts it, `read`, and a toast says the comment.
+ */
+export function verdictPast(
+  on: string | undefined,
+  sent: Sent | undefined,
+  read: VerdictRead | undefined,
+): ReviewEventRow | undefined {
+  if (sent?.event !== 'COMMENT' || on === undefined) return undefined;
+  return verdictOn(on, undefined, read);
+}
+
 /** Whether what GitHub says, `read`, is sure to be from after it took the review last `sent`. */
 function isSettled(sent: Sent | undefined, read: VerdictRead | undefined): boolean {
   return read !== undefined && read.readAt > (sent?.at ?? 0) + CATCHES_UP;
@@ -703,9 +716,10 @@ export function verdictOn(
 
 /**
  * How your review of the revision on screen, `on`, stands: as the review last `sent` from here does,
- * at once, and then as GitHub says in the merge status, `read`. Where that review is of another
- * revision, it goes on saying so while GitHub counts it, and, where the one on screen came after it
- * (`newer`), that this one is new. Nothing where you haven't given a verdict on either.
+ * at once, and then as GitHub says in the merge status, `read`; but a comment leaves a verdict of
+ * yours on it as it is. Where that review is of another revision, it goes on saying so while GitHub
+ * counts it, and, where the one on screen came after it (`newer`), that this one is new. Nothing where
+ * you haven't given a verdict on either.
  */
 export function standingOf(
   {
@@ -744,6 +758,8 @@ export function standingOf(
     const text = `${CHECKING} ${THEN[sent.event]} ${label(sent.on)}`;
     return { kind: 'waiting', event: sent.event, going: true, text };
   }
+  const past = verdictPast(on, sent, read);
+  if (on !== undefined && past !== undefined) return did(past, on, sent?.stage === 'going');
   if (sent?.stage === 'going') return did(sent.event, sent.on, true);
   if (on === undefined) return undefined;
   const verdict = verdictOn(on, sent, read);

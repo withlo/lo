@@ -318,20 +318,32 @@ function verdictOf(state: string): TimelineVerdict {
 
 /**
  * The reviewers the description card lists: each reviewer's latest review, then those asked who
- * haven't reviewed since, a reviewer asked again showing as asked. The author's own reviews aren't
- * a reviewer's, and a team the account can't see can't be named.
+ * haven't reviewed since, a reviewer asked again showing as asked. A latest review that only comments
+ * leaves their verdict before it, among `items`, as it was, as GitHub's own page shows it. The
+ * author's own reviews aren't a reviewer's, and a team the account can't see can't be named.
  */
 export function reviewersOf(
   sidebar: Sidebar | undefined,
   author: string | undefined,
+  items: Timeline['items'],
 ): { person: Person; state: TimelineReviewerState }[] {
   if (!sidebar) return [];
+  const verdicts = new Map<string | undefined, TimelineReviewerState>();
+  for (const { item } of items) {
+    if (item.kind !== 'review') continue;
+    const by = item.review.author?.login.toLowerCase();
+    const state = standing(item.review.state);
+    if (state === 'approved' || state === 'changes') verdicts.set(by, state);
+    else if (state === 'dismissed') verdicts.delete(by);
+  }
   const listed = new Map<string, { person: Person; state: TimelineReviewerState }>();
   for (const review of sidebar.reviews) {
     const person = personOf(review.author);
-    const state = standing(review.state);
-    if (!person || !state || sameLogin(person.login, author)) continue;
-    listed.set(person.login.toLowerCase(), { person, state });
+    const latest = standing(review.state);
+    if (!person || !latest || sameLogin(person.login, author)) continue;
+    const by = person.login.toLowerCase();
+    const state = latest === 'commented' ? (verdicts.get(by) ?? latest) : latest;
+    listed.set(by, { person, state });
   }
   for (const requested of sidebar.requested) {
     if (requested.kind === 'hiddenTeam') continue;
@@ -870,7 +882,11 @@ export function rowsOf(timeline: Timeline, repository: string, context: RowsCont
         name: label.name,
         color: label.color,
       })),
-      reviewers: reviewersOf(context.sidebar, context.author ?? description.author?.login),
+      reviewers: reviewersOf(
+        context.sidebar,
+        context.author ?? description.author?.login,
+        timeline.items,
+      ),
     },
   ];
   if (timeline.leftOut > 0) {
