@@ -226,8 +226,10 @@ test('the header says what merges it past changes requested, where no rule stops
   expect(panelHead(auto)).toMatchObject({
     kind: 'auto',
     verdict: 'Changes requested',
-    after: 'Squash · turned on by jun-park',
+    after: 'Auto-merge is on · squash · turned on by jun-park',
   });
+  const unknown = { ...auto, autoMerge: { method: null, by: null } };
+  expect(panelHead(unknown)).toMatchObject({ after: 'Auto-merge is on' });
   // Where one may, or something else is in the way, it can't merge.
   const blocked = { kind: 'blocked', verdict: 'Can’t merge' };
   expect(known({ ...auto, pastChanges: false })).toMatchObject({

@@ -536,7 +536,7 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
         <Bar
           open={open}
           path={path}
-          change={held ? inPull.get(tab.id)?.change : change}
+          tag={tagOf(held ? inPull.get(tab.id)?.change : change, open.version, content)}
           commit={commit}
           end={
             saysWait ? (
@@ -584,8 +584,15 @@ function short(commit: string): string {
   return commit.slice(0, 7);
 }
 
-/** What the bar says the file is to the pull request. */
-function tagOf(change: FileVersions | undefined, version: Version): string {
+/** What the bar says the file is to the pull request: nothing where `content` says it isn't there. */
+function tagOf(
+  change: FileVersions | undefined,
+  version: Version,
+  content: Content | undefined,
+): string | undefined {
+  if (content?.kind === 'refused' && (content.why === 'missing' || content.why === 'notInBase')) {
+    return undefined;
+  }
   if (change === undefined) return 'Unchanged';
   return version === 'old' ? 'Before changes' : 'Changed';
 }
@@ -604,13 +611,13 @@ const GIVES = ['tags', 'folders', 'drop1', 'drop2', 'drop3', 'drop4', 'cut'];
 function Bar({
   open,
   path,
-  change,
+  tag,
   commit,
   end,
 }: {
   open: Opened;
   path: TreePath;
-  change: FileVersions | undefined;
+  tag: string | undefined;
   commit: string | null | undefined;
   end: ReactNode;
 }) {
@@ -643,9 +650,11 @@ function Bar({
           at <span className="text-fg code-small">{short(commit)}</span>
         </span>
       )}
-      <span data-gives="tags" data-heard className="flex flex-none">
-        <Tag>{tagOf(change, open.version)}</Tag>
-      </span>
+      {tag !== undefined && (
+        <span data-gives="tags" data-heard className="flex flex-none">
+          <Tag>{tag}</Tag>
+        </span>
+      )}
       <span className="min-w-8 flex-1" />
       <span data-cuts className="flex min-w-0">
         {end}
