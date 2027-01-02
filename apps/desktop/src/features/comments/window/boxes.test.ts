@@ -1665,10 +1665,10 @@ function drawIn(box: Box) {
 }
 
 /**
- * Lo starts again, its tab back where the reader was: main has `drafts`, and `typed` is typed before
- * the window has heard so.
+ * Lo starts again, its tab back where the reader was: main has `drafts`, and `typed` is typed, and
+ * `done` after it, before the window has heard so.
  */
-async function restart(drafts: DraftRow[], typed = ''): Promise<void> {
+async function restart(drafts: DraftRow[], typed = '', done?: Event): Promise<void> {
   sessionStorage.clear();
   goOnWriting();
   keepBoxesOf(new Set());
@@ -1679,6 +1679,7 @@ async function restart(drafts: DraftRow[], typed = ''): Promise<void> {
   answers['comments.current'] = () => ({});
   focusAgainIn(VIEW);
   for (const key of typed) press(key);
+  if (done) window.dispatchEvent(done);
   await marked();
   takeDrafts(next);
   await marked();
@@ -1720,25 +1721,30 @@ describe('the box being written in as Lo quits', () => {
     },
   );
 
-  test.each([
+  describe.each([
     ['a click', () => new MouseEvent('mousedown')],
     ['the wheel', () => new WheelEvent('wheel')],
     ['a chord', () => new KeyboardEvent('keydown', { key: 'k', metaKey: true, cancelable: true })],
-  ])('opens without the keyboard after %s, and letters are commands again', async (_, event) => {
-    threadsShow.mode = 'beside';
-    const { drawn: before } = fakeDiff();
-    await comment(tab(), LINE, 'review');
-    await writesAs(boxIn(before[0]!), before[0]!.on, 'Half a w');
-    await restart(stored(onLines(null, 5), 'Half a w'));
-    window.dispatchEvent(event());
-    const ran = commanded;
-    press('e');
-    expect(commanded).toBe(ran + 1);
-    const { drawn } = fakeDiff();
-    restore(VIEW);
-    expect(drawn.map(({ composer }) => [composer.text, composer.focused])).toEqual([
-      ['Half a w', 0],
-    ]);
+  ])('after %s', (_, event) => {
+    test.each([
+      ['before its draft is here', true],
+      ['before it’s drawn', false],
+    ])('opens without the keyboard, and letters are commands again: %s', async (_when, soon) => {
+      threadsShow.mode = 'beside';
+      const { drawn: before } = fakeDiff();
+      await comment(tab(), LINE, 'review');
+      await writesAs(boxIn(before[0]!), before[0]!.on, 'Half a w');
+      await restart(stored(onLines(null, 5), 'Half a w'), '', soon ? event() : undefined);
+      if (!soon) window.dispatchEvent(event());
+      const ran = commanded;
+      press('e');
+      expect(commanded).toBe(ran + 1);
+      const { drawn } = fakeDiff();
+      restore(VIEW);
+      expect(drawn.map(({ composer }) => [composer.text, composer.focused])).toEqual([
+        ['Half a w', 0],
+      ]);
+    });
   });
 
   test('opens without the keyboard where that had left it, and has it where another app had', async () => {

@@ -4930,7 +4930,7 @@ function openComing(view: string): void {
       asked: true,
     };
   } else {
-    box.focusOnOpen = true;
+    box.focusOnOpen = coming.typed.on;
     box.askedAt = inputsSoFar();
   }
 }
