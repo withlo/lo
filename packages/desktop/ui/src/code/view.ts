@@ -537,6 +537,18 @@ interface Reading {
 }
 
 /**
+ * A line put where it belongs on the page, by a jump or, with `back`, as it was in the view this one
+ * took over from, until the reader moves on: `#jumped` says how it's kept.
+ */
+interface Jumped {
+  at: Spot;
+  page: number;
+  offset: number;
+  most: number;
+  back: boolean;
+}
+
+/**
  * Inline, the line the reader was at as the view last settled, or what was at the top of the screen
  * where that wasn't on it, how wide the editor's text was then, the scroll then, and how much of all
  * it had scrolled the view had made itself.
@@ -1171,9 +1183,11 @@ class View implements DiffView {
    * file when it's too near the end to come there otherwise. As the box moves down, as when a
    * banner comes over it, the line goes down with it, never under the banner; as the box moves
    * back up, the line stays where it is on the page, as everything does. The room is `most` pixels
-   * at most.
+   * at most. One put `back` as this view took another's place is no jump: once the box has been
+   * still, it stays where it is on the page as the box moves down, too, unless that would hide the
+   * cursor's row.
    */
-  #jumped: { at: Spot; page: number; offset: number; most: number } | undefined;
+  #jumped: Jumped | undefined;
   /** Whether a jump's line has yet to come on screen, as it does as the editor next measures. */
   #bringing = false;
   /** Counts the lines put back, so only the latest is held. */
@@ -1317,7 +1331,10 @@ class View implements DiffView {
     const pane = this.#panes().includes(this.#lastPane) ? this.#lastPane : this.#activePane();
     const follows = hidesCursor(this.#viewOf(pane), this.dom, moved);
     // Gone down with the box, its place is there: the box's next move makes up for its own alone.
-    if (follows) this.#place.take();
+    if (follows) {
+      this.#place.take();
+      if (this.#jumped?.back) this.#jumped.page += moved;
+    }
     const kept = Math.abs(moved) >= 0.5 && !follows;
     // The scroll stops at the top: what it can't take of a move up, the content goes up with.
     if (kept) this.#scrollBy(Math.max(moved, -this.dom.scrollTop));
@@ -1346,7 +1363,7 @@ class View implements DiffView {
    */
   #scrollOn(by: number): void {
     const held = this.#heldTop();
-    const jumped = this.#jumped !== undefined;
+    const jumped = this.#jumped;
     this.dom.scrollTop += by;
     if (held) this.#hold({ at: held.at, offset: held.offset + by }, jumped);
   }
@@ -2928,7 +2945,7 @@ class View implements DiffView {
       if (fold) this.#makeRoom(after - before);
       this.#scrollBy(after - before);
     }
-    if (hold || rewrapped) this.#hold(top, false, fold);
+    if (hold || rewrapped) this.#hold(top, undefined, fold);
     if (rewrapped) this.#inlineTop = this.#noted(rewrapped);
   }
 
@@ -3933,7 +3950,7 @@ class View implements DiffView {
     requestAnimationFrame(() => {
       this.#bringing = false;
     });
-    this.#hold({ at: this.#spot(first), offset: -down }, down === 0);
+    this.#hold({ at: this.#spot(first), offset: -down }, down === 0 ? { back: false } : undefined);
     // Where it leaves the cursor is where it stays: brought back on screen, it would take the line
     // away again each frame the hold puts it back.
     this.#aligner.unfollow();
@@ -4276,10 +4293,10 @@ class View implements DiffView {
     return Math.max(0, this.dom.getBoundingClientRect().bottom - Math.max(...ends));
   }
 
-  scrollTo(viewport: Viewport, empty = Infinity): boolean {
-    if (!this.#hold(viewport, true)) return false;
+  scrollTo(viewport: Viewport, empty?: number): boolean {
+    if (!this.#hold(viewport, { back: empty !== undefined })) return false;
     // The scroll goes by whole pixels: a pixel more than there was is no less than there was.
-    const most = Math.ceil(empty) + 1;
+    const most = Math.ceil(empty ?? Infinity) + 1;
     this.#jumped!.most = most;
     if (this.#roomHeight > most) this.#setRoom(most);
     // This is what's at the top now. A cursor a key or `reveal` just moved stays where it leaves
@@ -4302,7 +4319,7 @@ class View implements DiffView {
     }
     change();
     // Now, not in the next frame: a press or a letter that comes first finds the page as it was.
-    if (this.#hold(kept, false) && this.#showing()) this.#putBack(kept);
+    if (this.#hold(kept) && this.#showing()) this.#putBack(kept);
   }
 
   /**
@@ -4364,9 +4381,11 @@ class View implements DiffView {
 
   /**
    * Where on the page a jump's line goes now: where it was, or lower, as far below the box's top as
-   * the jump put it, as the box moves down. It stays there as the box moves back up.
+   * the jump put it, as the box moves down. It stays there as the box moves back up. One put back
+   * stays where it was, once the reader has seen it there.
    */
-  #jumpedAt(jumped: { page: number; offset: number }): number {
+  #jumpedAt(jumped: Jumped): number {
+    if (jumped.back && this.#seen === 'yes') return jumped.page;
     jumped.page = Math.max(jumped.page, this.dom.getBoundingClientRect().top - jumped.offset);
     return jumped.page;
   }
@@ -4392,7 +4411,7 @@ class View implements DiffView {
    * Puts `viewport`'s line back at the top of the screen, and holds it there. A `jump`, or a hold
    * with `room`, puts it there however near the end it is, with room after the last file.
    */
-  #hold(viewport: Viewport, jump: boolean, room = false): boolean {
+  #hold(viewport: Viewport, jump?: { readonly back: boolean }, room = false): boolean {
     const found = this.#atOf(viewport.at);
     if (!found) return false;
     const { place } = found;
@@ -4405,7 +4424,7 @@ class View implements DiffView {
     // A change held through keeps a jump's line where the jump put it; another line ends it.
     if (jump) {
       const { at, offset } = viewport;
-      this.#jumped = { at, page: this.#holdingAt, offset, most: Infinity };
+      this.#jumped = { at, page: this.#holdingAt, offset, most: Infinity, back: jump.back };
     } else if (this.#jumped && !this.#samePlace(this.#jumped.at, viewport.at)) {
       this.#jumped = undefined;
     }
@@ -6836,7 +6855,8 @@ class View implements DiffView {
     const seen = this.#seenAt();
     const top =
       this.#refitted && this.#sameSpot(seen, this.#refitted.left) ? this.#refitted.top : seen;
-    const jumped = this.#jumped !== undefined && this.#samePlace(this.#jumped.at, top.at);
+    const last = this.#jumped;
+    const jumped = last && this.#samePlace(last.at, top.at) ? last : undefined;
     this.#beside.relaying();
     this.#letThreadsGo('all', false);
     this.#letHintsGo();

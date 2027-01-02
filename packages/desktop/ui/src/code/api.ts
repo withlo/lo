@@ -1128,9 +1128,10 @@ export interface DiffView extends KeySource {
    * that goes once it's off screen. Until the reader moves, a box moving down, as when a banner
    * comes over the diff, takes the line down with it. Says whether the view has it. Moves neither
    * the cursor nor focus, and a cursor that a key or `reveal` just moved stays where this leaves
-   * it, on screen or off, as after the wheel. With `empty`, it leaves at most that many pixels of the
-   * screen empty under the last file, and the line stays as much lower as that takes: for what's put
-   * back in another view's place, which may have less under it.
+   * it, on screen or off, as after the wheel. `empty` is for what's put back in another view's
+   * place, which may have less under it: it leaves at most that many pixels of the screen empty under
+   * the last file, and the line stays as much lower as that takes. That's no jump: a banner that
+   * comes later leaves the line where it is on the page, unless that would hide the cursor's.
    */
   scrollTo(viewport: Viewport, empty?: number): boolean;
   /** How much of the screen is empty under the last file, in pixels. */

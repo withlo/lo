@@ -1806,6 +1806,134 @@ test('a push leaves a line where it is on the screen with more over it, near the
   near([(await seenIn(page))['b 1']], [first]);
 });
 
+/** Gives the page room for a banner over the view, which the view gives up as one comes. */
+function bannered(page: Page): Promise<void> {
+  return page.evaluate(() => {
+    document.body.style.cssText = 'display: flex; flex-direction: column; height: 600px';
+    document.getElementById('root')!.style.cssText = 'flex: 1; min-height: 0; width: 1000px';
+  });
+}
+
+/** The banner over the view comes, or goes, a part at a time, to be `tall`. */
+async function banner(page: Page, tall: number): Promise<void> {
+  for (const part of [0.3, 0.7, 1]) {
+    await page.evaluate(
+      ([to, by]) => {
+        const from = document.getElementById('note')?.offsetHeight ?? 0;
+        window.harness.note(from + (to - from) * by);
+      },
+      [tall, part] as const,
+    );
+    await frames(page);
+  }
+}
+
+for (const [layout, next] of [
+  ['split', 'inline'],
+  ['inline', 'split'],
+] as const) {
+  test(`${layout}, lines a push put back stay where they are on the page as the next push’s banner comes and goes, unless that would hide the cursor’s, and a jump’s go down with it`, async () => {
+    app = await launch(await harness());
+    const page = await app.firstWindow();
+    await page.waitForFunction(() => 'harness' in window);
+    await bannered(page);
+    /** Draws the file from its line `first` on, in place of the last one drawn with `push`. */
+    const draw = (first: number, push = true) =>
+      page.evaluate(
+        ([from, pushed, shown]) => {
+          window.harness.openNumbered({ a: [from, 200] }, pushed, shown);
+        },
+        [first, push, layout] as const,
+      );
+    /** Where line `a 60` is on the page once a banner over the view has come to be `tall`. */
+    const under = async (tall: number) => {
+      await banner(page, tall);
+      return page.evaluate(
+        () =>
+          [...document.querySelectorAll('.cm-line')]
+            .find((line) => line.textContent === 'a 60' && line.getClientRects().length > 0)!
+            .getBoundingClientRect().top,
+      );
+    };
+    await draw(31, false);
+    // A jump puts the cursor's line there.
+    await page.evaluate(() => window.harness.putAt('a', 30, 300));
+    const jumped = await under(0);
+    near([await under(34)], [jumped + 34]);
+    // Each push drawn with the last banner still there, on its way, or gone.
+    for (const [first, tall] of [
+      [21, 34],
+      [11, 12],
+      [1, 0],
+    ] as const) {
+      await under(tall);
+      await draw(first);
+      near([await under(0), await under(34)], [jumped + 34, jumped + 34]);
+    }
+    // In the other layout, too.
+    await under(0);
+    await page.evaluate((to) => window.harness.layout(to), next);
+    near([await under(0), await under(34)], [jumped + 34, jumped + 34]);
+    // At the top of the screen, the cursor's line goes down with the banner, and stays there after.
+    await under(0);
+    await page.evaluate(() => window.harness.putAt('a', 60));
+    await draw(11);
+    const top = await under(0);
+    expect(top).toBeLessThan(1);
+    near([await under(34), await under(0), await under(34)], [top + 34, top + 34, top + 34]);
+    // So it does with a banner that opens in the first frames of the push.
+    await under(0);
+    await page.evaluate(() => window.harness.putAt('a', 50));
+    await page.evaluate(async (shown) => {
+      window.harness.openNumbered({ a: [1, 200] }, true, shown);
+      for (const tall of [4, 12, 22, 34]) {
+        window.harness.note(tall);
+        await window.waits.frames('the banner to open a little further');
+      }
+    }, layout);
+    near([await under(34)], [top + 34]);
+  });
+}
+
+for (const [layout, mode] of [
+  ['split', 'between'],
+  ['inline', 'beside'],
+] as const) {
+  test(`${layout}, threads ${mode} lines, a comment box a push put back at the top of the screen goes down with the next push’s banner, never under it`, async () => {
+    app = await launch(await harness());
+    const page = await app.firstWindow();
+    await page.waitForFunction(() => 'harness' in window);
+    await bannered(page);
+    const draw = (push: boolean) =>
+      page.evaluate(
+        ([shown, threads, next]) => {
+          window.harness.openTwo(shown, threads, 30, next);
+        },
+        [layout, mode, push] as const,
+      );
+    const box = async () => (await page.locator('.lo-diffcomposer').boundingBox())!.y;
+    await draw(false);
+    await frames(page);
+    // The reader wheels it there: its own top, or beside lines its line's, with the box under it.
+    await page.evaluate((beside) => {
+      const view = document.querySelector('.lo-diffview')!;
+      const line = [...document.querySelectorAll('.cm-line')].find(
+        (each) => each.textContent === 'b 3' && each.getClientRects().length > 0,
+      )!;
+      const at = beside ? line : document.querySelector('.lo-diffcomposer')!;
+      view.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+      view.scrollTop += at.getBoundingClientRect().top;
+    }, mode === 'beside');
+    await frames(page);
+    await draw(true);
+    await frames(page);
+    const top = await box();
+    expect(top).toBeLessThan(40);
+    await banner(page, 34);
+    near([await box()], [top + 34]);
+  });
+}
+
 for (const [layout, mode] of [
   ['split', 'between'],
   ['inline', 'between'],
