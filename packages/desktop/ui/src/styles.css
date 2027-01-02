@@ -724,13 +724,14 @@
     display: inline-flex;
   }
   /* In a thread's popover, a preview keeps the room of the chips a pinned one shows, so pinning it,
-     which shows them, moves nothing. */
+     which shows them, moves nothing. A pinned one's are as visible as what they're in: `visible`
+     would draw them in a view that's hidden, over the one on screen. */
   [data-key-room] & {
     display: inline-flex;
     visibility: hidden;
   }
   [data-key-room][data-focused] & {
-    visibility: visible;
+    visibility: inherit;
     animation: lo-swap var(--lo-dur-fast) var(--lo-ease-out);
   }
 }
