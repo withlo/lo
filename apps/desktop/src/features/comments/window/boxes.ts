@@ -14,7 +14,7 @@
 // restored reopens there, unfocused, once its view's diff draws its line, its block is drawn or its
 // timeline is, and so does a box the diff or a block took down as it was drawn again, or the
 // timeline let go as it went, and, after the window is loaded again, every draft's. The one being
-// written in as the window's page went opens again with focus, what was typed since in it
+// written in as the page went, or its tab did, opens again with focus, what was typed since in it
 // (`../../../window/writing.ts`). Text is saved 300 ms after typing stops, within a second while it
 // goes on, and at once as the box, its tab or the window closes. As its tab closes, a note says the
 // draft is saved, and opens it again; its files still uploading go into the draft, or the box that
@@ -85,7 +85,12 @@ import { registry } from '../../../window/commands/registry.ts';
 import { explain, offlineLabel } from '../../../window/explain.ts';
 import { inputsSoFar } from '../../../window/inputs.ts';
 import { savesIn } from '../../../window/saving.ts';
-import { noteWriting, type TypedMeanwhile, writingBefore } from '../../../window/writing.ts';
+import {
+  noteWriting,
+  takeMeanwhile,
+  type TypedMeanwhile,
+  writingBefore,
+} from '../../../window/writing.ts';
 import { ACCOUNT_CHANGED } from '../../accounts/contract.ts';
 import {
   boxesChanged,
@@ -4729,6 +4734,7 @@ const writtenBox = z.strictObject({
   /** What its main button does. */
   primary: z.enum(['review', 'now']),
 });
+type Written = z.output<typeof writtenBox>;
 
 /** The boxes the reader has been in since the window's page started, the last one last. */
 const been = new Set<Box>();
@@ -4788,6 +4794,28 @@ function noteOpen(): void {
   }
 }
 
+/**
+ * The box the reader is writing in, in each view, or was as the view was left: with the rest of where
+ * they are in the view, so they go on in it as its tab comes back there ({@link focusAgainIn}).
+ */
+const writingIn = tabState<Written | undefined, Written>(() => undefined, {
+  part: 'writing',
+  schema: writtenBox,
+  write: (at) => at,
+  read: (at) => at,
+});
+
+/**
+ * Notes whether the reader is writing in box `box`, in the view on screen, once its drafts are in.
+ * While another app has the keyboard, it's as they left it.
+ */
+function noteWritingIn(box: Box | undefined): void {
+  const view = activeTab()?.id;
+  if (view === undefined || !heard.has(view) || !document.hasFocus()) return;
+  const at = box?.state.focused && hasWords(box) ? whereWritten(box) : undefined;
+  if (JSON.stringify(at) !== JSON.stringify(writingIn.get(view))) writingIn.set(view, at);
+}
+
 let noting = false;
 
 /**
@@ -4803,18 +4831,22 @@ export function noteSoon(): void {
     const box = [...been].findLast(openInSight);
     noteWriting(COMMENT, box && whereWritten(box));
     noteOpen();
+    noteWritingIn(box);
   });
 }
 
 /** Where box `box` is, for the next page to open it again. */
-function whereWritten({ view, home, numbered: on, state }: Box): z.input<typeof writtenBox> {
+function whereWritten({ view, home, numbered: on, state }: Box): Written {
   return { view, place: state.place, home: homeRow(home), on, primary: state.primary };
 }
 
-/** The box the reader was in as the window's last page went, until it's open again or can't be. */
+/**
+ * The box the reader was in as the window's last page went, or its tab did, until it's open again or
+ * can't be.
+ */
 let coming:
   | {
-      readonly at: z.output<typeof writtenBox>;
+      readonly at: Written;
       readonly typed: TypedMeanwhile;
       /** The box, once main has said its draft, if it has one. */
       readonly box: Box | undefined;
@@ -4830,8 +4862,11 @@ let coming:
  */
 export function goOnInBox(): void {
   const before = writingBefore(COMMENT, writtenBox);
-  if (!before) return;
-  const { at, typed } = before;
+  if (before) goOnIn(before.at, before.typed);
+}
+
+/** Has the box that was at `at` open again, focused, with what's `typed` meanwhile in it. */
+function goOnIn(at: Written, typed: TypedMeanwhile): void {
   const { view, place } = at;
   // As soon as it's known whose they are, for it to open with the first of its diff.
   let asked = false;
@@ -4851,7 +4886,7 @@ export function goOnInBox(): void {
 }
 
 /**
- * Has {@link goOnInBox}'s box, in view `view`, open as it's drawn, once main has said its draft, who the
+ * Has {@link goOnIn}'s box, in view `view`, open as it's drawn, once main has said its draft, who the
  * view acts as is known, and so are its threads where it's in one. Main has none of a box with
  * nothing typed, or just now: it opens empty.
  */
@@ -4882,6 +4917,9 @@ function openComing(view: string): void {
   const opens = opensAt(box).kind;
   // Beside lines one opens in a tab, and it's this.
   if (opens !== 'timeline' && besideLines()) for (const each of own.values()) each.wasOpen = false;
+  // With something done before it's drawn, it opens as any that was open does, and never over a
+  // thread the reader opened meanwhile.
+  box.wasOpen = true;
   if (opens === 'timeline') asInTimeline(box);
   else if (opens === 'diff') {
     // It takes focus as it's there, at the end of its text ({@link cameBack}).
@@ -4889,14 +4927,15 @@ function openComing(view: string): void {
       box: { text: box.state.text, editor: undefined },
       focused: false,
       inputs: inputsSoFar(),
+      asked: true,
     };
   } else {
-    box.focusOnOpen = true;
+    box.focusOnOpen = coming.typed.on;
     box.askedAt = inputsSoFar();
   }
 }
 
-/** Box `box` is drawn: where it's the one {@link goOnInBox} waits for, the reader goes on in it. */
+/** Box `box` is drawn: where it's the one {@link goOnIn} waits for, the reader goes on in it. */
 function cameBack(box: Box): void {
   const { composer } = box;
   if (coming?.box !== box || !composer) return;
@@ -4911,7 +4950,7 @@ function cameBack(box: Box): void {
 }
 
 /**
- * The box {@link goOnInBox} waits for can't open again, where that's `box`, or any with none given:
+ * The box {@link goOnIn} waits for can't open again, where that's `box`, or any with none given:
  * with nothing in it, it's gone. Says whether it is.
  */
 function notComing(box?: Box): boolean {
@@ -5720,10 +5759,15 @@ export function noteFocusIn(view: string): void {
 /**
  * Has the box focus was in as view `view` was left take it again as it's drawn, now the view is back,
  * however much the reader did in others since, so they go on writing where they were. One that
- * closed meanwhile, as one sent does, takes nothing.
+ * closed meanwhile, as one sent does, takes nothing. In a tab that's back, as after a restart, it's
+ * the box they were writing in as it went, once that's open again ({@link goOnIn}): with a key that
+ * isn't text, a click or the wheel before then, it opens without focus.
  */
 export function focusAgainIn(view: string): void {
+  if (coming?.at.view !== view) notComing();
   const box = leftIn.get(view);
+  const at = writingIn.get(view);
+  if (!box && !coming && at) goOnIn({ ...at, view }, takeMeanwhile(true));
   if (!box?.open || box.composer || views.get(view)?.get(box.key) !== box) return;
   if (box.kept) box.kept = { ...box.kept, focused: true, inputs: inputsSoFar() };
   else box.focusOnOpen = true;

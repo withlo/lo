@@ -1647,6 +1647,158 @@ describe('the box being written in as the window crashes', () => {
   });
 });
 
+/** Box `box`, which says `on` what's done in it, is written in, with `text` in it. */
+async function writesAs(box: Box, on: ComposerEvents, text: string): Promise<void> {
+  on.change(text);
+  await writesIn(box);
+}
+
+/** A draft main has kept since before Lo quit, `text` at `place`. */
+const stored = (place: DraftPlaceRow, text: string) => [row(place, text, { restored: true })];
+
+/** Draws box `box` in the timeline. */
+function drawIn(box: Box) {
+  const on = timelineEvents(box, () => {});
+  const composer = composerOf(box.state.text, on);
+  drawnInTimeline(box, composer, () => {});
+  return { on, composer };
+}
+
+/**
+ * Lo starts again, its tab back where the reader was: main has `drafts`, and `typed` is typed, and
+ * `done` after it, before the window has heard so.
+ */
+async function restart(drafts: DraftRow[], typed = '', done?: Event): Promise<void> {
+  sessionStorage.clear();
+  goOnWriting();
+  keepBoxesOf(new Set());
+  diff.current = undefined;
+  overview.blocks.clear();
+  const next = { id: VIEW, login: 'rozed-bot', drafts };
+  answers['comments.currentDrafts'] = () => next;
+  answers['comments.current'] = () => ({});
+  focusAgainIn(VIEW);
+  for (const key of typed) press(key);
+  if (done) window.dispatchEvent(done);
+  await marked();
+  takeDrafts(next);
+  await marked();
+}
+
+describe('the box being written in as Lo quits', () => {
+  const LINE = { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } } as const;
+  /** Whether Lo is the app in front. */
+  let inFront = true;
+
+  beforeEach(() => {
+    inFront = true;
+    const focus = vi.spyOn(document, 'hasFocus').mockImplementation(() => inFront);
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [] });
+    return () => {
+      focus.mockRestore();
+      window.dispatchEvent(new MouseEvent('mousedown'));
+    };
+  });
+
+  test.each(['between', 'beside'] as const)(
+    'has the keyboard as it opens again, and what’s typed until then, threads %s lines',
+    async (mode) => {
+      threadsShow.mode = mode;
+      const { drawn: before } = fakeDiff();
+      await comment(tab(), LINE, 'review');
+      await writesAs(boxIn(before[0]!), before[0]!.on, 'Half a w');
+      const ran = commanded;
+      await restart(stored(onLines(null, 5), 'Half a w'), 'e');
+      const { drawn } = fakeDiff();
+      restore(VIEW);
+      expect(drawn.map(({ composer }) => [composer.text, composer.focused])).toEqual([
+        ['Half a we', 1],
+      ]);
+      expect(commanded).toBe(ran);
+      // Nothing pressed for what was there before sends it.
+      drawn[0]!.on.submit('main');
+      expect(asked('comments.send')).toEqual([]);
+    },
+  );
+
+  describe.each([
+    ['a click', () => new MouseEvent('mousedown')],
+    ['the wheel', () => new WheelEvent('wheel')],
+    ['a chord', () => new KeyboardEvent('keydown', { key: 'k', metaKey: true, cancelable: true })],
+  ])('after %s', (_, event) => {
+    test.each([
+      ['before its draft is here', true],
+      ['before it’s drawn', false],
+    ])('opens without the keyboard, and letters are commands again: %s', async (_when, soon) => {
+      threadsShow.mode = 'beside';
+      const { drawn: before } = fakeDiff();
+      await comment(tab(), LINE, 'review');
+      await writesAs(boxIn(before[0]!), before[0]!.on, 'Half a w');
+      await restart(stored(onLines(null, 5), 'Half a w'), '', soon ? event() : undefined);
+      if (!soon) window.dispatchEvent(event());
+      const ran = commanded;
+      press('e');
+      expect(commanded).toBe(ran + 1);
+      const { drawn } = fakeDiff();
+      restore(VIEW);
+      expect(drawn.map(({ composer }) => [composer.text, composer.focused])).toEqual([
+        ['Half a w', 0],
+      ]);
+    });
+  });
+
+  test('opens without the keyboard where that had left it, and has it where another app had', async () => {
+    const field = document.createElement('input');
+    document.body.append(field);
+    onTestFinished(() => field.remove());
+    const again = async () => {
+      await restart(stored(onLines(null, 5), 'Half a w'));
+      const { drawn } = fakeDiff();
+      restore(VIEW);
+      return drawn[0]!;
+    };
+    const { drawn: first } = fakeDiff();
+    await comment(tab(), LINE, 'review');
+    await writesAs(boxIn(first[0]!), first[0]!.on, 'Half a w');
+    inFront = false;
+    boxIn(first[0]!).blurred(null);
+    await marked();
+    inFront = true;
+    const second = await again();
+    expect(second.composer.focused).toBe(1);
+    boxIn(second).blurred(field);
+    await marked();
+    expect((await again()).composer.focused).toBe(0);
+  });
+
+  test('is a reply in its thread, once the threads are here', async () => {
+    const { drawn: before, writing } = withThreads(threadRow('t1', 5));
+    const place = { kind: 'reply', thread: 't1' } as const;
+    openAt(VIEW, writing, { kind: 'diff' }, place, 'review');
+    await writesAs(boxIn(before[0]!), before[0]!.on, 'So do');
+    await restart(stored(place, 'So do'), ' I');
+    const { drawn } = fakeDiff();
+    restore(VIEW);
+    expect(drawn).toMatchObject([
+      { at: { thread: 't1' }, composer: { text: 'So do I', focused: 1 } },
+    ]);
+  });
+
+  test.each([
+    ['the one at the timeline’s end', { kind: 'conversation' }],
+    ['an edit in the timeline', { kind: 'edit', thread: null, comment: 'C1' }],
+  ] as const)('is %s', async (_, place) => {
+    said.timeline = true;
+    const ends = place.kind === 'conversation';
+    const box = ends ? timelineBox(VIEW, place)! : openInTimeline(VIEW, place, 'Shop');
+    await writesAs(box, drawIn(box).on, 'Ship');
+    await restart(stored(place, 'Ship'), ' it');
+    const { own, edits } = timelineBoxes.get(VIEW);
+    const { composer } = drawIn((ends ? own : edits.get('C1'))!);
+    expect(composer).toMatchObject({ text: 'Ship it', focused: 1 });
+  });
+});
+
 describe('drafts', () => {
   test('one written before its view was known to act as anyone is the account’s it first acts as, and no other’s', async () => {
     said.pull = undefined;

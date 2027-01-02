@@ -2,8 +2,9 @@
 // after a crash or a reload: it opens that field again, with focus, and they go on typing. Letters are
 // commands anywhere else, so what's typed from the page's first moment until then runs none, and goes
 // in the field. Each page notes the field in its session storage, which the next page in the same
-// window has too, and a window Lo opens as it starts doesn't: nobody was typing in that one. It holds
-// where the field is, never what's in it, which main keeps.
+// window has too, and a window Lo opens as it starts doesn't: there, a comment box comes back with its
+// tab, whose feature has what's typed go in it the same way ({@link takeMeanwhile}). It holds where
+// the field is, never what's in it, which main keeps.
 
 import type { Composer } from '@lo/ui/code';
 import { isEditable, isModifier, takeKeys, takeTyping } from '@lo/ui/commands';
@@ -30,7 +31,7 @@ export type Written = Pick<Composer, 'text' | 'replace' | 'focus'>;
 
 /** What the reader types while the field they were writing in is on its way back. */
 export interface TypedMeanwhile {
-  /** Whether it still goes in the field: they haven't pressed the mouse, or gone to another field. */
+  /** Whether it still goes in the field: they haven't pressed the mouse, say, or gone to another field. */
   readonly on: boolean;
   /** The field is there, as `composer`: it takes focus, with what's been typed meanwhile at its end. */
   goesIn(composer: Written): void;
@@ -65,8 +66,12 @@ export function typedAt(
   return [...graphemes.segment(key)].length === 1 ? text + key : text;
 }
 
-/** Takes the keys the reader types from now on, for the field that's on its way back. */
-function takeMeanwhile(): TypedMeanwhile {
+/**
+ * Takes the keys the reader types from now on, for the field that's on its way back. After a restart
+ * they weren't halfway through a word, and may have come back for something else: with `restarted`, a
+ * chord or the wheel has the field come back without focus too.
+ */
+export function takeMeanwhile(restarted = false): TypedMeanwhile {
   const typed: KeyboardEvent[] = [];
   let on = true;
   const stop = () => {
@@ -74,6 +79,7 @@ function takeMeanwhile(): TypedMeanwhile {
     stopKeys();
     clearTimeout(waiting);
     window.removeEventListener('mousedown', stop, true);
+    window.removeEventListener('wheel', stop, true);
     window.removeEventListener('focusin', arrived, true);
   };
   const arrived = ({ target }: Event) => {
@@ -86,8 +92,8 @@ function takeMeanwhile(): TypedMeanwhile {
     takeTyping({ pause: PAUSE, typed: (event) => !isChord(event) });
   };
   const stopKeys = takeKeys((event) => {
-    if (isModifier(event.key) || isChord(event)) return false;
-    if (isEditable(document.activeElement)) {
+    if (isModifier(event.key) || (isChord(event) && !restarted)) return false;
+    if (isChord(event) || isEditable(document.activeElement)) {
       stop();
       return false;
     }
@@ -96,6 +102,7 @@ function takeMeanwhile(): TypedMeanwhile {
   });
   const waiting = setTimeout(lost, COMES_BACK);
   window.addEventListener('mousedown', stop, true);
+  if (restarted) window.addEventListener('wheel', stop, { capture: true, passive: true });
   window.addEventListener('focusin', arrived, true);
   return {
     get on() {
