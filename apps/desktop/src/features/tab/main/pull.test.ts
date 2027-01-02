@@ -1695,7 +1695,7 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       expect(since.every((each) => each.header?.title === TITLE && each.problem === null)).toBe(
         true,
       );
-      expect(kept.at(-1)).toMatchObject({ login: 'rozed-bot' });
+      expect(kept.findLast((each) => 'login' in each)).toEqual({ login: 'rozed-bot' });
       tab.close();
     });
 
