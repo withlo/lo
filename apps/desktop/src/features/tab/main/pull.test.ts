@@ -292,7 +292,7 @@ function unseen() {
 /** The merge status of a pull request in `state`, of which a tab reads nothing else. */
 function factsSaying(state: string): MergeFacts {
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only its state is read.
-  return { pullRequest: { state } } as unknown as MergeFacts;
+  return { pullRequest: { state }, leftOut: [] } as unknown as MergeFacts;
 }
 
 describe('a pull request’s tab', { timeout: 60_000 }, () => {
