@@ -4411,7 +4411,7 @@ class View implements DiffView {
    * Puts `viewport`'s line back at the top of the screen, and holds it there. A `jump`, or a hold
    * with `room`, puts it there however near the end it is, with room after the last file.
    */
-  #hold(viewport: Viewport, jump?: Pick<Jumped, 'back'>, room = false): boolean {
+  #hold(viewport: Viewport, jump?: { readonly back: boolean }, room = false): boolean {
     const found = this.#atOf(viewport.at);
     if (!found) return false;
     const { place } = found;

@@ -706,8 +706,7 @@ describe('the comment box being written in', () => {
       drawing = drawReady(loader, place);
     }
     expect(moved.filter((each) => each.startsWith('scroll'))).toEqual([
-      // Each says how empty the screen may be, as what's put back does, and a jump doesn't.
-      'scroll d1 -200, Infinity empty',
+      'scroll d1 -200',
       // As full a screen as it was, whatever's left under it.
       'scroll d1 -90, 40 empty',
       'scroll d0 0, 40 empty',

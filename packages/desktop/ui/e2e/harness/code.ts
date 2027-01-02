@@ -764,7 +764,7 @@ const harness = {
     for (const { id, text } of files) shown.setDiff(id, diffText(undefined, textOf(text)));
     shown.setThreads([], render, { popover });
     harness.cursor(2);
-    if (was) shown.scrollTo(was, Infinity);
+    if (was) shown.scrollTo(was);
     const on = { change: ignore, submit: ignore, close: ignore };
     const kept = push ? { text: 'words', editor: undefined } : undefined;
     shown.compose({ file: 'b', side: 'new', line: 3 }, 'words', on, undefined, { kept });
